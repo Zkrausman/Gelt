@@ -73,6 +73,29 @@ The spec now distinguishes one-operand success from the window report and
 the empty stdout of pre-output failures from a partial success write. Final
 review and exact-head verification of this closeout remain pending.
 
+## Opt-in observed timestamp spacing
+
+`gelt diagnose-causal-csv <CSV> --spacing` admits the complete CSV and closes
+its descriptor through the shared diagnostic path. After all rows pass, one
+pass over adjacent timestamps yields the observed extrema in seconds. For
+three admitted timestamps spaced 60 and 240 seconds apart, stdout is exactly:
+
+```text
+Causal CSV timestamp spacing: observed
+Data rows: 3
+Intervals: 2
+Minimum interval seconds: 60
+Maximum interval seconds: 240
+Scope: observed spacing in the supplied file only.
+```
+
+One row reports zero intervals and `unavailable` for both extrema. A failure
+after a valid prefix suppresses the report. Existing bounded diagnostics,
+cancellation and single-attempt output apply, with the same 512-byte cap.
+Interpret spacing as elapsed seconds in this file. Expected cadence, missing
+bars, and market-session coverage require separate evidence. The one-operand
+and window forms and their help text retain their existing bytes.
+
 ## Text and failure precedence
 
 Wrong arity emits fixed usage plus invalid_arguments in one stderr attempt,
