@@ -89,12 +89,30 @@ Maximum interval seconds: 240
 Scope: observed spacing in the supplied file only.
 ```
 
-One row reports zero intervals and `unavailable` for both extrema. A failure
-after a valid prefix suppresses the report. Existing bounded diagnostics,
-cancellation and single-attempt output apply, with the same 512-byte cap.
+One row reports zero intervals and `unavailable` for both extrema. A validation
+failure after a valid prefix prevents the report from being written. Existing
+bounded diagnostics, cancellation and single-attempt output apply, with the
+same 512-byte cap.
 Interpret spacing as elapsed seconds in this file. Expected cadence, missing
 bars, and market-session coverage require separate evidence. The one-operand
 and window forms and their help text retain their existing bytes.
+
+### Observed spacing delivery evidence
+
+`cmd/gelt/diagnose_causal_csv.go` adds the opt-in report to the shared
+diagnostic lifecycle. The focused spacing tests, CLI README and this
+specification cover exact report bytes and existing diagnostic compatibility.
+
+Working verification on `dfbf7de16510f101dbcab433711d777aae210988` passed
+17 focused tests and 52 subtests, Go build and vet, and Go race tests across
+25 packages. Linux V2 worker/web passed 2,052 tests with 28 skipped. The 77
+server and script tests, import inventory, build, and offline and protected
+HTTP smoke checks passed. Scientific verification passed 97 source tests,
+97 extracted-package tests, 18 reference checks and 27 parity cases.
+
+Independent functional and critical working reviews reported no blocker or
+high-severity finding. Final reviews and exact-head verification of this
+closeout remain pending.
 
 ## Text and failure precedence
 
