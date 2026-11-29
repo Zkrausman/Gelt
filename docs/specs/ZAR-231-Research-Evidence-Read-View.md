@@ -61,6 +61,13 @@ document overflow. Hosted Playwright must demonstrate real wheel and keyboard
 reachability at desktop and narrow widths; full-page screenshots alone do not
 prove scroll access.
 
+Current source note (2026-11-29): after the workspace stripdown, the
+[global stylesheet](../../v2/web/app/globals.css) no longer hides document
+overflow. The [research view](../../v2/web/app/research/page.tsx) still has its
+own focusable [viewport-height scrolling region](../../v2/web/app/research/research.module.css).
+Source inspection alone does not prove wheel or keyboard reachability; the
+existing browser acceptance requirement remains unchanged.
+
 ## Changed files
 
 - `v2/web/app/research/{page.tsx,evidence-detail.tsx,research.module.css}`
