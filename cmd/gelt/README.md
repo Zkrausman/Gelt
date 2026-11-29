@@ -84,10 +84,16 @@ can report either warmup as `insufficient`. The check covers the supplied CSV,
 interval and warmup only. Source authenticity, symbol, costs, strategy and
 operating admission require separate evidence.
 
+`gelt diagnose-causal-csv <DataFile.csv> --spacing` reports the number of
+validated rows, the number of intervals, and the minimum and maximum elapsed
+seconds between consecutive supplied timestamps. A single row reports zero
+intervals and `unavailable` for both extrema. Every row must pass before the
+report is written. Interpret the result as observed file spacing only.
+
 | Command | Literal target | Purpose and period |
 | --- | --- | --- |
 | `backtest-causal-aligned-window-compare` | none | Fixed three-family comparison over one exact interval |
-| `diagnose-causal-csv` | none | Check complete supplied input and optionally preflight an exact window |
+| `diagnose-causal-csv` | none | Check complete supplied input, preflight an exact window, or summarize observed spacing |
 | `backtest-causal` | `BreakoutVol` | Reference signal/next-open replay |
 | `backtest-causal-funded` | `BreakoutVol` | Declared-cash affordability diagnostic, zero modeled costs |
 | `backtest-causal-fees` | `BreakoutVol` | Fixed and bps fees on filled sides |

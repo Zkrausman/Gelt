@@ -30,11 +30,13 @@ func runDiagnoseCausalCSV(ctx context.Context, args []string, stdout, stderr io.
 }
 
 func runDiagnoseCausalCSVWithOpen(ctx context.Context, args []string, stdout, stderr io.Writer, open func(string) (io.ReadCloser, error)) int {
-	var windowArgs []string
+	var reportArgs []string
 	switch {
 	case len(args) == 1:
+	case len(args) == 2 && args[1] == "--spacing":
+		reportArgs = args[1:]
 	case len(args) == 4 && args[1] == "--window":
-		windowArgs = args[2:]
+		reportArgs = args[2:]
 	default:
 		return failDiagnoseCausalCSV(stderr, causalCSVDiagnostic{
 			Code: "invalid_arguments", Field: "none", Reason: "invalid_arguments",
@@ -52,13 +54,13 @@ func runDiagnoseCausalCSVWithOpen(ctx context.Context, args []string, stdout, st
 			Code: "input_file", Field: "none", Reason: "open_failed",
 		}, false)
 	}
-	return diagnoseCausalCSVRead(ctx, f, stdout, stderr, windowArgs...)
+	return diagnoseCausalCSVRead(ctx, f, stdout, stderr, reportArgs...)
 }
 
 // diagnoseCausalCSVRead owns the admitted descriptor and makes exactly one
 // close attempt, even after a read or syntax failure. Context checks do not
 // interrupt a blocked read or impose a filesystem deadline.
-func diagnoseCausalCSVRead(ctx context.Context, input io.ReadCloser, stdout, stderr io.Writer, windowArgs ...string) int {
+func diagnoseCausalCSVRead(ctx context.Context, input io.ReadCloser, stdout, stderr io.Writer, reportArgs ...string) int {
 	bars, issue := parseDetailedCausalCSV(input)
 	closeErr := input.Close()
 	if issue != nil {
@@ -85,15 +87,14 @@ func diagnoseCausalCSVRead(ctx context.Context, input io.ReadCloser, stdout, std
 		return failDiagnoseCausalCSV(stderr, canceledCausalCSVDiagnostic(), false)
 	}
 	var body string
-	if len(windowArgs) == 0 {
-		var ok bool
-		body, ok = diagnoseCausalCSVSuccess(len(bars))
-		if !ok {
-			return writeDiagnoseCausalCSVFailure(stderr, diagnoseCausalCSVUnavailable)
-		}
-	} else {
+	switch {
+	case len(reportArgs) == 0:
+		body, _ = diagnoseCausalCSVSuccess(len(bars))
+	case len(reportArgs) == 1 && reportArgs[0] == "--spacing":
+		body = diagnoseCausalCSVSpacingReport(bars)
+	default:
 		var code backtest.CausalErrorCode
-		body, code = diagnoseCausalCSVWindowReport(ctx, bars, windowArgs)
+		body, code = diagnoseCausalCSVWindowReport(ctx, bars, reportArgs)
 		switch code {
 		case "":
 		case backtest.CausalCanceled:
@@ -105,9 +106,12 @@ func diagnoseCausalCSVRead(ctx context.Context, input io.ReadCloser, stdout, std
 		default:
 			return writeDiagnoseCausalCSVFailure(stderr, diagnoseCausalCSVUnavailable)
 		}
-		if ctx.Err() != nil {
-			return failDiagnoseCausalCSV(stderr, canceledCausalCSVDiagnostic(), false)
-		}
+	}
+	if !validDiagnoseCausalCSVBody(body) {
+		return writeDiagnoseCausalCSVFailure(stderr, diagnoseCausalCSVUnavailable)
+	}
+	if len(reportArgs) != 0 && ctx.Err() != nil {
+		return failDiagnoseCausalCSV(stderr, canceledCausalCSVDiagnostic(), false)
 	}
 	if stdout != nil {
 		n, err := stdout.Write([]byte(body))
@@ -224,6 +228,25 @@ func diagnoseCausalCSVSuccess(rows int) (string, bool) {
 	body := fmt.Sprintf("Causal CSV syntax/domain check: passed\nData rows: %d\n"+
 		"Scope: unqualified input only; symbol, costs, warmup, strategy and operating admission not checked.\n", rows)
 	return body, validDiagnoseCausalCSVBody(body)
+}
+
+// The input has already passed complete bar admission, including strictly
+// increasing, bounded Unix-second timestamps.
+func diagnoseCausalCSVSpacingReport(bars []backtest.OHLCV) string {
+	minimum, maximum := "unavailable", "unavailable"
+	if len(bars) > 1 {
+		low := bars[1].Timestamp - bars[0].Timestamp
+		high := low
+		for i := 2; i < len(bars); i++ {
+			seconds := bars[i].Timestamp - bars[i-1].Timestamp
+			low, high = min(low, seconds), max(high, seconds)
+		}
+		minimum, maximum = strconv.FormatInt(low, 10), strconv.FormatInt(high, 10)
+	}
+	return fmt.Sprintf("Causal CSV timestamp spacing: observed\nData rows: %d\nIntervals: %d\n"+
+		"Minimum interval seconds: %s\nMaximum interval seconds: %s\n"+
+		"Scope: observed spacing in the supplied file only.\n",
+		len(bars), len(bars)-1, minimum, maximum)
 }
 
 func diagnoseCausalCSVWindowReport(ctx context.Context, bars []backtest.OHLCV, args []string) (string, backtest.CausalErrorCode) {
