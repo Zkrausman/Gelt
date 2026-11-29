@@ -79,6 +79,29 @@ rendering was not exercised. Independent final reviews, exact final offline
 checks and applicable hosted synthetic/browser checks remain required before
 delivery. No operating or native acceptance is implied.
 
+### Recorded-fixture empty-state wording correction
+
+The synthetic-results viewer describes the absence of displayed fixture details
+when none are available, rather than asserting that no fixture was selected.
+The detail loading path can retain a selected identifier while its displayed
+result is cleared or unavailable. This is a literal presentation change only;
+selection, request/session handling, data clearing and operating boundaries
+are unchanged. The initial working worker/web check failed one existing
+static-render assertion that expected the former wording (2,051 passed and
+28 unsupported Windows skips); the attempt settled with exit 1. The
+corresponding assertion now expects the corrected wording; all other
+assertions are retained. The import manifest retains both existing entries
+and refreshes only their exact SHA-256 values.
+
+Fresh corrected working verification on `a7773d9302ffceac6411f672f9747c76c5b1fb47`
+passed focused CSV diagnostics, Go build/race/vet, 2,052 Linux V2 worker/web
+tests (28 unsupported Windows skips), V2 companion/import/build/offline and
+protected HTTP checks, and scientific source/extracted-package checks. All eight
+isolated jobs settled successfully. Final independent and distinct adversarial
+reviews, exact final offline verification and applicable hosted browser checks
+remain required. Local browser rendering was not exercised; neither readiness
+nor operating acceptance is implied.
+
 ## Dependency and source accounting
 
 The lockfile change was produced offline with scripts disabled, then unrelated
