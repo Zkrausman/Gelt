@@ -4,7 +4,46 @@ title: Gelt Strategic Roadmap 🪙
 ---
 # Gelt Strategic Roadmap 🪙
 
-## Current source status (2026-11-13; operations held)
+## Current source status (2026-11-29; operations held)
+
+The groups below reconcile selected shipped capabilities on
+[`master` at `54b786a3`](https://github.com/Zkrausman/Gelt/commit/54b786a321fc078427860fd60678ef7d22f7e249).
+Each PR is paired with its merged commit. The dated source snapshot and historical
+verification remain below.
+
+| Capability | Merged source and verification scope |
+| --- | --- |
+| Supplied CSV and CLI | Complete-file syntax and bar-domain diagnostics, the fixed three-family aligned-window comparison, and recurring Linux tests of actual CLI dispatch shipped. The opt-in window preflight reports scored rows and separate 20- and 50-row warmup eligibility. The opt-in spacing report summarizes validated row and interval counts and observed minimum and maximum elapsed seconds, with unavailable extrema for a single row; it does not establish expected cadence, missing bars or market-session coverage. The original one-operand diagnostic retains its output. [#65](https://github.com/Zkrausman/Gelt/pull/65) ([`1193ca42`](https://github.com/Zkrausman/Gelt/commit/1193ca42ad9752b3c07f3ecca4a25b879f0e3c7f)), [#66](https://github.com/Zkrausman/Gelt/pull/66) ([`feded2b1`](https://github.com/Zkrausman/Gelt/commit/feded2b163b4bb652aa026f942130e1a2daf9db0)), [#69](https://github.com/Zkrausman/Gelt/pull/69) ([`827fbc93`](https://github.com/Zkrausman/Gelt/commit/827fbc93be2a8c092ceb4ecb60adee55b5ddfd6a)), [#87](https://github.com/Zkrausman/Gelt/pull/87) ([`39b2ce76`](https://github.com/Zkrausman/Gelt/commit/39b2ce764b57ac19c23de6809feea513cc9b864c)), [#88](https://github.com/Zkrausman/Gelt/pull/88) ([`54b786a3`](https://github.com/Zkrausman/Gelt/commit/54b786a321fc078427860fd60678ef7d22f7e249)). |
+| Synthetic G05 | The constructed daily-SPY checker validates supplied assertions and immediate-predecessor consistency. The source archive retains the exact constructed input and recomputes its projection on reopen. The lost-response change adds conformance coverage for retained raw-mark evidence, a recorded UNKNOWN dispatch and zero recorded executions; the lost response does not rule out an order beyond the record. [#74](https://github.com/Zkrausman/Gelt/pull/74) ([`93b517e1`](https://github.com/Zkrausman/Gelt/commit/93b517e1543284d50d47436c54ef1b48cd540e73)), [#76](https://github.com/Zkrausman/Gelt/pull/76) ([`f709faf7`](https://github.com/Zkrausman/Gelt/commit/f709faf7761a67125ebc4b2d9e587da502961796)), [#79](https://github.com/Zkrausman/Gelt/pull/79) ([`26361735`](https://github.com/Zkrausman/Gelt/commit/263617355aff51d014c2b06ff025c5f8ed5679b5)). |
+| Scientific G04 | The parity verifier requires request-order ticker labels and a complete finite numeric weight vector, checks returned weights for feasibility and recomputes the objective, and requires nonnegative certificate magnitudes within existing limits. These changes concern the numerical reference verifier and its receipts. [#80](https://github.com/Zkrausman/Gelt/pull/80) ([`d2e2f25e`](https://github.com/Zkrausman/Gelt/commit/d2e2f25ecb99f14629e104cc2a2c0a3424068f17)), [#81](https://github.com/Zkrausman/Gelt/pull/81) ([`e295741a`](https://github.com/Zkrausman/Gelt/commit/e295741abcb73d2012af544c0c8ffe324e532d75)), [#82](https://github.com/Zkrausman/Gelt/pull/82) ([`e89b8a91`](https://github.com/Zkrausman/Gelt/commit/e89b8a9159e2f5685bc381f43709ea642d9e5075)). |
+| Operator guidance and help | The onboarding instructions link the current offline tooling and operator workflow. CLI help identifies sample portfolio values for `status` and `telemetry`, including possible integration contact, and built-in sample positions for `monitor`. [#84](https://github.com/Zkrausman/Gelt/pull/84) ([`fcc8bcf2`](https://github.com/Zkrausman/Gelt/commit/fcc8bcf2de838fc25e10ff4c5facfb909a5125cf)), [#85](https://github.com/Zkrausman/Gelt/pull/85) ([`b616fb4f`](https://github.com/Zkrausman/Gelt/commit/b616fb4fcb7e6f91795a0fd4d04648c71717d765)), [#86](https://github.com/Zkrausman/Gelt/pull/86) ([`a0bba9d8`](https://github.com/Zkrausman/Gelt/commit/a0bba9d8658d301d9ba875a80b3b067e9c2cdfa1)). |
+
+Hosted Go `build-and-test` passed on the PR and master events for all listed
+changes. The path filters also selected V2 `node-foundation` and
+`scientific-reference` for #74, #76, #79 and #80–82. Both jobs completed
+successfully on the PR and master events. Hosted V2 and scientific checks
+were not triggered for #65, #66, #69 and #84–88 because their changed paths
+did not match those filters. [G05 V2 and scientific example](https://github.com/Zkrausman/Gelt/actions/runs/44022894206) ·
+[G04 V2 and scientific example](https://github.com/Zkrausman/Gelt/actions/runs/45062847879) ·
+[CSV Go PR check](https://github.com/Zkrausman/Gelt/actions/runs/45245327807/job/137940460707) ·
+[CSV Go master check](https://github.com/Zkrausman/Gelt/actions/runs/45245885903/job/137942396987) ·
+[#88 Go PR check](https://github.com/Zkrausman/Gelt/actions/runs/46220030153) ·
+[#88 Go master check](https://github.com/Zkrausman/Gelt/actions/runs/46220205557)
+
+The #88 delivery also records a separate exact-reviewed-head offline V2
+worker/web run with 2,052 tests passed and 28 unsupported Windows skips.
+The earlier interrupted attempt remains unknown. Neither this verification nor
+observed spacing establishes data completeness, authenticity or operating readiness.
+
+Qualification remains **NOT_READY**, production **CLOSED**, and operations
+**DEFER**. These records establish merged source, synthetic conformance, and
+numerical verification within the cited scopes. Deployment and operation
+require separate acceptance. Actual data rights, calendar,
+completion, finality, revision and timing, execution costs, and operating
+qualification remain unresolved. Existing holds and historical unknown
+outcomes continue to apply.
+
+## Source status snapshot (2026-11-13; operations held)
 
 Source deliveries through [PR62](https://github.com/Zkrausman/Gelt/pull/62) are
 merged on master at `e6849e52`. The table supersedes older candidate, pending
