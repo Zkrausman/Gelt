@@ -105,6 +105,15 @@ echoing its values. A valid one-row file may pass; symbol, costs, warmup,
 strategy and operating admission are not checked. For filenames literally
 `--help` or `-h`, supply `./--help` or `./-h`.
 
+Use `gelt diagnose-causal-csv ./supplied-bars.csv --spacing` for observed row
+and interval counts and the minimum/maximum elapsed seconds between adjacent
+timestamps (`unavailable` extrema for one row). Uniform spacing does not prove
+expected cadence, the absence of missing bars or market-session coverage.
+The separate `--window START END` preflight reports scored rows and independent
+20- and 50-row warmup eligibility. A valid interval may still report
+`insufficient` for either warmup. Both forms validate all supplied rows,
+including rows outside a selected window.
+
 | Strategy | Whole input | Selected period |
 | --- | --- | --- |
 | BreakoutVol | `backtest-causal-compare` | `backtest-causal-window-compare` |

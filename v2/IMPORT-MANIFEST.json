@@ -384,7 +384,7 @@
       "upstreamSha256": "7f76e16380451ace46619c151bba3abb7a5d0c867d184088f28fb153f8656c90",
       "status": "modified",
       "path": "web/app/layout.tsx",
-      "sha256": "4fb33779d3e0313ac50765e1bf5c8d9ea6f4bb301d0cd21fa9404785a2c508cd",
+      "sha256": "39fbcdfa9ad8779c2be5a0074b22d7d6b72b65233742e8306e9cc61024c236a7",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {

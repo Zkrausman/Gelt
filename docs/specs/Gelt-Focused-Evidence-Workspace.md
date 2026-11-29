@@ -56,6 +56,29 @@ visible focus styles and skip link provide access without a draggable grid,
 market clock, external feed widget, live TV or AI palette. No external fonts,
 image feeds or new API calls are added.
 
+### Navigation wording correction — 29 November 2026
+
+This source candidate updates only two label strings in
+`v2/web/app/layout.tsx`: the page metadata describes synthetic test results,
+and the navigation link to `/simulation` reads **Synthetic test results**.
+The link target, recorded evidence panels, access controls, and disabled trading
+boundary are unchanged. This wording distinguishes the recorded synthetic
+fixtures from actual operating or strategy-performance results. The paired
+root README update only clarifies the existing supplied-CSV diagnostics.
+
+Static review verifies the two literal substitutions and unchanged link target.
+The initial offline import-inventory check detected the old layout digest;
+`v2/IMPORT-MANIFEST.json` refreshes only that already-modified path’s SHA-256,
+retaining its upstream identity, classification and the existing verifier.
+Fresh working verification on `f9b91d1100b7db770458579a3960ee2515f97fc0`
+passed focused diagnostics, Go build/race/vet, 2,052 Linux V2 worker/web tests
+with 28 unsupported Windows skips, V2 companion tests, import accounting, build,
+offline and protected HTTP smoke, and scientific source and extracted-package
+checks. All eight isolated offline jobs settled successfully. Local browser
+rendering was not exercised. Independent final reviews, exact final offline
+checks and applicable hosted synthetic/browser checks remain required before
+delivery. No operating or native acceptance is implied.
+
 ## Dependency and source accounting
 
 The lockfile change was produced offline with scripts disabled, then unrelated
