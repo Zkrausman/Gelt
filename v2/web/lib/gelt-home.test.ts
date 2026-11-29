@@ -14,7 +14,7 @@ it('renders an evidence-first home without exposing or inventing account, candid
 
 it('renders all recorded-data sections without a viewer grant or persisted market widgets', () => {
   const html = renderToStaticMarkup(createElement(SimulationWorkspace));
-  for (const text of ['Recorded simulation results', 'run', 'paper', 'data', 'decision', 'orders', 'results', 'No recorded run selected', 'Open viewer session']) expect(html).toContain(text);
+  for (const text of ['Recorded simulation results', 'run', 'paper', 'data', 'decision', 'orders', 'results', 'No recorded fixture details displayed', 'Open viewer session']) expect(html).toContain(text);
   expect(html).toMatch(/disabled=""[^>]*>Load recorded runs/);
   expect(html).not.toContain('<tbody');
   expect(html).not.toContain('AI Assistant');
