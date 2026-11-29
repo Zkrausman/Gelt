@@ -70,7 +70,7 @@ export default function SimulationWorkspace() {
     <div className="gelt-result-panel min-h-64" aria-busy={busy}>
       <div className="gelt-result-title"><strong>{panel.toUpperCase()}</strong><span>RECORDED / SYNTHETIC</span></div>
       <div className="p-4 space-y-3 overflow-auto">
-        {!run ? <p>No recorded run selected. Protected data is cleared while loading or unavailable.</p> : <>
+        {!run ? <p>No recorded fixture details displayed. Protected data is cleared while loading or unavailable.</p> : <>
           <p className="dim">{run.label} · recorded {run.recordedAt} · view ID {run.id}</p>
           {panel === 'run' && <><p>Scripted fixture scenario. No autonomous agent decision is attached.</p><p>Independent mock status: <strong>{run.mock.status}</strong>. Cancellation acknowledgement: {run.mock.cancelAcknowledged ? 'observed; separate from terminal status' : 'not observed'}.</p>
             <ol>{run.history.facts.map((f, i) => <li key={i}>{f.occurredAt} · {factLabels[f.syntheticType]}</li>)}</ol></>}
