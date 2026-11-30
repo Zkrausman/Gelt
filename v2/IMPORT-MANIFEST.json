@@ -3640,7 +3640,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "tests/simulation-terminal/run.mjs",
-      "sha256": "ed757ea7280f6fcc701f5b113f3797b5cf12fb7d91d658a56ac321523fad4dd5",
+      "sha256": "91e40a46b4a11353de2d1986f12e8000c1be742032b7ab8ffe63212704a9f52a",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "e038a058a0beda03e9ab9b3c46f6a3de3b4b18e343c46b094097a1c91b4f940e",
+      "sha256": "23a3c6f2118a831c5b2df325ba956cce44ec29b7f164dff89caf52f52edd0cad",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {

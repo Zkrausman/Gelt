@@ -122,6 +122,27 @@ Local browser rendering was not exercised; final independent and distinct
 adversarial reviews, exact final offline checks and applicable hosted browser
 checks remain required. This is not operating or native acceptance.
 
+### Mock execution table label association
+
+In the recorded synthetic fixture view, the existing mock executions table now
+references its visible **Independently observed mock executions** heading as
+its accessible name, and the four existing headers explicitly identify column
+scope. No visible wording, values, rows, panels, request or session behavior
+changes. The existing synthetic-browser test checks the named table and four
+column scopes when that table is already rendered; no new browser interaction
+or route is introduced. Import accounting refreshes the two source hashes,
+retaining both entries and the verifier. These markup improvements do not
+establish assistive-technology behavior or accessibility conformance.
+
+Fresh working verification on `45e63bf024494735d7cceaa46dccd96eb86e5109`
+passed all eight isolated checks: focused CSV, Go build/race/vet, 2,052 Linux
+V2 worker/web tests (28 unsupported Windows skips), companion/import/build/
+offline and protected HTTP checks, and scientific source/extracted-package
+checks. Local browser and assistive-technology checks were not exercised;
+final independent and distinct adversarial reviews, exact final offline checks
+and applicable hosted browser checks remain required. This is not accessibility
+conformance, operating or native acceptance.
+
 ## Dependency and source accounting
 
 The lockfile change was produced offline with scripts disabled, then unrelated
