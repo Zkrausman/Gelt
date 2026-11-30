@@ -34,7 +34,7 @@ try {
       await expect(page.getByRole('heading', { name: 'Evidence before execution.', exact: true })).toBeVisible();
       await expect(page.getByText('SAFETY GATE — trading is disabled', { exact: true })).toBeVisible();
       await expect(page.getByRole('link', { name: 'Inspect research evidence →', exact: true })).toHaveAttribute('href', '/research');
-      await expect(page.getByRole('link', { name: 'View recorded results →', exact: true })).toHaveAttribute('href', '/simulation');
+      await expect(page.getByRole('link', { name: 'View synthetic test results →', exact: true })).toHaveAttribute('href', '/simulation');
       await expect(page.locator('input')).toHaveCount(0);
       await expect(page.getByText('OPENTERMINAL', { exact: true })).toHaveCount(0);
       await page.screenshot({ path: join(screenshots, 'GELT-home-desktop.png'), fullPage: true });

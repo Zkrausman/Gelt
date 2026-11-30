@@ -10,6 +10,9 @@ it('renders an evidence-first home without exposing or inventing account, candid
   for (const prohibited of ['<input', '<iframe', 'OPENTERMINAL', 'portfolio balance', 'NYSE OPEN']) expect(html).not.toContain(prohibited);
   expect(html).toContain('not a live runtime or account-health report');
   expect(html).toContain('not a live shadow campaign');
+  expect(html).toContain('<h2>Synthetic test results</h2>');
+  expect(html).toContain('View synthetic test results');
+  expect(html).toContain('candidates, readiness and synthetic test results');
 });
 
 it('renders all recorded-data sections without a viewer grant or persisted market widgets', () => {

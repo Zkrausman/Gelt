@@ -102,6 +102,26 @@ reviews, exact final offline verification and applicable hosted browser checks
 remain required. Local browser rendering was not exercised; neither readiness
 nor operating acceptance is implied.
 
+### Home synthetic-results wording alignment
+
+The home introduction and third evidence tile now use **Synthetic test results**
+terminology, consistent with the existing navigation. The tile action is
+**View synthetic test results**; its `/simulation` target and the scripted
+synthetic-fixture explanation and non-live disclaimer are unchanged. No data,
+request, navigation behavior or operating boundary changes. The static home
+rendering test adds the corresponding copy assertions, and the existing hosted
+synthetic-browser test updates only its exact link-name expectation. Import
+accounting retains the existing three entries and refreshes their exact hashes.
+
+Fresh working verification on `c6bd7d3af411e49fe6f3f6269337521b439300fc`
+passed all eight isolated checks: focused CSV, Go build/race/vet, 2,052 Linux
+V2 worker/web tests (28 unsupported Windows skips), companion/import/build/
+offline and protected HTTP checks, and scientific source/extracted-package
+checks. The separate focused home render check also passed both cases.
+Local browser rendering was not exercised; final independent and distinct
+adversarial reviews, exact final offline checks and applicable hosted browser
+checks remain required. This is not operating or native acceptance.
+
 ## Dependency and source accounting
 
 The lockfile change was produced offline with scripts disabled, then unrelated
