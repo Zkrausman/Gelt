@@ -68,18 +68,18 @@ graph TD
 
 ## Developer Workflows
 
-Standard commands for developing and testing the Gelt application:
+Start with the [offline developer onboarding guide](docs/ONBOARDING.md) for
+current toolchain and platform requirements. Standard Go build and test commands:
 
 ```bash
-# Build the CLI binary
 go build -o gelt.exe ./cmd/gelt
-
-# Run the entire test suite
 go test ./...
-
-# Run the comprehensive test-suite via CLI
-./gelt.exe test-suite
+./gelt.exe help offline
 ```
+
+These are introductory source and help checks, not integration or operating
+acceptance. The CLI integration test suite requires separate operational
+authorization; follow [repository instructions](AGENTS.md) for delivery checks.
 
 ## Usage
 

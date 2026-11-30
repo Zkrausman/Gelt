@@ -11,79 +11,59 @@ Welcome to the Gelt Agentic Trading Suite! This guide will walk you through sett
 
 Before cloning the repository, ensure your system meets the following requirements:
 
-1. **Go (Golang)**: Gelt is built in Go. You must have **Go 1.22 or newer** installed.
-   - Download and install from [golang.org/dl](https://golang.org/dl/).
-   - Verify installation: `go version`
+1. **Go:** [go.mod](../go.mod) declares Go 1.25.0; use Go 1.26.1 to match [Go CI](../.github/workflows/ci.yml).
+   - Verify installation: `go version`.
+2. **Git:** Verify installation with `git --version`.
+3. **Operating system:** Current development and delivery acceptance are Linux-only; older platform support is not an acceptance claim. See [repository instructions](../AGENTS.md#owner-authorized-linux-only-delivery-scope-2026-10-13).
+4. **V2:** Node.js 22 is used in [V2 CI](../.github/workflows/v2.yml). See the [V2 README](../v2/README.md) for its locked setup and offline checks.
 
-2. **Git**: Required for version control and fetching the repository.
-   - Download and install from [git-scm.com](https://git-scm.com/).
-   - Verify installation: `git --version`
+## Step-by-step setup for offline Go CLI work
 
-3. **Operating System**: Gelt is designed for cross-platform development (Linux, macOS, Windows).
-   - *Note for Windows users:* The commands in this guide generally assume a Unix-like shell (bash, zsh) or PowerShell. Adjust syntax if using standard Command Prompt.
+Cloning and obtaining dependencies may need network access; the offline
+command checks below do not require a market-data or provider connection.
 
-## Step-by-Step Setup
-
-### 1. Clone the Repository
-
-Clone the Gelt repository to your local workspace:
+### 1. Clone the repository
 
 ```bash
-git clone https://github.com/your-org/gelt.git
-cd gelt
+git clone https://github.com/Zkrausman/Gelt.git
+cd Gelt
 ```
 
-### 2. Install Dependencies
+Use the checkout root for the commands below.
 
-Gelt uses Go modules for dependency management. Download and verify the required dependencies:
+### 2. Install dependencies
 
 ```bash
 go mod download
 go mod verify
 ```
 
-### 3. Environment Configuration
-
-Gelt relies on environment variables for API keys and configuration settings.
-
-1. Locate the `.env.example` file in the root directory.
-2. Copy it to create your local `.env` file:
-   ```bash
-   cp .env.example .env
-   ```
-3. Open `.env` in your preferred text editor and fill in the required values. **Never commit real API keys or secrets to the repository.**
-
-### 4. Build the CLI Binary
-
-Compile the Gelt command-line interface:
+### 3. Build the CLI and run standard tests
 
 ```bash
 go build -o gelt.exe ./cmd/gelt
-```
-*(On macOS/Linux, you can simply use `-o gelt` without the `.exe` extension).*
-
-### 5. Run the Test Suite
-
-Verify your installation by running the Go test suite. This ensures the core logic is functioning correctly on your machine:
-
-```bash
 go test ./...
 ```
 
-You can also run the CLI's built-in test suite command:
+For a delivery rather than a local introduction, follow the exact-source checks
+in the [repository instructions](../AGENTS.md).
+
+### 4. Inspect the existing offline command help
 
 ```bash
-./gelt.exe test-suite
+./gelt.exe help offline
 ```
 
-### 6. Launch the Dashboard
+This lists supported supplied-CSV commands without opening an input file or
+loading configuration. See the [root README's supplied-CSV section](../README.md#supplied-csv-offline-analysis)
+for diagnostic interpretation and the [operator skill](../skills/gelt-operator/SKILL.md)
+for the existing offline workflow. A help response is not verification of the
+application's operational integrations.
 
-To verify the telemetry server and embedded UI are working, start the dashboard:
-
-```bash
-./gelt.exe dashboard
-```
-This will start the local server and automatically open the Gelt dashboard in your default web browser.
+No account or API configuration is needed for this offline introduction.
+Integration testing and launching the operational dashboard are not part of
+this verification; they require separate authorization. No provider, broker,
+order or deployment operation is authorized by this guide.
 
 ## The `docs/specs/` System of Record
 
