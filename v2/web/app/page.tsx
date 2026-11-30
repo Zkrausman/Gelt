@@ -4,13 +4,13 @@ import Link from 'next/link';
 const steps = [
   { number: '01', title: 'Candidate & evidence', href: '/research', action: 'Inspect research evidence', description: 'Read retained source, method, comparison and provenance evidence. A retained artifact is not an admitted strategy or an automatic paper conversion.' },
   { number: '02', title: 'Readiness', href: '/orders', action: 'Inspect protected status', description: 'Read the protected connection and execution boundary. Unknown evidence stays unknown; an account connection does not enable trading.' },
-  { number: '03', title: 'Recorded results', href: '/simulation', action: 'View recorded results', description: 'Inspect scripted synthetic fixtures, observed mock fills and uncertainty. These are recorded test results, not a live shadow campaign or strategy performance.' },
+  { number: '03', title: 'Synthetic test results', href: '/simulation', action: 'View synthetic test results', description: 'Inspect scripted synthetic fixtures, observed mock fills and uncertainty. These are recorded test results, not a live shadow campaign or strategy performance.' },
 ];
 
 export default function Home() {
   return <main className="gelt-home">
     <header className="gelt-intro"><p className="gelt-eyebrow">GELT WORKSPACE</p><h1>Evidence before execution.</h1>
-      <p>A focused workspace for candidates, readiness and recorded results. Inspect the evidence behind each step.</p>
+      <p>A focused workspace for candidates, readiness and synthetic test results. Inspect the evidence behind each step.</p>
     </header>
     <section className="gelt-boundary" aria-label="Source safety boundary">
       <strong>SAFETY GATE — trading is disabled</strong>
