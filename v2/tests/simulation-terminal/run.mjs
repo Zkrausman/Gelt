@@ -102,6 +102,9 @@ try {
       await select.selectOption(a.id); await expect(page.getByText('Recorded mock facts loaded. This is a scripted fixture, not an autonomous agent run.', { exact: true })).toBeVisible();
       await page.getByRole('navigation', { name: 'Simulation panels' }).getByRole('button', { name: 'orders', exact: true }).click();
       await expect(page.getByText(`Independent mock order ${a.mock.mockOrderId} · dispatch ${a.mock.dispatchId}`, { exact: true })).toBeVisible();
+      const executionsTable = page.getByRole('table', { name: 'Independently observed mock executions', exact: true });
+      await expect(executionsTable).toBeVisible();
+      await expect(executionsTable.locator('thead th[scope="col"]')).toHaveCount(4);
       await expect(page.locator('tbody tr')).toHaveCount(a.mock.executions.length);
       await expect(page.locator('tbody tr').first()).toContainText(a.mock.executions[0].quantity.value);
       await expect(page.locator('tbody tr').first()).toContainText(a.mock.executions[0].fee.value);
