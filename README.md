@@ -1,6 +1,6 @@
 # Gelt 🪙
 
-## Current V2 status (2026-10-06; partial, execution disabled)
+## V2 status snapshot (2026-10-06; partial, execution disabled)
 
 Source was checked at [master `d78c39f`](https://github.com/Zkrausman/Gelt/tree/d78c39f146a18a567b3cf6a836eb51bd5ab27ae9).
 V1 Go code, history and guardrails remain preserved. V2 includes the offline
