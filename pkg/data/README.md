@@ -18,3 +18,5 @@ graph TD
 - **CachingProvider**: Wraps external feature providers to prevent rate limits and reduce latency. It evaluates TTL staleness per `feature_key` and natively supports cache hits for sub-range queries.
 - **FeatureRegistry**: A thread-safe registry that routes feature requests based on prefix matching.
 - **Data Ingestion Clients**: Manages data fetching models (such as `RedditClient` for Reddit OAuth API calls and spot price connectors).
+
+The provider names and caching descriptions above do not establish record-level provenance, observation vintage, or freshness.
