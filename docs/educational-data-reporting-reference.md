@@ -19,7 +19,7 @@ These terms are teaching conventions for this reference, not definitions of Gelt
 
 ## Fixed review examples
 
-All examples use invented sources: **Fictional City Library Monthly Register** (FCLMR) and **Fictional City Library Planning Note** (FCLPN). Neither source exists outside this reference.
+All examples use invented sources: **Fictional City Library Monthly Register** (FCLMR), **Fictional City Library Planning Note** (FCLPN), and **Fictional Room Survey**. None exists outside this reference.
 
 | ID | Fictional subject | Source / version (release date) | Unit | Observation period [start, end) | Display | Label / interpretation |
 | --- | --- | --- | --- | --- | --- | --- |
