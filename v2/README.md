@@ -49,7 +49,7 @@ Linux correctness/security defect is established. No protection or admin setting
 is changed by this support policy. A future Windows support claim requires an
 explicitly reviewed scope and fresh full native verification.
 
-## Current source and hosted disposition (2026-10-06)
+## Source and hosted disposition snapshot (2026-10-06)
 
 Checked source: [master `d78c39f`](https://github.com/Zkrausman/Gelt/tree/d78c39f146a18a567b3cf6a836eb51bd5ab27ae9).
 The protected M3 connection boundary, worker-owned M4 ledger, internal M5 lifecycle,
