@@ -12,7 +12,7 @@ execution, preview, confirmation, dispatch, cancellation and reconciliation
 capabilities remain false.
 
 Hosted Go, Ubuntu Node 22 and native Windows Node 22 checks passed for that
-source head; [exact jobs and retained failures](v2/README.md#current-source-and-hosted-disposition-2026-10-06)
+source head; [exact jobs and retained failures](v2/README.md#source-and-hosted-disposition-snapshot-2026-10-06)
 are recorded in the V2 README. These automated offline checks do not establish
 live OAuth/browser/provider compatibility, owner-machine portability or release
 acceptance. **M8 remains open.** Exact-order authorization, supervised
