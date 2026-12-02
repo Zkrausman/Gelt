@@ -13,6 +13,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .gelt-header { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: center; padding: 1rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--border); }
 .gelt-brand { font-size: 1.4rem; font-weight: 750; color: var(--text); }
 .gelt-header nav { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; }
+.gelt-header a[aria-current="page"] { text-decoration: underline double; }
 .gelt-disabled { margin-left: auto; font-size: .85rem; color: var(--text-dim); }
 .gelt-skip { position: absolute; left: 1rem; top: -100px; padding: .5rem; z-index: 10; background: var(--panel); }
 .gelt-skip:focus { top: 0; }

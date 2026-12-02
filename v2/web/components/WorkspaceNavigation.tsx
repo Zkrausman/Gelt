@@ -1,0 +1,17 @@
+'use client';
+
+import React from 'react';
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+
+export function NavigationHeader({ pathname }: { pathname: string | null }) {
+  const current = (href: string): 'page' | undefined => pathname === href ? 'page' : undefined;
+  return <header className="gelt-header"><Link className="gelt-brand" href="/" aria-current={current('/')}>Gelt</Link>
+    <nav aria-label="Gelt navigation"><Link href="/research" aria-current={current('/research')}>Evidence</Link><Link href="/orders" aria-current={current('/orders')}>Readiness</Link><Link href="/simulation" aria-current={current('/simulation')}>Synthetic test results</Link><Link href="/history" aria-current={current('/history')}>History</Link><Link href="/connect" aria-current={current('/connect')}>Owner session</Link></nav>
+    <span className="gelt-disabled">Trading disabled</span>
+  </header>;
+}
+
+export default function WorkspaceNavigation() {
+  return <NavigationHeader pathname={usePathname()} />;
+}

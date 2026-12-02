@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "d9bf233f9fecd5989dca75bc2d9b4b34c0b4dbb3bc1d379939dfbdb4bc331366",
+      "sha256": "1eba63f42fb39c6bbf0b3750dafb73bec039066df79159e795625dd42d9dadb2",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -384,7 +384,7 @@
       "upstreamSha256": "7f76e16380451ace46619c151bba3abb7a5d0c867d184088f28fb153f8656c90",
       "status": "modified",
       "path": "web/app/layout.tsx",
-      "sha256": "39fbcdfa9ad8779c2be5a0074b22d7d6b72b65233742e8306e9cc61024c236a7",
+      "sha256": "45c9c6a078084e8dd74bd897cd49e17ba81f5d9ef678baf6f0d45d0fc22ac65d",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4764,6 +4764,22 @@
       "path": "web/lib/recorded-list-message.test.ts",
       "sha256": "0468bbab9099740f45ea6f77246519d20b57682b29f72ec2b41504a86aadae7d",
       "reason": "Fictional recorded-list display message tests; no runtime, operation or access changes."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/WorkspaceNavigation.tsx",
+      "sha256": "7d60e5c58d18d111714a7519a89eaabd6d8a07811e56a2aa4a216e12e67d590a",
+      "reason": "Current-page indication for existing shared navigation links; presentation only, existing destinations and trading-disabled notice retained."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/workspace-navigation.test.ts",
+      "sha256": "e2ce2a094fcad3081cbe317b2929029ebdbae27036cee294ff5fd7b70fb23ac7",
+      "reason": "Offline static route and presentation regression checks; no new routes or runtime behavior tested."
     }
   ],
   "retiredLocalEntries": []
