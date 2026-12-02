@@ -4740,6 +4740,22 @@
       "path": "worker/src/constructed-spy-raw-mark-source-consumer.test.ts",
       "sha256": "e54ae90aefaf94a19f3c8c3044680ac0dc7601a9c6fedd5eb6f62ec896af9303",
       "reason": "Synthetic callback-owned raw-mark archive joined to modeled fill and lost-submit UNKNOWN, halt, and readonly-reopen acceptance; no actual-market, campaign, or operating authority."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/RecordedEvidenceSummary.tsx",
+      "sha256": "b418e92e0ae6f96d95630fcb7d6d9ed3941b6025681197972cdfb2f85a99e51c",
+      "reason": "Standalone read-only recorded-evidence presentation; no data access, route or execution integration"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/recorded-evidence-summary.test.ts",
+      "sha256": "efb4245abe82d917170ac60cf17ae43bd247969bb9395100823087ee2054c2e5",
+      "reason": "Neutral fictional static-rendering cases for the standalone recorded-evidence summary"
     }
   ],
   "retiredLocalEntries": []
