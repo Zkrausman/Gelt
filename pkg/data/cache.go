@@ -119,14 +119,17 @@ func (c *CachingProvider) updateCache(ctx context.Context, req FeatureRequest, p
 		}
 	}
 
-	// Get existing boundaries to expand them if necessary
+	// feature_meta represents a single contiguous covered interval. Expand it
+	// only when the old and newly fetched intervals overlap (including a
+	// shared endpoint). For disjoint intervals, record just the new coverage
+	// rather than marking an unfetched gap as covered.
 	var cachedStart, cachedEnd int64
 	err = tx.QueryRowContext(ctx, "SELECT cached_start, cached_end FROM feature_meta WHERE feature_key = ?", req.FeatureKey).Scan(&cachedStart, &cachedEnd)
 
 	newStart := req.Start.Unix()
 	newEnd := req.End.Unix()
 
-	if err == nil {
+	if err == nil && cachedStart <= newEnd && newStart <= cachedEnd {
 		if cachedStart < newStart {
 			newStart = cachedStart
 		}
