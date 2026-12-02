@@ -1,6 +1,31 @@
 import React from 'react';
 import type { ResearchRecord } from '../../../worker/src/research-contract';
 
+const INPUT_PREVIEW_LIMIT = 12;
+
+function InputValues({ name, values }: { name: string; values: readonly number[] }) {
+  const count = values.length;
+  // The admitted record schema requires at least one value. Keep a defensive
+  // rendering distinction between absence and a supplied numeric zero.
+  if (count === 0) return <dd><p>0 supplied values. No values supplied; no numeric observation is inferred.</p></dd>;
+  if (count <= INPUT_PREVIEW_LIMIT) return <dd>
+    <p>{`${count} supplied value${count === 1 ? '' : 's'}; all shown in original order.`}</p>
+    <p>{values.join(', ')}</p>
+  </dd>;
+
+  const additional = count - INPUT_PREVIEW_LIMIT;
+  return <dd>
+    <p>{`Showing first ${INPUT_PREVIEW_LIMIT} of ${count} supplied values in original order.`}</p>
+    <p>{values.slice(0, INPUT_PREVIEW_LIMIT).join(', ')}</p>
+    <details>
+      <summary>{`${name}: full sequence (${count} supplied values; ${additional} additional beyond preview)`}</summary>
+      <p>{`All ${count} supplied values in original order (includes preview).`}</p>
+      <p>{values.join(', ')}</p>
+    </details>
+  </dd>;
+}
+
+
 export function EvidenceDetail({ record }: { record: ResearchRecord }) {
   const e = record.evidence;
   return <article aria-label="Research evidence detail">
@@ -31,7 +56,7 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
       <p>Producer input SHA-256: {e.provenance.inputSha256}</p><p>Producer output SHA-256: {e.provenance.outputSha256}</p>
       <p>Dependency lock SHA-256: {e.dependencyLock.sha256}</p>
       <ul>{e.dependencyLock.packages.map((p, i) => <li key={i}>{p.name}: {p.version}</li>)}</ul>
-      <dl>{e.inputs.map((input, i) => <div key={i}><dt>{input.name} ({input.units})</dt><dd>{input.values.join(', ')}</dd></div>)}</dl>
+      <dl>{e.inputs.map((input, i) => <div key={i}><dt>{input.name} ({input.units})</dt><InputValues name={input.name} values={input.values} /></div>)}</dl>
       <h4>Assumptions</h4><ul>{e.provenance.assumptions.map((x, i) => <li key={i}>{x}</li>)}</ul>
     </section>
     <section aria-labelledby="recommendation"><h3 id="recommendation">Recommendation: {e.recommendation.decision}</h3>

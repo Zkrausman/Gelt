@@ -12,6 +12,13 @@ const factLabels: Record<string, string> = {
   'cancel-requested': 'Mock cancellation requested', 'cancel-acknowledged': 'Mock cancellation acknowledged; terminal status separate',
 };
 
+export function recordedListMessage(state: 'available' | 'unavailable' | 'corrupt', itemCount: number): string {
+  if (state !== 'available') return `Recorded fixtures ${state}.`;
+  return itemCount === 0
+    ? 'Recorded fixture list loaded successfully; no fixtures were returned. No result inferred.'
+    : 'Choose a recorded fixture. No live run or agent decision is implied.';
+}
+
 export default function SimulationWorkspace() {
   const [panel, setPanel] = useState<SimulationPanel>('run');
   const requests = useRef(new SimulationRequests());
@@ -46,7 +53,7 @@ export default function SimulationWorkspace() {
       if (!requests.current.current(read) || csrfRef.current !== read.csrf) return;
       setExpires(value.sessionExpiresAt);
       expiryRef.current = { at: value.sessionExpiresAt, csrf: read.csrf };
-      if ('items' in value) { setItems(value.items); setMessage(value.state === 'available' ? 'Choose a recorded fixture. No live run or agent decision is implied.' : `Recorded fixtures ${value.state}.`); }
+      if ('items' in value) { setItems(value.items); setMessage(recordedListMessage(value.state, value.items.length)); }
       else if (value.state === 'available' && 'run' in value) { setRun(value.run); setMessage('Recorded mock facts loaded. This is a scripted fixture, not an autonomous agent run.'); }
       else setMessage(`Recorded fixture ${value.state}. No result inferred.`);
     } catch (error) {

@@ -3376,7 +3376,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/research-view.test.ts",
-      "sha256": "9f6467f1a50e866c240b4dedaf32e826ce6d92b27ab56f2c791e8a65ca0fbcc6",
+      "sha256": "35f83a73539fb88ec733aff1cf134a971ace16a94cb0eba6df91a3b45ac9de59",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3416,7 +3416,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/evidence-detail.tsx",
-      "sha256": "0707f6d92e27b9604832ee34a43572964d238d0060d793721e5b798500008172",
+      "sha256": "71b1d7d0cb62fef550eb3584967ad04e3fe9f3b5af9483d304ba633d1a2e1e52",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "23a3c6f2118a831c5b2df325ba956cce44ec29b7f164dff89caf52f52edd0cad",
+      "sha256": "13fee0455269077cb8efde96d214649106fd178e7b24b513da34de13ec9ceae8",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4756,6 +4756,14 @@
       "path": "web/lib/recorded-evidence-summary.test.ts",
       "sha256": "efb4245abe82d917170ac60cf17ae43bd247969bb9395100823087ee2054c2e5",
       "reason": "Neutral fictional static-rendering cases for the standalone recorded-evidence summary"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/recorded-list-message.test.ts",
+      "sha256": "0468bbab9099740f45ea6f77246519d20b57682b29f72ec2b41504a86aadae7d",
+      "reason": "Fictional recorded-list display message tests; no runtime, operation or access changes."
     }
   ],
   "retiredLocalEntries": []
