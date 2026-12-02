@@ -4,7 +4,7 @@
 
 ## Reading order
 
-Read each record from top to bottom. The field labels are repeated so that each block can be understood without referring to a previous block, a table heading or a color legend. In these examples, the reporting-period start is inclusive and the end is exclusive.
+Read each record from top to bottom. The field labels are repeated so that each block can be understood without referring to a previous block, a table heading or a color legend. In these examples, the observation-period start is inclusive and the end is exclusive. The reporting month is the calendar month covered by the observation, not the month of the source release.
 
 ### Example E02 — recorded zero
 
