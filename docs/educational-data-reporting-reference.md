@@ -5,7 +5,7 @@
 
 ## Reading the labels
 
-In these fictional examples, a **visit** means one recorded entrance to an imaginary city-library branch, not a unique person. The reporting month is a calendar month; start dates are inclusive and end dates are exclusive. Dates shown are local calendar dates in the fictional example, not inferred time-zone settings. The source name identifies the invented record collection; the version identifies a frozen release of that collection. A release date is separate from the observation period.
+In these fictional examples, a **visit** means one recorded entrance to an imaginary city-library branch, not a unique person. Hours open means the total time, in hours, that the fictional reading room was open during the observation period. The reporting month is the calendar month covered by the observation, not the month of the source release. Observation-period start dates are inclusive and end dates are exclusive. Dates shown are local calendar dates in the fictional example, not inferred time-zone settings. The source name identifies the invented record collection; the version identifies a frozen release of that collection. A release date is separate from the observation period.
 
 Observation labels are example-specific:
 
