@@ -1,4 +1,4 @@
-.page { height: 100vh; height: 100dvh; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; max-width: 1120px; margin: 0 auto; padding: 28px; font: 16px/1.6 system-ui, sans-serif; color: #e9edf1; overflow-wrap: anywhere; }
+.page { box-sizing: border-box; max-width: 1120px; margin: 0 auto; padding: 28px; font: 16px/1.6 system-ui, sans-serif; color: #e9edf1; overflow-wrap: anywhere; }
 .page h1 { font-size: 2rem; font-weight: 700; margin: 10px 0; }
 .page h2 { font-size: 1.45rem; font-weight: 650; margin: 8px 0; }
 .page h3 { font-size: 1.15rem; font-weight: 650; margin-bottom: 12px; }
