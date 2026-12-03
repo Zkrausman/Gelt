@@ -57,10 +57,10 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
       <div role="region" aria-label="Research numeric results" tabIndex={0} style={{ overflowX: 'auto' }}><table><thead><tr>{['Result', 'Actual', 'Expected', 'Absolute tolerance', 'Relative tolerance'].map(x => <th scope="col" key={x}>{x}</th>)}</tr></thead><tbody>{e.results.map((row, i) => <tr key={i}><th scope="row">{row.name.trim() ? row.name : `Blank result name (listed row ${i + 1})`}</th><td>{row.actual}</td><td>{row.expected}</td><td>{row.absoluteTolerance}</td><td>{row.relativeTolerance}</td></tr>)}</tbody></table></div>
     </section>
     <section aria-labelledby="inputs-runtime"><h3 id="inputs-runtime">Inputs and reproducibility metadata</h3>
-      <p>Adapter: {e.provenance.adapterVersion}. Runtime: {e.provenance.runtime}. Seed: {e.provenance.seed}.</p>
+      <p>Adapter: {e.provenance.adapterVersion.trim() ? e.provenance.adapterVersion : 'Blank adapter version (no non-whitespace text)'}. Runtime: {e.provenance.runtime.trim() ? e.provenance.runtime : 'Blank runtime (no non-whitespace text)'}. Seed: {e.provenance.seed}.</p>
       <p>Producer input SHA-256: {e.provenance.inputSha256}</p><p>Producer output SHA-256: {e.provenance.outputSha256}</p>
       <p>Dependency lock SHA-256: {e.dependencyLock.sha256}</p>
-      <ul>{e.dependencyLock.packages.map((p, i) => <li key={i}>{p.name}: {p.version}</li>)}</ul>
+      <ul>{e.dependencyLock.packages.map((p, i) => <li key={i}>{p.name.trim() ? p.name : `Blank package name (listed item ${i + 1})`}: {p.version.trim() ? p.version : 'Blank package version (no non-whitespace text)'}</li>)}</ul>
       <p>Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved in this display; a displayed zero does not establish that the original token was zero.</p>
       <dl>{e.inputs.map((input, i) => {
         const name = input.name.trim() ? input.name : 'Blank input name (no non-whitespace text)';

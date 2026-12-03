@@ -315,3 +315,46 @@ describe('schema-valid blank evidence article title', () => {
     expect(html).toContain('Evidence ID: synthetic-reference-test.');
   });
 });
+
+describe('schema-valid blank reproducibility metadata', () => {
+  const renderMetadata = (record: ResearchRecord) => {
+    record.evidence = researchEvidenceSchema.parse(record.evidence);
+    const retained = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(JSON.stringify(record)).toBe(retained);
+    return html.slice(html.indexOf('aria-labelledby="inputs-runtime"'), html.indexOf('aria-labelledby="recommendation"'));
+  };
+  it('labels blank adapter and runtime text while preserving supplied zero seed and hashes', () => {
+    const record = fixture();
+    record.evidence.provenance.adapterVersion = ' \t';
+    record.evidence.provenance.runtime = '\u00a0';
+    const html = renderMetadata(record);
+    expect(html).toContain('<p>Adapter: Blank adapter version (no non-whitespace text). Runtime: Blank runtime (no non-whitespace text). Seed: 0.</p>');
+    expect(html).toContain('Producer input SHA-256: ' + 'd'.repeat(64));
+    expect(html).toContain('Producer output SHA-256: ' + 'e'.repeat(64));
+    expect(html).toContain('Dependency lock SHA-256: ' + 'c'.repeat(64));
+  });
+  it('labels blank package names and versions without inventing package identities or changing list order', () => {
+    const record = fixture();
+    record.evidence.dependencyLock.packages = [
+      { name: ' ', version: '\t' },
+      { name: 'fictional-package', version: '2' },
+      { name: '\u00a0', version: '3' },
+      { name: 'other-fictional-package', version: '\n' },
+    ];
+    const html = renderMetadata(record);
+    expect(html).toContain('<ul><li>Blank package name (listed item 1): Blank package version (no non-whitespace text)</li><li>fictional-package: 2</li><li>Blank package name (listed item 3): 3</li><li>other-fictional-package: Blank package version (no non-whitespace text)</li></ul>');
+  });
+  it('preserves nonblank reproducibility strings and package entries exactly', () => {
+    const record = fixture();
+    record.evidence.provenance.adapterVersion = '  fictional adapter  ';
+    record.evidence.provenance.runtime = '  fictional runtime  ';
+    record.evidence.dependencyLock.packages = [{ name: '  fictional package  ', version: '  1.0  ' }];
+    const html = renderMetadata(record);
+    expect(html).toContain('<p>Adapter:   fictional adapter  . Runtime:   fictional runtime  . Seed: 0.</p>');
+    expect(html).toContain('<li>  fictional package  :   1.0  </li>');
+    expect(html).not.toContain('Blank adapter version');
+    expect(html).not.toContain('Blank runtime');
+    expect(html).not.toContain('Blank package');
+  });
+});
