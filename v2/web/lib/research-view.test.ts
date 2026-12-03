@@ -38,6 +38,36 @@ it('explains an exact raw mismatch even when decoded table values look identical
   expect(html.match(/9007199254740992/g)).toHaveLength(2);
 });
 
+describe('blank named research result rows', () => {
+  const row = (name: string, actual: number, expected: number) => ({ name, actual, expected, absoluteTolerance: 0, relativeTolerance: 0 });
+  const renderRows = (rows: ResearchRecord['evidence']['results']) => {
+    const record = fixture();
+    record.evidence = researchEvidenceSchema.parse({ ...record.evidence, results: rows });
+    const retained = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(JSON.stringify(record)).toBe(retained);
+    const table = html.slice(html.indexOf('<table>'), html.indexOf('</table>') + '</table>'.length);
+    return table;
+  };
+  it('labels a schema-valid blank result name without altering its supplied values', () => {
+    const table = renderRows([row('\t\n', 0, 2)]);
+    expect(table).toContain('<tr><th scope="row">Blank result name (listed row 1)</th><td>0</td><td>2</td><td>0</td><td>0</td></tr>');
+  });
+  it('distinguishes multiple distinct whitespace-only names by existing displayed row order', () => {
+    const table = renderRows([row(' ', 1, 2), row('Fictional panel count', 3, 3), row('\u00a0', 4, 5)]);
+    const headers = [...table.matchAll(/<th scope="row">([^<]*)<\/th>/g)].map(match => match[1]);
+    expect(headers).toEqual(['Blank result name (listed row 1)', 'Fictional panel count', 'Blank result name (listed row 3)']);
+    expect(table).toContain('<th scope="row">Blank result name (listed row 1)</th><td>1</td><td>2</td><td>0</td><td>0</td>');
+    expect(table).toContain('<th scope="row">Fictional panel count</th><td>3</td><td>3</td><td>0</td><td>0</td>');
+    expect(table).toContain('<th scope="row">Blank result name (listed row 3)</th><td>4</td><td>5</td><td>0</td><td>0</td>');
+  });
+  it('preserves a nonblank supplied row label including leading or trailing whitespace', () => {
+    const table = renderRows([row('  Fictional result  ', 0, 0)]);
+    expect(table).toContain('<th scope="row">  Fictional result  </th><td>0</td><td>0</td><td>0</td><td>0</td>');
+    expect(table).not.toContain('Blank result name');
+  });
+});
+
 describe('offline fictional input sequence readability', () => {
   const neutralName = 'Fictional panel offsets';
   const neutralUnit = 'centimetres';
@@ -142,6 +172,65 @@ describe('offline fictional input sequence readability', () => {
 });
 
 
+describe('explicit blank input labels and producer explanations', () => {
+  const nameBlank = 'Blank input name (no non-whitespace text)';
+  const unitBlank = 'Blank measurement unit (no non-whitespace text)';
+  const detailBlank = 'Blank (no non-whitespace explanation)';
+  const renderValidated = (record: ResearchRecord) => {
+    record.evidence = researchEvidenceSchema.parse(record.evidence);
+    const original = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(JSON.stringify(record)).toBe(original);
+    return html;
+  };
+  it('uses the explicit blank name in both the input label and native disclosure summary', () => {
+    const record = fixture();
+    const values = [2, 7, 1, 9, 0, 4, 4, 10, 6, 3, 8, 5, 99];
+    record.evidence.inputs = [{ name: '\t\n', units: 'centimetres', values }];
+    const html = renderValidated(record);
+    expect(html).toContain(`<dt>${nameBlank} (centimetres)</dt>`);
+    expect(html).toContain(`<summary>${nameBlank}: full sequence (13 supplied values; 1 additional beyond preview)</summary>`);
+    expect(html).toContain(`<p>${values.slice(0, 12).join(', ')}</p>`);
+    expect(html).toContain(`<p>${values.join(', ')}</p>`);
+  });
+  it('distinguishes a blank measurement unit from an explicitly supplied unitless value', () => {
+    const record = fixture();
+    record.evidence.inputs = [
+      { name: 'Fictional panel count', units: '\u00a0', values: [0, 2] },
+      { name: 'Fictional unitless score', units: 'unitless', values: [3] },
+    ];
+    const html = renderValidated(record);
+    expect(html).toContain(`<dt>Fictional panel count (${unitBlank})</dt>`);
+    expect(html).toContain('<dt>Fictional unitless score (unitless)</dt>');
+    expect(html).toContain('<p>0, 2</p>');
+    expect(html).toContain('<p>3</p>');
+  });
+  it('marks blank reported explanations while retaining passed, failed, blocked and not-run status meaning', () => {
+    const record = fixture();
+    record.evidence.producerClaims.reference = { status: 'passed', detail: ' ' };
+    record.evidence.producerClaims.mcp = { status: 'failed', detail: '\t' };
+    record.evidence.producerClaims.reproduction = { status: 'blocked', detail: '\n' };
+    record.evidence.producerClaims.historical = { status: 'not_run', detail: '\u00a0' };
+    const html = renderValidated(record);
+    for (const [stage, status] of [['reference', 'passed'], ['mcp', 'failed'], ['reproduction', 'blocked'], ['historical', 'not_run']]) {
+      expect(html).toContain(`<dt>${stage}: ${status}</dt><dd>${detailBlank}</dd>`);
+    }
+    expect(html).toContain('<dt>shadow: not_run</dt><dd>Not financial evidence</dd>');
+    expect(html).toContain('passed claims are not independent verification.');
+  });
+  it('preserves all nonblank supplied labels and explanation text exactly', () => {
+    const record = fixture();
+    record.evidence.inputs = [{ name: '  Fictional name  ', units: '  units  ', values: [1] }];
+    record.evidence.producerClaims.reference = { status: 'passed', detail: '  Fictional explanation  ' };
+    const html = renderValidated(record);
+    expect(html).toContain('<dt>  Fictional name   (  units  )</dt>');
+    expect(html).toContain('<dt>reference: passed</dt><dd>  Fictional explanation  </dd>');
+    expect(html).not.toContain(nameBlank);
+    expect(html).not.toContain(unitBlank);
+    expect(html).not.toContain(detailBlank);
+  });
+});
+
 describe('decoded synthetic input display precision', () => {
   const warning = 'Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved in this display; a displayed zero does not establish that the original token was zero.';
   it.each([4, 13])('qualifies a decoded %i-value short or disclosed sequence without changing displayed values', count => {
@@ -161,5 +250,47 @@ describe('decoded synthetic input display precision', () => {
     if (count > 12) expect(section).toContain(`<p>${record.evidence.inputs[0].values.join(', ')}</p>`);
     expect(section).not.toContain('9007199254740993');
     expect(section).not.toContain('1e-400');
+  });
+});
+
+describe('blank citation text in schema-valid recorded research', () => {
+  const blank = 'Blank (no non-whitespace text)';
+  const sourceSection = (record: ResearchRecord) => {
+    record.evidence = researchEvidenceSchema.parse(record.evidence);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    return html.slice(html.indexOf('aria-labelledby="source-pins"'), html.indexOf('aria-labelledby="actual-results"'));
+  };
+  it('distinguishes blank supplied citation title, identifier and license from meaningful text', () => {
+    const record = fixture();
+    record.evidence.source.paper = { title: ' ', identifier: '\t\n', license: '\u00a0' };
+    record.evidence.source.code = { ...record.evidence.source.code, identifier: '  ' };
+    const html = sourceSection(record);
+    expect(html).toContain(`<dt>paper: ${blank}</dt><dd>${blank}</dd><dd>License: ${blank}</dd>`);
+    expect(html).toContain(`<dt>code: Synthetic test citation</dt><dd>${blank}</dd><dd>License: CC0-1.0</dd><dd>Commit: ${'a'.repeat(40)}</dd>`);
+    expect(html).toContain('<dt>paper2agent: Synthetic test citation</dt>');
+    expect(html.match(/Blank \(no non-whitespace text\)/g)).toHaveLength(4);
+    expect(html).not.toContain('href=');
+  });
+  it('labels blank data-citation fields without inventing a source or license', () => {
+    const record = fixture();
+    record.evidence.provenance.data = [
+      { title: '\t', identifier: ' ', license: '\n' },
+      { title: 'Fictional register', identifier: 'fictional-register-v2', license: 'CC0-1.0' },
+    ];
+    const html = sourceSection(record);
+    expect(html).toContain(`<li>${blank}: ${blank}. License: ${blank}</li>`);
+    expect(html).toContain('<li>Fictional register: fictional-register-v2. License: CC0-1.0</li>');
+    expect(html.match(/Blank \(no non-whitespace text\)/g)).toHaveLength(3);
+    expect(html).not.toContain('href=');
+  });
+  it('preserves all nonblank supplied citation strings and existing inert pin text exactly', () => {
+    const record = fixture();
+    record.evidence.source.paper = { title: '  Fictional title  ', identifier: '  fictional-id  ', license: '  CC0-1.0  ' };
+    const html = sourceSection(record);
+    expect(html).toContain('<dt>paper:   Fictional title  </dt><dd>  fictional-id  </dd><dd>License:   CC0-1.0  </dd>');
+    expect(html).toContain('Commit: ' + 'a'.repeat(40));
+    expect(html).toContain('Source identifiers below are inert text. Gelt has not fetched or executed them.');
+    expect(html).not.toContain(blank);
+    expect(html).not.toContain('href=');
   });
 });

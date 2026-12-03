@@ -26,6 +26,11 @@ function InputValues({ name, values }: { name: string; values: readonly number[]
 }
 
 
+// Citation fields can be schema-valid yet contain only whitespace.
+function citationText(value: string): string {
+  return value.trim() ? value : 'Blank (no non-whitespace text)';
+}
+
 export function EvidenceDetail({ record }: { record: ResearchRecord }) {
   const e = record.evidence;
   return <article aria-label="Research evidence detail">
@@ -39,17 +44,17 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
     </section>
     <section aria-labelledby="producer-claims"><h3 id="producer-claims">Producer-reported claims</h3>
       <p>Reported by the artifact producer. Separate from Gelt’s local checks; passed claims are not independent verification.</p>
-      <dl>{Object.entries(e.producerClaims).map(([name, stage]) => <div key={name}><dt>{name}: {stage.status}</dt><dd>{stage.detail}</dd></div>)}</dl>
+      <dl>{Object.entries(e.producerClaims).map(([name, stage]) => <div key={name}><dt>{name}: {stage.status}</dt><dd>{stage.detail.trim() ? stage.detail : 'Blank (no non-whitespace explanation)'}</dd></div>)}</dl>
     </section>
     <section aria-labelledby="source-pins"><h3 id="source-pins">Sources, pins and licenses</h3>
       <p>Source identifiers below are inert text. Gelt has not fetched or executed them.</p>
-      <dl>{Object.entries(e.source).map(([name, source]) => <div key={name}><dt>{name}: {source.title}</dt><dd>{source.identifier}</dd><dd>License: {source.license}</dd>{'commit' in source && <dd>Commit: {source.commit}</dd>}</div>)}</dl>
-      <h4>Data provenance</h4><ul>{e.provenance.data.map((source, i) => <li key={i}>{source.title}: {source.identifier}. License: {source.license}</li>)}</ul>
+      <dl>{Object.entries(e.source).map(([name, source]) => <div key={name}><dt>{name}: {citationText(source.title)}</dt><dd>{citationText(source.identifier)}</dd><dd>License: {citationText(source.license)}</dd>{'commit' in source && <dd>Commit: {source.commit}</dd>}</div>)}</dl>
+      <h4>Data provenance</h4><ul>{e.provenance.data.map((source, i) => <li key={i}>{citationText(source.title)}: {citationText(source.identifier)}. License: {citationText(source.license)}</li>)}</ul>
     </section>
     <section aria-labelledby="actual-results"><h3 id="actual-results">Reported output and numeric tolerances</h3>
       <p>Actual and expected values both come from the artifact. When both original tolerances are mathematically zero, local comparison uses exact original decimal values. Otherwise it uses the approximate finite-number formula |actual − expected| ≤ absolute tolerance + relative tolerance × |expected|.</p>
       <p>The table shows decoded numbers, which may round or underflow, including tolerances. Identical displayed values can therefore fail the exact comparison. See Gelt local checks for the comparison counts and basis.</p>
-      <div role="region" aria-label="Research numeric results" tabIndex={0} style={{ overflowX: 'auto' }}><table><thead><tr>{['Result', 'Actual', 'Expected', 'Absolute tolerance', 'Relative tolerance'].map(x => <th scope="col" key={x}>{x}</th>)}</tr></thead><tbody>{e.results.map((row, i) => <tr key={i}><th scope="row">{row.name}</th><td>{row.actual}</td><td>{row.expected}</td><td>{row.absoluteTolerance}</td><td>{row.relativeTolerance}</td></tr>)}</tbody></table></div>
+      <div role="region" aria-label="Research numeric results" tabIndex={0} style={{ overflowX: 'auto' }}><table><thead><tr>{['Result', 'Actual', 'Expected', 'Absolute tolerance', 'Relative tolerance'].map(x => <th scope="col" key={x}>{x}</th>)}</tr></thead><tbody>{e.results.map((row, i) => <tr key={i}><th scope="row">{row.name.trim() ? row.name : `Blank result name (listed row ${i + 1})`}</th><td>{row.actual}</td><td>{row.expected}</td><td>{row.absoluteTolerance}</td><td>{row.relativeTolerance}</td></tr>)}</tbody></table></div>
     </section>
     <section aria-labelledby="inputs-runtime"><h3 id="inputs-runtime">Inputs and reproducibility metadata</h3>
       <p>Adapter: {e.provenance.adapterVersion}. Runtime: {e.provenance.runtime}. Seed: {e.provenance.seed}.</p>
@@ -57,7 +62,11 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
       <p>Dependency lock SHA-256: {e.dependencyLock.sha256}</p>
       <ul>{e.dependencyLock.packages.map((p, i) => <li key={i}>{p.name}: {p.version}</li>)}</ul>
       <p>Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved in this display; a displayed zero does not establish that the original token was zero.</p>
-      <dl>{e.inputs.map((input, i) => <div key={i}><dt>{input.name} ({input.units})</dt><InputValues name={input.name} values={input.values} /></div>)}</dl>
+      <dl>{e.inputs.map((input, i) => {
+        const name = input.name.trim() ? input.name : 'Blank input name (no non-whitespace text)';
+        const units = input.units.trim() ? input.units : 'Blank measurement unit (no non-whitespace text)';
+        return <div key={i}><dt>{name} ({units})</dt><InputValues name={name} values={input.values} /></div>;
+      })}</dl>
       <h4>Assumptions</h4><ul>{e.provenance.assumptions.map((x, i) => <li key={i}>{x}</li>)}</ul>
     </section>
     <section aria-labelledby="recommendation"><h3 id="recommendation">Recommendation: {e.recommendation.decision}</h3>
