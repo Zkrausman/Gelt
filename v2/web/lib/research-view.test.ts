@@ -294,3 +294,24 @@ describe('blank citation text in schema-valid recorded research', () => {
     expect(html).not.toContain('href=');
   });
 });
+
+describe('schema-valid blank evidence article title', () => {
+  it.each([' \t\n', '\u00a0'])('gives the blank supplied title a readable heading without changing record identity', title => {
+    const record = fixture();
+    record.evidence = researchEvidenceSchema.parse({ ...record.evidence, title });
+    const retained = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('<h2>Blank evidence title (no non-whitespace text)</h2>');
+    expect(html).toContain('Evidence ID: synthetic-reference-test.');
+    expect(html).toContain('Reference computation / non-market evidence');
+    expect(JSON.stringify(record)).toBe(retained);
+  });
+  it('retains nonblank supplied article heading text including surrounding whitespace', () => {
+    const record = fixture();
+    record.evidence = researchEvidenceSchema.parse({ ...record.evidence, title: '  Fictional exhibit record  ' });
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('<h2>  Fictional exhibit record  </h2>');
+    expect(html).not.toContain('Blank evidence title');
+    expect(html).toContain('Evidence ID: synthetic-reference-test.');
+  });
+});
