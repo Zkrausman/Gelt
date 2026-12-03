@@ -4868,6 +4868,14 @@
       "path": "web/lib/simulation-empty-event-history.test.ts",
       "sha256": "53359c48322ee8688dc1dde28b8471cf8bc9cee404c7383978d9fdd3cba38560",
       "reason": "Schema-valid synthetic zero-event, populated and unavailable recorded run display regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-heading-states.test.ts",
+      "sha256": "eb7199baeb498b9fd10bd16f58dfe7d051b53c16642484c098fa78bddbd7767d",
+      "reason": "Static fictional research page heading hierarchy across empty, unavailable and admitted detail states."
     }
   ],
   "retiredLocalEntries": []
