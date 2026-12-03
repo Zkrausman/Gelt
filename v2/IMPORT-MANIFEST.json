@@ -3096,7 +3096,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/history/page.tsx",
-      "sha256": "784f81d9da0027eaaf490c848e202711b7622908efefa920cadb663c23487c2c",
+      "sha256": "2be0a70c0d6008aa937a45957cb531142f8076872ff3597b21ed0d4d4419b2d2",
       "reason": "ZAR-218 read-only order history and execution timeline UI; ZAR-216 masked M5 event display"
     },
     {
@@ -4788,6 +4788,22 @@
       "path": "web/lib/research-layout-style.test.ts",
       "sha256": "5a288de11feb6d824b241d05b79606b561960bd41eacae0255ef2ee565451630",
       "reason": "Static source layout checks for document-flow research presentation and existing horizontal result-table region; browser acceptance not measured."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/HistoryUtcTimestamp.tsx",
+      "sha256": "0f3b13fcf2e1df240e6bd8e14d719b8a1848a423d2b5427373de55d4b9f2cffb",
+      "reason": "Read-only history timestamp presentation; exact validated UTC text, no conversion or inferred observation"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/history-utc-timestamp.test.ts",
+      "sha256": "1d32d0b8fd3623f35fdfc4c1e7464e35e3200cf93c5bb1bd3d4cf5fc705dcc10",
+      "reason": "Neutral fictional static rendering and source-label regression for UTC history display"
     }
   ],
   "retiredLocalEntries": []

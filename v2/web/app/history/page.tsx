@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { HistoryDetailResponse, HistoryListResponse } from '../../../worker/src/history-contract';
 import type { TimelineFact } from '../../../worker/src/history-contract';
 import { candleOverlayDecision } from '../../lib/history-chart';
+import { HistoryUtcTimestamp } from '../../components/HistoryUtcTimestamp';
 import { mergeHistoryPage, mergeTimelinePage } from '../../lib/history-pagination';
 import { HistoryReadError, HistoryRequests, requestHistory } from '../../lib/history-requests';
 
@@ -111,8 +112,8 @@ export default function HistoryPage() {
     <p>Offset pages are partial, non-snapshot reads; newer records may shift pages. Reload for a fresh read.</p>
     {history && <>
       <p>Source: Robinhood official MCP ledger. Safe account route: ACCOUNT {history.account.ACCOUNT}; RHS {history.account.RHS}; RHC {history.account.RHC}.</p>
-      <div style={{ overflowX: 'auto' }}><table><thead><tr><th>Recorded</th><th>Source</th><th>Instrument</th><th>Side</th><th>Requested quantity</th><th>Requested limit price</th><th>Currency</th><th>Observed executions</th><th>Detail</th></tr></thead>
-        <tbody>{history.items.map(row => <tr key={row.intentId}><td>{row.recordedAt}</td><td>{row.source}</td><td>{row.instrumentId}</td><td>{row.side}</td><td>{row.requestedQuantity}</td><td>{row.requestedLimitPrice}</td><td>{row.currency}</td><td>{row.executionCount} observed execution event(s)</td><td><button disabled={!fresh || !csrf} onClick={() => loadDetail(row.intentId)}>Open timeline</button></td></tr>)}</tbody></table></div>
+      <div style={{ overflowX: 'auto' }}><table><thead><tr><th scope="col">Recorded time (UTC)</th><th>Source</th><th>Instrument</th><th>Side</th><th>Requested quantity</th><th>Requested limit price</th><th>Currency</th><th>Observed executions</th><th>Detail</th></tr></thead>
+        <tbody>{history.items.map(row => <tr key={row.intentId}><td><HistoryUtcTimestamp value={row.recordedAt} /></td><td>{row.source}</td><td>{row.instrumentId}</td><td>{row.side}</td><td>{row.requestedQuantity}</td><td>{row.requestedLimitPrice}</td><td>{row.currency}</td><td>{row.executionCount} observed execution event(s)</td><td><button disabled={!fresh || !csrf} onClick={() => loadDetail(row.intentId)}>Open timeline</button></td></tr>)}</tbody></table></div>
       {history.hasMore && <button disabled={busy || !fresh || !csrf} onClick={() => loadHistory(history.items.length, true)}>Load more history</button>}
     </>}
     {detail && <section aria-label="Order details">
@@ -122,7 +123,7 @@ export default function HistoryPage() {
       <h3>Persistent execution timeline — storage sequence order</h3>
       {detail.timeline.length === 0 && <p>No timeline events recorded. This does not establish that no later execution occurred.</p>}
       <ol>{detail.timeline.map(item => <li key={item.sequence}>
-        <strong>Sequence {item.sequence}</strong> — {item.event.occurredAt} — {eventDescription(item.event)}
+        <strong>Sequence {item.sequence}</strong> — Event time (UTC): <HistoryUtcTimestamp value={item.event.occurredAt} /> — {eventDescription(item.event)}
         {item.event.type === 'execution-observed' && <p>Observed quantity {item.event.execution.observedQuantity.value}; price {item.event.execution.observedPrice.value} {item.event.execution.currency}; fee {item.event.execution.observedFee ? `${item.event.execution.observedFee.value} ${item.event.execution.currency}` : 'not supplied'}.</p>}
       </li>)}</ol>
       {detail.hasMore && <button disabled={busy || !fresh || !csrf} onClick={() => loadDetail(detail.intent.intentId, (detail.timeline.at(-1)?.sequence ?? 0), true)}>Load more timeline</button>}
