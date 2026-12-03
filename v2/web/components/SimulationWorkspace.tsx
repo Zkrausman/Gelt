@@ -67,7 +67,7 @@ export default function SimulationWorkspace() {
     <p>Recorded synthetic application-mock fixtures · no real brokerage, market feed, agent session or trading controls.</p>
     <div className="flex flex-wrap gap-3 items-center">
       <button className="term-btn" disabled={!signedIn || busy} onClick={() => void load('simulation-list')}>Load recorded runs</button>
-      <label>Recorded run <select aria-label="Recorded run" value={selected} disabled={!signedIn || !items.length} onChange={e => { if (e.target.value) void load('simulation-detail', e.target.value); else { requests.current.invalidate(); setSelected(''); setRun(null); setBusy(false); } }}>
+      <label>Recorded run <select aria-label="Recorded run" value={selected} disabled={!signedIn || !items.length} onChange={e => { if (e.target.value) void load('simulation-detail', e.target.value); else { requests.current.invalidate(); setSelected(''); setRun(null); setBusy(false); setMessage('No recorded fixture selected. Choose a recorded fixture to inspect. No result inferred.'); } }}>
         <option value="">Select a fixture</option>{items.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
       </select></label>
       <a href="/connect" className="amber">Open viewer session</a>

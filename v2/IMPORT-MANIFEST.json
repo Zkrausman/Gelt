@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "990b3f4904ff66389bda1688c6fff221e7ebf2d0ca5bbb61c804b36253c6e573",
+      "sha256": "8378895ad0e7e22657f01fa52dd23d29e4d9206f1800cc99ee6c9cdb0bdbda4e",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4836,6 +4836,14 @@
       "path": "web/lib/history-table-scroll-region.test.ts",
       "sha256": "a778cf59b129043acb36142a2b1c77cab71481a388fa492924ca1d54b76e0a0a",
       "reason": "Static fictional history scroll-region focus and accessible-name rendering regression; no session or transport."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-selection-clear.test.ts",
+      "sha256": "f0a5ed5343da36d8f51ba9c06d1edc04bf5e0773281d62d8f21b841bf9b60266",
+      "reason": "Deterministic synthetic selection-clear status and preserved read-only detail state regression."
     }
   ],
   "retiredLocalEntries": []
