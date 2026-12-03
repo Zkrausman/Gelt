@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "d1ea7197f2f294ad960617da015f949d524ff44569c6ca9a09ccbd8129b234fe",
+      "sha256": "990b3f4904ff66389bda1688c6fff221e7ebf2d0ca5bbb61c804b36253c6e573",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4820,6 +4820,14 @@
       "path": "web/lib/research-library-availability.test.ts",
       "sha256": "4335d1df0dfd7f059897c0e6a4bac75e262b57d6fafb3356a6dd6f2414f57f89",
       "reason": "Neutral fictional research list rendering and status distinction acceptance"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-result-heading.test.ts",
+      "sha256": "1a258c327a1d27b8e813730f1b5613481475ff09e5fd50a26b8d5b47d2edcc7f",
+      "reason": "Static populated synthetic view heading hierarchy and existing table association regression; no session or transport."
     }
   ],
   "retiredLocalEntries": []
