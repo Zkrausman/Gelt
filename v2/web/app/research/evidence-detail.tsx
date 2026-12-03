@@ -56,6 +56,7 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
       <p>Producer input SHA-256: {e.provenance.inputSha256}</p><p>Producer output SHA-256: {e.provenance.outputSha256}</p>
       <p>Dependency lock SHA-256: {e.dependencyLock.sha256}</p>
       <ul>{e.dependencyLock.packages.map((p, i) => <li key={i}>{p.name}: {p.version}</li>)}</ul>
+      <p>Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved; a displayed zero does not establish that the original token was zero.</p>
       <dl>{e.inputs.map((input, i) => <div key={i}><dt>{input.name} ({input.units})</dt><InputValues name={input.name} values={input.values} /></div>)}</dl>
       <h4>Assumptions</h4><ul>{e.provenance.assumptions.map((x, i) => <li key={i}>{x}</li>)}</ul>
     </section>

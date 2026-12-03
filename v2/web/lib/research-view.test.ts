@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { EvidenceDetail } from '../app/research/evidence-detail';
 import { researchFixture } from '../../worker/src/research-fixture';
-import type { ResearchRecord } from '../../worker/src/research-contract';
+import { researchEvidenceSchema, type ResearchRecord } from '../../worker/src/research-contract';
+import { parseResearchEvidenceJSON } from '../../worker/src/research-json';
 const fixture = (): ResearchRecord => ({ evidence: researchFixture(), originalSha256: 'a'.repeat(64), originalBytes: 3000, importedAt: '2026-10-07T00:00:00.000Z', geltChecks: { schema: 'passed', integrity: 'passed', numericComparison: { status: 'passed', detail: 'Producer numbers compared only.' }, scientificReproduction: 'not_run' } });
 it('renders provenance, numbers, limits and producer/local checks as distinct inert sections', () => {
   const record = fixture(); record.evidence.title = '<script>window.pwned=true</script>';
@@ -137,5 +138,28 @@ describe('offline fictional input sequence readability', () => {
     expect(html).toContain('All 13 supplied values in original order (includes preview).');
     expect(html).not.toContain('<details open');
     expect(html).not.toMatch(/<(?:button|a|input|form)\b/i);
+  });
+});
+
+
+describe('decoded synthetic input display precision', () => {
+  const warning = 'Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved; a displayed zero does not establish that the original token was zero.';
+  it.each([4, 13])('qualifies a decoded %i-value short or disclosed sequence without changing displayed values', count => {
+    const record = fixture();
+    // Existing neutral raw numeric examples exercise the actual worker parser;
+    // inject literal tokens only after serialization to avoid fixture-side rounding.
+    const tokens = ['9007199254740993', '1e-400', '0', '1e308', ...Array.from({ length: count - 4 }, (_, i) => String(i + 1))];
+    const raw = JSON.stringify({ ...record.evidence, inputs: '__RAW_INPUTS__' }).replace('"__RAW_INPUTS__"',
+      `[{"name":"Fictional panel input","units":"unitless","values":[${tokens.join(',')}]}]`);
+    record.evidence = researchEvidenceSchema.parse(parseResearchEvidenceJSON(Buffer.from(raw)).value);
+    expect(record.evidence.inputs[0].values.slice(0, 4)).toEqual([9007199254740992, 0, 0, 1e308]);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    const section = html.slice(html.indexOf('aria-labelledby="inputs-runtime"'), html.indexOf('aria-labelledby="recommendation"'));
+    expect(section).toContain(warning);
+    expect(section.indexOf(warning)).toBeLessThan(section.indexOf('<dt>Fictional panel input'));
+    expect(section).toContain(`<p>${record.evidence.inputs[0].values.slice(0, 12).join(', ')}</p>`);
+    if (count > 12) expect(section).toContain(`<p>${record.evidence.inputs[0].values.join(', ')}</p>`);
+    expect(section).not.toContain('9007199254740993');
+    expect(section).not.toContain('1e-400');
   });
 });
