@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "1eba63f42fb39c6bbf0b3750dafb73bec039066df79159e795625dd42d9dadb2",
+      "sha256": "d35319f4772b074f0cf30b6a009a2bc4fb2807a1cdb756314b777a4221de9220",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "8378895ad0e7e22657f01fa52dd23d29e4d9206f1800cc99ee6c9cdb0bdbda4e",
+      "sha256": "a20a6d2a8231acee06c1d32494ffb74c1a15a55a8eb605089921bd9c94b6fdf7",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4852,6 +4852,22 @@
       "path": "web/lib/research-unavailable-recovery.test.ts",
       "sha256": "46d6f645a06c3a208bb86adac8ac948ed0f52bb623c9eb4f050849772c6ec77e",
       "reason": "Deterministic synthetic unavailable detail status and unchanged response-state recovery regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-panel-style.test.ts",
+      "sha256": "26e48f284b5c22f621f802e617fa1d8902f0bb59ad880e76b37370157e1be001",
+      "reason": "Scoped synthetic read-only panel boundary contrast and non-color selection regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-empty-event-history.test.ts",
+      "sha256": "53359c48322ee8688dc1dde28b8471cf8bc9cee404c7383978d9fdd3cba38560",
+      "reason": "Schema-valid synthetic zero-event, populated and unavailable recorded run display regression."
     }
   ],
   "retiredLocalEntries": []

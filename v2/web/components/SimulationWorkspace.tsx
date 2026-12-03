@@ -80,7 +80,7 @@ export default function SimulationWorkspace() {
         {!run ? <p>No recorded fixture details displayed. Protected data is cleared while loading or unavailable.</p> : <>
           <p className="dim">{run.label} · recorded {run.recordedAt} · view ID {run.id}</p>
           {panel === 'run' && <><p>Scripted fixture scenario. No autonomous agent decision is attached.</p><p>Independent mock status: <strong>{run.mock.status}</strong>. Cancellation acknowledgement: {run.mock.cancelAcknowledged ? 'observed; separate from terminal status' : 'not observed'}.</p>
-            <ol>{run.history.facts.map((f, i) => <li key={i}>{f.occurredAt} · {factLabels[f.syntheticType]}</li>)}</ol></>}
+            {run.history.facts.length === 0 ? <p>No recorded events were supplied for this fixture. No event outcome is inferred.</p> : <ol>{run.history.facts.map((f, i) => <li key={i}>{f.occurredAt} · {factLabels[f.syntheticType]}</li>)}</ol>}</>}
           {panel === 'paper' && <><p>No paper operation is linked to this recorded fixture.</p><a className="amber" href="/research">Inspect the separately retained reference evidence</a></>}
           {panel === 'data' && <><p>Fixed synthetic test instrument {run.requested.instrument}; configured fixture units {run.requested.currency}. No timestamped market or portfolio inputs.</p><p>Requested quantity {run.requested.quantity.value}; limit {run.requested.limitPrice.value} {run.requested.currency}. Requested terms are not observed fills.</p></>}
           {panel === 'decision' && <><p>Decision source: scripted fixture, not an agent.</p><p>No agent recommendation is available for this fixture.</p></>}

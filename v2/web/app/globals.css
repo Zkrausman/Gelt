@@ -29,6 +29,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .gelt-steps article p { margin-bottom: 1rem; }
 .gelt-support p { margin-top: .6rem; }
 .gelt-panels { display: flex; flex-wrap: wrap; gap: .5rem; }
-.gelt-panels button[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); }
+.gelt-panels button { border-color: #74808f; }
+.gelt-panels button[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); text-decoration: underline double; text-underline-offset: .2em; }
 .gelt-result-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--border); padding-bottom: .7rem; }
 @media(max-width: 600px) { .gelt-disabled { margin-left: 0; } .gelt-header { gap: .5rem; } .gelt-header nav { font-size: .9rem; } }
