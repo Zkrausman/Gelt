@@ -143,7 +143,7 @@ describe('offline fictional input sequence readability', () => {
 
 
 describe('decoded synthetic input display precision', () => {
-  const warning = 'Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved; a displayed zero does not establish that the original token was zero.';
+  const warning = 'Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved in this display; a displayed zero does not establish that the original token was zero.';
   it.each([4, 13])('qualifies a decoded %i-value short or disclosed sequence without changing displayed values', count => {
     const record = fixture();
     // Existing neutral raw numeric examples exercise the actual worker parser;

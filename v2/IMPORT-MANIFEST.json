@@ -3376,7 +3376,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/research-view.test.ts",
-      "sha256": "89264846633c8e0a46ab51a7c7283594c6a8a02d3eaddd396b3e3bbcab594996",
+      "sha256": "31f11a4268c7b19ed12af69d53c2641433f4d57820a2a20780d03686c5e9f3ea",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3416,7 +3416,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/evidence-detail.tsx",
-      "sha256": "c9ae6ca3aebca913a0c0155ab6a48c9d123c25d077786e12f4008754ebb8801d",
+      "sha256": "7fc9b8df35cb4979acafe038705035c2e1fff4ce56d0c979556afe288908b3ad",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
