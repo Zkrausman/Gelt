@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ResearchRequests, ResearchReadError, requestResearch } from '../../lib/research-requests';
 import type { ResearchListResponse, ResearchDetailResponse } from '../../lib/research-response';
 import { EvidenceDetail } from './evidence-detail';
+import { ResearchLibraryAvailability } from '../../components/ResearchLibraryAvailability';
 import styles from './research.module.css';
 
 export default function ResearchPage() {
@@ -65,8 +66,9 @@ export default function ResearchPage() {
       <p role="status" aria-live="polite">{message}</p>
     </section>
     {list?.state === 'available' && <section aria-labelledby="library"><h2 id="library">Imported evidence</h2>
-      {list.items.length === 0 ? <p>The provisioned research store is empty. No evidence has been imported.</p> : <ul>{list.items.map(item => <li key={item.evidenceId}><span>{item.evidenceId} — {item.state}</span> <button disabled={busy || !csrf || item.state !== 'available'} onClick={() => void load(item.evidenceId)}>Inspect evidence {item.evidenceId}</button></li>)}</ul>}
-      <p>Each selection is read and checked again. Missing or corrupt artifacts cannot be used as evidence.</p>
+      <ResearchLibraryAvailability items={list.items} />
+      {list.items.length > 0 && <ul>{list.items.map(item => <li key={item.evidenceId}><span>{item.evidenceId} — {item.state}</span> <button disabled={busy || !csrf || item.state !== 'available'} onClick={() => void load(item.evidenceId)}>Inspect evidence {item.evidenceId}</button></li>)}</ul>}
+      <p>Each selection is read and checked again. Missing, corrupt or unavailable artifacts cannot be used as evidence.</p>
     </section>}
     {detail?.state === 'available' && <EvidenceDetail record={detail.record} />}
     {detail && detail.state !== 'available' && <section aria-label="Evidence unavailable"><h2>Evidence {detail.state}</h2><p>The selected artifact could not be displayed. Reload the library after local owner review.</p></section>}

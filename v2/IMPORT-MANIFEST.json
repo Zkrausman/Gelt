@@ -3432,7 +3432,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/page.tsx",
-      "sha256": "c446d8bd8978ba15e56f346dfdfdb67845201d26a1b49c3107ca707e9661616e",
+      "sha256": "953233916bb6d34c12af89525111a3722892a0bb1c06647959f2edde78afa375",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -4804,6 +4804,22 @@
       "path": "web/lib/history-utc-timestamp.test.ts",
       "sha256": "1d32d0b8fd3623f35fdfc4c1e7464e35e3200cf93c5bb1bd3d4cf5fc705dcc10",
       "reason": "Neutral fictional static rendering and source-label regression for UTC history display"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/ResearchLibraryAvailability.tsx",
+      "sha256": "7b1c52bffa61cdad42f15d6b237429f69ab0ba3a1bdadc4201a0e830e9582633",
+      "reason": "Read-only list-state summary for returned research evidence; no source inference or access changes"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-library-availability.test.ts",
+      "sha256": "4335d1df0dfd7f059897c0e6a4bac75e262b57d6fafb3356a6dd6f2414f57f89",
+      "reason": "Neutral fictional research list rendering and status distinction acceptance"
     }
   ],
   "retiredLocalEntries": []
