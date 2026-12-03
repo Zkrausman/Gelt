@@ -3432,7 +3432,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/page.tsx",
-      "sha256": "953233916bb6d34c12af89525111a3722892a0bb1c06647959f2edde78afa375",
+      "sha256": "7017198862965d2824dec2866e258864ea9369d2266826082e6c5b1bf121a610",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -4844,6 +4844,14 @@
       "path": "web/lib/simulation-selection-clear.test.ts",
       "sha256": "f0a5ed5343da36d8f51ba9c06d1edc04bf5e0773281d62d8f21b841bf9b60266",
       "reason": "Deterministic synthetic selection-clear status and preserved read-only detail state regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-unavailable-recovery.test.ts",
+      "sha256": "46d6f645a06c3a208bb86adac8ac948ed0f52bb623c9eb4f050849772c6ec77e",
+      "reason": "Deterministic synthetic unavailable detail status and unchanged response-state recovery regression."
     }
   ],
   "retiredLocalEntries": []

@@ -46,7 +46,10 @@ export default function ResearchPage() {
       if (!requests.current.current(read)) return;
       setExpiresAt(value.sessionExpiresAt);
       if (evidenceId === null) setList(value as ResearchListResponse); else setDetail(value as ResearchDetailResponse);
-      setMessage(value.state === 'available' ? (evidenceId === null ? 'Research library read complete.' : 'Evidence read complete.') : `Research ${value.state}. No valid evidence is shown for this read.`);
+      setMessage(value.state === 'available' ? (evidenceId === null ? 'Research library read complete.' : 'Evidence read complete.')
+        : value.state === 'unavailable' && evidenceId !== null
+          ? 'Research unavailable. No valid evidence is shown for this read. Reload the library after local owner review.'
+          : `Research ${value.state}. No valid evidence is shown for this read.`);
       if (value.state === 'unavailable') { setList(null); setDetail(null); }
     } catch (error) {
       if (!requests.current.current(read)) return;
