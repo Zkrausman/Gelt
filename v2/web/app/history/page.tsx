@@ -112,7 +112,7 @@ export default function HistoryPage() {
     <p>Offset pages are partial, non-snapshot reads; newer records may shift pages. Reload for a fresh read.</p>
     {history && <>
       <p>Source: Robinhood official MCP ledger. Safe account route: ACCOUNT {history.account.ACCOUNT}; RHS {history.account.RHS}; RHC {history.account.RHC}.</p>
-      <div style={{ overflowX: 'auto' }}><table><thead><tr><th scope="col">Recorded time (UTC)</th><th>Source</th><th>Instrument</th><th>Side</th><th>Requested quantity</th><th>Requested limit price</th><th>Currency</th><th>Observed executions</th><th>Detail</th></tr></thead>
+      <div role="region" aria-label="Recorded history table" tabIndex={0} style={{ overflowX: 'auto' }}><table><thead><tr><th scope="col">Recorded time (UTC)</th><th>Source</th><th>Instrument</th><th>Side</th><th>Requested quantity</th><th>Requested limit price</th><th>Currency</th><th>Observed executions</th><th>Detail</th></tr></thead>
         <tbody>{history.items.map(row => <tr key={row.intentId}><td><HistoryUtcTimestamp value={row.recordedAt} /></td><td>{row.source}</td><td>{row.instrumentId}</td><td>{row.side}</td><td>{row.requestedQuantity}</td><td>{row.requestedLimitPrice}</td><td>{row.currency}</td><td>{row.executionCount} observed execution event(s)</td><td><button disabled={!fresh || !csrf} onClick={() => loadDetail(row.intentId)}>Open timeline</button></td></tr>)}</tbody></table></div>
       {history.hasMore && <button disabled={busy || !fresh || !csrf} onClick={() => loadHistory(history.items.length, true)}>Load more history</button>}
     </>}

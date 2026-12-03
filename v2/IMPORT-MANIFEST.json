@@ -3096,7 +3096,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/history/page.tsx",
-      "sha256": "2be0a70c0d6008aa937a45957cb531142f8076872ff3597b21ed0d4d4419b2d2",
+      "sha256": "a6e0d9d7200506fa21e2e288eba4f9f132d5ce862ff5bc52b0ee9b82c8d9c855",
       "reason": "ZAR-218 read-only order history and execution timeline UI; ZAR-216 masked M5 event display"
     },
     {
@@ -4828,6 +4828,14 @@
       "path": "web/lib/simulation-result-heading.test.ts",
       "sha256": "1a258c327a1d27b8e813730f1b5613481475ff09e5fd50a26b8d5b47d2edcc7f",
       "reason": "Static populated synthetic view heading hierarchy and existing table association regression; no session or transport."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/history-table-scroll-region.test.ts",
+      "sha256": "a778cf59b129043acb36142a2b1c77cab71481a388fa492924ca1d54b76e0a0a",
+      "reason": "Static fictional history scroll-region focus and accessible-name rendering regression; no session or transport."
     }
   ],
   "retiredLocalEntries": []
