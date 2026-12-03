@@ -392,7 +392,7 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "21dee157eea7f33e597dc97591a0e2d7f516fedf44797bb8ac446cbb125d7114",
+      "sha256": "4df484b2c8dbf3345392fe023b2a846c8dc89601cdff9cebda1837590b71c1e0",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4362,7 +4362,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/gelt-home.test.ts",
-      "sha256": "8e7b19f05417569a5c6051f551c10955a86db4f5abcfbc46d55f824afc457fb3",
+      "sha256": "b5523e50019294588f3d6ab667a317adb2dd383b7be84ca12bdb007e65497624",
       "reason": "Gelt UI stripdown: truthful evidence-first home and unauthenticated recorded-view rendering regressions"
     },
     {
