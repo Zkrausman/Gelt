@@ -74,8 +74,8 @@ export default function SimulationWorkspace() {
     </div>
     <p role="status">{message}</p>
     <nav aria-label="Simulation panels" className="gelt-panels">{simulationPanels.map(item => <button key={item} type="button" aria-pressed={panel === item} onClick={() => setPanel(item)}>{item}</button>)}</nav>
-    <div className="gelt-result-panel min-h-64" aria-busy={busy}>
-      <div className="gelt-result-title"><strong>{panel.toUpperCase()}</strong><span>RECORDED / SYNTHETIC</span></div>
+    <section className="gelt-result-panel min-h-64" aria-busy={busy} aria-labelledby="gelt-recorded-panel-heading">
+      <div className="gelt-result-title"><h2 id="gelt-recorded-panel-heading" className="font-bold">{panel.toUpperCase()}</h2><span>RECORDED / SYNTHETIC</span></div>
       <div className="p-4 space-y-3 overflow-auto">
         {!run ? <p>No recorded fixture details displayed. Protected data is cleared while loading or unavailable.</p> : <>
           <p className="dim">{run.label} · recorded {run.recordedAt} · view ID {run.id}</p>
@@ -88,6 +88,6 @@ export default function SimulationWorkspace() {
           {(panel === 'orders' || panel === 'results') && <><h2 id="gelt-mock-executions-heading">Independently observed mock executions</h2><table aria-labelledby="gelt-mock-executions-heading" className="w-full table-fixed text-left [&_th]:p-1 [&_td]:p-1 [&_td]:align-top [&_td]:break-words"><thead><tr><th scope="col">Fill ID</th><th scope="col">Qty</th><th scope="col">Price<span className="block dim">{run.requested.currency}</span></th><th scope="col">Fee<span className="block dim">{run.requested.currency}</span></th></tr></thead><tbody>{run.mock.executions.map(e => <tr key={e.executionId}><td>{e.executionId}</td><td>{e.quantity.value}</td><td>{e.price.value}</td><td>{e.fee?.value ?? 'not reported'}</td></tr>)}</tbody></table>{!run.mock.executions.length && <p>No observed mock fills.</p>}<p>Cash, positions, P&amp;L and strategy results are unavailable in this fixture view; no value is invented.</p></>}
         </>}
       </div>
-    </div>
+    </section>
   </main>;
 }

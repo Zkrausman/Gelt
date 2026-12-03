@@ -47,3 +47,13 @@ it('renders all recorded-data sections without a viewer grant or persisted marke
   expect(html).not.toContain('AI Assistant');
   expect(html).not.toContain('OPENTERMINAL');
 });
+
+it('exposes the current recorded panel as a named region with a semantic heading', () => {
+  const html = renderToStaticMarkup(createElement(SimulationWorkspace));
+  const region = html.match(/<section[^>]*aria-labelledby="gelt-recorded-panel-heading"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+  expect(region).toBeDefined();
+  expect(region).toContain('<h2 id="gelt-recorded-panel-heading" class="font-bold">RUN</h2>');
+  expect(region).toContain('RECORDED / SYNTHETIC');
+  expect(region).toContain('No recorded fixture details displayed.');
+  expect(html).toMatch(/disabled=""[^>]*>Load recorded runs/);
+});
