@@ -46,10 +46,10 @@
     {
       "upstreamPath": "data/readme.md",
       "upstreamSha256": "1ce44573d2fa0b17656a61e48da51d5f724ddee3ed7ae070bd16093a1bbabf24",
-      "status": "retained",
+      "status": "modified",
       "path": "data/readme.md",
-      "sha256": "1ce44573d2fa0b17656a61e48da51d5f724ddee3ed7ae070bd16093a1bbabf24",
-      "reason": "Verbatim upstream source/asset"
+      "sha256": "bf38d8063e6220a7f56d863a724233a5cd0402c766adab9d0ccb5617b6741a95",
+      "reason": "Documentation-only clarification that local storage filenames do not establish dataset inventory, coverage, or quality"
     },
     {
       "upstreamPath": "docker-compose.yml",
