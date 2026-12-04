@@ -32,7 +32,7 @@ describe('read-only UTC history timestamp presentation', () => {
     expect(source).toContain('No ledger records for the currently selected account.');
     expect(source).toContain('No timeline events recorded.');
     expect(source).toContain('Persistent execution timeline — storage sequence order');
-    expect(source).toContain('history.items.map(row =>');
+    expect(source).toContain('history.items.map((row, index) =>');
     expect(source).toContain('detail.timeline.map(item =>');
     expect(source).toContain('<li key={item.sequence}>');
   });

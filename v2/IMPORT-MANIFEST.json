@@ -3096,7 +3096,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/history/page.tsx",
-      "sha256": "a6e0d9d7200506fa21e2e288eba4f9f132d5ce862ff5bc52b0ee9b82c8d9c855",
+      "sha256": "0f9ae579bc179b9164ce4ddbabb6a126c6ce543782969fefcfdb2488c000ce86",
       "reason": "ZAR-218 read-only order history and execution timeline UI; ZAR-216 masked M5 event display"
     },
     {
@@ -4802,7 +4802,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/history-utc-timestamp.test.ts",
-      "sha256": "1d32d0b8fd3623f35fdfc4c1e7464e35e3200cf93c5bb1bd3d4cf5fc705dcc10",
+      "sha256": "67afc9f2673172845912050baf547b19c33c4066f54668c691bf422dd0cc8a07",
       "reason": "Neutral fictional static rendering and source-label regression for UTC history display"
     },
     {
@@ -4834,7 +4834,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/history-table-scroll-region.test.ts",
-      "sha256": "a778cf59b129043acb36142a2b1c77cab71481a388fa492924ca1d54b76e0a0a",
+      "sha256": "c6226c30185ac214437be770e88a3dfc8785c87d52d5758cbe018975aef5ca3d",
       "reason": "Static fictional history scroll-region focus and accessible-name rendering regression; no session or transport."
     },
     {
