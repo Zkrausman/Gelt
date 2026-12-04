@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "a20a6d2a8231acee06c1d32494ffb74c1a15a55a8eb605089921bd9c94b6fdf7",
+      "sha256": "9f2e6b69290ddda3dce171694970b7e365da35a73b8bee830f9b4beecf5a32a1",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4866,7 +4866,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/simulation-empty-event-history.test.ts",
-      "sha256": "53359c48322ee8688dc1dde28b8471cf8bc9cee404c7383978d9fdd3cba38560",
+      "sha256": "7ae9f69ff891739c68887a96ae0592cee25d9599703e8556b2d79cb7e6ab2514",
       "reason": "Schema-valid synthetic zero-event, populated and unavailable recorded run display regression."
     },
     {
