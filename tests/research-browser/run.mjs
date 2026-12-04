@@ -110,8 +110,10 @@ try {
     const main = page.getByRole('main', { name: 'Research evidence workspace' });
     const numeric = page.getByRole('region', { name: 'Research numeric results' });
     const tail = page.getByText('This reference computation does not establish a trading strategy, market edge, broker execution, or permission to activate one.', { exact: true });
+    const documentScrollTop = () => page.evaluate(() => document.scrollingElement.scrollTop);
     await main.focus(); await page.keyboard.press('Home');
-    await expect.poll(() => main.evaluate(element => element.scrollTop)).toBe(0);
+    await expect.poll(documentScrollTop).toBe(0);
+    assert.equal(await main.evaluate(element => element.scrollTop), 0, 'workspace must not become a nested vertical scroll region');
     const bounds = await main.boundingBox(); assert.ok(bounds);
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 100);
     // Actual wheel events, never a script that assigns scrollTop. A screenshot
@@ -122,12 +124,14 @@ try {
       await page.mouse.wheel(0, Math.floor(height / 2)); await page.waitForTimeout(50);
     }
     await expect(numeric).toBeInViewport();
-    await expect.poll(() => main.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(documentScrollTop).toBeGreaterThan(0);
+    assert.equal(await main.evaluate(element => element.scrollTop), 0, 'actual wheel scroll must use the document');
     await screenshot(`${label}-numeric-wheel`);
     await main.focus(); await page.keyboard.press('End');
     await expect(tail).toBeInViewport(); await screenshot(`${label}-bottom-keyboard`);
     await main.focus(); await page.keyboard.press('Home');
-    await expect.poll(() => main.evaluate(element => element.scrollTop)).toBe(0);
+    await expect.poll(documentScrollTop).toBe(0);
+    assert.equal(await main.evaluate(element => element.scrollTop), 0, 'workspace must remain outside a nested vertical scroll region');
     await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 100);
     await page.mouse.wheel(0, 100000);
     await expect(tail).toBeInViewport();
