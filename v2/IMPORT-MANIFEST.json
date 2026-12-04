@@ -4810,7 +4810,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/ResearchLibraryAvailability.tsx",
-      "sha256": "7b1c52bffa61cdad42f15d6b237429f69ab0ba3a1bdadc4201a0e830e9582633",
+      "sha256": "ee8c117ced9e5cbf2164096494c059fc0f83b72fbf4e9e56daab674409c42a15",
       "reason": "Read-only list-state summary for returned research evidence; no source inference or access changes"
     },
     {
@@ -4818,7 +4818,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/research-library-availability.test.ts",
-      "sha256": "4335d1df0dfd7f059897c0e6a4bac75e262b57d6fafb3356a6dd6f2414f57f89",
+      "sha256": "66dfb94ee11b9967c52826756ddb0f06f65c7b4377e9c9fe0ef2624336fa00dc",
       "reason": "Neutral fictional research list rendering and status distinction acceptance"
     },
     {
