@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { EvidenceDetail } from '../app/research/evidence-detail';
 import { researchFixture } from '../../worker/src/research-fixture';
-import { researchEvidenceSchema, type ResearchRecord } from '../../worker/src/research-contract';
+import { researchEvidenceSchema, researchRecordSchema, type ResearchRecord } from '../../worker/src/research-contract';
 import { parseResearchEvidenceJSON } from '../../worker/src/research-json';
 const fixture = (): ResearchRecord => ({ evidence: researchFixture(), originalSha256: 'a'.repeat(64), originalBytes: 3000, importedAt: '2026-10-07T00:00:00.000Z', geltChecks: { schema: 'passed', integrity: 'passed', numericComparison: { status: 'passed', detail: 'Producer numbers compared only.' }, scientificReproduction: 'not_run' } });
 it('renders provenance, numbers, limits and producer/local checks as distinct inert sections', () => {
@@ -408,5 +408,27 @@ describe('schema-valid blank evidence list entries', () => {
     expect(html).not.toContain('Blank assumption');
     expect(html).not.toContain('Blank recommendation reason');
     expect(html).not.toContain('Blank limitation');
+  });
+});
+
+describe('recorded evidence UTC timestamp semantics', () => {
+  it('labels produced and imported roles as UTC and preserves exact validated timestamps and milliseconds', () => {
+    const source = fixture();
+    source.evidence.createdAt = '2026-10-06T23:59:59.001Z';
+    source.importedAt = '2026-10-07T00:00:00.987Z';
+    const record = researchRecordSchema.parse(source);
+    const retained = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('Evidence ID: synthetic-reference-test. Produced (UTC): <time dateTime="2026-10-06T23:59:59.001Z">2026-10-06T23:59:59.001Z</time>. Imported (UTC): <time dateTime="2026-10-07T00:00:00.987Z">2026-10-07T00:00:00.987Z</time>.');
+    expect(JSON.stringify(record)).toBe(retained);
+  });
+
+  it('keeps the two supplied roles distinct when their timestamp values happen to be identical', () => {
+    const source = fixture();
+    source.evidence.createdAt = '2026-10-07T00:00:00.000Z';
+    source.importedAt = source.evidence.createdAt;
+    const record = researchRecordSchema.parse(source);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('Produced (UTC): <time dateTime="2026-10-07T00:00:00.000Z">2026-10-07T00:00:00.000Z</time>. Imported (UTC): <time dateTime="2026-10-07T00:00:00.000Z">2026-10-07T00:00:00.000Z</time>.');
   });
 });
