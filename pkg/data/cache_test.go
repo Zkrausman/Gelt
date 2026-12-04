@@ -170,3 +170,127 @@ func TestCachingProviderDifferentRange(t *testing.T) {
 		t.Fatalf("expected 1 point with value 200 (cache miss due to out-of-bounds range), got %v", points3)
 	}
 }
+
+// cacheRangeFixture serves only fictional exhibit-panel counts inside the
+// requested inclusive time interval. It never contacts an external source.
+type cacheRangeFixture struct {
+	points []DataPoint
+	calls  int
+}
+
+func (f *cacheRangeFixture) Fetch(_ context.Context, req FeatureRequest) ([]DataPoint, error) {
+	f.calls++
+	var points []DataPoint
+	for _, point := range f.points {
+		if !point.Timestamp.Before(req.Start) && !point.Timestamp.After(req.End) {
+			points = append(points, point)
+		}
+	}
+	return points, nil
+}
+
+func TestCachingProviderDisjointRanges(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		name := "earlier_then_later"
+		if reverse {
+			name = "later_then_earlier"
+		}
+		t.Run(name, func(t *testing.T) {
+			db := setupTestDB(t)
+			defer db.Close()
+
+			base := time.Date(2025, time.February, 1, 9, 0, 0, 0, time.UTC)
+			at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
+			fixture := &cacheRangeFixture{points: []DataPoint{
+				{Timestamp: at(5), Value: 8},
+				{Timestamp: at(22), Value: 9},
+				{Timestamp: at(35), Value: 10},
+			}}
+			cache := NewCachingProvider(fixture, db, time.Minute)
+			request := func(start, end int) FeatureRequest {
+				return FeatureRequest{FeatureKey: "FictionalMuseum.PanelCount", Start: at(start), End: at(end)}
+			}
+			ctx := context.Background()
+			first, second := request(0, 10), request(30, 40)
+			if reverse {
+				first, second = second, first
+			}
+			for _, req := range []FeatureRequest{first, second} {
+				points, err := cache.Fetch(ctx, req)
+				if err != nil || len(points) != 1 {
+					t.Fatalf("initial range %v: points=%v err=%v", req, points, err)
+				}
+			}
+			if fixture.calls != 2 {
+				t.Fatalf("expected two initial fallback calls, got %d", fixture.calls)
+			}
+
+			// Neither initial request covered this interval. It must be fetched,
+			// even though it lies between the two previously requested ranges.
+			middle := request(20, 25)
+			points, err := cache.Fetch(ctx, middle)
+			if err != nil || len(points) != 1 || points[0].Value != 9 || !points[0].Timestamp.Equal(at(22)) {
+				t.Fatalf("middle range must fetch the fictional observation: points=%v err=%v", points, err)
+			}
+			if fixture.calls != 3 {
+				t.Fatalf("expected fallback for uncovered middle, got %d calls", fixture.calls)
+			}
+
+			// The successfully fetched middle interval is now covered.
+			points, err = cache.Fetch(ctx, middle)
+			if err != nil || len(points) != 1 || points[0].Value != 9 || fixture.calls != 3 {
+				t.Fatalf("repeated middle range should hit cache: points=%v calls=%d err=%v", points, fixture.calls, err)
+			}
+
+			// A covered sub-range with no observations is a legitimate empty hit.
+			points, err = cache.Fetch(ctx, request(23, 24))
+			if err != nil || len(points) != 0 || fixture.calls != 3 {
+				t.Fatalf("covered empty sub-range should hit cache: points=%v calls=%d err=%v", points, fixture.calls, err)
+			}
+		})
+	}
+}
+
+func TestCachingProviderOverlappingRanges(t *testing.T) {
+	for _, start := range []int{10, 20} {
+		name := "overlap"
+		if start == 20 {
+			name = "shared_endpoint"
+		}
+		t.Run(name, func(t *testing.T) {
+			db := setupTestDB(t)
+			defer db.Close()
+
+			base := time.Date(2025, time.February, 1, 9, 0, 0, 0, time.UTC)
+			at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
+			fixture := &cacheRangeFixture{points: []DataPoint{
+				{Timestamp: at(5), Value: 8},
+				{Timestamp: at(15), Value: 9},
+				{Timestamp: at(25), Value: 10},
+			}}
+			cache := NewCachingProvider(fixture, db, time.Minute)
+			request := func(start, end int) FeatureRequest {
+				return FeatureRequest{FeatureKey: "FictionalMuseum.PanelCount", Start: at(start), End: at(end)}
+			}
+			ctx := context.Background()
+			for _, req := range []FeatureRequest{request(0, 20), request(start, 30)} {
+				if _, err := cache.Fetch(ctx, req); err != nil {
+					t.Fatalf("initial range failed: %v", err)
+				}
+			}
+			if fixture.calls != 2 {
+				t.Fatalf("expected two initial fallback calls, got %d", fixture.calls)
+			}
+
+			points, err := cache.Fetch(ctx, request(0, 30))
+			if err != nil || len(points) != 3 || fixture.calls != 2 {
+				t.Fatalf("continuous union should be covered: points=%v calls=%d err=%v", points, fixture.calls, err)
+			}
+			for i, want := range []float64{8, 9, 10} {
+				if points[i].Value != want {
+					t.Fatalf("point %d: got %v, want %v", i, points[i].Value, want)
+				}
+			}
+		})
+	}
+}
