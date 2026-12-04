@@ -1,0 +1,59 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { NavigationHeader } from '../components/WorkspaceNavigation';
+
+const destinations = [
+  ['/', 'Gelt'],
+  ['/research', 'Evidence'],
+  ['/orders', 'Readiness'],
+  ['/simulation', 'Synthetic test results'],
+  ['/history', 'History'],
+  ['/connect', 'Owner session'],
+] as const;
+const render = (pathname: string | null) => renderToStaticMarkup(createElement(NavigationHeader, { pathname }));
+const links = (markup: string) => [...markup.matchAll(/<a\b[^>]*>[^<]*<\/a>/g)].map(match => match[0]);
+const current = (markup: string) => links(markup).filter(link => link.includes('aria-current="page"'));
+
+describe('offline shared navigation current-page indication', () => {
+  it.each(destinations)('N01–N06 indicates only the matching existing route %s', (path) => {
+    const html = render(path);
+    expect(current(html)).toHaveLength(1);
+    expect(current(html)[0]).toContain(`href="${path}"`);
+    expect(links(html)).toHaveLength(destinations.length);
+  });
+  it.each(['/unknown', '/research-not-a-route', null])('N07 does not falsely indicate an unmatched path %s', path => {
+    expect(current(render(path))).toHaveLength(0);
+  });
+  it('N08 preserves labels, destinations, navigation landmark, and disabled notice', () => {
+    const html = render('/history');
+    for (const [path, label] of destinations) {
+      expect(links(html).some(link => link.includes(`href="${path}"`) && link.endsWith(`>${label}</a>`))).toBe(true);
+    }
+    expect(html).toContain('<nav aria-label="Gelt navigation">');
+    expect(html).toContain('<span class="gelt-disabled">Trading disabled</span>');
+  });
+  it('N09 uses a persistent non-color current-page decoration distinct from hover', () => {
+    const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
+    expect(current(render('/research'))).toHaveLength(1);
+    expect(css).toMatch(/\.gelt-header a\[aria-current="page"\]\s*\{[^}]*text-decoration:\s*underline double;/);
+    expect(css).toContain('a:hover { text-decoration: underline; }');
+  });
+  it('N10 uses a client leaf for the pathname and retains server layout and focus/wrapping rules', () => {
+    const component = readFileSync(new URL('../components/WorkspaceNavigation.tsx', import.meta.url), 'utf8');
+    const layout = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
+    const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
+    expect(component).toMatch(/^'use client';/);
+    expect(component).toContain('<NavigationHeader pathname={usePathname()} />');
+    expect(layout).not.toContain("'use client'");
+    expect(layout).toContain('export const metadata: Metadata');
+    expect(layout).toContain('<WorkspaceNavigation />');
+    expect(layout).toContain('<a className="gelt-skip" href="#gelt-content">Skip to content</a>');
+    expect(layout).toContain('<div id="gelt-content" tabIndex={-1}>{children}</div>');
+    expect(css).toContain(':focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }');
+    expect(css).toContain('.gelt-header { display: flex; flex-wrap: wrap;');
+    expect(css).toContain('.gelt-header nav { display: flex; flex-wrap: wrap;');
+    expect(css).toContain('@media(max-width: 600px) { .gelt-disabled { margin-left: 0; } .gelt-header { gap: .5rem; } .gelt-header nav { font-size: .9rem; } }');
+  });
+});

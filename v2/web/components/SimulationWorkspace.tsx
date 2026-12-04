@@ -12,6 +12,13 @@ const factLabels: Record<string, string> = {
   'cancel-requested': 'Mock cancellation requested', 'cancel-acknowledged': 'Mock cancellation acknowledged; terminal status separate',
 };
 
+export function recordedListMessage(state: 'available' | 'unavailable' | 'corrupt', itemCount: number): string {
+  if (state !== 'available') return `Recorded fixtures ${state}.`;
+  return itemCount === 0
+    ? 'Recorded fixture list loaded successfully; no fixtures were returned. No result inferred.'
+    : 'Choose a recorded fixture. No live run or agent decision is implied.';
+}
+
 export default function SimulationWorkspace() {
   const [panel, setPanel] = useState<SimulationPanel>('run');
   const requests = useRef(new SimulationRequests());
@@ -46,7 +53,7 @@ export default function SimulationWorkspace() {
       if (!requests.current.current(read) || csrfRef.current !== read.csrf) return;
       setExpires(value.sessionExpiresAt);
       expiryRef.current = { at: value.sessionExpiresAt, csrf: read.csrf };
-      if ('items' in value) { setItems(value.items); setMessage(value.state === 'available' ? 'Choose a recorded fixture. No live run or agent decision is implied.' : `Recorded fixtures ${value.state}.`); }
+      if ('items' in value) { setItems(value.items); setMessage(recordedListMessage(value.state, value.items.length)); }
       else if (value.state === 'available' && 'run' in value) { setRun(value.run); setMessage('Recorded mock facts loaded. This is a scripted fixture, not an autonomous agent run.'); }
       else setMessage(`Recorded fixture ${value.state}. No result inferred.`);
     } catch (error) {
@@ -60,27 +67,27 @@ export default function SimulationWorkspace() {
     <p>Recorded synthetic application-mock fixtures · no real brokerage, market feed, agent session or trading controls.</p>
     <div className="flex flex-wrap gap-3 items-center">
       <button className="term-btn" disabled={!signedIn || busy} onClick={() => void load('simulation-list')}>Load recorded runs</button>
-      <label>Recorded run <select aria-label="Recorded run" value={selected} disabled={!signedIn || !items.length} onChange={e => { if (e.target.value) void load('simulation-detail', e.target.value); else { requests.current.invalidate(); setSelected(''); setRun(null); setBusy(false); } }}>
+      <label>Recorded run <select aria-label="Recorded run" value={selected} disabled={!signedIn || !items.length} onChange={e => { if (e.target.value) void load('simulation-detail', e.target.value); else { requests.current.invalidate(); setSelected(''); setRun(null); setBusy(false); setMessage('No recorded fixture selected. Choose a recorded fixture to inspect. No result inferred.'); } }}>
         <option value="">Select a fixture</option>{items.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
       </select></label>
       <a href="/connect" className="amber">Open viewer session</a>
     </div>
     <p role="status">{message}</p>
     <nav aria-label="Simulation panels" className="gelt-panels">{simulationPanels.map(item => <button key={item} type="button" aria-pressed={panel === item} onClick={() => setPanel(item)}>{item}</button>)}</nav>
-    <div className="gelt-result-panel min-h-64" aria-busy={busy}>
-      <div className="gelt-result-title"><strong>{panel.toUpperCase()}</strong><span>RECORDED / SYNTHETIC</span></div>
+    <section className="gelt-result-panel min-h-64" aria-busy={busy} aria-labelledby="gelt-recorded-panel-heading">
+      <div className="gelt-result-title"><h2 id="gelt-recorded-panel-heading" className="font-bold">{panel.toUpperCase()}</h2><span>RECORDED / SYNTHETIC</span></div>
       <div className="p-4 space-y-3 overflow-auto">
         {!run ? <p>No recorded fixture details displayed. Protected data is cleared while loading or unavailable.</p> : <>
           <p className="dim">{run.label} · recorded {run.recordedAt} · view ID {run.id}</p>
           {panel === 'run' && <><p>Scripted fixture scenario. No autonomous agent decision is attached.</p><p>Independent mock status: <strong>{run.mock.status}</strong>. Cancellation acknowledgement: {run.mock.cancelAcknowledged ? 'observed; separate from terminal status' : 'not observed'}.</p>
-            <ol>{run.history.facts.map((f, i) => <li key={i}>{f.occurredAt} · {factLabels[f.syntheticType]}</li>)}</ol></>}
+            {run.history.facts.length === 0 ? <p>No recorded events were supplied for this fixture. No event outcome is inferred.</p> : <ol>{run.history.facts.map((f, i) => <li key={i}>{f.occurredAt} · {factLabels[f.syntheticType]}</li>)}</ol>}</>}
           {panel === 'paper' && <><p>No paper operation is linked to this recorded fixture.</p><a className="amber" href="/research">Inspect the separately retained reference evidence</a></>}
           {panel === 'data' && <><p>Fixed synthetic test instrument {run.requested.instrument}; configured fixture units {run.requested.currency}. No timestamped market or portfolio inputs.</p><p>Requested quantity {run.requested.quantity.value}; limit {run.requested.limitPrice.value} {run.requested.currency}. Requested terms are not observed fills.</p></>}
           {panel === 'decision' && <><p>Decision source: scripted fixture, not an agent.</p><p>No agent recommendation is available for this fixture.</p></>}
           {panel === 'orders' && <><p>Independent mock order {run.mock.mockOrderId} · dispatch {run.mock.dispatchId}</p><p>Status {run.mock.status}; cancel acknowledgement {String(run.mock.cancelAcknowledged)}. An acknowledgement does not establish a fill or terminal cancellation.</p></>}
-          {(panel === 'orders' || panel === 'results') && <><h2 id="gelt-mock-executions-heading">Independently observed mock executions</h2><table aria-labelledby="gelt-mock-executions-heading" className="w-full table-fixed text-left [&_th]:p-1 [&_td]:p-1 [&_td]:align-top [&_td]:break-words"><thead><tr><th scope="col">Fill ID</th><th scope="col">Qty</th><th scope="col">Price<span className="block dim">{run.requested.currency}</span></th><th scope="col">Fee<span className="block dim">{run.requested.currency}</span></th></tr></thead><tbody>{run.mock.executions.map(e => <tr key={e.executionId}><td>{e.executionId}</td><td>{e.quantity.value}</td><td>{e.price.value}</td><td>{e.fee?.value ?? 'not reported'}</td></tr>)}</tbody></table>{!run.mock.executions.length && <p>No observed mock fills.</p>}<p>Cash, positions, P&amp;L and strategy results are unavailable in this fixture view; no value is invented.</p></>}
+          {(panel === 'orders' || panel === 'results') && <><h3 id="gelt-mock-executions-heading">Independently observed mock executions</h3><table aria-labelledby="gelt-mock-executions-heading" className="w-full table-fixed text-left [&_th]:p-1 [&_td]:p-1 [&_td]:align-top [&_td]:break-words"><thead><tr><th scope="col">Fill ID</th><th scope="col">Qty</th><th scope="col">Price<span className="block dim">{run.requested.currency}</span></th><th scope="col">Fee<span className="block dim">{run.requested.currency}</span></th></tr></thead><tbody>{run.mock.executions.map(e => <tr key={e.executionId}><td>{e.executionId}</td><td>{e.quantity.value}</td><td>{e.price.value}</td><td>{e.fee?.value ?? 'not reported'}</td></tr>)}</tbody></table>{!run.mock.executions.length && <p>No observed mock fills.</p>}<p>Cash, positions, P&amp;L and strategy results are unavailable in this fixture view; no value is invented.</p></>}
         </>}
       </div>
-    </div>
+    </section>
   </main>;
 }
