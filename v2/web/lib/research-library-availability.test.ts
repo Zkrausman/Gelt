@@ -41,7 +41,7 @@ const render = (states: Array<'available' | 'missing' | 'corrupt' | 'unavailable
 
 describe('neutral library list rendering', () => {
   it('A02 retains the successful-empty library wording', () => {
-    expect(render([])).toBe('<p>The provisioned research store is empty. No evidence has been imported.</p>');
+    expect(render([])).toContain('<p>The provisioned research store is empty. No evidence has been imported.</p>');
   });
 
   it.each(['missing', 'corrupt', 'unavailable'] as const)('A03 distinguishes one %s record from an empty library', state => {
@@ -80,5 +80,41 @@ describe('neutral library list rendering', () => {
     expect(page).toContain('Missing, corrupt or unavailable artifacts cannot be used as evidence.');
     expect(page).toContain('No valid evidence is shown for this read.');
     expect(page).toContain('The selected artifact could not be displayed.');
+  });
+});
+
+describe('explicit returned library state counts', () => {
+  it.each([
+    { state: 'available' as const, counts: 'Available: 1; Missing: 0; Corrupt: 0; Unavailable: 0.' },
+    { state: 'missing' as const, counts: 'Available: 0; Missing: 1; Corrupt: 0; Unavailable: 0.' },
+    { state: 'corrupt' as const, counts: 'Available: 0; Missing: 0; Corrupt: 1; Unavailable: 0.' },
+    { state: 'unavailable' as const, counts: 'Available: 0; Missing: 0; Corrupt: 0; Unavailable: 1.' },
+  ])('identifies the $state state and the other zero counts', ({ state, counts }) => {
+    const html = render([state]);
+    expect(html).toContain('<p>Returned list state counts: ' + counts + '</p>');
+    expect(html).not.toMatch(/<(?:button|a|form|input)\b/);
+  });
+
+  it('summarizes all four states in fixed order for an uneven mixed list', () => {
+    const html = render(['unavailable', 'available', 'missing', 'corrupt', 'available', 'missing', 'missing']);
+    expect(html).toContain('2 of 7 listed records marked available for inspection.');
+    expect(html).toContain('<p>Returned list state counts: Available: 2; Missing: 3; Corrupt: 1; Unavailable: 1.</p>');
+    expect(html).toContain('this summary does not verify the evidence.');
+  });
+
+  it('retains the successful-empty message and reports all zero counts', () => {
+    const html = render([]);
+    expect(html).toContain('<p>The provisioned research store is empty. No evidence has been imported.</p>');
+    expect(html).toContain('<p>Returned list state counts: Available: 0; Missing: 0; Corrupt: 0; Unavailable: 0.</p>');
+  });
+
+  it('does not mutate the supplied list or infer missing records from a nonempty list with no available entries', () => {
+    const parsed = researchListResponse.parse(fictionalNoAvailable);
+    if (parsed.state !== 'available') throw new Error('Unexpected fixture state');
+    const before = JSON.stringify(parsed.items);
+    const html = renderToStaticMarkup(createElement(ResearchLibraryAvailability, { items: parsed.items }));
+    expect(html).toContain('<p>Returned list state counts: Available: 0; Missing: 1; Corrupt: 1; Unavailable: 1.</p>');
+    expect(html).toContain('This returned list is not empty; this summary does not verify the evidence.');
+    expect(JSON.stringify(parsed.items)).toBe(before);
   });
 });

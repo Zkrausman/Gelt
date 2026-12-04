@@ -5,10 +5,17 @@ type ListedItem = Extract<ResearchListResponse, { state: 'available' }>['items']
 
 /** Summarize only the states supplied by a successful library-list response. */
 export function ResearchLibraryAvailability({ items }: { items: readonly ListedItem[] }) {
-  if (items.length === 0) return <p>The provisioned research store is empty. No evidence has been imported.</p>;
+  const counts = { available: 0, missing: 0, corrupt: 0, unavailable: 0 };
+  for (const item of items) counts[item.state]++;
   const total = items.length;
-  const available = items.filter(item => item.state === 'available').length;
   const noun = total === 1 ? 'record' : 'records';
-  if (available === 0) return <p>{`${total} listed ${noun}; none marked available for inspection.`} This returned list is not empty; this summary does not verify the evidence.</p>;
-  return <p>{`${available} of ${total} listed ${noun} marked available for inspection.`} Availability is checked again on selection; this summary does not verify the evidence.</p>;
+  const summary = total === 0
+    ? 'The provisioned research store is empty. No evidence has been imported.'
+    : counts.available === 0
+      ? `${total} listed ${noun}; none marked available for inspection. This returned list is not empty; this summary does not verify the evidence.`
+      : `${counts.available} of ${total} listed ${noun} marked available for inspection. Availability is checked again on selection; this summary does not verify the evidence.`;
+  return <>
+    <p>{summary}</p>
+    <p>{`Returned list state counts: Available: ${counts.available}; Missing: ${counts.missing}; Corrupt: ${counts.corrupt}; Unavailable: ${counts.unavailable}.`}</p>
+  </>;
 }
