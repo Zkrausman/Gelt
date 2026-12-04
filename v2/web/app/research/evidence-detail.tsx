@@ -34,7 +34,7 @@ function citationText(value: string): string {
 export function EvidenceDetail({ record }: { record: ResearchRecord }) {
   const e = record.evidence;
   return <article aria-label="Research evidence detail">
-    <header><h2>{e.title.trim() ? e.title : 'Blank evidence title (no non-whitespace text)'}</h2><p>Reference computation / non-market evidence</p><p>Evidence ID: {e.evidenceId}. Produced: {e.createdAt}. Imported: {record.importedAt}.</p></header>
+    <header><h2>{e.title.trim() ? e.title : 'Blank evidence title (no non-whitespace text)'}</h2><p>Reference computation / non-market evidence</p><p>Evidence ID: {e.evidenceId}. Produced (UTC): <time dateTime={e.createdAt}>{e.createdAt}</time>. Imported (UTC): <time dateTime={record.importedAt}>{record.importedAt}</time>.</p></header>
     <section aria-labelledby="local-checks"><h3 id="local-checks">Gelt local checks</h3>
       <p>Schema: {record.geltChecks.schema}. Stored original-byte integrity: {record.geltChecks.integrity}.</p>
       <p>Numeric comparison: {record.geltChecks.numericComparison.status}. {record.geltChecks.numericComparison.detail}</p>
