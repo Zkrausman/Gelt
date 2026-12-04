@@ -67,12 +67,12 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
         const units = input.units.trim() ? input.units : 'Blank measurement unit (no non-whitespace text)';
         return <div key={i}><dt>{name} ({units})</dt><InputValues name={name} values={input.values} /></div>;
       })}</dl>
-      <h4>Assumptions</h4><ul>{e.provenance.assumptions.map((x, i) => <li key={i}>{x}</li>)}</ul>
+      <h4>Assumptions</h4><ul>{e.provenance.assumptions.map((x, i) => <li key={i}>{x.trim() ? x : `Blank assumption (listed item ${i + 1})`}</li>)}</ul>
     </section>
     <section aria-labelledby="recommendation"><h3 id="recommendation">Recommendation: {e.recommendation.decision}</h3>
       <p>Promotion allowed: false. Historical evaluation, shadow observation and cost evaluation: not_run.</p>
-      <ul>{e.recommendation.reasons.map((x, i) => <li key={i}>{x}</li>)}</ul>
-      <h4>Limitations</h4><ul>{e.limitations.map((x, i) => <li key={i}>{x}</li>)}</ul>
+      <ul>{e.recommendation.reasons.map((x, i) => <li key={i}>{x.trim() ? x : `Blank recommendation reason (listed item ${i + 1})`}</li>)}</ul>
+      <h4>Limitations</h4><ul>{e.limitations.map((x, i) => <li key={i}>{x.trim() ? x : `Blank limitation (listed item ${i + 1})`}</li>)}</ul>
       <p>This reference computation does not establish a trading strategy, market edge, broker execution, or permission to activate one.</p>
     </section>
   </article>;

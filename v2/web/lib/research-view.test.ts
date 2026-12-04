@@ -358,3 +358,55 @@ describe('schema-valid blank reproducibility metadata', () => {
     expect(html).not.toContain('Blank package');
   });
 });
+
+describe('schema-valid blank evidence list entries', () => {
+  it('labels blank assumptions, reasons and limitations in their original listed positions', () => {
+    const record = fixture();
+    record.evidence = researchEvidenceSchema.parse({
+      ...record.evidence,
+      provenance: { ...record.evidence.provenance, assumptions: [' \t', '  Fictional exhibit assumption  ', '\u00a0'] },
+      recommendation: { ...record.evidence.recommendation, reasons: ['Fictional reason', '\n', '  Second fictional reason  '] },
+      limitations: ['\u00a0', '  Fictional limitation  ', '\t'],
+    });
+    const retained = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('<h4>Assumptions</h4><ul><li>Blank assumption (listed item 1)</li><li>  Fictional exhibit assumption  </li><li>Blank assumption (listed item 3)</li></ul>');
+    expect(html).toContain('<ul><li>Fictional reason</li><li>Blank recommendation reason (listed item 2)</li><li>  Second fictional reason  </li></ul><h4>Limitations</h4>');
+    expect(html).toContain('<h4>Limitations</h4><ul><li>Blank limitation (listed item 1)</li><li>  Fictional limitation  </li><li>Blank limitation (listed item 3)</li></ul>');
+    expect(html).toContain('Recommendation: insufficient_evidence');
+    expect(JSON.stringify(record)).toBe(retained);
+  });
+
+  it('retains each supplied entry even when all three lists contain only whitespace', () => {
+    const record = fixture();
+    record.evidence = researchEvidenceSchema.parse({
+      ...record.evidence,
+      provenance: { ...record.evidence.provenance, assumptions: [' ', '\u00a0'] },
+      recommendation: { ...record.evidence.recommendation, reasons: ['\t', '\n'] },
+      limitations: ['\n', ' '],
+    });
+    const retained = JSON.stringify(record);
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('<h4>Assumptions</h4><ul><li>Blank assumption (listed item 1)</li><li>Blank assumption (listed item 2)</li></ul>');
+    expect(html).toContain('<ul><li>Blank recommendation reason (listed item 1)</li><li>Blank recommendation reason (listed item 2)</li></ul><h4>Limitations</h4>');
+    expect(html).toContain('<h4>Limitations</h4><ul><li>Blank limitation (listed item 1)</li><li>Blank limitation (listed item 2)</li></ul>');
+    expect(JSON.stringify(record)).toBe(retained);
+  });
+
+  it('renders nonblank list text verbatim without adding blank labels', () => {
+    const record = fixture();
+    record.evidence = researchEvidenceSchema.parse({
+      ...record.evidence,
+      provenance: { ...record.evidence.provenance, assumptions: ['  Fictional assumption  ', 'Second assumption'] },
+      recommendation: { ...record.evidence.recommendation, reasons: ['  Fictional explanation  '] },
+      limitations: ['  Fictional limit  '],
+    });
+    const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+    expect(html).toContain('<h4>Assumptions</h4><ul><li>  Fictional assumption  </li><li>Second assumption</li></ul>');
+    expect(html).toContain('<ul><li>  Fictional explanation  </li></ul><h4>Limitations</h4>');
+    expect(html).toContain('<h4>Limitations</h4><ul><li>  Fictional limit  </li></ul>');
+    expect(html).not.toContain('Blank assumption');
+    expect(html).not.toContain('Blank recommendation reason');
+    expect(html).not.toContain('Blank limitation');
+  });
+});
