@@ -17,9 +17,9 @@ export default function Home() {
       <p>Qualification NOT_READY · production CLOSED · operations DEFER.</p>
       <p>C07 / C13 / C14 remain UNKNOWN. These are the current source limits, not a live runtime or account-health report. No market data, balances, signals or risk measurements are inferred here.</p>
     </section>
-    <section aria-label="Evidence workflow" className="gelt-steps">{steps.map(step => <article key={step.number}>
+    <ol aria-label="Evidence workflow" role="list" className="gelt-steps">{steps.map(step => <li key={step.number}><article className="h-full">
       <p className="gelt-eyebrow">{step.number}</p><h2>{step.title}</h2><p>{step.description}</p><Link href={step.href}>{step.action} →</Link>
-    </article>)}</section>
+    </article></li>)}</ol>
     <section className="gelt-support" aria-label="Supporting views"><h2>Supporting records</h2>
       <p><Link href="/history">Order history & timeline</Link> — recorded ledger facts, with requests, acknowledgements and fills kept distinct.</p>
       <p><Link href="/connect">Owner session & connection</Link> — existing protected setup and account-selection controls.</p>

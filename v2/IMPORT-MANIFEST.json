@@ -40,16 +40,16 @@
       "upstreamSha256": "badaa00acc49135a2c1654b02f3c2956905dc170d9a9182fc2cc2001dde8a83f",
       "status": "modified",
       "path": "README.md",
-      "sha256": "cf0051a0e9f72a69da7b105c3defa977cf3bee31ec9a2aeacd99aeeae1286e25",
+      "sha256": "aae7719821d571516863aa8c08a4b2343a06627aeb1efb35f8e6935b1e859031",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
       "upstreamPath": "data/readme.md",
       "upstreamSha256": "1ce44573d2fa0b17656a61e48da51d5f724ddee3ed7ae070bd16093a1bbabf24",
-      "status": "retained",
+      "status": "modified",
       "path": "data/readme.md",
-      "sha256": "1ce44573d2fa0b17656a61e48da51d5f724ddee3ed7ae070bd16093a1bbabf24",
-      "reason": "Verbatim upstream source/asset"
+      "sha256": "bf38d8063e6220a7f56d863a724233a5cd0402c766adab9d0ccb5617b6741a95",
+      "reason": "Documentation-only clarification that local storage filenames do not establish dataset inventory, coverage, or quality"
     },
     {
       "upstreamPath": "docker-compose.yml",
@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "d9bf233f9fecd5989dca75bc2d9b4b34c0b4dbb3bc1d379939dfbdb4bc331366",
+      "sha256": "d35319f4772b074f0cf30b6a009a2bc4fb2807a1cdb756314b777a4221de9220",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -384,7 +384,7 @@
       "upstreamSha256": "7f76e16380451ace46619c151bba3abb7a5d0c867d184088f28fb153f8656c90",
       "status": "modified",
       "path": "web/app/layout.tsx",
-      "sha256": "39fbcdfa9ad8779c2be5a0074b22d7d6b72b65233742e8306e9cc61024c236a7",
+      "sha256": "45c9c6a078084e8dd74bd897cd49e17ba81f5d9ef678baf6f0d45d0fc22ac65d",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -392,7 +392,7 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "21dee157eea7f33e597dc97591a0e2d7f516fedf44797bb8ac446cbb125d7114",
+      "sha256": "4df484b2c8dbf3345392fe023b2a846c8dc89601cdff9cebda1837590b71c1e0",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -3096,7 +3096,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/history/page.tsx",
-      "sha256": "784f81d9da0027eaaf490c848e202711b7622908efefa920cadb663c23487c2c",
+      "sha256": "0f9ae579bc179b9164ce4ddbabb6a126c6ce543782969fefcfdb2488c000ce86",
       "reason": "ZAR-218 read-only order history and execution timeline UI; ZAR-216 masked M5 event display"
     },
     {
@@ -3376,7 +3376,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/research-view.test.ts",
-      "sha256": "9f6467f1a50e866c240b4dedaf32e826ce6d92b27ab56f2c791e8a65ca0fbcc6",
+      "sha256": "e053b4da6b66d8931c63600407fd62464d7c0d458b9ba9ab96e1c8b320a0f41d",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3416,7 +3416,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/evidence-detail.tsx",
-      "sha256": "0707f6d92e27b9604832ee34a43572964d238d0060d793721e5b798500008172",
+      "sha256": "4a0c286f0bb6849302f53e5a730583d0e9f8fd302bcf38d3da209c0d27808ecf",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3424,7 +3424,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/research.module.css",
-      "sha256": "54bdb4fac07a9ce796c79893d431a21be77eef32512f90a050b937a4cd41a959",
+      "sha256": "c4218b57efca5d5610129b92b01512db3b9898931c15255be64b87222e40c5aa",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3432,7 +3432,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/page.tsx",
-      "sha256": "c446d8bd8978ba15e56f346dfdfdb67845201d26a1b49c3107ca707e9661616e",
+      "sha256": "7017198862965d2824dec2866e258864ea9369d2266826082e6c5b1bf121a610",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "23a3c6f2118a831c5b2df325ba956cce44ec29b7f164dff89caf52f52edd0cad",
+      "sha256": "a20a6d2a8231acee06c1d32494ffb74c1a15a55a8eb605089921bd9c94b6fdf7",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4362,7 +4362,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/gelt-home.test.ts",
-      "sha256": "8e7b19f05417569a5c6051f551c10955a86db4f5abcfbc46d55f824afc457fb3",
+      "sha256": "95b21583f4d677b16fd71ab2c736905fa218d41a8ff0f331badaa45b02942ef5",
       "reason": "Gelt UI stripdown: truthful evidence-first home and unauthenticated recorded-view rendering regressions"
     },
     {
@@ -4740,6 +4740,142 @@
       "path": "worker/src/constructed-spy-raw-mark-source-consumer.test.ts",
       "sha256": "e54ae90aefaf94a19f3c8c3044680ac0dc7601a9c6fedd5eb6f62ec896af9303",
       "reason": "Synthetic callback-owned raw-mark archive joined to modeled fill and lost-submit UNKNOWN, halt, and readonly-reopen acceptance; no actual-market, campaign, or operating authority."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/RecordedEvidenceSummary.tsx",
+      "sha256": "b418e92e0ae6f96d95630fcb7d6d9ed3941b6025681197972cdfb2f85a99e51c",
+      "reason": "Standalone read-only recorded-evidence presentation; no data access, route or execution integration"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/recorded-evidence-summary.test.ts",
+      "sha256": "efb4245abe82d917170ac60cf17ae43bd247969bb9395100823087ee2054c2e5",
+      "reason": "Neutral fictional static-rendering cases for the standalone recorded-evidence summary"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/recorded-list-message.test.ts",
+      "sha256": "0468bbab9099740f45ea6f77246519d20b57682b29f72ec2b41504a86aadae7d",
+      "reason": "Fictional recorded-list display message tests; no runtime, operation or access changes."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/WorkspaceNavigation.tsx",
+      "sha256": "7d60e5c58d18d111714a7519a89eaabd6d8a07811e56a2aa4a216e12e67d590a",
+      "reason": "Current-page indication for existing shared navigation links; presentation only, existing destinations and trading-disabled notice retained."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/workspace-navigation.test.ts",
+      "sha256": "e2ce2a094fcad3081cbe317b2929029ebdbae27036cee294ff5fd7b70fb23ac7",
+      "reason": "Offline static route and presentation regression checks; no new routes or runtime behavior tested."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-layout-style.test.ts",
+      "sha256": "5a288de11feb6d824b241d05b79606b561960bd41eacae0255ef2ee565451630",
+      "reason": "Static source layout checks for document-flow research presentation and existing horizontal result-table region; browser acceptance not measured."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/HistoryUtcTimestamp.tsx",
+      "sha256": "0f3b13fcf2e1df240e6bd8e14d719b8a1848a423d2b5427373de55d4b9f2cffb",
+      "reason": "Read-only history timestamp presentation; exact validated UTC text, no conversion or inferred observation"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/history-utc-timestamp.test.ts",
+      "sha256": "67afc9f2673172845912050baf547b19c33c4066f54668c691bf422dd0cc8a07",
+      "reason": "Neutral fictional static rendering and source-label regression for UTC history display"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/ResearchLibraryAvailability.tsx",
+      "sha256": "7b1c52bffa61cdad42f15d6b237429f69ab0ba3a1bdadc4201a0e830e9582633",
+      "reason": "Read-only list-state summary for returned research evidence; no source inference or access changes"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-library-availability.test.ts",
+      "sha256": "4335d1df0dfd7f059897c0e6a4bac75e262b57d6fafb3356a6dd6f2414f57f89",
+      "reason": "Neutral fictional research list rendering and status distinction acceptance"
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-result-heading.test.ts",
+      "sha256": "1a258c327a1d27b8e813730f1b5613481475ff09e5fd50a26b8d5b47d2edcc7f",
+      "reason": "Static populated synthetic view heading hierarchy and existing table association regression; no session or transport."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/history-table-scroll-region.test.ts",
+      "sha256": "c6226c30185ac214437be770e88a3dfc8785c87d52d5758cbe018975aef5ca3d",
+      "reason": "Static fictional history scroll-region focus and accessible-name rendering regression; no session or transport."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-selection-clear.test.ts",
+      "sha256": "f0a5ed5343da36d8f51ba9c06d1edc04bf5e0773281d62d8f21b841bf9b60266",
+      "reason": "Deterministic synthetic selection-clear status and preserved read-only detail state regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-unavailable-recovery.test.ts",
+      "sha256": "46d6f645a06c3a208bb86adac8ac948ed0f52bb623c9eb4f050849772c6ec77e",
+      "reason": "Deterministic synthetic unavailable detail status and unchanged response-state recovery regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-panel-style.test.ts",
+      "sha256": "26e48f284b5c22f621f802e617fa1d8902f0bb59ad880e76b37370157e1be001",
+      "reason": "Scoped synthetic read-only panel boundary contrast and non-color selection regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/simulation-empty-event-history.test.ts",
+      "sha256": "53359c48322ee8688dc1dde28b8471cf8bc9cee404c7383978d9fdd3cba38560",
+      "reason": "Schema-valid synthetic zero-event, populated and unavailable recorded run display regression."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/research-heading-states.test.ts",
+      "sha256": "eb7199baeb498b9fd10bd16f58dfe7d051b53c16642484c098fa78bddbd7767d",
+      "reason": "Static fictional research page heading hierarchy across empty, unavailable and admitted detail states."
     }
   ],
   "retiredLocalEntries": []
