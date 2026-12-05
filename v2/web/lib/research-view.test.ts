@@ -127,7 +127,7 @@ describe('offline fictional input sequence readability', () => {
     expect(preview).toContain(`<p>${threshold.join(', ')}</p>`);
     expect(preview).not.toContain('99');
     expect(details).toContain('1 additional beyond preview');
-    expect(details).toContain(`<p>${values.join(', ')}</p>`);
+    expect(details).toContain(`<p><strong>Positions 1–13:</strong> ${values.join(', ')}</p>`);
   });
 
   it('R06 preserves the maximum-length sequence and explicit omitted-preview count', () => {
@@ -137,7 +137,27 @@ describe('offline fictional input sequence readability', () => {
     expect(preview).toContain(`<p>${values.slice(0, 12).join(', ')}</p>`);
     expect(preview).not.toContain('4075');
     expect(details).toContain('4084 additional beyond preview');
-    expect(details).toContain(`<p>${values.join(', ')}</p>`);
+    expect(details).toContain('<p><strong>Positions 1–32:</strong> ' + values.slice(0, 32).join(', ') + '</p>');
+    expect(details).toContain('<p><strong>Positions 4065–4096:</strong> ' + values.slice(4064).join(', ') + '</p>');
+    expect(details.match(/<strong>Positions /g)).toHaveLength(128);
+  });
+
+  it.each([13, 32, 33, 64, 65, 4096])('labels every supplied position exactly once in a %i-value expanded sequence', count => {
+    const values = Array.from({ length: count }, (_, i) => i % 7 - 3);
+    const [preview, details] = renderValues(values).split('<details>');
+    expect(preview).toContain('<p>' + values.slice(0, 12).join(', ') + '</p>');
+    expect(preview).not.toContain('Positions ');
+    expect(details).toContain('All ' + count + ' supplied values in original order (includes preview).');
+    expect(details).toContain((count - 12) + ' additional beyond preview');
+    const groups = [...details.matchAll(/<p><strong>(Position(?:s)? [^<]+):<\/strong> ([^<]*)<\/p>/g)];
+    const expected: string[][] = [];
+    for (let start = 0; start < count; start += 32) {
+      const end = Math.min(start + 32, count);
+      expected.push([start + 1 === end ? 'Position ' + end : 'Positions ' + (start + 1) + '–' + end, values.slice(start, end).join(', ')]);
+    }
+    expect(groups.map(group => [group[1], group[2]])).toEqual(expected);
+    expect(groups.flatMap(group => group[2].split(', ').map(Number))).toEqual(values);
+    expect(details).not.toMatch(/<(?:button|a|input|form)\b/i);
   });
 
   it('R07 preserves repeated, negative and zero values without sorting', () => {
@@ -191,7 +211,7 @@ describe('explicit blank input labels and producer explanations', () => {
     expect(html).toContain(`<dt>${nameBlank} (centimetres)</dt>`);
     expect(html).toContain(`<summary>${nameBlank}: full sequence (13 supplied values; 1 additional beyond preview)</summary>`);
     expect(html).toContain(`<p>${values.slice(0, 12).join(', ')}</p>`);
-    expect(html).toContain(`<p>${values.join(', ')}</p>`);
+    expect(html).toContain(`<p><strong>Positions 1–13:</strong> ${values.join(', ')}</p>`);
   });
   it('distinguishes a blank measurement unit from an explicitly supplied unitless value', () => {
     const record = fixture();
@@ -247,7 +267,7 @@ describe('decoded synthetic input display precision', () => {
     expect(section).toContain(warning);
     expect(section.indexOf(warning)).toBeLessThan(section.indexOf('<dt>Fictional panel input'));
     expect(section).toContain(`<p>${record.evidence.inputs[0].values.slice(0, 12).join(', ')}</p>`);
-    if (count > 12) expect(section).toContain(`<p>${record.evidence.inputs[0].values.join(', ')}</p>`);
+    if (count > 12) expect(section).toContain('<p><strong>Positions 1–' + count + ':</strong> ' + record.evidence.inputs[0].values.join(', ') + '</p>');
     expect(section).not.toContain('9007199254740993');
     expect(section).not.toContain('1e-400');
   });
@@ -458,7 +478,7 @@ it('distinguishes schema-valid distinct blank input names using their original l
   const secondIndex = html.indexOf('<dt>'+secondLabel);
   expect(firstIndex).toBeLessThan(middleIndex);
   expect(middleIndex).toBeLessThan(secondIndex);
-  expect(html.slice(firstIndex, middleIndex)).toContain('<p>'+first.join(', ')+'</p>');
-  expect(html.slice(secondIndex)).toContain('<p>'+second.join(', ')+'</p>');
+  expect(html.slice(firstIndex, middleIndex)).toContain('<p><strong>Positions 1–13:</strong> '+first.join(', ')+'</p>');
+  expect(html.slice(secondIndex)).toContain('<p><strong>Positions 1–13:</strong> '+second.join(', ')+'</p>');
   expect(JSON.stringify(record)).toBe(before);
 });

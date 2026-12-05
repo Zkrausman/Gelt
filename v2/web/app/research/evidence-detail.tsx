@@ -2,6 +2,7 @@ import React from 'react';
 import type { ResearchRecord } from '../../../worker/src/research-contract';
 
 const INPUT_PREVIEW_LIMIT = 12;
+const INPUT_DISCLOSURE_RANGE_SIZE = 32;
 
 function InputValues({ name, values }: { name: string; values: readonly number[] }) {
   const count = values.length;
@@ -20,7 +21,12 @@ function InputValues({ name, values }: { name: string; values: readonly number[]
     <details>
       <summary>{`${name}: full sequence (${count} supplied values; ${additional} additional beyond preview)`}</summary>
       <p>{`All ${count} supplied values in original order (includes preview).`}</p>
-      <p>{values.join(', ')}</p>
+      {Array.from({ length: Math.ceil(count / INPUT_DISCLOSURE_RANGE_SIZE) }, (_, i) => {
+        const start = i * INPUT_DISCLOSURE_RANGE_SIZE;
+        const end = Math.min(start + INPUT_DISCLOSURE_RANGE_SIZE, count);
+        const label = start + 1 === end ? 'Position ' + end : 'Positions ' + (start + 1) + '–' + end;
+        return <p key={start}><strong>{label}:</strong> {values.slice(start, end).join(', ')}</p>;
+      })}
     </details>
   </dd>;
 }
