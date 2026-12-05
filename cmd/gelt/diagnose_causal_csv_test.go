@@ -433,6 +433,14 @@ func TestDiagnoseCausalCSVClosedDiagnosticBoundary(t *testing.T) {
 		if !ok || !utf8.ValidString(body) || len(body) > 512 || body == "" {
 			t.Fatalf("valid combination rejected: %+v", d)
 		}
+		wantLine := "none"
+		if d.Line != 0 {
+			wantLine = fmt.Sprint(d.Line)
+		}
+		want := fmt.Sprintf("diagnose-causal-csv: %s line=%s field=%s reason=%s\n", d.Code, wantLine, d.Field, d.Reason)
+		if body != want {
+			t.Fatalf("fixed diagnostic text changed for %+v: got %q, want %q", d, body, want)
+		}
 		for _, replace := range []func(*causalCSVDiagnostic){
 			func(d *causalCSVDiagnostic) { d.Code = "PRIVATE\xff" },
 			func(d *causalCSVDiagnostic) { d.Field = "PRIVATE\n" },
