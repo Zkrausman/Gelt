@@ -144,6 +144,23 @@ try {
   await screenshot('unauthenticated-desktop');
   await login(); await loadDetail(); await screenshot('evidence-desktop');
   pass('Real browser bootstrap -> protected Next BFF -> immutable store -> 18 actual reference outputs');
+  const availabilityFilter = page.getByRole('combobox', { name: 'Filter returned evidence by availability' });
+  const inspectButtons = page.getByRole('button', { name: /^Inspect evidence / });
+  const returnedCounts = page.getByText('Returned list state counts: Available: 2; Missing: 0; Corrupt: 0; Unavailable: 0.', { exact: true });
+  await expect(availabilityFilter).toHaveValue('all');
+  await expect(inspectButtons).toHaveCount(2);
+  await expect(returnedCounts).toBeVisible();
+  await availabilityFilter.selectOption('missing');
+  await expect(page.getByText('Showing 0 of 2 returned records.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No returned records match this filter. Choose All to show the returned list.', { exact: true })).toBeVisible();
+  await expect(inspectButtons).toHaveCount(0);
+  await expect(returnedCounts).toBeVisible();
+  await expect(page.getByRole('article', { name: 'Research evidence detail' })).toBeVisible();
+  await availabilityFilter.selectOption('all');
+  await expect(inspectButtons).toHaveCount(2);
+  await expect(page.getByText('Showing 2 of 2 returned records.', { exact: true })).toBeVisible();
+  pass('Local availability filter shows honest empty results, preserves counts and selected detail, and restores returned rows');
+
   await page.getByRole('button', { name: `Inspect evidence ${precision.evidenceId}`, exact: true }).click();
   await expect(page.getByText(/Numeric comparison: failed/)).toBeVisible();
   await expect(page.getByText(/Zero-tolerance results compare exact original decimal values: 1 compared, 1 unequal/)).toBeVisible();
