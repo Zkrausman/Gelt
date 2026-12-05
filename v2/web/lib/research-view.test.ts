@@ -173,7 +173,7 @@ describe('offline fictional input sequence readability', () => {
 
 
 describe('explicit blank input labels and producer explanations', () => {
-  const nameBlank = 'Blank input name (no non-whitespace text)';
+  const nameBlank = 'Blank input name (listed item 1; no non-whitespace text)';
   const unitBlank = 'Blank measurement unit (no non-whitespace text)';
   const detailBlank = 'Blank (no non-whitespace explanation)';
   const renderValidated = (record: ResearchRecord) => {
@@ -431,4 +431,34 @@ describe('recorded evidence UTC timestamp semantics', () => {
     const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
     expect(html).toContain('Produced (UTC): <time dateTime="2026-10-07T00:00:00.000Z">2026-10-07T00:00:00.000Z</time>. Imported (UTC): <time dateTime="2026-10-07T00:00:00.000Z">2026-10-07T00:00:00.000Z</time>.');
   });
+});
+
+it('distinguishes schema-valid distinct blank input names using their original listed positions', () => {
+  const record = fixture();
+  const first = [2, 7, 1, 9, 0, 4, 4, 10, 6, 3, 8, 5, 99];
+  const second = [8, 0, 3, 1, 6, 5, 2, 7, 10, 4, 9, 7, 42];
+  record.evidence = researchEvidenceSchema.parse({
+    ...record.evidence,
+    inputs: [
+      { name: ' \t', units: 'unitless', values: first },
+      { name: 'Fictional supplied input', units: 'unitless', values: [0] },
+      { name: '\u00a0', units: 'unitless', values: second },
+    ],
+  });
+  const before = JSON.stringify(record);
+  const html = renderToStaticMarkup(createElement(EvidenceDetail, { record }));
+  const firstLabel = 'Blank input name (listed item 1; no non-whitespace text)';
+  const secondLabel = 'Blank input name (listed item 3; no non-whitespace text)';
+  expect(html).toContain('<dt>'+firstLabel+' (unitless)</dt>');
+  expect(html).toContain('<dt>'+secondLabel+' (unitless)</dt>');
+  expect(html).toContain('<summary>'+firstLabel+': full sequence (13 supplied values; 1 additional beyond preview)</summary>');
+  expect(html).toContain('<summary>'+secondLabel+': full sequence (13 supplied values; 1 additional beyond preview)</summary>');
+  const firstIndex = html.indexOf('<dt>'+firstLabel);
+  const middleIndex = html.indexOf('<dt>Fictional supplied input (unitless)</dt>');
+  const secondIndex = html.indexOf('<dt>'+secondLabel);
+  expect(firstIndex).toBeLessThan(middleIndex);
+  expect(middleIndex).toBeLessThan(secondIndex);
+  expect(html.slice(firstIndex, middleIndex)).toContain('<p>'+first.join(', ')+'</p>');
+  expect(html.slice(secondIndex)).toContain('<p>'+second.join(', ')+'</p>');
+  expect(JSON.stringify(record)).toBe(before);
 });
