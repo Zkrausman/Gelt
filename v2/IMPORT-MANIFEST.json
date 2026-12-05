@@ -3656,7 +3656,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/SimulationWorkspace.tsx",
-      "sha256": "9f2e6b69290ddda3dce171694970b7e365da35a73b8bee830f9b4beecf5a32a1",
+      "sha256": "ac688e201fabad93befc763815e9de2953c630a287ce8bd8c165b1e09586ac12",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4842,7 +4842,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/simulation-selection-clear.test.ts",
-      "sha256": "f0a5ed5343da36d8f51ba9c06d1edc04bf5e0773281d62d8f21b841bf9b60266",
+      "sha256": "e021fdec5f28db7d5d84d892e349db0747f95a79052d850cf6c00d09b0b349c6",
       "reason": "Deterministic synthetic selection-clear status and preserved read-only detail state regression."
     },
     {

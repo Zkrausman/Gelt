@@ -1,11 +1,15 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { recordedSimulationSchema } from '../../worker/src/simulation-view-contract';
+import { recordedSimulationSchema, simulationListSchema, simulationDetailSchema } from '../../worker/src/simulation-view-contract';
 import { simulationViewTestFixture } from '../../worker/src/fixtures/simulation-view';
 import SimulationWorkspace from '../components/SimulationWorkspace';
 
 // Test-only deterministic state cells for the actual select callback. Effects
 // and transport are never invoked; no viewer credentials are supplied.
 const hooks = vi.hoisted(() => ({ cursor: 0, cells: [] as unknown[] }));
+const read = vi.hoisted(() => vi.fn());
+vi.mock('../lib/simulation-requests', async importOriginal => ({
+  ...await importOriginal<typeof import('./simulation-requests')>(), requestSimulation: read,
+}));
 vi.mock('react', async importOriginal => {
   const React = await importOriginal<typeof import('react')>();
   return {
@@ -66,6 +70,56 @@ it.each([
   expect(after.find(node => node.type === 'section')?.props['aria-busy']).toBe(false);
   expect(text(after.find(node => node.type === 'section'))).toContain('No recorded fixture details displayed.');
   expect(text(after.find(node => node.type === 'section'))).not.toContain(run.label);
-  expect(after.filter(node => node.type === 'option').map(text)).toEqual(['Select a fixture', run.label]);
+  expect(after.filter(node => node.type === 'option').map(text)).toEqual(['Select a fixture', run.label + ' — ' + run.id]);
+  expect(transport).not.toHaveBeenCalled();
+});
+
+it('distinguishes duplicate supplied labels without changing stable values or list order', () => {
+  const transport = vi.fn(() => { throw new Error('Unexpected transport'); });
+  vi.stubGlobal('fetch', transport);
+  read.mockReset(); hooks.cells = []; render();
+  const result = simulationListSchema.parse({ version:'v1', sessionExpiresAt:3610000, state:'available', items:[
+    { id:'recorded-z', label:'Fictional fixture' },
+    { id:'recorded-a', label:'Fictional fixture' },
+    { id:'recorded-middle', label:'  Another fixture  ' },
+  ] });
+  const before = JSON.stringify(result.items);
+  hooks.cells[4]=true; hooks.cells[6]=result.items; hooks.cells[7]='recorded-a';
+  const shown=render();
+  const options=shown.filter(n=>n.type==='option');
+  expect(options.map(text)).toEqual(['Select a fixture','Fictional fixture — recorded-z','Fictional fixture — recorded-a','  Another fixture   — recorded-middle']);
+  expect(options.map(n=>n.props.value)).toEqual(['','recorded-z','recorded-a','recorded-middle']);
+  expect(shown.find(n=>n.type==='select')?.props.value).toBe('recorded-a');
+  expect(shown.find(n=>n.type==='select')?.props.disabled).toBe(false);
+  expect(JSON.stringify(result.items)).toBe(before);
+  hooks.cells[4]=false;
+  expect(render().find(n=>n.type==='select')?.props.disabled).toBe(true);
+  hooks.cells[4]=true; hooks.cells[6]=[];
+  expect(render().find(n=>n.type==='select')?.props.disabled).toBe(true);
+  expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+});
+
+it('passes the distinct selected ID, not the display label, to the existing mocked detail read', async () => {
+  const transport = vi.fn(() => { throw new Error('Unexpected transport'); });
+  vi.stubGlobal('fetch', transport); read.mockReset(); hooks.cells=[]; render();
+  const original=simulationViewTestFixture().runs[0];
+  const run=recordedSimulationSchema.parse({...original,id:'recorded-second',label:'Fictional duplicate'});
+  const items=simulationListSchema.parse({version:'v1',sessionExpiresAt:3610000,state:'available',items:[
+    {id:'recorded-first',label:'Fictional duplicate'}, {id:run.id,label:'Fictional duplicate'},
+  ]}).items;
+  // Test-only non-secret state; the actual request function is mocked.
+  (hooks.cells[2] as {current:string}).current='fixture-display-only';
+  hooks.cells[4]=true;hooks.cells[6]=items;hooks.cells[7]='recorded-first';
+  read.mockResolvedValueOnce(simulationDetailSchema.parse({version:'v1',sessionExpiresAt:3610000,state:'available',run}));
+  const before=render(), select=before.find(n=>n.type==='select')!;
+  const option=before.find(n=>n.type==='option'&&n.props.value===run.id)!;
+  expect(text(option)).toBe('Fictional duplicate — recorded-second');
+  (select.props.onChange as (event:{target:{value:string}})=>void)({target:{value:String(option.props.value)}});
+  await new Promise<void>(resolve=>setImmediate(resolve));
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][0]).toMatchObject({operation:'simulation-detail',runId:run.id});
+  const after=render();
+  expect(after.find(n=>n.type==='select')?.props.value).toBe(run.id);
+  expect(hooks.cells[8]).toEqual(run);
   expect(transport).not.toHaveBeenCalled();
 });
