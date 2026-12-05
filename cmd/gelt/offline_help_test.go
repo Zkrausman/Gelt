@@ -252,3 +252,20 @@ func TestOfflineHelpOutputFailuresDoNotRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineHelpDiagnosticLocationAndOutputFailure(t *testing.T) {
+	var out, diagnostic bytes.Buffer
+	handled, code := runOfflineHelp([]string{"help", "diagnose-causal-csv"}, &out, &diagnostic)
+	if !handled || code != 0 || diagnostic.Len() != 0 {
+		t.Fatal("diagnostic help must remain a successful static help topic")
+	}
+	for _, want := range []string{
+		"one-based physical line",
+		"line=none field=none means no particular cell is identified",
+		"diagnose-causal-csv: output_error",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("diagnostic help missing %q", want)
+		}
+	}
+}

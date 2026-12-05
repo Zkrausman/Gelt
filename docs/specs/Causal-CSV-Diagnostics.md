@@ -192,3 +192,14 @@ diagnostics; no watchdog expired. The complete-diff self-review and
 Parent-owned broad checks, independent/adversarial reviews, compiled main
 integration and exact-final-source acceptance remain separate gates; none are
 claimed by these working passes.
+
+## Help wording clarification (2026-12-04)
+
+The static diagnostic help now distinguishes identified one-based physical
+locations from diagnostics without a particular cell, and the distinct
+fixed output-write failure message. This is a wording-only correction in
+cmd/gelt/offline_help.go; diagnostic formatting, input admission, parser,
+execution and all other behavior are unchanged. A focused regression in
+cmd/gelt/offline_help_test.go reproduced the three missing phrases on
+baseline and passed with the correction under Go 1.26.1. The complete
+offline-help suite passed; final review and release gates are separate.
