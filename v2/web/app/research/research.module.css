@@ -11,7 +11,7 @@
 .page article > section:nth-of-type(2) { border-left: 4px solid #c8ad73; }
 .controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .controls label { display: grid; gap: 6px; max-width: 100%; }
-.page input, .page button { border: 1px solid #74808f; border-radius: 5px; background: #202a36; color: inherit; padding: 9px 13px; font: inherit; }
+.page input, .page select, .page button { border: 1px solid #74808f; border-radius: 5px; background: #202a36; color: inherit; padding: 9px 13px; font: inherit; }
 .page input { width: min(300px, 100%); box-sizing: border-box; }
 .page button { cursor: pointer; text-align: left; }
 .page button:disabled { color: #a6aeb9; background: #242930; border-color: #46505b; cursor: not-allowed; }

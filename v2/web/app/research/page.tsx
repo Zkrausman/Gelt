@@ -7,6 +7,9 @@ import { EvidenceDetail } from './evidence-detail';
 import { ResearchLibraryAvailability } from '../../components/ResearchLibraryAvailability';
 import styles from './research.module.css';
 
+const availabilityFilters = ['all', 'available', 'missing', 'corrupt', 'unavailable'] as const;
+type AvailabilityFilter = typeof availabilityFilters[number];
+
 export default function ResearchPage() {
   const [csrf, setCsrf] = useState('');
   const [list, setList] = useState<ResearchListResponse | null>(null);
@@ -14,6 +17,10 @@ export default function ResearchPage() {
   const [expiresAt, setExpiresAt] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('Restore this tab’s CSRF token, then load the protected research library.');
+  const [availabilityFilter, setAvailabilityFilter] = useState<AvailabilityFilter>('all');
+  const visibleItems = list?.state === 'available'
+    ? list.items.filter(item => availabilityFilter === 'all' || item.state === availabilityFilter)
+    : [];
   const requests = useRef(new ResearchRequests());
   function clearEvidence() { setList(null); setDetail(null); setExpiresAt(null); }
   function invalidate(message: string) { requests.current.invalidate(); setBusy(false); clearEvidence(); setMessage(message); }
@@ -39,7 +46,7 @@ export default function ResearchPage() {
   async function load(evidenceId: string | null = null) {
     if (!csrf) return;
     const read = requests.current.begin(evidenceId === null ? 'research-list' : 'research-detail', csrf, evidenceId);
-    setBusy(true); setDetail(null); if (evidenceId === null) setList(null);
+    setBusy(true); setDetail(null); if (evidenceId === null) { setList(null); setAvailabilityFilter('all'); }
     setMessage(evidenceId === null ? 'Reading protected research store.' : 'Reading selected evidence from the protected store.');
     try {
       const value = await requestResearch(read);
@@ -70,7 +77,15 @@ export default function ResearchPage() {
     </section>
     {list?.state === 'available' && <section aria-labelledby="library"><h2 id="library">Imported evidence</h2>
       <ResearchLibraryAvailability items={list.items} />
-      {list.items.length > 0 && <ul>{list.items.map(item => <li key={item.evidenceId}><span>{item.evidenceId} — {item.state}</span> <button disabled={busy || !csrf || item.state !== 'available'} onClick={() => void load(item.evidenceId)}>Inspect evidence {item.evidenceId}</button></li>)}</ul>}
+      <div className={styles.controls}><label>Filter returned evidence by availability
+        <select aria-label="Filter returned evidence by availability" value={availabilityFilter} onChange={event => {
+          const filter = availabilityFilters.find(value => value === event.target.value);
+          if (filter !== undefined) setAvailabilityFilter(filter);
+        }}>{availabilityFilters.map(value => <option key={value} value={value}>{value === 'all' ? 'All' : value.charAt(0).toUpperCase() + value.slice(1)}</option>)}</select>
+      </label></div>
+      <p>Showing {visibleItems.length} of {list.items.length} returned records.</p>
+      {list.items.length > 0 && visibleItems.length === 0 && <p>No returned records match this filter. Choose All to show the returned list.</p>}
+      {visibleItems.length > 0 && <ul>{visibleItems.map(item => <li key={item.evidenceId}><span>{item.evidenceId} — {item.state}</span> <button disabled={busy || !csrf || item.state !== 'available'} onClick={() => void load(item.evidenceId)}>Inspect evidence {item.evidenceId}</button></li>)}</ul>}
       <p>Each selection is read and checked again. Missing, corrupt or unavailable artifacts cannot be used as evidence.</p>
     </section>}
     {detail?.state === 'available' && <EvidenceDetail record={detail.record} />}

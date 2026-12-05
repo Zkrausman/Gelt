@@ -103,3 +103,76 @@ it('does not replace the existing generic read-failure guidance', async () => {
   expect(hooks.cells[1]).toBeNull();expect(hooks.cells[2]).toBeNull();expect(hooks.cells[3]).toBeNull();
   expect(transport).not.toHaveBeenCalled();
 });
+
+const mixedLibrary = researchListResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'available',items:[
+  { evidenceId:'fictional-z',state:'missing' },
+  { evidenceId:record.evidence.evidenceId,state:'available' },
+  { evidenceId:'fictional-a',state:'corrupt' },
+  { evidenceId:'fictional-y',state:'unavailable' },
+  { evidenceId:'fictional-b',state:'available' },
+]});
+const filterControl=(elements: Element[])=>elements.find(n=>n.type==='select'&&n.props['aria-label']==='Filter returned evidence by availability');
+const filteredRows=(elements: Element[])=>elements.filter(n=>n.type==='li').map(n=>text(n).split(' Inspect evidence ')[0].trim());
+function chooseFilter(value: string) {
+  const select=filterControl(render());
+  expect(select).toBeDefined();
+  (select!.props.onChange as (e: {target:{value:string}})=>void)({target:{value}});
+  return render();
+}
+it('defaults to all, then filters each supplied state locally in original order while retaining total counts', () => {
+  const transport=setup(); hooks.cells[1]=mixedLibrary;
+  const initial=render(); expect(filterControl(initial)?.props.value).toBe('all');
+  expect(filteredRows(initial)).toEqual(['fictional-z — missing',record.evidence.evidenceId+' — available','fictional-a — corrupt','fictional-y — unavailable','fictional-b — available']);
+  const before=JSON.stringify(mixedLibrary);
+  const cases: Array<[string,string[]]>=[
+    ['available',[record.evidence.evidenceId+' — available','fictional-b — available']],
+    ['missing',['fictional-z — missing']],['corrupt',['fictional-a — corrupt']],['unavailable',['fictional-y — unavailable']],
+  ];
+  for (const [state,rows] of cases) {
+    const shown=chooseFilter(state);
+    expect(filteredRows(shown)).toEqual(rows);
+    expect(text(shown.find(n=>n.type==='p'&&text(n).startsWith('Showing ')))).toBe('Showing '+rows.length+' of 5 returned records.');
+    const counts=shown.find(n=>typeof n.type==='function'&&typeof n.props.items!=='undefined');
+    expect(counts?.props.items).toBe((mixedLibrary as Extract<typeof mixedLibrary,{state:'available'}>).items);
+    expect(shown.filter(n=>n.type==='button'&&text(n).startsWith('Inspect evidence')).every(n=>Boolean(n.props.disabled)===(state!=='available'))).toBe(true);
+  }
+  expect(filteredRows(chooseFilter('all'))).toEqual(filteredRows(initial));
+  expect(JSON.stringify(mixedLibrary)).toBe(before);
+  expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+});
+it('distinguishes a filtered-empty nonempty response and preserves selected detail and disabled access', () => {
+  const transport=setup();
+  hooks.cells[2]=researchDetailResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'available',record});
+  const shown=chooseFilter('missing');
+  expect(filteredRows(shown)).toEqual([]);
+  expect(text(shown.find(n=>n.type==='p'&&text(n).startsWith('No returned records match')))).toBe('No returned records match this filter. Choose All to show the returned list.');
+  expect(shown.some(n=>n.type===EvidenceDetail)).toBe(true);
+  expect(hooks.cells[1]).toBe(list);
+  expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+  hooks.cells[0]='';
+  expect(button(chooseFilter('all'),'Inspect evidence '+record.evidence.evidenceId).props.disabled).toBe(true);
+  hooks.cells[1]=null; const cleared=render();
+  expect(filterControl(cleared)).toBeUndefined();
+});
+it('resets to All for a fresh successful library read without changing existing read requests', async () => {
+  const transport=setup(); chooseFilter('missing');
+  read.mockResolvedValueOnce(mixedLibrary);
+  const after=await click('Load research library');
+  expect(filterControl(after)?.props.value).toBe('all');
+  expect(filteredRows(after)).toHaveLength(5);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(read.mock.calls[0][0]).toMatchObject({operation:'research-list'});
+  expect(transport).not.toHaveBeenCalled();
+});
+it('keeps the successful-empty response distinct from a filtered-empty response and retains busy guards', () => {
+  const transport=setup();
+  hooks.cells[1]=researchListResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'available',items:[]});
+  const empty=chooseFilter('corrupt');
+  expect(text(empty.find(n=>n.type==='p'&&text(n).startsWith('Showing ')))).toBe('Showing 0 of 0 returned records.');
+  expect(empty.some(n=>n.type==='p'&&text(n).startsWith('No returned records match'))).toBe(false);
+  expect(filteredRows(empty)).toEqual([]);
+  hooks.cells[1]=mixedLibrary; hooks.cells[4]=true;
+  const busy=chooseFilter('available');
+  expect(busy.filter(n=>n.type==='button'&&text(n).startsWith('Inspect evidence')).every(n=>n.props.disabled===true)).toBe(true);
+  expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+});
