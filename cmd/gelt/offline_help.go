@@ -87,8 +87,10 @@ defaults are uncalibrated. Append --window START END after the cost declarations
 
 const diagnoseCausalCSVHelp = diagnoseCausalCSVUsage + `
 Check one supplied regular CSV through common syntax/domain admission only.
-The first issue reports a physical line and fixed field/reason; input is not
-changed. Syntax is checked before domain; a valid one-row file may pass.
+Diagnostics report a one-based physical line and field/reason when identified;
+line=none field=none means no particular cell is identified. A failed success
+write attempts to report the separate fixed diagnose-causal-csv: output_error message.
+Input is not changed. Syntax is checked before domain; a valid one-row file may pass.
 Symbol, costs, warmup, strategy and operating admission are not checked.
 Use ./--help or ./-h for filenames literally --help or -h.
 Use gelt help offline for CSV syntax and numeric bounds.
