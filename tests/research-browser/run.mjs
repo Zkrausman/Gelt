@@ -156,7 +156,10 @@ try {
   await expect(inspectButtons).toHaveCount(0);
   await expect(returnedCounts).toBeVisible();
   await expect(page.getByRole('article', { name: 'Research evidence detail' })).toBeVisible();
+  const outsideNotice = page.getByText('The displayed evidence is outside the current returned-list filter. Its detail is retained; choose All to show its listed row.', { exact: true });
+  await expect(outsideNotice).toBeVisible();
   await availabilityFilter.selectOption('all');
+  await expect(outsideNotice).toHaveCount(0);
   await expect(inspectButtons).toHaveCount(2);
   await expect(page.getByText('Showing 2 of 2 returned records.', { exact: true })).toBeVisible();
   pass('Local availability filter shows honest empty results, preserves counts and selected detail, and restores returned rows');

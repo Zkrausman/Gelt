@@ -3432,7 +3432,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/research/page.tsx",
-      "sha256": "3026eeb92dfed1f585e187a9c9f5b5cb5962af9b620e132157ec55076372f400",
+      "sha256": "ed695c56634f653bfa6cc55b4c924d5ab785a4daa9f98a7e0e8d85ebcf5306ae",
       "reason": "ZAR-209 isolated private reference-evidence import and protected inspection"
     },
     {
@@ -4850,7 +4850,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/research-unavailable-recovery.test.ts",
-      "sha256": "0729e1cb80ccfb58cdf95df8f5bdaea3b7fdcafbe0837afcb2b5442e6e51b5dd",
+      "sha256": "0a4ba54493f0d5b85b4556e0595c6d8c09cc99e028af784b4a4ae4f0d40e1f7f",
       "reason": "Deterministic synthetic unavailable detail status and unchanged response-state recovery regression."
     },
     {
