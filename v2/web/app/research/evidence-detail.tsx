@@ -63,7 +63,7 @@ export function EvidenceDetail({ record }: { record: ResearchRecord }) {
       <ul>{e.dependencyLock.packages.map((p, i) => <li key={i}>{p.name.trim() ? p.name : `Blank package name (listed item ${i + 1})`}: {p.version.trim() ? p.version : 'Blank package version (no non-whitespace text)'}</li>)}</ul>
       <p>Input sequences show decoded numbers, which may round or underflow. Exact original numeric text is not preserved in this display; a displayed zero does not establish that the original token was zero.</p>
       <dl>{e.inputs.map((input, i) => {
-        const name = input.name.trim() ? input.name : 'Blank input name (no non-whitespace text)';
+        const name = input.name.trim() ? input.name : `Blank input name (listed item ${i + 1}; no non-whitespace text)`;
         const units = input.units.trim() ? input.units : 'Blank measurement unit (no non-whitespace text)';
         return <div key={i}><dt>{name} ({units})</dt><InputValues name={name} values={input.values} /></div>;
       })}</dl>
