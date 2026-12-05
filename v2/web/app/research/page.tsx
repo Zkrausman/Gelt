@@ -21,6 +21,10 @@ export default function ResearchPage() {
   const visibleItems = list?.state === 'available'
     ? list.items.filter(item => availabilityFilter === 'all' || item.state === availabilityFilter)
     : [];
+  const selectedEvidenceId = detail?.state === 'available' ? detail.record.evidence.evidenceId : null;
+  const selectedOutsideFilter = selectedEvidenceId !== null && list?.state === 'available' && availabilityFilter !== 'all'
+    && list.items.some(item => item.evidenceId === selectedEvidenceId)
+    && !visibleItems.some(item => item.evidenceId === selectedEvidenceId);
   const requests = useRef(new ResearchRequests());
   function clearEvidence() { setList(null); setDetail(null); setExpiresAt(null); }
   function invalidate(message: string) { requests.current.invalidate(); setBusy(false); clearEvidence(); setMessage(message); }
@@ -88,7 +92,10 @@ export default function ResearchPage() {
       {visibleItems.length > 0 && <ul>{visibleItems.map(item => <li key={item.evidenceId}><span>{item.evidenceId} — {item.state}</span> <button disabled={busy || !csrf || item.state !== 'available'} onClick={() => void load(item.evidenceId)}>Inspect evidence {item.evidenceId}</button></li>)}</ul>}
       <p>Each selection is read and checked again. Missing, corrupt or unavailable artifacts cannot be used as evidence.</p>
     </section>}
-    {detail?.state === 'available' && <EvidenceDetail record={detail.record} />}
+    {detail?.state === 'available' && <>
+      {selectedOutsideFilter && <p>The displayed evidence is outside the current returned-list filter. Its detail is retained; choose All to show its listed row.</p>}
+      <EvidenceDetail record={detail.record} />
+    </>}
     {detail && detail.state !== 'available' && <section aria-label="Evidence unavailable"><h2>Evidence {detail.state}</h2><p>The selected artifact could not be displayed. Reload the library after local owner review.</p></section>}
   </main>;
 }

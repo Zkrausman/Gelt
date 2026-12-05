@@ -176,3 +176,34 @@ it('keeps the successful-empty response distinct from a filtered-empty response 
   expect(busy.filter(n=>n.type==='button'&&text(n).startsWith('Inspect evidence')).every(n=>n.props.disabled===true)).toBe(true);
   expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
 });
+
+const outsideNotice = 'The displayed evidence is outside the current returned-list filter. Its detail is retained; choose All to show its listed row.';
+const outsideNoticeIn = (elements: Element[]) => elements.some(n => n.type === 'p' && text(n) === outsideNotice);
+it('explains retained selected detail when a nonempty filtered list hides its actual returned row', () => {
+  const transport = setup();
+  hooks.cells[1] = mixedLibrary;
+  const detail = researchDetailResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'available',record});
+  hooks.cells[2] = detail;
+  const initial = render();
+  expect(outsideNoticeIn(initial)).toBe(false);
+  const hidden = chooseFilter('missing');
+  expect(filteredRows(hidden)).toEqual(['fictional-z — missing']);
+  expect(outsideNoticeIn(hidden)).toBe(true);
+  expect(hidden.some(n=>n.type===EvidenceDetail)).toBe(true);
+  expect(hooks.cells[1]).toBe(mixedLibrary);
+  expect(hooks.cells[2]).toBe(detail);
+  expect(outsideNoticeIn(chooseFilter('available'))).toBe(false);
+  expect(outsideNoticeIn(chooseFilter('all'))).toBe(false);
+  expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+});
+it('does not claim filtering when selected detail is absent from returned list or no detail is displayed', () => {
+  const transport = setup();
+  hooks.cells[2] = researchDetailResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'available',record});
+  hooks.cells[1] = researchListResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'available',items:[{ evidenceId:'different-fictional-id',state:'available' }]});
+  expect(outsideNoticeIn(chooseFilter('missing'))).toBe(false);
+  hooks.cells[1] = list; hooks.cells[2] = researchDetailResponse.parse({version:'v1',sessionExpiresAt:3610000,state:'missing'});
+  expect(outsideNoticeIn(render())).toBe(false);
+  hooks.cells[2] = null;
+  expect(outsideNoticeIn(render())).toBe(false);
+  expect(read).not.toHaveBeenCalled(); expect(transport).not.toHaveBeenCalled();
+});
