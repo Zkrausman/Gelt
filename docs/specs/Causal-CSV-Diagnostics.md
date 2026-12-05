@@ -203,3 +203,6 @@ execution and all other behavior are unchanged. A focused regression in
 cmd/gelt/offline_help_test.go reproduced the three missing phrases on
 baseline and passed with the correction under Go 1.26.1. The complete
 offline-help suite passed; final review and release gates are separate.
+The broad test identified the existing frozen diagnostic-help digest; only
+that help-byte oracle was updated to the independently computed new digest.
+The byte-exact check and the other help/behavior assertions remain intact.

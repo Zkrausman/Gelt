@@ -534,7 +534,8 @@ func TestAlignedWindowHelpAndExistingDetailBytes(t *testing.T) {
 	}
 	// The older nine replay bodies have frozen source-derived lengths/hashes
 	// in TestDiagnoseCausalCSVOldDetailedHelpBytes; retain its independent oracle.
-	const priorDiagnoseDigest = "983ac70c3233e7605e8ad5538111e4c2da5377350e57423a728c358fec232b40"
+	// The diagnostic help wording was intentionally clarified in this revision.
+	const priorDiagnoseDigest = "f503bb7ba1d9beef75f39b78e74c2ff4268aa5b7f0a53805bd98b3ff87a9151a"
 	if fmt.Sprintf("%x", sha256.Sum256([]byte(diagnoseCausalCSVHelp))) != priorDiagnoseDigest {
 		t.Fatal("existing diagnose detail bytes changed")
 	}
