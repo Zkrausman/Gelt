@@ -218,3 +218,18 @@ terminate the process before that return, with a different nonzero disposition
 and no diagnostic. No raw writer error or operand is printed and no write is
 retried. Failure may leave an output prefix. Success means writer acceptance,
 not durable storage or downstream consumption.
+
+## Explicit paper account diagnostic
+
+Run `gelt paper-account` only when you intend one read-only network request.
+Set `APCA_API_BASE_URL`, `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY` in
+the process environment using existing secure configuration. The command does
+not load dotenv files or accept credentials as arguments. The URL must be
+the approved HTTPS paper origin (optionally with `/v2` and/or a trailing slash).
+No default endpoint or live-host fallback is permitted.
+
+Success prints only a fixed confirmation of a validated account response;
+private account fields and credentials are never printed. Failure exits 1
+with a fixed error category. Help is static and performs no network read.
+A validated response is not evidence of trading readiness, permissions,
+execution authority or live market conditions.
