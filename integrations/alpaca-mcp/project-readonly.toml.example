@@ -1,0 +1,18 @@
+# Inert review fixture. Not a loaded Codex configuration or account setup.
+# Scope: a future trusted Gelt project layer only; activation is outside M8.
+[mcp_servers.gelt_alpaca_readonly]
+enabled = false
+required = false
+environment_id = "local"
+command = "uvx"
+args = ["alpaca-mcp-server==2.4.1", "--transport", "stdio"]
+env_vars = ["ALPACA_API_KEY", "ALPACA_SECRET_KEY"]
+enabled_tools = ["get_option_chain", "get_option_snapshot"]
+default_tools_approval_mode = "prompt"
+startup_readiness = "connection"
+supports_parallel_tool_calls = false
+
+[mcp_servers.gelt_alpaca_readonly.env]
+ALPACA_PAPER_TRADE = "true"
+ALPACA_TOOLSETS = "options-data"
+DATA_API_URL = "https://data.alpaca.markets"
