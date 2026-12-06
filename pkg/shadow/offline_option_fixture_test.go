@@ -7,9 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"testing"
 	"time"
+
+	"gelt/pkg/options/offlinefixture"
 )
 
 // These are fixture-only constraints. They are not a complete OCC parser or
@@ -22,42 +23,20 @@ type offlineOptionFixture struct {
 	quantity float64
 }
 
-type offlineFixtureError string
-
-func (e offlineFixtureError) Error() string { return string(e) }
-
 const (
-	fixtureSymbolError   offlineFixtureError = "fixture-symbol"
-	fixtureDateError     offlineFixtureError = "fixture-date"
-	fixtureQuoteError    offlineFixtureError = "fixture-quote"
-	fixtureQuantityError offlineFixtureError = "fixture-quantity"
+	fixtureSymbolError   = offlinefixture.ErrSymbol
+	fixtureDateError     = offlinefixture.ErrDate
+	fixtureQuoteError    = offlinefixture.ErrQuote
+	fixtureQuantityError = offlinefixture.ErrQuantity
 )
 
-var fixtureSymbolPattern = regexp.MustCompile(`^[A-Z]{1,6}([0-9]{6})[CP]([0-9]{8})$`)
-
 func validateOfflineOptionFixture(f offlineOptionFixture) error {
-	// This deliberately narrow, unpadded ASCII example format covers only
-	// fixture symbols; full OCC symbology and contract adjustment are unknown.
-	match := fixtureSymbolPattern.FindStringSubmatch(f.symbol)
-	if match == nil || match[2] == "00000000" {
-		return fixtureSymbolError
-	}
-	expiry, expiryErr := time.Parse("20060102", "20"+match[1])
-	asOf, asOfErr := time.Parse("2006-01-02", f.asOf)
-	if expiryErr != nil || asOfErr != nil || !expiry.After(asOf) {
-		return fixtureDateError
-	}
-	// Integral cents avoid NaN, infinities and binary rounding for quotes.
-	// The bound is just a small-fixture bound, not a market or risk limit.
-	const maxFixtureQuoteCents = 1_000_000
-	if f.bidCents < 0 || f.askCents <= 0 || f.bidCents > f.askCents || f.askCents > maxFixtureQuoteCents {
-		return fixtureQuoteError
-	}
-	if math.IsNaN(f.quantity) || math.IsInf(f.quantity, 0) ||
-		f.quantity < 1 || f.quantity > 8 || math.Trunc(f.quantity) != f.quantity {
-		return fixtureQuantityError
-	}
-	return nil
+	// Preserve M4's exact fictional limits and test oracle; the reusable
+	// package does not infer or supply default limits.
+	return offlinefixture.ValidateInput(offlinefixture.Input{
+		Symbol: f.symbol, AsOfDate: f.asOf, BidCents: f.bidCents,
+		AskCents: f.askCents, Quantity: f.quantity,
+	}, offlinefixture.Limits{MaxQuoteCents: 1_000_000, MaxQuantity: 8})
 }
 
 type offlineOptionCase struct {
