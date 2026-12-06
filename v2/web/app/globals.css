@@ -33,3 +33,24 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .gelt-panels button[aria-pressed="true"] { border-color: var(--amber); color: var(--amber); text-decoration: underline double; text-underline-offset: .2em; }
 .gelt-result-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--border); padding-bottom: .7rem; }
 @media(max-width: 600px) { .gelt-disabled { margin-left: 0; } .gelt-header { gap: .5rem; } .gelt-header nav { font-size: .9rem; } }
+.gelt-options-fixture { min-width: 0; }
+.gelt-options-fixture .gelt-result-panel { min-width: 0; }
+.gelt-options-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: .75rem; margin: 1rem 0; }
+.gelt-options-counts p { background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; padding: .75rem; }
+.gelt-options-counts strong { display: block; font-size: 1.35rem; color: var(--amber); }
+.gelt-options-table-scroll { overflow-x: auto; max-width: 100%; }
+.gelt-options-table { width: 100%; min-width: 36rem; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.gelt-options-table caption { text-align: left; color: var(--text-dim); padding: .5rem 0; }
+.gelt-options-table th, .gelt-options-table td { padding: .65rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.gelt-options-table thead { background: var(--panel-2); }
+.gelt-options-scroll-hint { margin-top: .5rem; font-size: .9rem; }
+.gelt-options-table th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 1; }
+.gelt-options-table thead th:first-child { background: var(--panel-2); }
+@media (max-width: 600px) {
+  .gelt-options-table { min-width: 31rem; table-layout: fixed; }
+  .gelt-options-table th, .gelt-options-table td { padding: .5rem; }
+  .gelt-options-table th:nth-child(1) { width: 98px; }
+  .gelt-options-table th:nth-child(2) { width: 65px; }
+  .gelt-options-table th:nth-child(3) { width: 110px; }
+  .gelt-options-table th:nth-child(4), .gelt-options-table th:nth-child(5) { width: 96px; }
+}

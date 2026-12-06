@@ -64,6 +64,20 @@ jobs:
           GELT_OFFLINE_RESEARCH: fixture-only
       - name: Install isolated pinned Playwright test tooling
         run: npm --prefix tests/research-browser ci --ignore-scripts --no-audit --no-fund
+      - name: Running fictional option-chain fixture browser acceptance
+        run: node tests/research-browser/options-fixture.mjs --offline-test-only
+        env:
+          NODE_ENV: test
+          GELT_OFFLINE_OPTIONS: fixture-only
+          GELT_OPTIONS_SCREENSHOTS: ${{ runner.temp }}/gelt-options-fixture
+      - name: Retain fictional option-chain browser screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fictional-options-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/gelt-options-fixture
+          if-no-files-found: warn
+          retention-days: 7
       - name: Running Next research Playwright acceptance (sandboxed browser)
         run: |
           test -n "$GELT_TEST_BROWSER_PATH" && test -x "$GELT_TEST_BROWSER_PATH"

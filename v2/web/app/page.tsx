@@ -23,6 +23,7 @@ export default function Home() {
     <section className="gelt-support" aria-label="Supporting views"><h2>Supporting records</h2>
       <p><Link href="/history">Order history & timeline</Link> — recorded ledger facts, with requests, acknowledgements and fills kept distinct.</p>
       <p><Link href="/connect">Owner session & connection</Link> — existing protected setup and account-selection controls.</p>
+      <p><Link href="/options-fixture">Fictional option-chain examples</Link> — offline educational observations only, no actual market data.</p>
       <p>Start with a permitted viewer session when a protected view requires one. Viewing evidence grants no order or promotion authority.</p>
     </section>
   </main>;
