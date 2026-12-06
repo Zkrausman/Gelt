@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -96,11 +97,20 @@ func verifyShadowFixtureUnchanged(t *testing.T, path string, original []byte) {
 }
 
 func TestOfflineShadowFixtureCLISmoke(t *testing.T) {
-	fixture, err := os.ReadFile(filepath.Join("..", "..", "pkg", "shadow", "testdata", "m4-synthetic-shadow-journal.json.fixture"))
+	assertOfflineShadowFixtureReplay(t, "m4-synthetic-shadow-journal.json.fixture", 4)
+}
+
+func TestOfflineM10SnapshotJournalCLIReplay(t *testing.T) {
+	assertOfflineShadowFixtureReplay(t, "m10-synthetic-shadow-journal.json.fixture", 2)
+}
+
+func assertOfflineShadowFixtureReplay(t *testing.T, filename string, closed int) {
+	t.Helper()
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "pkg", "shadow", "testdata", filename))
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Replay the same exact M4 journal in independent fresh homes, then
+	// Replay the same exact synthetic journal in independent fresh homes, then
 	// repeat in the first home to detect changes from prior reader execution.
 	homeA, pathA := writeShadowFixture(t, fixture)
 	homeB, pathB := writeShadowFixture(t, fixture)
@@ -118,7 +128,7 @@ func TestOfflineShadowFixtureCLISmoke(t *testing.T) {
 			strings.Count(out, "SYNTHETIC-FIXTURE-ONLY") != 1 {
 			t.Fatalf("unexpected fixture reader disclosure or plan rows:\n%s", out)
 		}
-		// A fixed oracle for the existing fixture: four zero-valued CLOSED
+		// A fixed oracle for the selected fixture: zero-valued CLOSED
 		// rows. These zeros are placeholders, not returns or live performance.
 		var row []string
 		for _, line := range strings.Split(out, "\n") {
@@ -128,7 +138,7 @@ func TestOfflineShadowFixtureCLISmoke(t *testing.T) {
 				}
 			}
 		}
-		want := []string{"SYNTHETIC-FIXTURE-ONLY", "PAPER", "4", "0.0%", "$0.00", "0.00", "$0.00", "$0.00", "$0.00"}
+		want := []string{"SYNTHETIC-FIXTURE-ONLY", "PAPER", strconv.Itoa(closed), "0.0%", "$0.00", "0.00", "$0.00", "$0.00", "$0.00"}
 		if strings.Join(row, "|") != strings.Join(want, "|") {
 			t.Fatalf("fixture reader row = %q; want %q", row, want)
 		}
@@ -140,8 +150,8 @@ func TestOfflineShadowFixtureCLISmoke(t *testing.T) {
 		verifyShadowFixtureUnchanged(t, pathA, fixture)
 		verifyShadowFixtureUnchanged(t, pathB, fixture)
 	}
-	t.Logf("synthetic-only replay: 3 exact successes; input_sha256=%x; output_sha256=%x; journal bytes unchanged; 4 CLOSED placeholders; no live claims",
-		sha256.Sum256(fixture), sha256.Sum256(baseline))
+	t.Logf("synthetic-only replay: 3 exact successes; input_sha256=%x; output_sha256=%x; journal bytes unchanged; %d CLOSED placeholders; no live claims",
+		sha256.Sum256(fixture), sha256.Sum256(baseline), closed)
 }
 
 func TestOfflineShadowFixtureCLIRejectsCorruptJournal(t *testing.T) {

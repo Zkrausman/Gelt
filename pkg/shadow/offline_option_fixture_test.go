@@ -89,13 +89,19 @@ func appendOfflineOptionFixture(store *Store, id string, fixture offlineOptionFi
 	if err := validateOfflineOptionFixture(fixture); err != nil {
 		return ShadowTrade{}, err
 	}
-	day, _ := time.Parse("2006-01-02", fixture.asOf) // validated above
-	record := ShadowTrade{
-		ID: id, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: fixture.symbol,
-		AssetClass: "option", Quantity: fixture.quantity, Status: "CLOSED",
+	record := syntheticOfflineFixtureRecord(id, fixture.symbol, fixture.asOf, fixture.quantity)
+	return record, store.addTrade(record)
+}
+
+// syntheticOfflineFixtureRecord is test-only, and is called only after the
+// enclosing fixture validation. No quote or trade observation becomes a fill.
+func syntheticOfflineFixtureRecord(id, symbol, asOf string, quantity float64) ShadowTrade {
+	day, _ := time.Parse("2006-01-02", asOf) // validated by the caller
+	return ShadowTrade{
+		ID: id, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: symbol,
+		AssetClass: "option", Quantity: quantity, Status: "CLOSED",
 		SignalTime: day, EntryTime: day, ExitTime: day,
 	}
-	return record, store.addTrade(record)
 }
 
 func TestOfflineOptionFixtureValidationAndJournal(t *testing.T) {
