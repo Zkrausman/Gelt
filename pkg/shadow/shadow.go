@@ -136,6 +136,11 @@ func readJSON[T any](path, name string) ([]T, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
+	return decodeJournalJSON[T](data, name)
+}
+
+// decodeJournalJSON is shared by the atomic file reader and supplied replay.
+func decodeJournalJSON[T any](data []byte, name string) ([]T, error) {
 	if len(data) == 0 {
 		return nil, fmt.Errorf("parse %s: journal is empty", name)
 	}
