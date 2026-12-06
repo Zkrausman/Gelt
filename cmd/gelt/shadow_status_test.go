@@ -1,0 +1,111 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gelt/pkg/shadow"
+)
+
+func TestShadowStatusRecordedRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	data := []byte(`[
+		{"id":"open-known","plan_name":"synthetic","symbol":"A","status":"OPEN","pnl_usd":1.25},
+		{"id":"open-zero","plan_name":"synthetic","symbol":"B","status":"OPEN","pnl_usd":0,"entry_price":10,"market_price":20},
+		{"id":"open-missing","plan_name":"synthetic","symbol":"C","status":"OPEN"},
+		{"id":"closed-gain","status":"CLOSED","pnl_usd":2},
+		{"id":"closed-loss","status":"CLOSED","pnl_usd":-0.5},
+		{"id":"closed-zero","status":"CLOSED","pnl_usd":0,"exit_price":10}
+	]`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := writeShadowStatus(shadow.NewStore(path, ""), &out, &diagnostic); code != 0 || diagnostic.Len() != 0 {
+		t.Fatalf("code=%d stderr=%q", code, diagnostic.String())
+	}
+	for _, want := range []string{
+		"RECORDED SIMULATION ONLY; NOT LIVE", `id="open-known" plan="synthetic" symbol="A" simulated_pnl_usd=1.25`,
+		`id="open-zero" plan="synthetic" symbol="B" simulated_pnl_usd=unknown`, `id="open-missing" plan="synthetic" symbol="C" simulated_pnl_usd=unknown`,
+		"Recorded entries: 6 (open=3 closed=3)", "Recorded open simulated P&L (USD): unknown (1/3 known)", "Recorded closed simulated P&L (USD): 1.5 (3/3 known)",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %s", want, out.String())
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(after, data) {
+		t.Fatalf("journal changed: %v", err)
+	}
+	files, err := os.ReadDir(filepath.Dir(path))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("unexpected side effects: %v %v", files, err)
+	}
+}
+
+func TestShadowStatusUnknownAndInvalid(t *testing.T) {
+	for _, test := range []struct {
+		name, data, want string
+		code             int
+	}{
+		{"empty", `[]`, "Recorded entries: 0 (open=0 closed=0)", 0},
+		{"missing P&L", `[{"id":"closed","status":"CLOSED","exit_price":10}]`, "Recorded closed simulated P&L (USD): unknown (0/1 known)", 0},
+		{"null P&L", `[{"id":"closed","status":"CLOSED","pnl_usd":null,"exit_price":10}]`, "Recorded closed simulated P&L (USD): unknown (0/1 known)", 0},
+		{"placeholder", `[{"id":"closed","status":"CLOSED","pnl_usd":0}]`, "Recorded closed simulated P&L (USD): unknown (0/1 known)", 0},
+		{"malformed", `[{`, "", 1},
+		{"bad status", `[{"id":"x","status":"UNKNOWN"}]`, "", 1},
+		{"duplicate IDs", `[{"id":"x","status":"CLOSED"},{"id":"X","status":"CLOSED"}]`, "", 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "shadow.json")
+			if err := os.WriteFile(path, []byte(test.data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, diagnostic bytes.Buffer
+			if got := writeShadowStatus(shadow.NewStore(path, ""), &out, &diagnostic); got != test.code {
+				t.Fatalf("code=%d, stderr=%s", got, diagnostic.String())
+			}
+			if test.code != 0 {
+				if out.Len() != 0 || diagnostic.Len() == 0 {
+					t.Fatal("failure must not print summary")
+				}
+			} else if !strings.Contains(out.String(), test.want) || diagnostic.Len() != 0 {
+				t.Fatalf("output=%q stderr=%q", out.String(), diagnostic.String())
+			}
+		})
+	}
+}
+
+func TestShadowStatusUnexpectedArguments(t *testing.T) {
+	var out, diagnostic bytes.Buffer
+	if code := runShadowStatus([]string{"--daemon"}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "Usage: gelt shadow-status\n" {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out.String(), diagnostic.String())
+	}
+}
+
+func TestShadowStatusDefaultJournalPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	var out, diagnostic bytes.Buffer
+	if code := runShadowStatus(nil, &out, &diagnostic); code != 0 || !strings.Contains(out.String(), "Recorded entries: 0 (open=0 closed=0)") || diagnostic.Len() != 0 {
+		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+	}
+	if _, err := os.Stat(filepath.Join(home, ".gelt")); !os.IsNotExist(err) {
+		t.Fatalf("read created a home directory: %v", err)
+	}
+	path := filepath.Join(home, ".gelt", "journals", "shadow_journal.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`[{"id":"recorded","status":"CLOSED","pnl_usd":-2}]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := runShadowStatus(nil, &out, &diagnostic); code != 0 || !strings.Contains(out.String(), "Recorded closed simulated P&L (USD): -2 (1/1 known)") || diagnostic.Len() != 0 {
+		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+	}
+}

@@ -133,6 +133,7 @@ const otherCommandHelp = `  version                              Show Gelt CLI v
   thesis                               Display logged trade rationales and Thneed self-doc history
   strategies / catalog                 Display Gelt Quantitative Strategy Catalog
   plan [active|list]                    Display active or available trading plans (activation is daemon-owned)
+  shadow-status                        Show recorded simulated shadow entries and P&L (not live)
   shadow                               Display live vs shadow trading plan performance leaderboard
   shadow cycles [--latest] [--symbol=] [--json] Emit full scan cycle snapshots
   shadow capital-rebaseline --acknowledge-empty-journal-rebaseline Clear a capital-integrity latch only after manually archiving the journal
