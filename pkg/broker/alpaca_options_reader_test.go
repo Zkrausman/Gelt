@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -23,8 +24,10 @@ const (
 	optionTestKey      = "synthetic-options-key"
 	optionTestSecret   = "synthetic-options-secret"
 	optionTestContract = `{"symbol":"AAPL260821C00200000","root_symbol":"AAPL","underlying_symbol":"AAPL","expiration_date":"2026-08-21","type":"call","status":"active","style":"american","strike_price":"200.000","multiplier":"100","size":"100","tradable":false,"open_interest":"0","open_interest_date":"2026-08-20"}`
-	optionTestSnapshot = `{"latestQuote":{"bp":0,"ap":0.25,"bs":0,"as":2,"t":"2026-08-20T14:03:04.123456789Z"},"latestTrade":{"p":0.10,"s":1,"t":"2026-08-20T14:03:00Z"},"greeks":{"delta":0,"gamma":1e-8,"theta":-0.125,"vega":null},"impliedVolatility":0.123456789012345678,"unknown":"synthetic-options-secret"}`
 )
+
+//go:embed testdata/m7-synthetic-option-snapshot.json.fixture
+var optionTestSnapshot string
 
 type optionFixtureStep struct {
 	host, path string

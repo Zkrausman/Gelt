@@ -163,15 +163,9 @@ func (r *OptionsReader) ReadSnapshots(ctx context.Context, key, secret string, s
 	if err := r.validate(ctx, key, secret); err != nil {
 		return OptionsReadReport{}, err
 	}
-	if len(symbols) == 0 || len(symbols) > 16 || !validOptionsFeed(feed) {
-		return OptionsReadReport{}, ErrOptionsReadConfig
-	}
-	selected := make(map[string]bool, len(symbols))
-	for _, symbol := range symbols {
-		if _, ok := parseOptionIdentity(symbol); !ok || selected[symbol] {
-			return OptionsReadReport{}, ErrOptionsReadConfig
-		}
-		selected[symbol] = true
+	selected, err := selectedOptionsSymbols(symbols, feed)
+	if err != nil {
+		return OptionsReadReport{}, err
 	}
 	query := url.Values{"symbols": {strings.Join(symbols, ",")}, "feed": {feed}}
 	return r.readPages(ctx, key, secret, optionsDataOrigin+optionsDataPath, query, "Market-data option snapshots", feed, func(obj map[string]any) ([]optionDisplayRow, error) {
@@ -179,7 +173,24 @@ func (r *OptionsReader) ReadSnapshots(ctx context.Context, key, secret string, s
 	}, selected)
 }
 
-type optionDisplayRow struct{ symbol, text string }
+func selectedOptionsSymbols(symbols []string, feed string) (map[string]bool, error) {
+	if len(symbols) == 0 || len(symbols) > 16 || !validOptionsFeed(feed) {
+		return nil, ErrOptionsReadConfig
+	}
+	selected := make(map[string]bool, len(symbols))
+	for _, symbol := range symbols {
+		if _, ok := parseOptionIdentity(symbol); !ok || selected[symbol] {
+			return nil, ErrOptionsReadConfig
+		}
+		selected[symbol] = true
+	}
+	return selected, nil
+}
+
+type optionDisplayRow struct {
+	symbol, text string
+	quote        *SuppliedOptionQuote
+}
 
 func (r *OptionsReader) readPages(ctx context.Context, key, secret, endpoint string, query url.Values, heading, feed string, decode func(map[string]any) ([]optionDisplayRow, error), selected map[string]bool) (OptionsReadReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -399,7 +410,7 @@ func contractDisplayRow(m map[string]any, underlying, expiry string) (optionDisp
 	if err != nil {
 		return optionDisplayRow{}, err
 	}
-	return optionDisplayRow{symbol, fmt.Sprintf("%s expiry=%s type=%s style=%s strike=%s multiplier=%s size=%s status=active reported-tradable=%t open-interest=%s close-price=%s", symbol, expiry, id.right, style, values[0], values[1], values[2], tradable, interest, closePrice)}, nil
+	return optionDisplayRow{symbol: symbol, text: fmt.Sprintf("%s expiry=%s type=%s style=%s strike=%s multiplier=%s size=%s status=active reported-tradable=%t open-interest=%s close-price=%s", symbol, expiry, id.right, style, values[0], values[1], values[2], tradable, interest, closePrice)}, nil
 }
 
 func optionalContractDatum(m map[string]any, valueName, dateName string, integer bool) (string, error) {
@@ -473,6 +484,7 @@ func snapshotTimestamp(m map[string]any) (string, error) {
 
 func snapshotDisplayRow(symbol string, m map[string]any) (optionDisplayRow, error) {
 	quoteText, tradeText := "quote=N/A", "trade=N/A"
+	var observation *SuppliedOptionQuote
 	if value := m["latestQuote"]; value != nil {
 		q, ok := value.(map[string]any)
 		if !ok {
@@ -499,6 +511,7 @@ func snapshotDisplayRow(symbol string, m map[string]any) (optionDisplayRow, erro
 			return optionDisplayRow{}, err
 		}
 		quoteText = fmt.Sprintf("quote bid=%s ask=%s bid-size=%s ask-size=%s at=%s", bid, ask, bidSize, askSize, ts)
+		observation = &SuppliedOptionQuote{Bid: bid, Ask: ask, Timestamp: ts}
 	}
 	if value := m["latestTrade"]; value != nil {
 		tr, ok := value.(map[string]any)
@@ -539,7 +552,7 @@ func snapshotDisplayRow(symbol string, m map[string]any) (optionDisplayRow, erro
 	if err != nil {
 		return optionDisplayRow{}, err
 	}
-	return optionDisplayRow{symbol, fmt.Sprintf("%s | %s | %s | IV=%s | %s", symbol, quoteText, tradeText, iv, strings.Join(values, " "))}, nil
+	return optionDisplayRow{symbol: symbol, text: fmt.Sprintf("%s | %s | %s | IV=%s | %s", symbol, quoteText, tradeText, iv, strings.Join(values, " ")), quote: observation}, nil
 }
 
 func renderOptionsReport(heading, feed string, rows map[string]string, selected map[string]bool, pages int) OptionsReadReport {

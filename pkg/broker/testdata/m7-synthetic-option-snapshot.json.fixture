@@ -1,0 +1,1 @@
+{"latestQuote":{"bp":0,"ap":0.25,"bs":0,"as":2,"t":"2026-08-20T14:03:04.123456789Z"},"latestTrade":{"p":0.10,"s":1,"t":"2026-08-20T14:03:00Z"},"greeks":{"delta":0,"gamma":1e-8,"theta":-0.125,"vega":null},"impliedVolatility":0.123456789012345678,"unknown":"synthetic-options-secret"}
