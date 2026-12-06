@@ -139,6 +139,9 @@ func main() {
 	case "paper-account":
 		os.Exit(runPaperAccount(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "shadow-status":
+		os.Exit(runShadowStatus(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "version":
 		os.Exit(runVersionCommand(os.Stdout, os.Stderr))
 
