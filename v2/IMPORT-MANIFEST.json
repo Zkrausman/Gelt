@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "d35319f4772b074f0cf30b6a009a2bc4fb2807a1cdb756314b777a4221de9220",
+      "sha256": "6242aa26d75f55bafb1f0df06057163923455ab5da4a3340a312e1405acf0fc7",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -392,7 +392,7 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "4df484b2c8dbf3345392fe023b2a846c8dc89601cdff9cebda1837590b71c1e0",
+      "sha256": "2316e645eeee361c3affa9d47fe935486c25bbd43cad5e875377ce122ec72ee4",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4876,6 +4876,38 @@
       "path": "web/lib/research-heading-states.test.ts",
       "sha256": "eb7199baeb498b9fd10bd16f58dfe7d051b53c16642484c098fa78bddbd7767d",
       "reason": "Static fictional research page heading hierarchy across empty, unavailable and admitted detail states."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/options-fixture/page.tsx",
+      "sha256": "0af15901624f8fc075beab951316eb4ef0a9e8d941a16cba5e3ad754c995a0be",
+      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/FictionalOptionsView.tsx",
+      "sha256": "e5b953a37da4cafd533dd4c213112d5cbc24b9999d4d55684808728bce442683",
+      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/fictional-options.ts",
+      "sha256": "ad66a39273edadb9461eb58228ea8f8e8e35bd0a00c2dc60d4b19dacfda964ac",
+      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/fictional-options.test.ts",
+      "sha256": "3f546ff7522a1aa1f2a1ea8161265a98e0dd767cad796583dfecf081fc6cfa33",
+      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
     }
   ],
   "retiredLocalEntries": []
