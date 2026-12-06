@@ -52,6 +52,11 @@ func NewPaperAccountReader(rawBaseURL string) (*PaperAccountReader, error) {
 	if err != nil {
 		return nil, ErrPaperAccountConfig
 	}
+	return &PaperAccountReader{baseURL: baseURL, client: newAlpacaReadOnlyHTTPClient()}, nil
+}
+
+// newAlpacaReadOnlyHTTPClient is shared by named, read-only endpoint readers.
+func newAlpacaReadOnlyHTTPClient() *http.Client {
 	// Do not inherit a mutable default client or environment proxy. A fresh
 	// connection also prevents automatic replay on a stale reused connection.
 	transport := &http.Transport{
@@ -63,16 +68,13 @@ func NewPaperAccountReader(rawBaseURL string) (*PaperAccountReader, error) {
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
 	}
-	return &PaperAccountReader{
-		baseURL: baseURL,
-		client: &http.Client{
-			Transport: transport,
-			Timeout:   10 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return ErrPaperAccountUnavailable
-			},
+	return &http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return ErrPaperAccountUnavailable
 		},
-	}, nil
+	}
 }
 
 func validPaperHeader(value string) bool {
