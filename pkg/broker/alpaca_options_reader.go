@@ -234,7 +234,11 @@ func (r *OptionsReader) readPages(ctx context.Context, key, secret, endpoint str
 }
 
 func validOptionsCursor(token, key, secret string) bool {
-	if len(token) == 0 || len(token) > 512 || strings.Contains(token, key) || strings.Contains(token, secret) {
+	return validOptionsCursorShape(token) && !strings.Contains(token, key) && !strings.Contains(token, secret)
+}
+
+func validOptionsCursorShape(token string) bool {
+	if len(token) == 0 || len(token) > 512 {
 		return false
 	}
 	for i := 0; i < len(token); i++ {
