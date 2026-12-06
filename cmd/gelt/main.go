@@ -136,6 +136,9 @@ func main() {
 	command := os.Args[1]
 
 	switch command {
+	case "paper-account":
+		os.Exit(runPaperAccount(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "shadow-status":
 		os.Exit(runShadowStatus(os.Args[2:], os.Stdout, os.Stderr))
 

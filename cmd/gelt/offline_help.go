@@ -119,7 +119,8 @@ func globalHelp(version string) string {
 		"Other commands:\n" + otherCommandHelp
 }
 
-const otherCommandHelp = `  version                              Show Gelt CLI version
+const otherCommandHelp = `  paper-account                        Explicit read-only paper account diagnostic (network)
+  version                              Show Gelt CLI version
   status / telemetry                   Show sample portfolio values (may contact a configured integration)
   risk                                 Display configured equity risk governance limits
   options-risk                         Display configured options risk governance limits
@@ -209,6 +210,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 			if args[1] == "offline" {
 				return true, writeOfflineHelp(offlineChooserHelp, stdout, stderr)
 			}
+			if args[1] == "paper-account" {
+				return true, writeOfflineHelp(paperAccountHelp, stdout, stderr)
+			}
 			if body, ok := offlineDetailHelp(args[1]); ok {
 				return true, writeOfflineHelp(body, stdout, stderr)
 			}
@@ -218,6 +222,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 		}
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		if args[0] == "paper-account" {
+			return true, writeOfflineHelp(paperAccountHelp, stdout, stderr)
+		}
 		if body, ok := offlineDetailHelp(args[0]); ok {
 			return true, writeOfflineHelp(body, stdout, stderr)
 		}
