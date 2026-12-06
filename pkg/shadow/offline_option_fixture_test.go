@@ -181,6 +181,14 @@ func TestOfflineOptionFixtureValidationAndJournal(t *testing.T) {
 	if !bytes.Equal(first, second) {
 		t.Fatal("independent journal runs produced different bytes")
 	}
+	// M5 consumes these exact persisted bytes through the actual CLI reader.
+	golden, err := os.ReadFile(filepath.Join("testdata", "m4-synthetic-shadow-journal.json.fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(first, golden) {
+		t.Fatal("generated M4 journal differs from the committed synthetic fixture")
+	}
 }
 
 func TestOfflineOptionInvalidFirstDoesNotCreateJournal(t *testing.T) {
