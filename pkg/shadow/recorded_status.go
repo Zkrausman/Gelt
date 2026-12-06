@@ -1,13 +1,22 @@
 package shadow
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"math"
+)
 
-// RecordedStatusEntry preserves the presence of the journal P&L field, which
-// ShadowTrade's float64 cannot distinguish from an absent or null value.
+const RecordedReplayMaxEntries = 4096
+
+var ErrRecordedReplayLimit = errors.New("recorded replay entry limit exceeded")
+
+// RecordedStatusEntry preserves field presence for journal P&L and slippage,
+// which ShadowTrade float64 fields cannot distinguish from absent or null.
 // An OPEN zero may be an unmarked entry, so it is conservatively unknown.
 type RecordedStatusEntry struct {
 	ShadowTrade
-	RecordedPnLUSD *float64 `json:"pnl_usd"`
+	RecordedPnLUSD      *float64 `json:"pnl_usd"`
+	RecordedSlippageUSD *float64 `json:"slippage_usd"`
 }
 
 // LoadRecordedStatus uses the same atomic journal JSON replay reader as Load
@@ -20,6 +29,23 @@ func (s *Store) LoadRecordedStatus() ([]RecordedStatusEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return validateRecordedStatus(entries)
+}
+
+// ReplayRecordedStatus applies the same JSON decoder and identity checks as
+// LoadRecordedStatus to already-supplied bytes, without filesystem operations.
+func ReplayRecordedStatus(data []byte) ([]RecordedStatusEntry, error) {
+	entries, err := decodeJournalJSON[RecordedStatusEntry](data, "shadow store")
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) > RecordedReplayMaxEntries {
+		return nil, ErrRecordedReplayLimit
+	}
+	return validateRecordedStatus(entries)
+}
+
+func validateRecordedStatus(entries []RecordedStatusEntry) ([]RecordedStatusEntry, error) {
 	for i := range entries {
 		e := &entries[i]
 		if !isCanonicalIdentity(e.ID) || (e.Status != "OPEN" && e.Status != "CLOSED") {
@@ -33,9 +59,37 @@ func (s *Store) LoadRecordedStatus() ([]RecordedStatusEntry, error) {
 				return nil, fmt.Errorf("ambiguous shadow record identity")
 			}
 		}
+		// Keep the embedded legacy field populated for callers while preserving
+		// field presence separately. A placeholder or incomplete simulated fill
+		// cannot establish even a zero slippage observation.
+		if e.RecordedSlippageUSD != nil {
+			e.ShadowTrade.SlippageUSD = *e.RecordedSlippageUSD
+			if !finiteNonnegative(*e.RecordedSlippageUSD) || !hasRecordedSimulatedFill(*e) {
+				e.RecordedSlippageUSD = nil
+			}
+		}
 		if e.RecordedPnLUSD != nil && *e.RecordedPnLUSD == 0 && (e.Status == "OPEN" || e.ExitPrice <= 0) {
 			e.RecordedPnLUSD = nil
 		}
 	}
 	return entries, nil
+}
+
+func finiteNonnegative(value float64) bool {
+	return value >= 0 && !math.IsInf(value, 0) && !math.IsNaN(value)
+}
+
+func hasRecordedSimulatedFill(e RecordedStatusEntry) bool {
+	for _, value := range []float64{e.Quantity, e.EntryPrice, e.MarketPrice, e.FillPrice} {
+		if !finiteNonnegative(value) || value == 0 {
+			return false
+		}
+	}
+	if e.EntryTime.IsZero() {
+		return false
+	}
+	if e.Status == "CLOSED" && (!finiteNonnegative(e.ExitPrice) || e.ExitPrice == 0 || e.ExitTime.IsZero() || e.ExitTime.Before(e.EntryTime)) {
+		return false
+	}
+	return true
 }

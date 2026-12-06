@@ -135,6 +135,7 @@ const otherCommandHelp = `  options-chain                        View supplied o
   thesis                               Display logged trade rationales and Thneed self-doc history
   strategies / catalog                 Display Gelt Quantitative Strategy Catalog
   plan [active|list]                    Display active or available trading plans (activation is daemon-owned)
+  shadow-metrics                       View supplied retrospective shadow journal metrics offline
   shadow-status                        Show recorded simulated shadow entries and P&L (not live)
   shadow                               Display live vs shadow trading plan performance leaderboard
   shadow cycles [--latest] [--symbol=] [--json] Emit full scan cycle snapshots
@@ -211,6 +212,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 			if args[1] == "offline" {
 				return true, writeOfflineHelp(offlineChooserHelp, stdout, stderr)
 			}
+			if args[1] == "shadow-metrics" {
+				return true, writeOfflineHelp(shadowMetricsHelp, stdout, stderr)
+			}
 			if args[1] == "options-chain" {
 				return true, writeOfflineHelp(optionsChainFixtureHelp, stdout, stderr)
 			}
@@ -226,6 +230,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 		}
 	}
 	if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+		if args[0] == "shadow-metrics" {
+			return true, writeOfflineHelp(shadowMetricsHelp, stdout, stderr)
+		}
 		if args[0] == "options-chain" {
 			return true, writeOfflineHelp(optionsChainFixtureHelp, stdout, stderr)
 		}
