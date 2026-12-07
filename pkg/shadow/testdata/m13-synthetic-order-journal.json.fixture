@@ -1,0 +1,39 @@
+[
+  {
+    "synthetic": true,
+    "kind": "REQUEST",
+    "order_id": "SYNTH-ORDER-A",
+    "event_id": "SYNTH-REQUEST-A",
+    "recorded_at": "2026-08-20T14:00:00Z",
+    "instrument": "FICTION-A",
+    "side": "BUY",
+    "quantity": 2,
+    "limit_cents": 125
+  },
+  {
+    "synthetic": true,
+    "kind": "ACKNOWLEDGMENT",
+    "order_id": "SYNTH-ORDER-A",
+    "event_id": "SYNTH-ACK-A",
+    "recorded_at": "2026-08-20T14:00:01Z"
+  },
+  {
+    "synthetic": true,
+    "kind": "FILL",
+    "order_id": "SYNTH-ORDER-A",
+    "event_id": "SYNTH-FILL-A",
+    "recorded_at": "2026-08-20T14:00:02Z",
+    "quantity": 1,
+    "fill_cents": 100,
+    "fee_cents": 0
+  },
+  {
+    "synthetic": true,
+    "kind": "FILL",
+    "order_id": "SYNTH-ORDER-A",
+    "event_id": "SYNTH-FILL-B",
+    "recorded_at": "2026-08-20T14:00:03Z",
+    "quantity": 1,
+    "fill_cents": 110
+  }
+]
