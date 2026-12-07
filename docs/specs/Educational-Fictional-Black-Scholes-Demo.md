@@ -1,19 +1,27 @@
 ---
 type: Specification
-title: M15 fixed fictional European Black-Scholes demonstration
-timestamp: 2026-12-06T00:00:00Z
-status: implementation-candidate
+title: M15 bounded European pricing library and fixed fictional demonstration
+timestamp: 2026-12-07T00:00:00Z
+status: implemented
 execution_enabled: false
 ---
 
 ## Scope
 
-`go run ./cmd/black-scholes-demo` is a standalone educational executable; it
-is not a Gelt operational CLI route or reusable exported pricing package. It
-has no external numerical arguments, symbols, files, provider data, credentials,
-position/account state, trading recommendation, or execution interfaces. It
-prints two hard-coded positive-time fictional examples and an exact-maturity
-example. Only no arguments or static `--help`/`-h` are accepted.
+M15 Part 1 provides `go run ./cmd/black-scholes-demo`, a fixed-input
+educational executable. M15 Part 2 extracts its numerical model into the
+standalone `gelt/pkg/pricing` Go package. The package exports `OptionType`
+(`Call` and `Put`), `Inputs`, `Result`, `Calculate`, `ImpliedVolatility`, and
+`ErrModelDomain`. Callers provide numerical assumptions directly; the package
+does not fetch market data or connect to providers, brokers, accounts, or order
+execution. Its output is a theoretical European model value and local Greeks,
+not a trading recommendation.
+
+The demo remains non-operational: it accepts only no arguments or static
+`--help`/`-h`, prints two hard-coded fictional positive-time examples and an
+exact-maturity example, and has no symbols, files, credentials, portfolio
+state, or execution interfaces. It calls `pkg/pricing` without changing its
+fixed examples or user-visible output.
 
 Brain R7 `knowledge/wiki/chart-options-library-shortlist.md` identifies Go
 standard math as a baseline and specifies limitations of the idealized European
@@ -35,23 +43,24 @@ settlement, early exercise, discrete dividends, adjusted deliverables, fees or
 market calibration. At exact maturity report intrinsic value only; IV and all
 positive-time Greeks are N/A, including at the strike.
 
-The internal helper admits only finite values, call/put, spot and strike in
-[0.01, 1e6], zero time or [1e-6, 10] years, rate [-1,1], continuous yield [0,1],
-and volatility [0.01,1]. These are local demo bounds, not operational policy or
-claims about general numerical stability. Negative/nonfinite theoretical value
-is rejected. IV demonstration inverts a hard-coded fictional reference target
-using a local bounded bisection (64 iterations, absolute residual 1e-10 and
-vega greater than 1e-6); boundary/unbracketed targets and low sensitivity are
-rejected. This is neither external price discovery nor a volatility forecast.
-Tolerances are fixed-sample test criteria, not general error/conditioning bounds.
+The package admits only finite inputs with call/put, spot and strike in
+[0.01, 1e6], zero time or [1e-6, 10] years, rate [-1,1], continuous yield
+[0,1], and volatility [0.01,1]. These are API bounds, not operational policy or
+claims about general numerical stability. Negative or nonfinite model results
+are rejected. Implied volatility uses bounded bisection over [0.01,1] for at
+most 64 iterations, requires an absolute price residual no greater than 1e-10
+and vega greater than 1e-6, and rejects targets outside the strict endpoint
+price bracket. This is neither external price discovery nor a volatility
+forecast. Tolerances are fixed-sample test criteria, not general
+error/conditioning bounds.
 
 ## Independent numerical reference
 
 For the two fixed samples, Python 3 standard-library `decimal` with 65 digits
 was used offline to compute a normal integral via 150 Taylor terms (rather than
 Go's Erfc), then centered differences with step 1e-12 for Greeks. Reference
-values are rounded to 17 decimal places in `main_test.go`. Reproducible reference
-method for only these small fixed cases:
+values are rounded to 17 decimal places in `pkg/pricing/pricing_test.go`.
+Reproducible reference method for only these small fixed cases:
 
 ```python
 from decimal import Decimal as D, getcontext
@@ -83,21 +92,23 @@ for kind, vals in [('call',['100','100','1','.05','0','.2']),
         (bump(3,1)-bump(3,-1))/(2*h)]])
 ```
 
-Changed files: `cmd/black-scholes-demo/main.go`, `cmd/black-scholes-demo/main_test.go`,
-and this specification. Unit tests check fixed independent reference values,
-fixed IV targets, dividend parity, finite differences, invalid arguments,
-expiry/near-expiry and numerical boundary rejection. No live or external market
-inputs are used.
+Changed files: `pkg/pricing/pricing.go`, `pkg/pricing/pricing_test.go`,
+`cmd/black-scholes-demo/main.go`, `cmd/black-scholes-demo/main_test.go`, and
+this specification. The public API documents its types, units, model
+assumptions, domain limits, expiry behavior, and IV inversion limits. Unit tests
+check independent reference values, fixed IV targets, continuous-yield parity,
+Greek signs and finite differences, valid and invalid domain boundaries,
+expiry/near-expiry behavior, and unbracketed or low-vega IV rejection. The demo
+test checks its fixed fictional output, static help, and refusal of numerical
+operands. No live or external market inputs are used; no module dependencies
+were added.
 
 ## Verification receipt
 
-Linux amd64, Go 1.26.1: focused demo unit tests with default CGO and
-`CGO_ENABLED=0`, CGO-disabled demo build, repository Go build/vet and full
-`go test -race ./...` passed. Demo race package elapsed 1.015s. `go list -deps`
-with CGO disabled reported only `gelt/cmd/black-scholes-demo` as nonstandard
-and no CgoFiles; `go version -m` confirmed `CGO_ENABLED=0`, go1.26.1, Linux
-amd64 and no nonstandard module dependencies. `go.mod`/`go.sum` unchanged;
-`git diff --check` passed. Compiled static help and fixed fictional CLI smoke
-succeeded. No calibration or external library comparison is claimed; the
-independent decimal arithmetic reference is the comparison baseline. Candidate
-awaits independent review.
+Linux amd64, Go 1.26.1: `go build -v ./...`, `go test -race ./...`, and
+`go vet ./...` passed. `go doc gelt/pkg/pricing` displays the exported API and
+model assumptions. Fixed fictional CLI output and static `--help` smoke checks
+passed. `git diff --check` passed. `go.mod` and `go.sum` are unchanged. No
+calibration or external library comparison is claimed; the independent decimal
+arithmetic reference is the comparison baseline. Repository-level checks were
+run with `GOTOOLCHAIN=go1.26.1` on this implementation candidate.
