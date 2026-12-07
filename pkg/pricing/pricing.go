@@ -113,13 +113,18 @@ func Calculate(in Inputs) (Result, error) {
 	result.Gamma = sd * pdf / (s * v * rootT)
 	result.Vega = s * sd * pdf * rootT
 	decay := -s * sd * pdf * v / (2 * rootT)
+	var priceOperandScale float64
 	if in.Option == Call {
-		result.Price = s*sd*normalCDF(d1) - k*kd*normalCDF(d2)
+		spotTerm, strikeTerm := s*sd*normalCDF(d1), k*kd*normalCDF(d2)
+		result.Price = spotTerm - strikeTerm
+		priceOperandScale = math.Abs(spotTerm) + math.Abs(strikeTerm)
 		result.Delta = sd * normalCDF(d1)
 		result.Theta = decay - r*k*kd*normalCDF(d2) + q*s*sd*normalCDF(d1)
 		result.Rho = k * t * kd * normalCDF(d2)
 	} else {
-		result.Price = k*kd*normalCDF(-d2) - s*sd*normalCDF(-d1)
+		strikeTerm, spotTerm := k*kd*normalCDF(-d2), s*sd*normalCDF(-d1)
+		result.Price = strikeTerm - spotTerm
+		priceOperandScale = math.Abs(strikeTerm) + math.Abs(spotTerm)
 		result.Delta = -sd * normalCDF(-d1)
 		result.Theta = decay + r*k*kd*normalCDF(-d2) - q*s*sd*normalCDF(-d1)
 		result.Rho = -k * t * kd * normalCDF(-d2)
@@ -130,7 +135,15 @@ func Calculate(in Inputs) (Result, error) {
 		}
 	}
 	if result.Price < 0 {
-		return Result{}, ErrModelDomain
+		// In the extreme tails, CDF terms can underflow to subnormals and
+		// round in the wrong order. Preserve the nonnegative option-price
+		// invariant within the CDF-weighted operands' roundoff envelope, with a
+		// subnormal allowance; larger negatives still indicate an invalid result.
+		roundoff := 32*(math.Nextafter(1, 2)-1)*priceOperandScale + 128*math.SmallestNonzeroFloat64
+		if result.Price < -roundoff {
+			return Result{}, ErrModelDomain
+		}
+		result.Price = 0
 	}
 	return result, nil
 }
