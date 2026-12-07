@@ -34,7 +34,7 @@ nonempty `OptionStressGrid`.
 Each position has a unique bounded ID, `call` or `put`, strike in
 `[0.01, 1e6]`, expiration from as-of through 3,650 24-hour days later, nonzero
 signed quantity in `[-10,000, 10,000]`, multiplier in `[1, 10,000]`, and
-caller-supplied annualized IV in `[0.01, 1]`. Repeated lots at the same expiry,
+caller-supplied annualized IV in `[0.01, 5]`. Repeated lots at the same expiry,
 type and strike must agree on IV.
 
 Each grid axis has 1-9 unique finite values. Spot multipliers are in

@@ -104,18 +104,22 @@ describe('M23 stress report parsing', () => {
     expect(parseM23StressReport(JSON.stringify(report)).iv_diagnostics.term_structure.points).toHaveLength(2);
   });
 
-  it('accepts M23 producer IV domain endpoints and rejects values outside that domain', () => {
+  it('accepts M23 producer IV values through 500% and rejects values above that domain', () => {
+    for (const volatility of [0.01, 1.5, 3, 5]) {
+      const report = m23();
+      report.iv_diagnostics.skew[0].minimum_iv = volatility;
+      report.iv_diagnostics.skew[0].median_iv = volatility;
+      report.iv_diagnostics.skew[0].maximum_iv = volatility;
+      const point = report.iv_diagnostics.term_structure.points[0];
+      point.minimum_iv = volatility;
+      point.median_iv = volatility;
+      point.maximum_iv = volatility;
+      const parsed = parseM23StressReport(JSON.stringify(report));
+      expect(parsed.iv_diagnostics.skew[0].maximum_iv).toBe(volatility);
+      expect(parsed.iv_diagnostics.term_structure.points[0].maximum_iv).toBe(volatility);
+    }
     const report = m23();
-    report.iv_diagnostics.skew[0].minimum_iv = 0.01;
-    report.iv_diagnostics.skew[0].median_iv = 0.01;
-    report.iv_diagnostics.skew[0].maximum_iv = 0.01;
-    const point = report.iv_diagnostics.term_structure.points[0];
-    point.minimum_iv = 1;
-    point.median_iv = 1;
-    point.maximum_iv = 1;
-    expect(parseM23StressReport(JSON.stringify(report)).iv_diagnostics.skew[0].minimum_iv).toBe(0.01);
-    expect(parseM23StressReport(JSON.stringify(report)).iv_diagnostics.term_structure.points[0].maximum_iv).toBe(1);
-    report.iv_diagnostics.term_structure.points[0].maximum_iv = 1.01;
+    report.iv_diagnostics.term_structure.points[0].maximum_iv = 5.01;
     expect(() => parseM23StressReport(JSON.stringify(report))).toThrow(OfflineAnalyticsError);
   });
 

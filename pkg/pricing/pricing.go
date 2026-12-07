@@ -12,9 +12,9 @@
 //
 // The supported domain is intentionally bounded: spot and strike are in
 // [0.01, 1e6], time is zero or in [1e-6, 10] years, rate is in [-1, 1],
-// continuous dividend yield is in [0, 1], and volatility is in [0.01, 1].
+// continuous dividend yield is in [0, 1], and volatility is in [0.01, 5].
 // These bounds are API input limits, not claims about general model accuracy
-// or conditioning. ImpliedVolatility searches only [0.01, 1] by bisection and
+// or conditioning. ImpliedVolatility searches only [0.01, 5] by bisection and
 // rejects targets outside the strict price bracket or solutions with very low
 // vega.
 package pricing
@@ -26,12 +26,12 @@ import (
 
 const (
 	minVolatility = 0.01
-	maxVolatility = 1.0
+	maxVolatility = 5.0
 )
 
 // ErrModelDomain reports an invalid input, an unbracketed implied-volatility
-// target, or a model result outside the supported numerical domain.
-var ErrModelDomain = errors.New("outside educational model domain")
+// target, or a model result outside the supported model domain.
+var ErrModelDomain = errors.New("outside model domain")
 
 // OptionType identifies a European vanilla option.
 type OptionType string
@@ -136,7 +136,7 @@ func Calculate(in Inputs) (Result, error) {
 }
 
 // ImpliedVolatility finds the volatility whose model price matches targetPrice.
-// It uses at most 64 bisection steps on [0.01, 1], requires the target to lie
+// It uses at most 64 bisection steps on [0.01, 5], requires the target to lie
 // strictly between the endpoint prices, and accepts convergence only when the
 // absolute price residual is at most 1e-10 and vega exceeds 1e-6. These fixed
 // limits do not imply accuracy in ill-conditioned regimes.

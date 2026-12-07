@@ -58,7 +58,7 @@ M23 provides its caller-supplied underlying label, as-of timestamp, reference
 spot, position count, and `caller_supplied_unverified` basis. Values use the
 caller quote units and explicit position multiplier. Delta/gamma are per
 underlying unit; theta per model year; vega/rho per absolute 1.0 change. IV
-diagnostics use the producer's annualized decimal IV input domain `[0.01, 1]`;
+diagnostics use the producer's annualized decimal IV input domain `[0.01, 5]`;
 axes use annualized decimal IV, additive decimal IV shocks, and elapsed
 24-hour decay days. IV skew slope is decimal IV per unit log-moneyness; term
 slope is decimal IV per ACT/365 year. Currency is not inferred.
@@ -125,10 +125,10 @@ That case passed in isolation; the complete worker/web suite passed with one to
 two workers as recorded above. No M24 code was implicated.
 
 First delta review changed the M22 null-Greek explanation to report only that
-values are unavailable, without inferring a reason; the M23 IV boundary concern
-was checked against the producer input validator, which bounds source IV to
-`[0.01, 1]`, and endpoint/out-of-domain tests now cover that contract. The
-mobile browser fixture also exercises the maximum accepted underlying-label
+values are unavailable, without inferring a reason. This delivery later widened
+the producer's IV domain to `[0.01, 5]`; the UI parser and tests now use the same
+inclusive ceiling, while additive scenario IV shifts remain bounded to `[-1, 1]`.
+The mobile browser fixture also exercises the maximum accepted underlying-label
 length to verify wrapping. Fresh independent functional and adversarial reviews
 found no actionable defects on reviewed head
 `27188e70168d33450997aaf4200c2314eb9d5f1a`. Exact-head hosted CI passed on

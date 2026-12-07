@@ -278,7 +278,7 @@ function parseValuation(value: unknown, required: number): StressValuation | nul
 }
 
 function validIVStats(minimum: unknown, median: unknown, maximum: unknown): boolean {
-  return finite(minimum) && finite(median) && finite(maximum) && minimum >= 0.01 && maximum <= 1 && minimum <= median && median <= maximum;
+  return finite(minimum) && finite(median) && finite(maximum) && minimum >= 0.01 && maximum <= 5 && minimum <= median && median <= maximum;
 }
 
 export function parseM23StressReport(source: string): M23StressReport {

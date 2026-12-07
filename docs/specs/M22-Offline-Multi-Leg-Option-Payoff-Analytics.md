@@ -47,7 +47,7 @@ Each structure contains two or four legs. Quantities are nonzero signed
 integers in `[-10,000, 10,000]`; multipliers are integers in `[1, 10,000]`;
 strike is in `[0.01, 1,000,000]`; per-share premium is in `[0, 1,000,000]`.
 For model valuation, each annualized volatility must be within the existing
-pricing domain `[0.01, 1]`. Nonfinite values or out-of-domain market values
+pricing domain `[0.01, 5]`. Nonfinite values or out-of-domain market values
 fail closed.
 
 Shape rules are deliberately narrow and order-independent:

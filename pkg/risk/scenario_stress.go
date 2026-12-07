@@ -17,7 +17,7 @@ const (
 	maxOptionStressPositionScenarioCells = 25_000
 	maxOptionStressDays                  = 3_650.0
 	minOptionStressVolatility            = 0.01
-	maxOptionStressVolatility            = 1.0
+	maxOptionStressVolatility            = 5.0
 )
 
 // ErrInvalidOptionStressInput reports malformed or unsupported caller data.

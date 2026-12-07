@@ -208,6 +208,28 @@ func TestAnalyzeStructureNetGreeksAndModelValue(t *testing.T) {
 	}
 }
 
+func TestAnalyzeStructureAcceptsExtendedVolatilityDomain(t *testing.T) {
+	market := StructureMarket{Spot: 100, Years: 1, Rate: .03, DividendYield: .01}
+	for _, volatility := range []float64{1.5, 3.0, 5.0} {
+		structure := OptionStructure{Kind: VerticalSpread, Legs: []StructureLeg{
+			{Option: Call, Strike: 100, Quantity: 1, Multiplier: 100, Volatility: volatility},
+			{Option: Call, Strike: 110, Quantity: -1, Multiplier: 100, Volatility: volatility},
+		}}
+		result, err := AnalyzeStructure(structure, market)
+		if err != nil || result.NetGreeks == nil || !finite(result.NetModelValue) {
+			t.Errorf("AnalyzeStructure at %.1f volatility = %+v, %v", volatility, result, err)
+		}
+	}
+
+	tooHigh := OptionStructure{Kind: VerticalSpread, Legs: []StructureLeg{
+		{Option: Call, Strike: 100, Quantity: 1, Multiplier: 100, Volatility: 5.01},
+		{Option: Call, Strike: 110, Quantity: -1, Multiplier: 100, Volatility: 5.01},
+	}}
+	if result, err := AnalyzeStructure(tooHigh, market); !errors.Is(err, ErrInvalidStructure) {
+		t.Fatalf("structure volatility above 5.0 accepted: %+v, %v", result, err)
+	}
+}
+
 func TestAnalyzeStructureExpiryKeepsIntrinsicValueAndNoGreeks(t *testing.T) {
 	structure := OptionStructure{Kind: Strangle, Legs: []StructureLeg{
 		{Option: Put, Strike: 90, Quantity: 1, Multiplier: 100, Premium: 2, Volatility: .2},
