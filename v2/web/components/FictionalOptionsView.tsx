@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { fictionalFixtures, inspectFictionalRows } from '../lib/fictional-options';
+import SuppliedOptionsEvidence from './SuppliedOptionsEvidence';
 
 const choices = { populated: 'Populated fixture', empty: 'Empty fixture', malformed: 'Malformed fixture' } as const;
 
@@ -16,7 +17,7 @@ export default function FictionalOptionsView() {
       <h1>Fictional option-chain observations</h1>
       <p>Inspect a fixed example of how call and put observations may be displayed. These rows are invented, not instrument identifiers, current prices, or trading guidance.</p>
     </header>
-    <section className="gelt-boundary" aria-label="Fixture safety boundary"><strong>Fictional data only · Trading disabled</strong><p>No provider connection, market refresh, account data or order controls. All numeric values are fictional display units.</p></section>
+    <section className="gelt-boundary" aria-label="Fixture safety boundary"><strong>Fictional example only · Trading disabled</strong><p>No provider connection, market refresh or order controls. The fixed table uses fictional display units; supplied reports below are separate and unverified.</p></section>
     <div className="gelt-panels" role="group" aria-label="Educational fixture examples">
       {Object.entries(choices).map(([key, label]) => <button type="button" key={key} aria-pressed={selected === key} onClick={() => setSelected(key as keyof typeof choices)}>{label}</button>)}
     </div>
@@ -40,6 +41,7 @@ export default function FictionalOptionsView() {
         <p className="dim mt-3">N/A means not supplied, not zero. A fictional bid and ask do not establish an executable price or actual liquidity.</p>
       </>}
     </section>
+    <SuppliedOptionsEvidence />
     <a href="/">Return to evidence workspace</a>
   </main>;
 }

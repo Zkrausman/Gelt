@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,8 +84,58 @@ try {
   await page.getByRole('button', { name: 'Populated fixture' }).click();
   await table.waitFor();
   assert.equal(await table.getByRole('row').count(), 5);
+  const evidenceFile = page.getByLabel('Choose report file (up to 256 KiB)');
+  const loadEvidence = async (name, text) => evidenceFile.setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(text) });
+  const statusReport = `GELT SHADOW STATUS (RECORDED SIMULATION ONLY; NOT LIVE)
+Journal rows only; no market refresh, account or capital-integrity assertion.
+Recorded entries: 0 (open=0 closed=0)
+Recorded open simulated P&L (USD): unknown (0/0 known)
+Recorded closed simulated P&L (USD): unknown (0/0 known)
+`;
+  await loadEvidence('status.txt',statusReport);
+  await page.getByRole('heading',{name:'Recorded shadow status (shadow-status)'}).waitFor();
+  assert.equal(await page.locator('pre').textContent(),statusReport);
+  assert.ok(await page.getByText('N/A — not supplied by this CLI output.').isVisible());
+  const optionsReport = `OFFLINE FIXTURE ONLY — live lookup, source and page linkage unverified
+READ-ONLY OPTIONS INFORMATION — not execution authority or advice
+Supplied fixture option chain — declared underlying=DEMO expiry=2026-08-21
+Requested feed: opra (entitlement and freshness unverified)
+Returned records: 1 | completed pages: 1
+DEMO260821C00200000 | quote bid=0 ask=0.25 bid-size=0 ask-size=2 at=2026-08-20T14:03:04.123456789Z | trade=N/A | IV=N/A | delta=N/A gamma=N/A theta=N/A vega=N/A rho=N/A
+N/A means not supplied, not zero. No account or order permission verified.
+`;
+  await loadEvidence('options.txt',optionsReport);
+  await page.getByRole('heading',{name:'Offline options-chain fixture report'}).waitFor();
+  assert.equal(await page.locator('time').textContent(),'2026-08-20T14:03:04.123456789Z');
+  assert.equal(await page.locator('pre').textContent(),optionsReport);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (screenshotDir) await page.screenshot({ path: join(screenshotDir,'supplied-narrow.png'), fullPage:true });
+  await page.setViewportSize({width:1280,height:800});
+  if (screenshotDir) await page.screenshot({ path: join(screenshotDir,'supplied-desktop.png'), fullPage:true });
+  const receiptRows = JSON.parse(readFileSync(join(root,'pkg/shadow/testdata/m13-synthetic-order-journal.json.fixture'),'utf8'));
+  const receiptReport = JSON.stringify({ source:'SYNTHETIC-FIXTURE-ONLY', state:'FULL_FILL_RECORDED', requested_quantity:2, acknowledgment_recorded:true, recorded_fill_quantity:2, records:receiptRows },null,2)+'\n';
+  await loadEvidence('receipt.json',receiptReport);
+  await page.getByRole('heading',{name:'Synthetic order-journal receipt (shadow-receipt)'}).waitFor();
+  assert.equal(await page.locator('time').count(),4);
+  assert.equal(await page.locator('pre').textContent(),receiptReport);
+  await loadEvidence('account.txt','Paper account diagnostic: read validated (read-only; not execution authority).\n');
+  await page.getByRole('heading',{name:'Paper-account diagnostic confirmation'}).waitFor();
+  assert.ok(await page.getByText('Confirmation text only; balances, account identity, permissions and execution authority are unavailable.').isVisible());
+  await loadEvidence('bad.txt','APCA_API_KEY_ID=synthetic-private-canary');
+  await page.getByRole('status').filter({hasText:'Unsupported or malformed report'}).waitFor();
+  assert.equal(await page.locator('pre').count(),0);
+  assert.equal(await page.getByText('synthetic-private-canary',{exact:false}).count(),0);
+  await loadEvidence('empty.txt','');
+  await page.getByRole('status').filter({hasText:'Supplied report is empty'}).waitFor();
+  await loadEvidence('large.txt','x'.repeat(256*1024+1));
+  await page.getByRole('status').filter({hasText:'Report exceeds the local 256 KiB limit'}).waitFor();
+  await loadEvidence('status.txt',statusReport);
+  await page.getByRole('heading',{name:'Recorded shadow status (shadow-status)'}).waitFor();
+  await page.getByRole('button',{name:'Clear supplied report'}).focus(); await page.keyboard.press('Enter');
+  await page.getByRole('status').filter({hasText:'No report supplied'}).waitFor();
+  assert.equal(await page.locator('pre').count(),0);
   assert.deepEqual(unexpected, [], 'no external or API requests');
-  console.log('PASS fictional options fixture: actual Next navigation, semantic rows, zero and N/A, desktop/narrow, keyboard, empty, malformed, return to populated; no provider/API calls');
+  console.log('PASS fictional options fixture: actual Next navigation, semantic rows, zero and N/A, desktop/narrow, keyboard, empty, malformed, return to populated; supplied CLI reports, source/time labels, unavailable and clearing; no provider/API calls');
 } finally {
   await browser?.close();
   if (web.exitCode === null && web.signalCode === null) { web.kill('SIGTERM'); await Promise.race([webExited, delay(3000)]); }
