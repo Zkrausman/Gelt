@@ -59,23 +59,26 @@ a market freshness rule.
 - `pkg/options/replay/README.md`: provenance, scope, and offline run notes.
 - This specification.
 
-Local verification on Linux candidate `fec0253` passed:
+Local verification on Linux candidate `66855a0` passed:
 
+- `/usr/bin/go test ./pkg/options/replay -run 'TestReplayFixtureRejectsMalformedDuplicateUnknownAndOversizedInputs' -count=1`
 - `/usr/bin/go test ./pkg/options/replay -run 'TestLocalCapture' -count=1`
+- `/usr/bin/go test ./pkg/options/replay`
 - `/usr/bin/go test ./...`
 - `/usr/bin/go test -race ./...`
 - `/usr/bin/go vet ./...`
 - `/usr/bin/go build ./...`
-- `git diff --check`
+- `git diff --check 60a90ce287d016239a4554b067cb08dd94bad7bd 66855a0`
 
 Initial independent functional and adversarial reviews found two medium
 issues: a path-check/open symlink race and a FIFO open that could block before
 type validation. The fixes are in `fdd23a6` and `fec0253`; fresh functional
 and adversarial remediation reviews confirmed each fix and reported no
 blocker/high finding. The complete review at `e95eef7` found a low/medium
-schema strictness gap because Go accepts case-folded JSON field names; this
-remediation enforces exact tag spelling and adds alternate-case rejection
-cases. A fresh delta review and exact-head hosted CI are delivery gates and
+schema strictness gap because Go accepts case-folded JSON field names; the
+fix at `66855a0` enforces exact tag spelling and adds alternate-case rejection
+cases. Fresh functional and adversarial delta reviews confirmed this fix with
+no blocker/high finding. The final complete review and exact-head hosted CI
 are recorded with the PR. No new dependencies are introduced.
 
 ## Remaining limits
