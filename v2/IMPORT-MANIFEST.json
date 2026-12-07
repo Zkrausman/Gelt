@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "4b62f03e4e74164f0502ed7ee7a49bc0de8f16c87d8715f51b02cc2f7da86ae0",
+      "sha256": "fd9f8a3e3cfccc61bf12d58e4c5e715a79b43df07e62d4d25fc698c555b5b793",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -392,7 +392,7 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "2316e645eeee361c3affa9d47fe935486c25bbd43cad5e875377ce122ec72ee4",
+      "sha256": "a46e05dfeb9b0ca22927dd5b0d2345286bd1ffbe53efafe81aa5bf8f7fc48f2c",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4770,7 +4770,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/WorkspaceNavigation.tsx",
-      "sha256": "7d60e5c58d18d111714a7519a89eaabd6d8a07811e56a2aa4a216e12e67d590a",
+      "sha256": "be37a9fa2cf3a8ad4ad2f1eb45abbd2ba3f3a48deb7aed29077addb18c1dcd16",
       "reason": "Current-page indication for existing shared navigation links; presentation only, existing destinations and trading-disabled notice retained."
     },
     {
@@ -4778,7 +4778,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "e2ce2a094fcad3081cbe317b2929029ebdbae27036cee294ff5fd7b70fb23ac7",
+      "sha256": "0dbcf7d7938e1ef26a6d38eacd00191291e74922e255b44ead82be503697ec76",
       "reason": "Offline static route and presentation regression checks; no new routes or runtime behavior tested."
     },
     {
@@ -4940,6 +4940,46 @@
       "path": "web/lib/fictional-options.generated.json",
       "sha256": "b8c9d4a79842c2aca90f5e3da2d0922233eb98a4dca62c3aa1a46c0d91cdb18f",
       "reason": "M17 deterministic fixture model outputs generated offline through pkg/pricing."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "AGENTS.md",
+      "sha256": "94df8c9fafa6cc6071caa1cad27a42032cd5fa11036b67b8c594d43d0e96ae85",
+      "reason": "Tracked Gelt V2 agent guardrails; local governance file, not an upstream import. Added to close the existing inventory mismatch without changing its contents."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/backtest-risk/page.tsx",
+      "sha256": "a1da2515d2ac895ab2ae3a0bf5c7c3daf68eea67ed4c3e34fc172ef66548bfc9",
+      "reason": "M21 local-only, read-only Backtest and Portfolio Greeks/Risk page entry."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/BacktestRiskView.tsx",
+      "sha256": "cd9a00b221f7ae829482695228233ee0c61983991814e8308bca87cba2fbf5e1",
+      "reason": "M21 explicitly selected local M19/M20 report display, provenance, units, coverage, and unavailable states."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/backtest-risk.test.ts",
+      "sha256": "28fd2a130eacafecf95809586d4c36ee8cf03c5a9d23209e12000e0ef29a7d7f",
+      "reason": "M21 parser schema, duplicate-key, value, coverage, and limit-state regression tests."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/backtest-risk.ts",
+      "sha256": "600d00a88c7e67c830c49089411b62ffb2ef2817b97db357a19bd3c7565e4893",
+      "reason": "M21 bounded offline M19/M20 JSON parsing with strict schema and consistency checks."
     }
   ],
   "retiredLocalEntries": []

@@ -9,6 +9,7 @@ const destinations = [
   ['/research', 'Evidence'],
   ['/orders', 'Readiness'],
   ['/simulation', 'Synthetic test results'],
+  ['/backtest-risk', 'Backtest &amp; Portfolio Risk'],
   ['/history', 'History'],
   ['/connect', 'Owner session'],
 ] as const;
@@ -17,16 +18,16 @@ const links = (markup: string) => [...markup.matchAll(/<a\b[^>]*>[^<]*<\/a>/g)].
 const current = (markup: string) => links(markup).filter(link => link.includes('aria-current="page"'));
 
 describe('offline shared navigation current-page indication', () => {
-  it.each(destinations)('N01–N06 indicates only the matching existing route %s', (path) => {
+  it.each(destinations)('N01–N07 indicates only the matching existing route %s', (path) => {
     const html = render(path);
     expect(current(html)).toHaveLength(1);
     expect(current(html)[0]).toContain(`href="${path}"`);
     expect(links(html)).toHaveLength(destinations.length);
   });
-  it.each(['/unknown', '/research-not-a-route', null])('N07 does not falsely indicate an unmatched path %s', path => {
+  it.each(['/unknown', '/research-not-a-route', null])('N08 does not falsely indicate an unmatched path %s', path => {
     expect(current(render(path))).toHaveLength(0);
   });
-  it('N08 preserves labels, destinations, navigation landmark, and disabled notice', () => {
+  it('N09 preserves labels, destinations, navigation landmark, and disabled notice', () => {
     const html = render('/history');
     for (const [path, label] of destinations) {
       expect(links(html).some(link => link.includes(`href="${path}"`) && link.endsWith(`>${label}</a>`))).toBe(true);
@@ -34,13 +35,13 @@ describe('offline shared navigation current-page indication', () => {
     expect(html).toContain('<nav aria-label="Gelt navigation">');
     expect(html).toContain('<span class="gelt-disabled">Trading disabled</span>');
   });
-  it('N09 uses a persistent non-color current-page decoration distinct from hover', () => {
+  it('N10 uses a persistent non-color current-page decoration distinct from hover', () => {
     const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
     expect(current(render('/research'))).toHaveLength(1);
     expect(css).toMatch(/\.gelt-header a\[aria-current="page"\]\s*\{[^}]*text-decoration:\s*underline double;/);
     expect(css).toContain('a:hover { text-decoration: underline; }');
   });
-  it('N10 uses a client leaf for the pathname and retains server layout and focus/wrapping rules', () => {
+  it('N11 uses a client leaf for the pathname and retains server layout and focus/wrapping rules', () => {
     const component = readFileSync(new URL('../components/WorkspaceNavigation.tsx', import.meta.url), 'utf8');
     const layout = readFileSync(new URL('../app/layout.tsx', import.meta.url), 'utf8');
     const css = readFileSync(new URL('../app/globals.css', import.meta.url), 'utf8');
