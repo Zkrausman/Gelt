@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 
 	"gelt/pkg/broker"
@@ -85,14 +87,105 @@ func parseOptionsPaperEnv(data string) (optionsPaperConfig, error) {
 	return optionsPaperConfig{base, key, secret}, nil
 }
 
-type optionsChainRead func(context.Context, optionsPaperConfig, string, string, string) (broker.OptionsReadReport, error)
+type optionsChainRead func(context.Context, optionsPaperConfig, string, string, string, broker.OptionsChainFilters) (broker.OptionsReadReport, error)
 
-func readOptionsChain(ctx context.Context, credentials optionsPaperConfig, underlying, expiry, feed string) (broker.OptionsReadReport, error) {
+func readOptionsChain(ctx context.Context, credentials optionsPaperConfig, underlying, expiry, feed string, filters broker.OptionsChainFilters) (broker.OptionsReadReport, error) {
 	r, err := broker.NewOptionsReader(credentials.base)
 	if err != nil {
 		return broker.OptionsReadReport{}, err
 	}
-	return r.ReadChain(ctx, credentials.key, credentials.secret, underlying, expiry, feed)
+	return r.ReadChainFiltered(ctx, credentials.key, credentials.secret, underlying, expiry, feed, filters)
+}
+
+type optionsChainLookupSelection struct {
+	underlying string
+	expiry     string
+	feed       string
+	filters    broker.OptionsChainFilters
+	json       bool
+}
+
+func parseOptionsChainLookupArgs(args []string) (optionsChainLookupSelection, error) {
+	selection := optionsChainLookupSelection{filters: broker.OptionsChainFilters{MaxPages: 20}}
+	positionals := make([]string, 0, 3)
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			positionals = append(positionals, args[i+1:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "--") {
+			if strings.HasPrefix(arg, "-") {
+				return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+			}
+			positionals = append(positionals, arg)
+			continue
+		}
+		nameValue, value, hasValue := strings.Cut(strings.TrimPrefix(arg, "--"), "=")
+		name := nameValue
+		if seen[name] {
+			return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+		}
+		seen[name] = true
+		if name == "json" {
+			if hasValue {
+				return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+			}
+			selection.json = true
+			continue
+		}
+		switch name {
+		case "strike-min", "strike-max", "type", "max-pages":
+		default:
+			return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+		}
+		if !hasValue {
+			if i+1 >= len(args) || args[i+1] == "--" || strings.HasPrefix(args[i+1], "--") {
+				return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+			}
+			i++
+			value = args[i]
+		}
+		if value == "" {
+			return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+		}
+		switch name {
+		case "strike-min":
+			selection.filters.StrikeMin = value
+		case "strike-max":
+			selection.filters.StrikeMax = value
+		case "type":
+			selection.filters.Type = value
+		case "max-pages":
+			maxPages, err := strconv.Atoi(value)
+			if err != nil || maxPages < 1 || maxPages > 50 {
+				return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+			}
+			selection.filters.MaxPages = maxPages
+		}
+	}
+	if len(positionals) != 3 {
+		return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+	}
+	selection.underlying, selection.expiry, selection.feed = positionals[0], positionals[1], positionals[2]
+	if broker.ValidateOptionsChainSelection(selection.underlying, selection.expiry, selection.feed) != nil || broker.ValidateOptionsChainFilters(selection.filters) != nil {
+		return optionsChainLookupSelection{}, broker.ErrOptionsReadConfig
+	}
+	return selection, nil
+}
+
+type optionsChainJSONReport struct {
+	Underlying       string `json:"underlying"`
+	Expiry           string `json:"expiry"`
+	Feed             string `json:"feed"`
+	StrikeMin        string `json:"strike_min,omitempty"`
+	StrikeMax        string `json:"strike_max,omitempty"`
+	Type             string `json:"type,omitempty"`
+	Records          int    `json:"records"`
+	Pages            int    `json:"pages"`
+	MissingSnapshots int    `json:"missing_snapshots"`
+	Text             string `json:"text"`
 }
 
 func runOptionsChain(args []string, stdout, stderr io.Writer) int {
@@ -109,7 +202,8 @@ func runOptionsChainLookup(ctx context.Context, args []string, stdout, stderr io
 		}
 		return 1
 	}
-	if len(args) != 3 || broker.ValidateOptionsChainSelection(args[0], args[1], args[2]) != nil {
+	selection, err := parseOptionsChainLookupArgs(args)
+	if err != nil {
 		return fail("invalid_arguments")
 	}
 	if stdout == nil {
@@ -119,7 +213,7 @@ func runOptionsChainLookup(ctx context.Context, args []string, stdout, stderr io
 	if err != nil {
 		return fail("invalid_configuration")
 	}
-	report, err := read(ctx, credentials, args[0], args[1], args[2])
+	report, err := read(ctx, credentials, selection.underlying, selection.expiry, selection.feed, selection.filters)
 	if err != nil {
 		switch {
 		case errors.Is(err, broker.ErrOptionsReadConfig):
@@ -136,6 +230,18 @@ func runOptionsChainLookup(ctx context.Context, args []string, stdout, stderr io
 		return fail("invalid_response")
 	}
 	text := "EXPLICIT READ-ONLY MARKET-DATA LOOKUP — validated paper configuration; entitlement and freshness unverified\n" + report.Text
+	if selection.json {
+		payload, err := json.Marshal(optionsChainJSONReport{
+			Underlying: selection.underlying, Expiry: selection.expiry, Feed: selection.feed,
+			StrikeMin: selection.filters.StrikeMin, StrikeMax: selection.filters.StrikeMax,
+			Type: selection.filters.Type, Records: report.Records, Pages: report.Pages,
+			MissingSnapshots: report.MissingSnapshots, Text: text,
+		})
+		if err != nil {
+			return fail("invalid_response")
+		}
+		text = string(payload) + "\n"
+	}
 	if n, err := io.WriteString(stdout, text); err != nil || n != len(text) {
 		return fail("output_error")
 	}

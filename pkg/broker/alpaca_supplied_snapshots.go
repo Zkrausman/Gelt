@@ -31,7 +31,7 @@ func DecodeSuppliedOptionSnapshots(raw []byte, symbols []string, declaredFeed st
 	if err != nil {
 		return SuppliedOptionsPage{}, err
 	}
-	if len(raw) > optionsBodyLimit {
+	if len(raw) > optionsFixtureBodyLimit {
 		return SuppliedOptionsPage{}, ErrOptionsReadResponse
 	}
 	obj, err := decodeOptionsObject(raw)
@@ -42,7 +42,7 @@ func DecodeSuppliedOptionSnapshots(raw []byte, symbols []string, declaredFeed st
 	if !present || token != nil {
 		return SuppliedOptionsPage{}, ErrOptionsReadResponse
 	}
-	rows, err := snapshotDisplayRows(obj, func(symbol string) bool { return selected[symbol] })
+	rows, err := snapshotDisplayRows(obj, func(symbol string) bool { return selected[symbol] }, optionsPageSize)
 	if err != nil {
 		return SuppliedOptionsPage{}, err
 	}
