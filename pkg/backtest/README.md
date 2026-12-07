@@ -49,6 +49,36 @@ cash, fees, margin, exercise/assignment, liquidation, strategy, recommendation,
 provider, account, or execution semantics. Monetary and Greek calculations use
 bounded `float64` values and are numerical analytics, not exact accounting.
 
+## Offline multi-leg option structures (M22)
+
+`AnalyzeOptionStructures` groups explicitly supplied position IDs from the
+historical option analytics input into equal-size call/put vertical spreads,
+iron condors, straddles or strangles. Each position must be assigned to exactly
+one shape, and legs within a shape must share an underlying and expiration.
+The API returns a static expiration payoff profile plus structure-level marks
+over the caller-supplied snapshots. The existing `AnalyzeOptionPositions`
+result remains available alongside the grouped view.
+
+Expiration P&L uses each position's supplied entry premium, signed quantity
+(positive long, negative short), explicit contract multiplier and terminal
+intrinsic payoff for underlying prices `S >= 0`. Profile extrema are signed P&L
+values: maximum profit is the greatest value, while maximum loss is the least
+(normally negative). Unbounded tail values are flagged explicitly.
+Breakevens include isolated roots and flat zero-payoff intervals; the numeric
+zero tolerance is 32 machine epsilons relative to the sum of absolute leg
+contributions at each strike.
+
+At a historical snapshot, complete midpoint market value and unrealized P&L
+are signed sums of active legs. Structure model value and net Greeks are
+available only if every leg supplies the corresponding model result. Before
+all legs' supplied entry instants, structure totals are nil and the status is
+`structure_incomplete`; at exact expiry intrinsic model value can remain
+available while Greeks are nil. Missing quotes for active lots reject the
+request rather than silently creating partial totals. This offline API infers
+no fills, exercise, assignment, cash flows, recommendations or execution.
+See the [M22 specification](../../docs/specs/M22-Offline-Multi-Leg-Option-Payoff-Analytics.md)
+for supported shapes, bounds and assumptions.
+
 ## Opt-in causal replay (TASK_010-A)
 
 `Engine.Run` and the existing `gelt backtest` command retain the legacy model
