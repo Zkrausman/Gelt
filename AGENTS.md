@@ -18,7 +18,7 @@ Gelt is a real trading product owned by Zack, currently operating in **Tier 2 (A
 * **Tier 2 — Alpaca Paper-Only (ACTIVE & AUTHORIZED):** Owner Zack explicitly authorizes implementing, testing, and running Alpaca paper-only workflows in Gelt — including paper account reads, options-chain lookups, **paper-only order submission, status polling, cancellation, shadow-order journaling, strategy/risk-guard runners, and live paper UI wiring**. Every paper account/order client must validate the exact HTTPS paper base `https://paper-api.alpaca.markets` (optional `/v2` and trailing slash) and fail closed on any live, alternative, or ambiguous endpoint. Keep `.env` paper credentials private and never log secrets.
 * **Tier 3 — Real Money (LOCKED):** No real-money operation, live broker endpoint (`https://api.alpaca.markets`), live order route, or live-account activation is authorized until Zack explicitly upgrades Tier 3 in this file. Never introduce a live fallback or weaken risk/circuit-breaker safeguards.
 
-**Historical scope:** The `ZAR-213` and `ZAR-215` sections below govern only the historical V2 baseline (`v2/` M2–M4) and durable ledger internals; they do **not** prohibit V1 Go Tier 2 Alpaca paper-only adapters, order-submission clients, strategy runners, or UI wiring. All existing repository verification (`go test -race ./...`), review, and Linux-only delivery gates still apply.
+**Scoped V2 rules:** Historical `ZAR-213` and `ZAR-215` V2 baseline and durable ledger constraints live in [v2/AGENTS.md](v2/AGENTS.md) and apply only inside `v2/`; they do **not** restrict V1 Go Tier 2 Alpaca paper-only adapters, pricing, backtesting, risk engines, or UI wiring. All existing repository verification (`go test -race ./...`), review, and Linux-only delivery gates still apply.
 
 ## 1. Core Language & Tooling
 *   **Checkout and commands:** Run repository commands from the checkout root (`git rev-parse --show-toplevel`). Paths below are relative to that root.
@@ -63,38 +63,7 @@ Gelt is a real trading product owned by Zack, currently operating in **Tier 2 (A
 
 -   See [Architecture](.context/architecture.md) for system design details.
 -   See [Product](.context/product.md) for product goals and features.
-
-## ZAR-213 additive V2 supplement (2026-09-18)
-
-The rules above continue to govern all V1 Go code; Go 1.26.1 build/race/vet CI
-is preserved. V2 alone uses Node 22/TypeScript, Next.js/React `v2/web`, upstream
-market/analysis `v2/server` and separate non-executing `v2/worker`. This approved
-supplement does not migrate or erase V1 language/telemetry/concurrency policy.
-Run these additive checks from the checkout root. Install via the retained
-`v2/package-lock.json`; run V2 unit tests/build/offline smoke alongside Go checks.
-See `docs/specs/ZAR-213-V2-Baseline.md` and `v2/README.md` for the precise commands.
-
-Market/analysis data is not broker execution truth. Future worker alone owns the
-execution ledger; UI/BFF is not execution authority. No generic MCP proxy or V1
-order fallback. Exact decimals, explicit user confirmation, fee-inclusive ≤$10,
-fail-closed unknown outcomes/manual reconciliation and protected-route
-session/Origin/Host/CSRF controls are downstream requirements, not M2 features.
-Keep M2 local-only and disabled; do not introduce provider/broker credentials,
-order routes, deployment activation or fabricated telemetry. Never treat optional
-upstream AI/portfolio API-key controls as execution security.
-
-## ZAR-215 durable execution ledger constraints
-
-M4 uses one lifecycle-owned worker `better-sqlite3` connection, explicit separate
-private provisioning, WAL/FULL and a persistent non-stealable writer marker. No
-public ledger write route, dispatcher, provider invocation or order state machine.
-Monetary values are bounded exact decimal strings, never JS/SQLite floating point.
-Requested order values must never stand in for actual observed executions/fees.
-Every read and append must use transaction-local canonical/relational replay of
-stored facts and compare the persisted projection; neither cached projections nor
-schema-only timeline decoding are safe. Corruption/uncertain persistence poisons
-the handle and retains ownership. See `v2/LEDGER-API.md` and
-`v2/LEDGER-OPERATIONS.md`; preserve all M3 security and native Windows tests.
+-   See [V2 Scoped Rules](v2/AGENTS.md) for `ZAR-213`/`ZAR-215` constraints when working inside `v2/`.
 
 ## Owner-authorized Linux-only delivery scope (2026-10-13)
 
