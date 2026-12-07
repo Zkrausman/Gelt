@@ -1,0 +1,65 @@
+---
+type: Specification
+title: Offline options replay regression suite
+timestamp: 2026-12-07T00:00:00Z
+status: candidate
+execution_enabled: false
+---
+
+## Scope and provenance
+
+This change adds a standalone deterministic regression suite for existing
+offline pricing, supplied-position analytics, descriptive risk reporting, and
+expiration-payoff functions. The suite only uses fixed local JSON and pure Go
+APIs. It makes no market-data or broker calls, reads no credentials, and adds
+no strategy, recommendation, order, or execution path.
+
+The repository had no SPY options-chain capture with verified public
+redistribution rights. The committed fixture is explicitly labeled
+`representative_synthetic` / `not_applicable_constructed`; its prices,
+timestamps, positions, risk limits, and quote/trade observations are
+fictional test values. It is not provider data or a licensed market-data
+artifact. The suite separately accepts an explicitly selected local recorded
+capture with `local_recorded_capture` / `local_only_not_reviewed` provenance;
+that file is not committed or treated as public evidence.
+
+## Implemented regression behavior
+
+The constructed SPY fixture covers a deliberately wide quote, a stale trade,
+and a missing bid alongside a recent trade. Tests assert stable model price,
+delta, gamma, vega, IV and put/call parity values; quote-midpoint marking;
+descriptive supplied-position risk coverage and limit status; and the maximum
+profit, maximum loss, breakeven, and sample expiration values for a two-leg
+call vertical. Incomplete-position inputs deterministically fail closed in
+the portfolio analytics API and remain unavailable in risk calculations
+rather than becoming zero. Repeated output bytes are compared for identical
+inputs.
+
+Fixture parsing rejects unknown fields, duplicate keys, truncated input,
+missing required fields, invalid timestamps/symbols/numbers, and files over
+4 MiB. Local recorded-capture paths must be clean and absolute; symlink
+components and non-regular files are rejected. The five-minute stale-trade
+threshold is only a sentinel boundary for this synthetic test, not a market
+freshness rule.
+
+## Changed files and verification
+
+- `pkg/options/replay/testdata/representative-spy-option-chain.synthetic.json.fixture`:
+  fixed fictional fixture with explicit synthetic provenance.
+- `pkg/options/replay/replay_test.go`: bounded strict fixture parser, local
+  capture path checks, and regression tests around existing pure APIs.
+- `pkg/options/replay/README.md`: provenance, scope, and offline run notes.
+- This specification.
+
+Verification is run on Linux with the repository Go toolchain. Focused,
+race-enabled, full repository tests, vet, build, diff checks, independent
+review, and exact-source CI evidence are recorded in the final PR and updated
+here before final review. No new dependencies are introduced.
+
+## Remaining limits
+
+The suite is not a provider-conformance test and does not prove real quote
+freshness, market-data rights, account state, strategy performance, executable
+prices, or operational behavior. No actual recorded capture was supplied.
+The local-capture path is optional and remains local-only unless separately
+reviewed for redistribution rights.

@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "kind": "representative_synthetic",
+    "redistribution_status": "not_applicable_constructed"
+  },
+  "market": {
+    "underlying": "SPY",
+    "as_of": "2026-08-20T14:00:00Z",
+    "expiration": "2026-09-18T20:00:00Z",
+    "spot": 500.0,
+    "rate": 0.04,
+    "dividend_yield": 0.01,
+    "current_equity_usd": 100000.0,
+    "peak_equity_usd": 102000.0,
+    "risk_limits": {
+      "max_gross_option_market_value_usd": 3000.0,
+      "max_gross_delta_adjusted_exposure_usd": 50000.0,
+      "max_absolute_net_delta_adjusted_exposure_usd": 6000.0,
+      "max_drawdown_pct": 3.0
+    }
+  },
+  "observations": [
+    {
+      "id": "call-500",
+      "symbol": "SPY260918C00500000",
+      "option_type": "call",
+      "strike": 500.0,
+      "multiplier": 100,
+      "bid": 10.13,
+      "ask": 18.13,
+      "quote_at": "2026-08-20T14:00:00Z",
+      "trade_price": 99.0,
+      "trade_at": "2026-08-20T11:00:00Z",
+      "model_volatility_assumption": 0.24
+    },
+    {
+      "id": "call-510",
+      "symbol": "SPY260918C00510000",
+      "option_type": "call",
+      "strike": 510.0,
+      "multiplier": 100,
+      "bid": 10.38,
+      "ask": 12.38,
+      "quote_at": "2026-08-20T14:00:00Z",
+      "trade_price": 11.38,
+      "trade_at": "2026-08-20T13:59:00Z",
+      "model_volatility_assumption": 0.27
+    },
+    {
+      "id": "put-500",
+      "symbol": "SPY260918P00500000",
+      "option_type": "put",
+      "strike": 500.0,
+      "multiplier": 100,
+      "bid": 12.43,
+      "ask": 13.43,
+      "quote_at": "2026-08-20T14:00:00Z",
+      "model_volatility_assumption": 0.24
+    },
+    {
+      "id": "missing-call-520",
+      "symbol": "SPY260918C00520000",
+      "option_type": "call",
+      "strike": 520.0,
+      "multiplier": 100,
+      "ask": 6.0,
+      "quote_at": "2026-08-20T14:00:00Z",
+      "trade_price": 5.5,
+      "trade_at": "2026-08-20T13:59:00Z"
+    }
+  ],
+  "positions": [
+    {
+      "id": "long-call-500",
+      "observation_id": "call-500",
+      "quantity": 1,
+      "entry_premium": 14.13,
+      "entry_at": "2026-08-20T13:55:00Z"
+    },
+    {
+      "id": "short-call-510",
+      "observation_id": "call-510",
+      "quantity": -1,
+      "entry_premium": 11.38,
+      "entry_at": "2026-08-20T13:55:00Z"
+    }
+  ]
+}
