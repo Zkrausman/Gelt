@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "6242aa26d75f55bafb1f0df06057163923455ab5da4a3340a312e1405acf0fc7",
+      "sha256": "2b04b051fa5948950bfff335d414e1550a1d7e1f4e0a622742f404e4f52703be",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4890,7 +4890,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/FictionalOptionsView.tsx",
-      "sha256": "e5b953a37da4cafd533dd4c213112d5cbc24b9999d4d55684808728bce442683",
+      "sha256": "e968d05a798022c39111e7c2b258668a5a52f1d93275c081e5cf1f8d27b5b396",
       "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
     },
     {
@@ -4908,6 +4908,30 @@
       "path": "web/lib/fictional-options.test.ts",
       "sha256": "3f546ff7522a1aa1f2a1ea8161265a98e0dd767cad796583dfecf081fc6cfa33",
       "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/SuppliedOptionsEvidence.tsx",
+      "sha256": "4e7ae43bbe6036d7b96c41666158b0752cd276fe738dea7299c6967ade53fe36",
+      "reason": "M17 supplied local read-only CLI evidence viewer, no transport."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/supplied-options-evidence.ts",
+      "sha256": "f2114dc647f2d13a04b90a6ac8e7b66e47b06264feb1b178ab8f5e93932df110",
+      "reason": "M17 supplied local read-only CLI evidence viewer, no transport."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/supplied-options-evidence.test.ts",
+      "sha256": "0133ca3aa681df05585c5cb7bc60b62052876b5baee2df2f8b0a18719d3e6dfc",
+      "reason": "M17 supplied local read-only CLI evidence viewer unit tests."
     }
   ],
   "retiredLocalEntries": []
