@@ -70,6 +70,14 @@ Local verification on Linux candidate `66855a0` passed:
 - `/usr/bin/go build ./...`
 - `git diff --check 60a90ce287d016239a4554b067cb08dd94bad7bd 66855a0`
 
+The GitHub code review for `447e594` found that the oversized-file test
+skipped because truncation does not create a file. The test now creates the
+regular file before truncating it, and treats either setup error as a test
+failure. On `58d3ac4`, `/usr/bin/go test ./pkg/options/replay -run
+TestLocalCaptureRejectsOversizedFile -count=1 -v` passed and displayed the
+test as `PASS`. Fresh functional and adversarial delta reviews confirmed the
+fix. The full repository gates will be rerun after final review of this head.
+
 Initial independent functional and adversarial reviews found two medium
 issues: a path-check/open symlink race and a FIFO open that could block before
 type validation. The fixes are in `fdd23a6` and `fec0253`; fresh functional
@@ -78,8 +86,11 @@ blocker/high finding. The complete review at `e95eef7` found a low/medium
 schema strictness gap because Go accepts case-folded JSON field names; the
 fix at `66855a0` enforces exact tag spelling and adds alternate-case rejection
 cases. Fresh functional and adversarial delta reviews confirmed this fix with
-no blocker/high finding. The final complete review and exact-head hosted CI
-are recorded with the PR. No new dependencies are introduced.
+no blocker/high finding. The review-found skipped oversize regression was
+fixed at `58d3ac4`, and fresh functional and adversarial delta reviews
+confirmed that it now exercises the limit. The final complete review and
+exact-head hosted CI are recorded with the PR. No new dependencies are
+introduced.
 
 ## Remaining limits
 
