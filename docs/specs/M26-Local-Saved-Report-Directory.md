@@ -23,9 +23,11 @@ known simulated P&L. P&L remains `null` when any value for that status group is
 missing; the report labels its basis as `recorded_simulation_only` and does not
 include symbols, plan identifiers, journal paths, or account data.
 It fails closed above the existing 4,096-entry replay bound so its output stays
-within the local viewer's strict count schema. The JSON path reads at most 16
-MiB and stops at the 4,097th array entry before typed decoding and identity
-validation; malformed, partial, oversized, or over-count journals produce no
+within the local viewer's strict count schema. The JSON path opens the journal
+through no-follow descriptor-relative path walks, requires a regular file, and
+reads at most 16 MiB. It rejects duplicate JSON object keys and stops at the
+4,097th array entry before typed decoding and identity validation; malformed,
+partial, oversized, symlinked, special-file, or over-count journals produce no
 summary.
 
 The Linux `gelt report-directory --directory ABSOLUTE_PATH --json` scanner
@@ -65,8 +67,9 @@ dependency, or access/configuration change is introduced.
   explicit missingness, simulation provenance, and bounded byte/entry replay.
 - `cmd/gelt/report_directory.go` and its tests plus `pkg/reportdir/`: Linux
   openat/O_NOFOLLOW scanner for bounded local report bundles.
-- `pkg/shadow/recorded_status.go`: bounded 16 MiB reader and incremental
-  4,096-entry guard for sanitized shadow status JSON.
+- `pkg/shadow/recorded_status.go` and Linux/non-Linux path helpers/tests:
+  bounded no-follow regular-file reader, duplicate-key rejection, 16 MiB cap,
+  and incremental 4,096-entry guard for sanitized shadow status JSON.
 - `pkg/broker/m26_report_fixture_test.go` and
   `pkg/broker/testdata/m26-mock-options-chain.json.fixture`: mock-generated
   large multi-page report fixture.

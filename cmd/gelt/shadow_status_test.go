@@ -80,6 +80,24 @@ func TestShadowStatusUnknownAndInvalid(t *testing.T) {
 	}
 }
 
+func TestShadowStatusJSONRejectsDuplicateJournalKeys(t *testing.T) {
+	for _, data := range []string{
+		`[{"id":"x","status":"CLOSED","status":"OPEN"}]`,
+		`[{"id":"x","status":"CLOSED","metadata":{"a":1,"a":2}}]`,
+	} {
+		t.Run(data, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "shadow.json")
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, diagnostic bytes.Buffer
+			if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+				t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+			}
+		})
+	}
+}
+
 func TestShadowStatusUnexpectedArguments(t *testing.T) {
 	var out, diagnostic bytes.Buffer
 	if code := runShadowStatus([]string{"--daemon"}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "Usage: gelt shadow-status [--json]\n" {

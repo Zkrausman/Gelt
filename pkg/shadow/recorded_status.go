@@ -44,7 +44,7 @@ func (s *Store) LoadRecordedStatusForReport() ([]RecordedStatusEntry, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	file, err := os.Open(s.filePath)
+	file, err := openRecordedStatusJournal(s.filePath)
 	if os.IsNotExist(err) {
 		return []RecordedStatusEntry{}, nil
 	}
@@ -52,6 +52,13 @@ func (s *Store) LoadRecordedStatusForReport() ([]RecordedStatusEntry, error) {
 		return nil, fmt.Errorf("read shadow store: %w", err)
 	}
 	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
+		return nil, fmt.Errorf("read shadow store: journal is not a regular file")
+	}
+	if info.Size() > RecordedStatusReportMaxBytes {
+		return nil, ErrRecordedStatusReportByteLimit
+	}
 
 	data, err := io.ReadAll(io.LimitReader(file, RecordedStatusReportMaxBytes+1))
 	if err != nil {
@@ -64,6 +71,9 @@ func (s *Store) LoadRecordedStatusForReport() ([]RecordedStatusEntry, error) {
 }
 
 func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
+	if err := rejectDuplicateJournalJSONKeys(data); err != nil {
+		return nil, fmt.Errorf("parse shadow store: %w", err)
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('[') {
@@ -91,6 +101,71 @@ func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
 		return nil, fmt.Errorf("parse shadow store: %w", err)
 	}
 	return validateRecordedStatus(entries)
+}
+
+// rejectDuplicateJournalJSONKeys prevents encoding/json's usual last-value
+// behavior from turning ambiguous journal objects into apparently valid rows.
+func rejectDuplicateJournalJSONKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var consume func() error
+	consume = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyToken.(string)
+				if !ok {
+					return fmt.Errorf("invalid JSON object key")
+				}
+				if _, exists := seen[key]; exists {
+					return fmt.Errorf("duplicate JSON object key")
+				}
+				seen[key] = struct{}{}
+				if err := consume(); err != nil {
+					return err
+				}
+			}
+			end, err := decoder.Token()
+			if err != nil || end != json.Delim('}') {
+				return fmt.Errorf("invalid JSON object")
+			}
+		case '[':
+			for decoder.More() {
+				if err := consume(); err != nil {
+					return err
+				}
+			}
+			end, err := decoder.Token()
+			if err != nil || end != json.Delim(']') {
+				return fmt.Errorf("invalid JSON array")
+			}
+		default:
+			return fmt.Errorf("invalid JSON delimiter")
+		}
+		return nil
+	}
+	if err := consume(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("trailing JSON value")
+		}
+		return err
+	}
+	return nil
 }
 
 // ReplayRecordedStatus applies the same JSON decoder and identity checks as
