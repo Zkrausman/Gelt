@@ -2,7 +2,7 @@
 type: Specification
 title: Offline options replay regression suite
 timestamp: 2026-12-07T00:00:00Z
-status: candidate
+status: implemented
 execution_enabled: false
 ---
 
@@ -59,10 +59,21 @@ a market freshness rule.
 - `pkg/options/replay/README.md`: provenance, scope, and offline run notes.
 - This specification.
 
-Verification is run on Linux with the repository Go toolchain. Focused,
-race-enabled, full repository tests, vet, build, diff checks, independent
-review, and exact-source CI evidence are recorded in the final PR and updated
-here before final review. No new dependencies are introduced.
+Local verification on Linux candidate `fec0253` passed:
+
+- `/usr/bin/go test ./pkg/options/replay -run 'TestLocalCapture' -count=1`
+- `/usr/bin/go test ./...`
+- `/usr/bin/go test -race ./...`
+- `/usr/bin/go vet ./...`
+- `/usr/bin/go build ./...`
+- `git diff --check`
+
+Initial independent functional and adversarial reviews found two medium
+issues: a path-check/open symlink race and a FIFO open that could block before
+type validation. The fixes are in `fdd23a6` and `fec0253`; fresh functional
+and adversarial remediation reviews confirmed each fix and reported no
+blocker/high finding. The complete final review and exact-head hosted CI are
+recorded with the PR. No new dependencies are introduced.
 
 ## Remaining limits
 
