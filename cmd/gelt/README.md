@@ -26,6 +26,27 @@ float64 report, not exact accounting or a trading recommendation. Success is
 one final JSON write; a short or failed output write can leave an incomplete
 prefix and returns a nonzero result.
 
+`gelt stress-test INPUT.json` reads one caller-supplied option scenario input
+and emits deterministic JSON for the reference valuation and declared
+spot-multiplier × additive-IV-shift × decay-day grid. The file supplies the
+reference market assumptions and each option's type, strike, expiration, signed
+quantity, multiplier and annualized IV. The report includes net model value,
+change from reference, coverage, fixed unavailable reasons, position-scaled
+Greeks, descriptive IV skew by expiry/type, and median term-structure points.
+Shocked values outside the bounded pricing domain and scenarios beyond an
+expiration remain nil; IV shifts have no pricing effect at exact expiration,
+where intrinsic value is used and Greeks are unavailable. IV diagnostics are
+unweighted descriptions of unique supplied expiry/type/strike observations.
+
+Input JSON is limited to 1 MiB and rejects unknown/case-alias/duplicate object
+fields, invalid UTF-8 and trailing values. The API bounds requests to 200
+positions, 729 grid cells, 25,000 position/scenario cells and the documented
+pricing domain. The CLI reads no configuration, credentials, account, market
+data, provider or network service. It does not select a strategy, recommend a
+trade, trigger an alert, or execute anything. Values are caller quote units and
+bounded float64 model results, not exact accounting. Use `gelt help stress-test`
+for full usage notes.
+
 ## Supplied-CSV offline analysis
 
 `gelt help` (also `gelt --help` or `gelt -h`) lists the supplied-CSV commands

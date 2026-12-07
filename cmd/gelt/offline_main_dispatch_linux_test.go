@@ -49,7 +49,8 @@ func offlineMainCommandAllowed(command string) bool {
 		"backtest-causal", "backtest-causal-funded", "backtest-causal-fees",
 		"backtest-causal-execution", "backtest-causal-compare",
 		"backtest-causal-window-compare", "backtest-causal-trend50-compare",
-		"backtest-causal-trend50-window-compare", "backtest-causal-meanrev-compare":
+		"backtest-causal-trend50-window-compare", "backtest-causal-meanrev-compare",
+		"stress-test":
 		return true
 	default:
 		return false
@@ -174,6 +175,20 @@ func TestOfflineMainDispatchConformance(t *testing.T) {
 				t.Fatal("owned supplied input bytes changed")
 			}
 		})
+	}
+}
+
+func TestOptionStressMainDispatchConformance(t *testing.T) {
+	path := writeOptionStressInput(t, []byte(validOptionStressInput))
+	var out, diagnostic bytes.Buffer
+	wantCode := runOptionStressTest([]string{path}, &out, &diagnostic)
+	want := offlineMainResult{code: wantCode, stdout: out.String(), diagnostic: diagnostic.String()}
+	if want.code != 0 || want.stdout == "" || want.diagnostic != "" {
+		t.Fatal("valid supplied stress input must produce a report through the typed handler")
+	}
+	requireOfflineMainMatch(t, offlineMainChild(t, "stress-test", []string{path}), want)
+	if !offlineMainCommandAllowed("stress-test") {
+		t.Fatal("stress-test is missing from the owned offline command set")
 	}
 }
 

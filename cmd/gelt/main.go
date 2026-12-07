@@ -151,6 +151,9 @@ func main() {
 	case "risk-report":
 		os.Exit(runRiskReport(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "stress-test":
+		os.Exit(runOptionStressTest(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "shadow-status":
 		os.Exit(runShadowStatus(os.Args[2:], os.Stdout, os.Stderr))
 
