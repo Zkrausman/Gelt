@@ -92,6 +92,11 @@ jobs:
           path: ${{ runner.temp }}/gelt-payoff-stress
           if-no-files-found: warn
           retention-days: 7
+      - name: M26 local saved report-directory responsive browser acceptance
+        run: node tests/research-browser/report-directory.mjs --offline-test-only
+        env:
+          NODE_ENV: test
+          GELT_OFFLINE_REPORT_DIRECTORY: fixture-only
       - name: Running fictional option-chain fixture browser acceptance
         run: node tests/research-browser/options-fixture.mjs --offline-test-only
         env:

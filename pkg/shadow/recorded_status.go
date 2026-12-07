@@ -1,14 +1,29 @@
 package shadow
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"os"
 )
 
 const RecordedReplayMaxEntries = 4096
+const RecordedStatusReportMaxBytes = 16 << 20
 
 var ErrRecordedReplayLimit = errors.New("recorded replay entry limit exceeded")
+var ErrRecordedStatusReportByteLimit = errors.New("recorded status report byte limit exceeded")
+
+var recordedStatusJournalFields = map[string]struct{}{
+	"id": {}, "plan_name": {}, "symbol": {}, "asset_class": {}, "side": {},
+	"entry_price": {}, "peak_price": {}, "exit_price": {}, "market_price": {},
+	"fill_price": {}, "quantity": {}, "amount_usd": {}, "pnl_usd": {},
+	"pnl_pct": {}, "stop_loss_pct": {}, "target_pct": {}, "slippage_pct": {},
+	"slippage_usd": {}, "status": {}, "intraday_only": {}, "signal_time": {},
+	"entry_time": {}, "exit_time": {},
+}
 
 // RecordedStatusEntry preserves field presence for journal P&L and slippage,
 // which ShadowTrade float64 fields cannot distinguish from absent or null.
@@ -30,6 +45,139 @@ func (s *Store) LoadRecordedStatus() ([]RecordedStatusEntry, error) {
 		return nil, err
 	}
 	return validateRecordedStatus(entries)
+}
+
+// LoadRecordedStatusForReport bounds the journal read and stops after the
+// report entry limit before decoding or validating an oversized row set.
+func (s *Store) LoadRecordedStatusForReport() ([]RecordedStatusEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	file, err := openRecordedStatusJournal(s.filePath)
+	if os.IsNotExist(err) {
+		return []RecordedStatusEntry{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read shadow store: %w", err)
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
+		return nil, fmt.Errorf("read shadow store: journal is not a regular file")
+	}
+	if info.Size() > RecordedStatusReportMaxBytes {
+		return nil, ErrRecordedStatusReportByteLimit
+	}
+
+	data, err := io.ReadAll(io.LimitReader(file, RecordedStatusReportMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read shadow store: %w", err)
+	}
+	if len(data) > RecordedStatusReportMaxBytes {
+		return nil, ErrRecordedStatusReportByteLimit
+	}
+	return replayRecordedStatusForReport(data)
+}
+
+func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
+	if err := rejectDuplicateJournalJSONKeys(data); err != nil {
+		return nil, fmt.Errorf("parse shadow store: %w", err)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('[') {
+		return nil, fmt.Errorf("parse shadow store: journal must be a JSON array")
+	}
+	entries := make([]RecordedStatusEntry, 0, 64)
+	for decoder.More() {
+		if len(entries) >= RecordedReplayMaxEntries {
+			return nil, ErrRecordedReplayLimit
+		}
+		var entry RecordedStatusEntry
+		if err := decoder.Decode(&entry); err != nil {
+			return nil, fmt.Errorf("parse shadow store: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim(']') {
+		return nil, fmt.Errorf("parse shadow store: journal array is incomplete")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("parse shadow store: trailing JSON value")
+		}
+		return nil, fmt.Errorf("parse shadow store: %w", err)
+	}
+	return validateRecordedStatus(entries)
+}
+
+// rejectDuplicateJournalJSONKeys prevents encoding/json's usual last-value
+// behavior from turning ambiguous journal objects into apparently valid rows.
+func rejectDuplicateJournalJSONKeys(data []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	var consume func() error
+	consume = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delim, ok := token.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch delim {
+		case '{':
+			seen := make(map[string]struct{})
+			for decoder.More() {
+				keyToken, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := keyToken.(string)
+				if !ok {
+					return fmt.Errorf("invalid JSON object key")
+				}
+				if _, allowed := recordedStatusJournalFields[key]; !allowed {
+					return fmt.Errorf("noncanonical shadow journal field")
+				}
+				if _, exists := seen[key]; exists {
+					return fmt.Errorf("duplicate JSON object key")
+				}
+				seen[key] = struct{}{}
+				if err := consume(); err != nil {
+					return err
+				}
+			}
+			end, err := decoder.Token()
+			if err != nil || end != json.Delim('}') {
+				return fmt.Errorf("invalid JSON object")
+			}
+		case '[':
+			for decoder.More() {
+				if err := consume(); err != nil {
+					return err
+				}
+			}
+			end, err := decoder.Token()
+			if err != nil || end != json.Delim(']') {
+				return fmt.Errorf("invalid JSON array")
+			}
+		default:
+			return fmt.Errorf("invalid JSON delimiter")
+		}
+		return nil
+	}
+	if err := consume(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err == nil {
+			return fmt.Errorf("trailing JSON value")
+		}
+		return err
+	}
+	return nil
 }
 
 // ReplayRecordedStatus applies the same JSON decoder and identity checks as

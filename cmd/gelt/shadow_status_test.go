@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,10 +80,94 @@ func TestShadowStatusUnknownAndInvalid(t *testing.T) {
 	}
 }
 
+func TestShadowStatusJSONRejectsDuplicateJournalKeys(t *testing.T) {
+	for _, data := range []string{
+		`[{"id":"x","status":"CLOSED","status":"OPEN"}]`,
+		`[{"id":"x","status":"OPEN","Status":"CLOSED"}]`,
+		`[{"id":"x","ID":"other","status":"CLOSED"}]`,
+	} {
+		t.Run(data, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "shadow.json")
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out, diagnostic bytes.Buffer
+			if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+				t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+			}
+		})
+	}
+}
+
 func TestShadowStatusUnexpectedArguments(t *testing.T) {
 	var out, diagnostic bytes.Buffer
-	if code := runShadowStatus([]string{"--daemon"}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "Usage: gelt shadow-status\n" {
+	if code := runShadowStatus([]string{"--daemon"}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "Usage: gelt shadow-status [--json]\n" {
 		t.Fatalf("code=%d out=%q stderr=%q", code, out.String(), diagnostic.String())
+	}
+}
+
+func TestShadowStatusJSONIsSanitizedAndPreservesMissingness(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	data := []byte(`[
+		{"id":"private-id-canary","plan_name":"private-plan-canary","symbol":"private-symbol-canary","status":"OPEN","pnl_usd":1.25},
+		{"id":"closed-known","status":"CLOSED","pnl_usd":-0.5},
+		{"id":"closed-missing","status":"CLOSED"}
+	]`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 0 || diagnostic.Len() != 0 {
+		t.Fatalf("code=%d stderr=%q", code, diagnostic.String())
+	}
+	want := "{\"data_basis\":\"recorded_simulation_only\",\"entry_count\":3,\"open_count\":1,\"closed_count\":2,\"open_simulated_pnl_usd\":1.25,\"open_pnl_known_count\":1,\"closed_simulated_pnl_usd\":null,\"closed_pnl_known_count\":1}\n"
+	if out.String() != want || strings.Contains(out.String(), "private-") {
+		t.Fatalf("unexpected sanitized JSON: %s", out.String())
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(after, data) {
+		t.Fatalf("journal changed: %v", err)
+	}
+}
+
+func TestShadowStatusJSONRejectsEntryCountAboveReportLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	var data strings.Builder
+	data.WriteByte('[')
+	for i := 0; i <= shadow.RecordedReplayMaxEntries; i++ {
+		if i > 0 {
+			data.WriteByte(',')
+		}
+		fmt.Fprintf(&data, `{"id":"closed-%d","status":"CLOSED"}`, i)
+	}
+	data.WriteByte(']')
+	if err := os.WriteFile(path, []byte(data.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+	}
+}
+
+func TestShadowStatusJSONRejectsJournalAboveByteLimitBeforeDecode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("[")); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(shadow.RecordedStatusReportMaxBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
 	}
 }
 
@@ -107,5 +192,9 @@ func TestShadowStatusDefaultJournalPath(t *testing.T) {
 	out.Reset()
 	if code := runShadowStatus(nil, &out, &diagnostic); code != 0 || !strings.Contains(out.String(), "Recorded closed simulated P&L (USD): -2 (1/1 known)") || diagnostic.Len() != 0 {
 		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+	}
+	out.Reset()
+	if code := runShadowStatus([]string{"--json"}, &out, &diagnostic); code != 0 || out.String() != "{\"data_basis\":\"recorded_simulation_only\",\"entry_count\":1,\"open_count\":0,\"closed_count\":1,\"open_simulated_pnl_usd\":null,\"open_pnl_known_count\":0,\"closed_simulated_pnl_usd\":-2,\"closed_pnl_known_count\":1}\n" || diagnostic.Len() != 0 {
+		t.Fatalf("JSON code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
 	}
 }

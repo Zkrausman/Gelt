@@ -28,14 +28,15 @@ const paperAccountBodyLimit = 64 * 1024
 // PaperAccountSnapshot is a limited account observation. Monetary values are
 // exact strings, not floats. Neither status nor flags are execution authority.
 type PaperAccountSnapshot struct {
-	ID             string
-	Status         string
-	Currency       string
-	Cash           string
-	Equity         string
-	BuyingPower    string
-	AccountBlocked bool
-	TradingBlocked bool
+	ID                   string
+	Status               string
+	Currency             string
+	Cash                 string
+	Equity               string
+	BuyingPower          string
+	OptionsApprovedLevel int
+	AccountBlocked       bool
+	TradingBlocked       bool
 }
 
 // PaperAccountReader has only one operation and does not retain credentials,
@@ -219,5 +220,10 @@ func decodePaperAccount(body []byte) (PaperAccountSnapshot, error) {
 	if s.TradingBlocked, ok = boolField("trading_blocked"); !ok {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
+	var optionsLevel *int
+	if err := json.Unmarshal(fields["options_approved_level"], &optionsLevel); err != nil || optionsLevel == nil || *optionsLevel < 0 || *optionsLevel > 3 {
+		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+	}
+	s.OptionsApprovedLevel = *optionsLevel
 	return s, nil
 }

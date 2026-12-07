@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -10,23 +11,23 @@ import (
 	"gelt/pkg/config"
 )
 
-const paperAccountHelp = "Usage: gelt paper-account\n" +
+const paperAccountHelp = "Usage: gelt paper-account [--json]\n" +
 	"Explicit read-only paper account diagnostic (one network request).\n" +
 	"Requires APCA_API_BASE_URL, APCA_API_KEY_ID and APCA_API_SECRET_KEY in the process environment.\n" +
-	"Only the exact approved HTTPS paper endpoint is accepted; no account fields are printed.\n" +
+	"Only the exact approved HTTPS paper endpoint is accepted; text mode prints no account fields.\n" +
+	"--json emits only status, buying_power, equity, cash, options_approved_level and paper_endpoint_verified.\n" +
 	"Success validates a read, not trading readiness or execution authority.\n"
 
 const paperAccountSuccess = "Paper account diagnostic: read validated (read-only; not execution authority).\n"
 
-type paperAccountRead func(context.Context, string, string, string) error
+type paperAccountRead func(context.Context, string, string, string) (broker.PaperAccountSnapshot, error)
 
-func readPaperAccount(ctx context.Context, base, key, secret string) error {
+func readPaperAccount(ctx context.Context, base, key, secret string) (broker.PaperAccountSnapshot, error) {
 	reader, err := broker.NewPaperAccountReader(base)
 	if err != nil {
-		return err
+		return broker.PaperAccountSnapshot{}, err
 	}
-	_, err = reader.ReadAccount(ctx, key, secret)
-	return err
+	return reader.ReadAccount(ctx, key, secret)
 }
 
 func runPaperAccount(args []string, stdout, stderr io.Writer) int {
@@ -40,7 +41,8 @@ func runPaperAccountDiagnostic(ctx context.Context, args []string, stdout, stder
 		}
 		return 1
 	}
-	if len(args) != 0 {
+	jsonOutput := len(args) == 1 && args[0] == "--json"
+	if len(args) != 0 && !jsonOutput {
 		return fail("invalid_arguments")
 	}
 	if stdout == nil {
@@ -54,7 +56,8 @@ func runPaperAccountDiagnostic(ctx context.Context, args []string, stdout, stder
 	if key == "" || secret == "" {
 		return fail("invalid_configuration")
 	}
-	if err := read(ctx, base, key, secret); err != nil {
+	snapshot, err := read(ctx, base, key, secret)
+	if err != nil {
 		switch {
 		case errors.Is(err, broker.ErrPaperAccountConfig):
 			return fail("invalid_configuration")
@@ -64,9 +67,29 @@ func runPaperAccountDiagnostic(ctx context.Context, args []string, stdout, stder
 			return fail("read_unavailable")
 		}
 	}
-	n, err := io.WriteString(stdout, paperAccountSuccess)
-	if err != nil || n != len(paperAccountSuccess) {
+	output := paperAccountSuccess
+	if jsonOutput {
+		payload, err := json.Marshal(paperAccountJSON{Status: snapshot.Status, BuyingPower: snapshot.BuyingPower, Equity: snapshot.Equity, Cash: snapshot.Cash, OptionsApprovedLevel: snapshot.OptionsApprovedLevel, PaperEndpointVerified: true})
+		if err != nil {
+			return fail("output_error")
+		}
+		output = string(payload) + "\n"
+	}
+	n, err := io.WriteString(stdout, output)
+	if err != nil || n != len(output) {
 		return fail("output_error")
 	}
 	return 0
+}
+
+// paperAccountJSON deliberately exposes only the user-requested allowlist.
+// Snapshot identity, currency, account flags, account numbers and credentials
+// are never included in this output.
+type paperAccountJSON struct {
+	Status                string `json:"status"`
+	BuyingPower           string `json:"buying_power"`
+	Equity                string `json:"equity"`
+	Cash                  string `json:"cash"`
+	OptionsApprovedLevel  int    `json:"options_approved_level"`
+	PaperEndpointVerified bool   `json:"paper_endpoint_verified"`
 }

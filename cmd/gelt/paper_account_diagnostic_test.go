@@ -16,39 +16,44 @@ func TestPaperAccountDiagnostic(t *testing.T) {
 	for _, tc := range []struct {
 		name, base, key, secret string
 		args                    []string
+		snapshot                broker.PaperAccountSnapshot
 		readErr                 error
 		wantErr                 string
+		wantOutput              string
 		wantCalls               int
 	}{
-		{"success", origin + "/v2/", "test-key", "test-secret", nil, nil, "", 1},
-		{"live", "https://api.alpaca.markets", "test-key", "test-secret", nil, nil, "invalid_configuration", 0},
-		{"missing-url", "", "test-key", "test-secret", nil, nil, "invalid_configuration", 0},
-		{"url-canary", origin + "?private-canary", "test-key", "test-secret", nil, nil, "invalid_configuration", 0},
-		{"missing-key", origin, "", "test-secret", nil, nil, "invalid_configuration", 0},
-		{"missing-secret", origin, "test-key", "", nil, nil, "invalid_configuration", 0},
-		{"unexpected-arg", origin, "test-key", "test-secret", []string{"private-canary"}, nil, "invalid_arguments", 0},
-		{"reader-config", origin, "test-key", "test-secret", nil, broker.ErrPaperAccountConfig, "invalid_configuration", 1},
-		{"reader-invalid-response", origin, "test-key", "test-secret", nil, broker.ErrPaperAccountResponse, "invalid_response", 1},
-		{"reader-unavailable", origin, "test-key", "test-secret", nil, broker.ErrPaperAccountUnavailable, "read_unavailable", 1},
-		{"unknown-error", origin, "test-key", "test-secret", nil, errors.New("private-canary"), "read_unavailable", 1},
+		{"success", origin + "/v2/", "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, nil, "", paperAccountSuccess, 1},
+		{"json-allowlist", origin, "test-key", "test-secret", []string{"--json"}, broker.PaperAccountSnapshot{ID: "account-number-canary", Status: "ACTIVE", Currency: "USD", Cash: "100.00", Equity: "101.25", BuyingPower: "200.00", OptionsApprovedLevel: 2, AccountBlocked: true, TradingBlocked: true}, nil, "", "{\"status\":\"ACTIVE\",\"buying_power\":\"200.00\",\"equity\":\"101.25\",\"cash\":\"100.00\",\"options_approved_level\":2,\"paper_endpoint_verified\":true}\n", 1},
+		{"live", "https://api.alpaca.markets", "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, nil, "invalid_configuration", "", 0},
+		{"missing-url", "", "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, nil, "invalid_configuration", "", 0},
+		{"url-canary", origin + "?private-canary", "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, nil, "invalid_configuration", "", 0},
+		{"missing-key", origin, "", "test-secret", nil, broker.PaperAccountSnapshot{}, nil, "invalid_configuration", "", 0},
+		{"missing-secret", origin, "test-key", "", nil, broker.PaperAccountSnapshot{}, nil, "invalid_configuration", "", 0},
+		{"unexpected-arg", origin, "test-key", "test-secret", []string{"private-canary"}, broker.PaperAccountSnapshot{}, nil, "invalid_arguments", "", 0},
+		{"duplicate-json-arg", origin, "test-key", "test-secret", []string{"--json", "--json"}, broker.PaperAccountSnapshot{}, nil, "invalid_arguments", "", 0},
+		{"reader-config", origin, "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, broker.ErrPaperAccountConfig, "invalid_configuration", "", 1},
+		{"reader-invalid-response", origin, "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, broker.ErrPaperAccountResponse, "invalid_response", "", 1},
+		{"reader-unavailable", origin, "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, broker.ErrPaperAccountUnavailable, "read_unavailable", "", 1},
+		{"unknown-error", origin, "test-key", "test-secret", nil, broker.PaperAccountSnapshot{}, errors.New("private-canary"), "read_unavailable", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{"APCA_API_BASE_URL": tc.base, "APCA_API_KEY_ID": tc.key, "APCA_API_SECRET_KEY": tc.secret}
 			var out, diagnostic bytes.Buffer
 			calls := 0
 			ctx := context.Background()
-			code := runPaperAccountDiagnostic(ctx, tc.args, &out, &diagnostic, func(k string) string { return env[k] }, func(gotCtx context.Context, base, key, secret string) error {
+			code := runPaperAccountDiagnostic(ctx, tc.args, &out, &diagnostic, func(k string) string { return env[k] }, func(gotCtx context.Context, base, key, secret string) (broker.PaperAccountSnapshot, error) {
 				calls++
 				if gotCtx != ctx || base != origin || key != tc.key || secret != tc.secret {
 					t.Fatal("unexpected read arguments")
 				}
-				return tc.readErr
+				return tc.snapshot, tc.readErr
 			})
 			if calls != tc.wantCalls {
 				t.Fatalf("read calls = %d, want %d", calls, tc.wantCalls)
 			}
 			if tc.wantErr == "" {
-				if code != 0 || out.String() != paperAccountSuccess || diagnostic.Len() != 0 {
+				want := tc.wantOutput
+				if code != 0 || out.String() != want || diagnostic.Len() != 0 {
 					t.Fatal("invalid success")
 				}
 			} else if code != 1 || out.Len() != 0 || diagnostic.String() != "paper-account: "+tc.wantErr+"\n" {
@@ -71,7 +76,10 @@ func TestPaperAccountDiagnosticOutput(t *testing.T) {
 				return "https://paper-api.alpaca.markets"
 			}
 			return "synthetic"
-		}, func(context.Context, string, string, string) error { calls++; return nil })
+		}, func(context.Context, string, string, string) (broker.PaperAccountSnapshot, error) {
+			calls++
+			return broker.PaperAccountSnapshot{}, nil
+		})
 		if code != 1 || diagnostic.String() != "paper-account: output_error\n" || (out == nil && calls != 0) || (out != nil && calls != 1) {
 			t.Fatal("incorrect output failure")
 		}

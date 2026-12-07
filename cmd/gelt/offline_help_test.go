@@ -88,6 +88,13 @@ func TestOfflineHelpGlobalAndChooser(t *testing.T) {
 			t.Errorf("global help missing %q", text)
 		}
 	}
+	if !strings.Contains(global, "report-directory") {
+		t.Error("global help must list the local report scanner")
+	}
+	var reportHelp, reportErr bytes.Buffer
+	if handled, code := runOfflineHelp([]string{"help", "report-directory"}, &reportHelp, &reportErr); !handled || code != 0 || reportErr.Len() != 0 || !strings.Contains(reportHelp.String(), "without following symbolic links") {
+		t.Fatal("report-directory help must document the local symlink boundary")
+	}
 	for _, text := range []string{
 		"BreakoutVol: backtest-causal-compare", "backtest-causal-window-compare for a selected period",
 		"TrendConfluence: backtest-causal-trend50-compare", "backtest-causal-trend50-window-compare for a selected period",

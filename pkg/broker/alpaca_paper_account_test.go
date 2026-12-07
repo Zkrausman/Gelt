@@ -20,7 +20,7 @@ const (
 	syntheticPaperKey    = "synthetic-paper-key"
 	syntheticPaperSecret = "synthetic-paper-secret"
 	examplePaperOrigin   = "https://paper-api.alpaca.markets"
-	examplePaperAccount  = `{"id":"11111111-2222-4333-8444-555555555555","status":"ACTIVE","currency":"USD","cash":"100.000000000000000001","equity":"101.25","buying_power":"-0.5","account_blocked":false,"trading_blocked":true,"account_number":"synthetic-not-returned","unknown":{"value":1}}`
+	examplePaperAccount  = `{"id":"11111111-2222-4333-8444-555555555555","status":"ACTIVE","currency":"USD","cash":"100.000000000000000001","equity":"101.25","buying_power":"-0.5","options_approved_level":2,"account_blocked":false,"trading_blocked":true,"account_number":"synthetic-not-returned","unknown":{"value":1}}`
 )
 
 type paperFixtureTransport func(*http.Request) (*http.Response, error)
@@ -90,7 +90,7 @@ func TestPaperAccountReaderFixedGET(t *testing.T) {
 			want := PaperAccountSnapshot{
 				ID: "11111111-2222-4333-8444-555555555555", Status: "ACTIVE", Currency: "USD",
 				Cash: "100.000000000000000001", Equity: "101.25", BuyingPower: "-0.5",
-				AccountBlocked: false, TradingBlocked: true,
+				OptionsApprovedLevel: 2, AccountBlocked: false, TradingBlocked: true,
 			}
 			if err != nil || got != want || calls.Load() != 1 {
 				t.Fatalf("unexpected synthetic result: %+v, %v; attempts=%d", got, err, calls.Load())
@@ -244,6 +244,11 @@ func TestPaperAccountReaderRejectsInvalidResponses(t *testing.T) {
 		{"null-flag", replace(`"trading_blocked":true`, `"trading_blocked":null`), "application/json"},
 		{"string-flag", replace(`"account_blocked":false`, `"account_blocked":"false"`), "application/json"},
 		{"missing-flag", replace(`"account_blocked":false,`, ""), "application/json"},
+		{"missing-options-level", replace(`"options_approved_level":2,`, ""), "application/json"},
+		{"null-options-level", replace(`"options_approved_level":2`, `"options_approved_level":null`), "application/json"},
+		{"string-options-level", replace(`"options_approved_level":2`, `"options_approved_level":"2"`), "application/json"},
+		{"fractional-options-level", replace(`"options_approved_level":2`, `"options_approved_level":2.5`), "application/json"},
+		{"out-of-range-options-level", replace(`"options_approved_level":2`, `"options_approved_level":4`), "application/json"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

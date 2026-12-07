@@ -157,6 +157,9 @@ func main() {
 	case "shadow-status":
 		os.Exit(runShadowStatus(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "report-directory":
+		os.Exit(runReportDirectory(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "version":
 		os.Exit(runVersionCommand(os.Stdout, os.Stderr))
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"math"
@@ -12,8 +13,9 @@ import (
 )
 
 func runShadowStatus(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 0 {
-		fmt.Fprintln(stderr, "Usage: gelt shadow-status")
+	jsonOutput := len(args) == 1 && args[0] == "--json"
+	if len(args) != 0 && !jsonOutput {
+		fmt.Fprintln(stderr, "Usage: gelt shadow-status [--json]")
 		return 1
 	}
 	home, err := os.UserHomeDir()
@@ -21,7 +23,72 @@ func runShadowStatus(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "shadow-status: home directory unavailable")
 		return 1
 	}
-	return writeShadowStatus(shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), ""), stdout, stderr)
+	store := shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), "")
+	if jsonOutput {
+		return writeShadowStatusJSON(store, stdout, stderr)
+	}
+	return writeShadowStatus(store, stdout, stderr)
+}
+
+type shadowStatusJSON struct {
+	DataBasis             string   `json:"data_basis"`
+	EntryCount            int      `json:"entry_count"`
+	OpenCount             int      `json:"open_count"`
+	ClosedCount           int      `json:"closed_count"`
+	OpenSimulatedPnLUSD   *float64 `json:"open_simulated_pnl_usd"`
+	OpenPnLKnownCount     int      `json:"open_pnl_known_count"`
+	ClosedSimulatedPnLUSD *float64 `json:"closed_simulated_pnl_usd"`
+	ClosedPnLKnownCount   int      `json:"closed_pnl_known_count"`
+}
+
+func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
+	fail := func() int {
+		fmt.Fprintln(stderr, "shadow-status: journal replay unavailable")
+		return 1
+	}
+	if stdout == nil {
+		fmt.Fprintln(stderr, "shadow-status: output unavailable")
+		return 1
+	}
+	entries, err := store.LoadRecordedStatusForReport()
+	if err != nil {
+		return fail()
+	}
+	var summary shadowStatusJSON
+	summary.DataBasis = "recorded_simulation_only"
+	summary.EntryCount = len(entries)
+	var openPnL, closedPnL float64
+	for _, entry := range entries {
+		if entry.Status == "OPEN" {
+			summary.OpenCount++
+			if entry.RecordedPnLUSD != nil {
+				summary.OpenPnLKnownCount++
+				openPnL += *entry.RecordedPnLUSD
+			}
+		} else {
+			summary.ClosedCount++
+			if entry.RecordedPnLUSD != nil {
+				summary.ClosedPnLKnownCount++
+				closedPnL += *entry.RecordedPnLUSD
+			}
+		}
+	}
+	if summary.OpenCount > 0 && summary.OpenPnLKnownCount == summary.OpenCount && !math.IsInf(openPnL, 0) && !math.IsNaN(openPnL) {
+		summary.OpenSimulatedPnLUSD = &openPnL
+	}
+	if summary.ClosedCount > 0 && summary.ClosedPnLKnownCount == summary.ClosedCount && !math.IsInf(closedPnL, 0) && !math.IsNaN(closedPnL) {
+		summary.ClosedSimulatedPnLUSD = &closedPnL
+	}
+	body, err := json.Marshal(summary)
+	if err != nil {
+		return fail()
+	}
+	body = append(body, '\n')
+	if n, err := stdout.Write(body); err != nil || n != len(body) {
+		fmt.Fprintln(stderr, "shadow-status: output unavailable")
+		return 1
+	}
+	return 0
 }
 
 func writeShadowStatus(store *shadow.Store, stdout, stderr io.Writer) int {

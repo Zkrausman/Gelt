@@ -68,3 +68,18 @@ are never bundled into the application.
 NODE_ENV=test GELT_OFFLINE_BACKTEST_RISK=fixture-only \
   node tests/research-browser/backtest-risk.mjs --offline-test-only
 ```
+
+## M26 local saved report directory
+
+The M26 runner pastes a local scanner bundle into the browser page. The Linux
+CLI scanner opens every selected-directory component and recognized report file
+without following symlinks. Browser acceptance loads all four strict schemas,
+including the checked-in 20-page M25 mock report above 256 KiB, then checks
+provenance, coverage, traversal rejection, narrow-screen scrolling, no browser
+filesystem access, and no external or API requests. No fixture is uploaded or
+read from a live account.
+
+```sh
+NODE_ENV=test GELT_OFFLINE_REPORT_DIRECTORY=fixture-only \
+  node tests/research-browser/report-directory.mjs --offline-test-only
+```
