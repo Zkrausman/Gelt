@@ -21,6 +21,16 @@ const offlineCommandList = `Supplied-CSV offline commands:
   backtest-causal-meanrev-compare          MeanReversion strategy/cash/passive, whole or --window
 `
 
+const reportDirectoryHelp = `Usage: gelt report-directory --directory ABSOLUTE_PATH --json
+Read only the four allowlisted top-level report files from a local directory.
+The selected directory and each report file are opened without following symbolic links.
+Files are bounded to 4 MiB options-chain, 1 MiB risk-report, 8 MiB stress-test,
+and 1 MiB shadow-status; a 4096-entry directory limit is enforced.
+Output is a bounded JSON bundle for the local Saved Reports viewer. The viewer
+validates strict report schemas and provenance; no report authenticity is asserted.
+No credentials, broker/network requests, file writes, or trading actions are used.
+`
+
 const offlineInputHelp = `Input and declarations:
   On Linux, CSV inputs must be regular files; symlinks to regular files work.
   FIFOs, directories and devices are rejected with input_file.
@@ -140,6 +150,7 @@ const otherCommandHelp = `  options-chain                        View offline op
   risk-report                          Aggregate explicitly supplied portfolio Greeks and exposure offline
   stress-test                          Evaluate supplied option positions on a descriptive offline shock grid
   shadow-status                        Show recorded simulated shadow entries and P&L (not live)
+  report-directory                     Read bounded local saved reports without following symlinks
   shadow                               Display live vs shadow trading plan performance leaderboard
   shadow cycles [--latest] [--symbol=] [--json] Emit full scan cycle snapshots
   shadow capital-rebaseline --acknowledge-empty-journal-rebaseline Clear a capital-integrity latch only after manually archiving the journal
@@ -232,6 +243,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 			if args[1] == "paper-account" {
 				return true, writeOfflineHelp(paperAccountHelp, stdout, stderr)
 			}
+			if args[1] == "report-directory" {
+				return true, writeOfflineHelp(reportDirectoryHelp, stdout, stderr)
+			}
 			if body, ok := offlineDetailHelp(args[1]); ok {
 				return true, writeOfflineHelp(body, stdout, stderr)
 			}
@@ -255,6 +269,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 		}
 		if args[0] == "paper-account" {
 			return true, writeOfflineHelp(paperAccountHelp, stdout, stderr)
+		}
+		if args[0] == "report-directory" {
+			return true, writeOfflineHelp(reportDirectoryHelp, stdout, stderr)
 		}
 		if body, ok := offlineDetailHelp(args[0]); ok {
 			return true, writeOfflineHelp(body, stdout, stderr)

@@ -87,6 +87,7 @@ const selectedFiles = {
   'stress-test.json': JSON.stringify(stressReport),
   'shadow-status.json': JSON.stringify(shadowReport),
 };
+const bundle = JSON.stringify({ schema_version: 1, reports: Object.entries(selectedFiles).map(([file_name, json]) => ({ file_name, json })) });
 
 try {
   let ready = false;
@@ -107,33 +108,17 @@ try {
   await page.goto(origin);
   await page.getByRole('link', { name: 'Saved CLI reports' }).click();
   await page.getByRole('heading', { name: 'Saved reports' }).waitFor();
-  const pickerState = await page.evaluate(files => {
-    const state = { mode: '', outsideReadCount: 0, unknownReadCount: 0, pickerCalls: 0 };
-    const makeEntry = (name, content) => ({ kind: 'file', name, async getFile() { return new File([content], name, { type: 'application/json' }); } });
-    window.__m26ReportPickerState = state;
-    window.showDirectoryPicker = async options => {
-      state.pickerCalls++;
-      state.mode = options.mode;
-      const symlink = state.pickerCalls > 1;
-      return {
-        kind: 'directory',
-        async *values() {
-          if (symlink) { yield makeEntry('shadow-status.json', files['shadow-status.json']); return; }
-          for (const [name, content] of Object.entries(files)) yield makeEntry(name, content);
-          yield { kind: 'directory', name: 'nested', async *values() { throw new Error('nested directory must not be opened'); } };
-          yield { kind: 'file', name: '../risk-report.json', async getFile() { state.unknownReadCount++; throw new Error('unknown path must not be opened'); } };
-        },
-        async resolve(entry) { return symlink ? ['outside', entry.name] : [entry.name]; },
-      };
-    };
-    return state;
-  }, selectedFiles);
-  await page.getByRole('button', { name: 'Choose report directory' }).click();
+  await page.evaluate(() => {
+    window.__m26DirectoryPickerCalls = 0;
+    window.showDirectoryPicker = async () => { window.__m26DirectoryPickerCalls++; throw new Error('browser file access is disabled'); };
+  });
+  await page.getByLabel('Saved report bundle JSON').fill(bundle);
+  await page.getByRole('button', { name: 'Load local report bundle' }).click();
   await page.getByRole('heading', { name: 'Options chain' }).waitFor();
   await page.getByRole('heading', { name: 'Portfolio risk report' }).waitFor();
   await page.getByRole('heading', { name: 'Stress test' }).waitFor();
   await page.getByRole('heading', { name: 'Recorded shadow status' }).waitFor();
-  await page.getByRole('status').filter({ hasText: 'Loaded 4 validated local reports.' }).waitFor();
+  await page.getByRole('status').filter({ hasText: 'Loaded 4 schema-validated reports' }).waitFor();
   assert.equal(await page.getByText('Records', { exact: true }).count(), 1);
   assert.equal(await page.getByText('2000', { exact: true }).first().isVisible(), true);
   assert.equal(await page.getByText('Completed pages', { exact: true }).isVisible(), true);
@@ -144,29 +129,26 @@ try {
   assert.equal(await page.getByText('call', { exact: true }).isVisible(), true);
   assert.equal(await page.getByText('N/A', { exact: true }).count() > 0, true);
   assert.equal(await page.getByText('Missing: position-b', { exact: true }).isVisible(), true);
-  assert.equal(await page.getByText(/insufficient_strikes/).isVisible(), true);
+  assert.equal(await page.getByText('2027-03-07T15:00:00Z call: insufficient_strikes', { exact: true }).isVisible(), true);
   assert.equal(await page.getByText('0/1 P&L values known', { exact: false }).isVisible(), true);
+  assert.equal(await page.evaluate(() => window.__m26DirectoryPickerCalls), 0, 'the browser must not access the filesystem');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'desktop document must not overflow');
-  const nativePicker = await page.evaluate(() => window.__m26ReportPickerState);
-  assert.equal(nativePicker.mode, 'read');
-  assert.equal(nativePicker.pickerCalls, 1);
-  assert.equal(nativePicker.unknownReadCount, 0);
-
   const chainTableRegion = page.getByRole('region', { name: 'Saved options chain rows' });
   await chainTableRegion.focus();
   assert.ok(await chainTableRegion.evaluate(el => el.scrollWidth > el.clientWidth));
   await page.setViewportSize({ width: 375, height: 812 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'mobile document must not overflow');
-  assert.equal(await page.getByRole('button', { name: 'Choose report directory' }).evaluate(el => el.getBoundingClientRect().width > 0), true);
+  assert.equal(await page.getByRole('button', { name: 'Load local report bundle' }).evaluate(el => el.getBoundingClientRect().width > 0), true);
   assert.ok(await chainTableRegion.evaluate(el => el.scrollWidth > el.clientWidth));
 
-  await page.getByRole('button', { name: 'Choose report directory' }).click();
+  const traversalBundle = JSON.stringify({ schema_version: 1, reports: [{ file_name: '../risk-report.json', json: JSON.stringify(riskReport) }] });
+  await page.getByLabel('Saved report bundle JSON').fill(traversalBundle);
+  await page.getByRole('button', { name: 'Load local report bundle' }).click();
   await page.getByRole('status').filter({ hasText: 'malformed or does not match its saved CLI schema' }).waitFor();
-  assert.equal(await page.getByRole('heading', { name: 'Recorded shadow status' }).count(), 0, 'a symlink-like escape must not leave prior report data visible');
-  const rejectedPicker = await page.evaluate(() => window.__m26ReportPickerState);
-  assert.equal(rejectedPicker.pickerCalls, 2);
+  assert.equal(await page.getByRole('heading', { name: 'Recorded shadow status' }).count(), 0, 'an invalid bundle must not leave prior report data visible');
+  assert.equal(await page.evaluate(() => window.__m26DirectoryPickerCalls), 0);
   assert.deepEqual(unexpected, [], 'no external, provider, account, or API requests');
-  console.log('PASS M26 local report-directory browser: all four strict JSON types, 446 KiB 20-page mock M25 report, missingness and provenance, user-selected read-only picker, direct-child path checks, desktop/mobile layout, and no network/API calls');
+  console.log('PASS M26 local report viewer: all four strict JSON types, 446 KiB 20-page mock M25 report, missingness and provenance, pasted local scanner bundle, traversal rejection, desktop/mobile layout, no filesystem picker, and no network/API calls');
 } finally {
   await browser?.close();
   if (web.exitCode === null && web.signalCode === null) { web.kill('SIGTERM'); await Promise.race([webExited, delay(3000)]); }

@@ -71,11 +71,13 @@ NODE_ENV=test GELT_OFFLINE_BACKTEST_RISK=fixture-only \
 
 ## M26 local saved report directory
 
-The M26 runner selects a mocked local directory through the browser's read-only
-directory-picker contract. It loads all four strict report schemas, including
-the checked-in 20-page M25 mock report above 256 KiB, then checks provenance,
-coverage, narrow-screen scrolling, direct-child path validation, and absence of
-external or API requests. No fixture is uploaded or read from a live account.
+The M26 runner pastes a local scanner bundle into the browser page. The Linux
+CLI scanner opens every selected-directory component and recognized report file
+without following symlinks. Browser acceptance loads all four strict schemas,
+including the checked-in 20-page M25 mock report above 256 KiB, then checks
+provenance, coverage, traversal rejection, narrow-screen scrolling, no browser
+filesystem access, and no external or API requests. No fixture is uploaded or
+read from a live account.
 
 ```sh
 NODE_ENV=test GELT_OFFLINE_REPORT_DIRECTORY=fixture-only \

@@ -392,7 +392,7 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "e666432c2806b7ba77c31616356d6dd335bd519360f1fe383968ad7bfa5a1ac5",
+      "sha256": "a0bf75f8dd60cabaf6ae52fed910fe55b7b75ca708635fd58fd1d2bca99f3e58",
       "reason": "M26 adds discoverability link for the local saved-report viewer."
     },
     {
@@ -5019,14 +5019,14 @@
       "status": "added",
       "path": "web/app/report-directory/page.tsx",
       "sha256": "c93926e302cd72c5423d2cacfa777c976d9b86f604fcd541f85148497487e92f",
-      "reason": "M26 local route for selecting saved read-only reports."
+      "reason": "M26 local route for viewing saved reports from a bounded CLI scanner bundle."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/ReportDirectoryView.module.css",
-      "sha256": "320e292948e21984acfcfd77a2b43b590d0de13ad7d6c1b2237dc61f0cda54d9",
+      "sha256": "440fc564c08a374819980d5a5daf98213419d3f4ed07d3e3b6b5b9d708f8f94c",
       "reason": "M26 responsive presentation for validated local reports."
     },
     {
@@ -5034,23 +5034,23 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/ReportDirectoryView.tsx",
-      "sha256": "99d32238d521a47b657119c373d9d70a9fe4b8f22e76a036305bccf8ac7adbb6",
-      "reason": "M26 browser-only directory reader with strict schemas, byte limits and direct-child checks."
+      "sha256": "ba8f93ce64afe9ebcc7135b41545bdcdeea02764f1cd8ff6379258975219e728",
+      "reason": "M26 paste-only local bundle viewer with strict schemas and byte limits; no browser file access."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/report-directory.test.ts",
-      "sha256": "9a79486cb41aa113916215dc47438cdc40bb9983ce412ded5488003548279514",
-      "reason": "M26 strict report-directory parser and local-boundary unit tests."
+      "sha256": "419b5c7c7620752ad8f2a2f7fde9f36bad68f647ad55f28283f5c076115c263e",
+      "reason": "M26 strict bounded report-bundle parser and schema tests."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/report-directory.ts",
-      "sha256": "7da87f7a1d7228a317438abbb9cafe77da9eb5a195d5eed4505f441f3327003c",
+      "sha256": "8bc853a99bfa77a991a05a33d75bde354c54b4443ead5289957dbcd63a54d829",
       "reason": "M26 bounded parser for options-chain, risk, stress and shadow-status JSON reports."
     }
   ],

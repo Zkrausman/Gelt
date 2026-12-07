@@ -5,7 +5,7 @@ export const OPTIONS_CHAIN_REPORT_MAX_BYTES = 4 << 20;
 export const SHADOW_STATUS_REPORT_MAX_BYTES = OFFLINE_ANALYTICS_MAX_BYTES;
 export const SHADOW_STATUS_REPORT_MAX_ENTRIES = 4096;
 export const REPORT_DIRECTORY_MAX_TOTAL_BYTES = OPTIONS_CHAIN_REPORT_MAX_BYTES + OFFLINE_ANALYTICS_MAX_BYTES + M23_STRESS_REPORT_MAX_BYTES + SHADOW_STATUS_REPORT_MAX_BYTES;
-export const REPORT_DIRECTORY_MAX_ENTRIES = 4096;
+export const REPORT_BUNDLE_MAX_BYTES = 32 << 20;
 
 export type OptionsChainReport = {
   underlying: string;
@@ -38,18 +38,11 @@ export type LoadedLocalReport =
   | { kind: 'shadow-status'; fileName: 'shadow-status.json'; report: ShadowStatusReport };
 
 export class ReportDirectoryError extends Error {
-  constructor(readonly code: 'unsupported' | 'invalid_report' | 'too_large' | 'invalid_encoding' | 'entry_unavailable') {
+  constructor(readonly code: 'invalid_report' | 'too_large') {
     super(code);
     this.name = 'ReportDirectoryError';
   }
 }
-
-type ReportFileHandle = { kind: 'file'; name: string; getFile(): Promise<File> };
-type ReportDirectoryHandle = {
-  kind: 'directory';
-  values(): AsyncIterable<ReportFileHandle | { kind: 'directory'; name: string }>;
-  resolve?(handle: ReportFileHandle): Promise<string[] | null>;
-};
 
 const FILES = {
   'options-chain.json': { kind: 'options-chain', maximum: OPTIONS_CHAIN_REPORT_MAX_BYTES },
@@ -289,38 +282,29 @@ function parseReport(fileName: FileName, source: string): LoadedLocalReport {
   }
 }
 
-export async function loadReportDirectory(handle: ReportDirectoryHandle): Promise<LoadedLocalReport[]> {
-  if (!handle || handle.kind !== 'directory' || typeof handle.values !== 'function' || typeof handle.resolve !== 'function') {
-    throw new ReportDirectoryError('unsupported');
-  }
-  const found = new Map<FileName, ReportFileHandle>();
-  let entryCount = 0;
-  for await (const entry of handle.values()) {
-    if (++entryCount > REPORT_DIRECTORY_MAX_ENTRIES) throw new ReportDirectoryError('too_large');
-    if (!Object.hasOwn(FILES, entry.name)) continue;
-    if (entry.kind !== 'file') throw new ReportDirectoryError('invalid_report');
-    const name = entry.name as FileName;
-    if (found.has(name)) throw new ReportDirectoryError('invalid_report');
-    const relativePath = await handle.resolve(entry);
-    if (!relativePath || relativePath.length !== 1 || relativePath[0] !== name) throw new ReportDirectoryError('invalid_report');
-    found.set(name, entry);
-  }
+export function loadReportBundle(source: string): LoadedLocalReport[] {
+  if (typeof source !== 'string') throw new ReportDirectoryError('invalid_report');
+  if (source.length > REPORT_BUNDLE_MAX_BYTES) throw new ReportDirectoryError('too_large');
+  if (new TextEncoder().encode(source).byteLength > REPORT_BUNDLE_MAX_BYTES) throw new ReportDirectoryError('too_large');
+  const value = parseJSON(source);
+  if (!isRecord(value) || !exactKeys(value, ['schema_version', 'reports']) || value.schema_version !== 1 ||
+      !Array.isArray(value.reports) || value.reports.length > 4) throw new ReportDirectoryError('invalid_report');
   const reports: LoadedLocalReport[] = [];
   let totalBytes = 0;
-  for (const [name, entry] of found) {
+  const found = new Set<FileName>();
+  for (const entry of value.reports) {
+    if (!isRecord(entry) || !exactKeys(entry, ['file_name', 'json']) || typeof entry.file_name !== 'string' || typeof entry.json !== 'string' || !Object.hasOwn(FILES, entry.file_name)) {
+      throw new ReportDirectoryError('invalid_report');
+    }
+    const name = entry.file_name as FileName;
+    if (found.has(name)) throw new ReportDirectoryError('invalid_report');
+    found.add(name);
     const descriptor = FILES[name];
-    let file: File;
-    try { file = await entry.getFile(); } catch { throw new ReportDirectoryError('entry_unavailable'); }
-    if (file.name !== name || !Number.isSafeInteger(file.size) || file.size < 0) throw new ReportDirectoryError('invalid_report');
-    if (file.size > descriptor.maximum || totalBytes + file.size > REPORT_DIRECTORY_MAX_TOTAL_BYTES) throw new ReportDirectoryError('too_large');
-    totalBytes += file.size;
-    let bytes: ArrayBuffer;
-    try { bytes = await file.arrayBuffer(); } catch { throw new ReportDirectoryError('entry_unavailable'); }
-    if (bytes.byteLength !== file.size) throw new ReportDirectoryError('invalid_report');
-    if (bytes.byteLength > descriptor.maximum) throw new ReportDirectoryError('too_large');
-    let text: string;
-    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { throw new ReportDirectoryError('invalid_encoding'); }
-    try { reports.push(parseReport(name, text)); }
+    if (entry.json.length > descriptor.maximum) throw new ReportDirectoryError('too_large');
+    const bytes = new TextEncoder().encode(entry.json).byteLength;
+    if (bytes > descriptor.maximum || totalBytes + bytes > REPORT_DIRECTORY_MAX_TOTAL_BYTES) throw new ReportDirectoryError('too_large');
+    totalBytes += bytes;
+    try { reports.push(parseReport(name, entry.json)); }
     catch (error) {
       if (error instanceof ReportDirectoryError) throw error;
       throw new ReportDirectoryError('invalid_report');

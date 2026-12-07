@@ -50,11 +50,8 @@ func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "shadow-status: output unavailable")
 		return 1
 	}
-	entries, err := store.LoadRecordedStatus()
+	entries, err := store.LoadRecordedStatusForReport()
 	if err != nil {
-		return fail()
-	}
-	if len(entries) > shadow.RecordedReplayMaxEntries {
 		return fail()
 	}
 	var summary shadowStatusJSON

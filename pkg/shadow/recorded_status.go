@@ -1,14 +1,20 @@
 package shadow
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"os"
 )
 
 const RecordedReplayMaxEntries = 4096
+const RecordedStatusReportMaxBytes = 16 << 20
 
 var ErrRecordedReplayLimit = errors.New("recorded replay entry limit exceeded")
+var ErrRecordedStatusReportByteLimit = errors.New("recorded status report byte limit exceeded")
 
 // RecordedStatusEntry preserves field presence for journal P&L and slippage,
 // which ShadowTrade float64 fields cannot distinguish from absent or null.
@@ -28,6 +34,61 @@ func (s *Store) LoadRecordedStatus() ([]RecordedStatusEntry, error) {
 	entries, err := readJSON[RecordedStatusEntry](s.filePath, "shadow store")
 	if err != nil {
 		return nil, err
+	}
+	return validateRecordedStatus(entries)
+}
+
+// LoadRecordedStatusForReport bounds the journal read and stops after the
+// report entry limit before decoding or validating an oversized row set.
+func (s *Store) LoadRecordedStatusForReport() ([]RecordedStatusEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	file, err := os.Open(s.filePath)
+	if os.IsNotExist(err) {
+		return []RecordedStatusEntry{}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read shadow store: %w", err)
+	}
+	defer file.Close()
+
+	data, err := io.ReadAll(io.LimitReader(file, RecordedStatusReportMaxBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read shadow store: %w", err)
+	}
+	if len(data) > RecordedStatusReportMaxBytes {
+		return nil, ErrRecordedStatusReportByteLimit
+	}
+	return replayRecordedStatusForReport(data)
+}
+
+func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('[') {
+		return nil, fmt.Errorf("parse shadow store: journal must be a JSON array")
+	}
+	entries := make([]RecordedStatusEntry, 0, 64)
+	for decoder.More() {
+		if len(entries) >= RecordedReplayMaxEntries {
+			return nil, ErrRecordedReplayLimit
+		}
+		var entry RecordedStatusEntry
+		if err := decoder.Decode(&entry); err != nil {
+			return nil, fmt.Errorf("parse shadow store: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+	end, err := decoder.Token()
+	if err != nil || end != json.Delim(']') {
+		return nil, fmt.Errorf("parse shadow store: journal array is incomplete")
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("parse shadow store: trailing JSON value")
+		}
+		return nil, fmt.Errorf("parse shadow store: %w", err)
 	}
 	return validateRecordedStatus(entries)
 }

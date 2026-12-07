@@ -279,3 +279,15 @@ private account fields and credentials are never printed. Failure exits 1
 with a fixed error category. Help is static and performs no network read.
 A validated response is not evidence of trading readiness, permissions,
 execution authority or live market conditions.
+
+## Local saved report directory
+
+Run `gelt report-directory --directory /absolute/path/to/reports --json` to
+read `options-chain.json`, `risk-report.json`, `stress-test.json`, and
+`shadow-status.json` from the selected directory's top level. On Linux, the
+scanner opens every path component and report file without following symlinks,
+rejects non-regular files, caps directory entries and report sizes, and emits a
+JSON bundle on stdout. Paste that bundle into the dashboard's Saved Reports
+viewer. The browser validates each strict report schema locally and makes no
+filesystem or network requests. The output reports caller-supplied data; it
+does not establish authenticity or refresh market/account state.

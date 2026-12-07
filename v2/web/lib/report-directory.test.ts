@@ -1,25 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { loadReportDirectory, OPTIONS_CHAIN_REPORT_MAX_BYTES, ReportDirectoryError, type LoadedLocalReport } from './report-directory';
+import { loadReportBundle, OPTIONS_CHAIN_REPORT_MAX_BYTES, ReportDirectoryError, type LoadedLocalReport } from './report-directory';
 import type { M20PortfolioRiskReport } from './backtest-risk';
 import type { M23StressReport } from './payoff-stress';
 
 const largeOptionsChain = readFileSync(new URL('../../../pkg/broker/testdata/m26-mock-options-chain.json.fixture', import.meta.url));
-
-function fileEntry(name: string, data: Uint8Array, reportedSize = data.byteLength, onRead: () => void = () => {}) {
-  return { kind: 'file' as const, name, getFile: async () => {
-    onRead();
-    return { name, size: reportedSize, arrayBuffer: async () => data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) } as File;
-  } };
-}
-
-function directory(entries: Array<{ kind: string; name: string; getFile?: () => Promise<File> }>, resolve: (entry: { kind: 'file'; name: string }) => Promise<string[] | null> = async entry => [entry.name]) {
-  return {
-    kind: 'directory' as const,
-    resolve,
-    async *values() { for (const entry of entries) yield entry as never; },
-  };
-}
 
 const complete = (value: number) => ({ value, coverage: { required_count: 2, available_count: 2, missing_items: [] } });
 const partial = () => ({ value: null, coverage: { required_count: 2, available_count: 1, missing_items: ['position-b'] } });
@@ -76,6 +61,10 @@ const shadowReport = {
 };
 
 function bytes(value: unknown): Uint8Array { return new TextEncoder().encode(typeof value === 'string' ? value : JSON.stringify(value)); }
+function bundle(entries: Array<[string, string | Uint8Array]>): string {
+  return JSON.stringify({ schema_version: 1, reports: entries.map(([file_name, json]) => ({ file_name, json: typeof json === 'string' ? json : new TextDecoder().decode(json) })) });
+}
+function load(name: string, json: string | Uint8Array) { return loadReportBundle(bundle([[name, json]])); }
 function reportOf<T extends LoadedLocalReport['kind']>(items: LoadedLocalReport[], kind: T): Extract<LoadedLocalReport, { kind: T }> {
   return items.find(item => item.kind === kind) as Extract<LoadedLocalReport, { kind: T }>;
 }
@@ -83,7 +72,7 @@ function reportOf<T extends LoadedLocalReport['kind']>(items: LoadedLocalReport[
 describe('read-only local report directory', () => {
   it('loads the actual 20-page mock M25 JSON above 256 KiB and verifies filter, feed, counts, and missingness', async () => {
     expect(largeOptionsChain.byteLength).toBeGreaterThan(256 * 1024);
-    const loaded = await loadReportDirectory(directory([fileEntry('options-chain.json', largeOptionsChain)]));
+    const loaded = load('options-chain.json', largeOptionsChain);
     const report = reportOf(loaded, 'options-chain').report;
     expect({ underlying: report.underlying, expiry: report.expiry, feed: report.feed, strike_min: report.strike_min, strike_max: report.strike_max, type: report.type }).toEqual({
       underlying: 'AAPL', expiry: '2026-08-21', feed: 'opra', strike_min: '0.001', strike_max: '2.000', type: 'call',
@@ -94,50 +83,44 @@ describe('read-only local report directory', () => {
   });
 
   it('loads the four strict schemas and preserves risk, scenario, and journal missingness', async () => {
-    const risk = await loadReportDirectory(directory([fileEntry('risk-report.json', bytes(riskReport()))]));
-    const stress = await loadReportDirectory(directory([fileEntry('stress-test.json', bytes(stressReport()))]));
-    const shadow = await loadReportDirectory(directory([fileEntry('shadow-status.json', bytes(shadowReport))]));
+    const risk = load('risk-report.json', bytes(riskReport()));
+    const stress = load('stress-test.json', bytes(stressReport()));
+    const shadow = load('shadow-status.json', bytes(shadowReport));
     expect(reportOf(risk, 'risk-report').report.net_greeks.delta.coverage.missing_items).toEqual(['position-b']);
     expect(reportOf(stress, 'stress-test').report.scenarios[1].net_model_value).toBeNull();
     expect(reportOf(shadow, 'shadow-status').report.open_simulated_pnl_usd).toBeNull();
   });
 
-  it('rejects count or provenance changes, duplicate keys, extra fields, and inconsistent missingness', async () => {
+  it('rejects count or provenance changes, duplicate keys, extra fields, and inconsistent missingness', () => {
     const valid = JSON.parse(largeOptionsChain.toString('utf8')) as Record<string, unknown>;
     const mismatch = { ...valid, records: 1999 };
-    await expect(loadReportDirectory(directory([fileEntry('options-chain.json', bytes(mismatch))]))).rejects.toMatchObject({ code: 'invalid_report' });
+    expect(() => load('options-chain.json', bytes(mismatch))).toThrowError(ReportDirectoryError);
     const wrongFeedText = { ...valid, feed: 'indicative' };
-    await expect(loadReportDirectory(directory([fileEntry('options-chain.json', bytes(wrongFeedText))]))).rejects.toMatchObject({ code: 'invalid_report' });
+    expect(() => load('options-chain.json', bytes(wrongFeedText))).toThrowError(ReportDirectoryError);
     const duplicate = '{"data_basis":"recorded_simulation_only","data_basis":"recorded_simulation_only"}';
-    await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes(duplicate))]))).rejects.toMatchObject({ code: 'invalid_report' });
-    await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes({ ...shadowReport, unexpected: true }))]))).rejects.toMatchObject({ code: 'invalid_report' });
-    await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes({ ...shadowReport, entry_count: 3 }))]))).rejects.toMatchObject({ code: 'invalid_report' });
-    await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes({
+    expect(() => load('shadow-status.json', bytes(duplicate))).toThrowError(ReportDirectoryError);
+    expect(() => load('shadow-status.json', bytes({ ...shadowReport, unexpected: true }))).toThrowError(ReportDirectoryError);
+    expect(() => load('shadow-status.json', bytes({ ...shadowReport, entry_count: 3 }))).toThrowError(ReportDirectoryError);
+    expect(() => load('shadow-status.json', bytes({
       ...shadowReport, entry_count: 4097, open_count: 0, closed_count: 4097, open_simulated_pnl_usd: null, open_pnl_known_count: 0,
       closed_simulated_pnl_usd: null, closed_pnl_known_count: 0,
-    }))]))).rejects.toMatchObject({ code: 'invalid_report' });
+    }))).toThrowError(ReportDirectoryError);
   });
 
-  it('bounds files before reading, rejects symlink-like resolved paths, and never traverses unknown or nested entries', async () => {
-    let reads = 0, nestedVisits = 0, unknownReads = 0;
-    const huge = fileEntry('options-chain.json', new Uint8Array(), OPTIONS_CHAIN_REPORT_MAX_BYTES + 1, () => { reads++; });
-    await expect(loadReportDirectory(directory([huge]))).rejects.toBeInstanceOf(ReportDirectoryError);
-    expect(reads).toBe(1); // The directory entry is opened, but the oversized File bytes are never read.
-    const symlinkLike = fileEntry('risk-report.json', bytes(riskReport()), undefined, () => { reads++; });
-    await expect(loadReportDirectory(directory([symlinkLike], async () => ['outside', 'risk-report.json']))).rejects.toMatchObject({ code: 'invalid_report' });
-    expect(reads).toBe(1);
-    const nested = { kind: 'directory', name: 'nested', async *values() { nestedVisits++; } };
-    const traversal = fileEntry('../risk-report.json', bytes(riskReport()), undefined, () => { unknownReads++; });
-    const recognizedDirectory = { kind: 'directory', name: 'shadow-status.json', async *values() { nestedVisits++; } };
-    await expect(loadReportDirectory(directory([nested, traversal]))).resolves.toEqual([]);
-    await expect(loadReportDirectory(directory([recognizedDirectory]))).rejects.toMatchObject({ code: 'invalid_report' });
-    expect(nestedVisits).toBe(0);
-    expect(unknownReads).toBe(0);
+  it('bounds bundle and report sizes and rejects path traversal or duplicate report names', () => {
+    const huge = 'x'.repeat(OPTIONS_CHAIN_REPORT_MAX_BYTES + 1);
+    expect(() => load('options-chain.json', huge)).toThrowError(ReportDirectoryError);
+    expect(() => loadReportBundle(bundle([['../risk-report.json', '{}']]))).toThrowError(ReportDirectoryError);
+    expect(() => loadReportBundle(JSON.stringify({ schema_version: 1, reports: [
+      { file_name: 'shadow-status.json', json: JSON.stringify(shadowReport) },
+      { file_name: 'shadow-status.json', json: JSON.stringify(shadowReport) },
+    ] }))).toThrowError(ReportDirectoryError);
+    expect(() => loadReportBundle('{"schema_version":1,"schema_version":1,"reports":[]}')).toThrowError(ReportDirectoryError);
   });
 
-  it('rejects invalid UTF-8 and stress reports with unknown keys', async () => {
-    await expect(loadReportDirectory(directory([fileEntry('risk-report.json', new Uint8Array([0xff]))]))).rejects.toMatchObject({ code: 'invalid_encoding' });
+  it('rejects stress reports with unknown keys and malformed bundle schemas', () => {
     const invalidStress = { ...stressReport(), extra: 'no' };
-    await expect(loadReportDirectory(directory([fileEntry('stress-test.json', bytes(invalidStress))]))).rejects.toMatchObject({ code: 'invalid_report' });
+    expect(() => load('stress-test.json', bytes(invalidStress))).toThrowError(ReportDirectoryError);
+    expect(() => loadReportBundle(JSON.stringify({ schema_version: 2, reports: [] }))).toThrowError(ReportDirectoryError);
   });
 });

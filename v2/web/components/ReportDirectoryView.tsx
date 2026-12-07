@@ -2,23 +2,16 @@
 
 import { useState } from 'react';
 import styles from './ReportDirectoryView.module.css';
-import { loadReportDirectory, ReportDirectoryError, type LoadedLocalReport, type OptionsChainReport, type ShadowStatusReport } from '../lib/report-directory';
+import { loadReportBundle, ReportDirectoryError, type LoadedLocalReport, type OptionsChainReport, type ShadowStatusReport } from '../lib/report-directory';
 import type { M20PortfolioRiskReport, PortfolioMetric } from '../lib/backtest-risk';
 import type { M23StressReport, StressCoverage } from '../lib/payoff-stress';
 
-type DirectoryHandle = Parameters<typeof loadReportDirectory>[0];
-type DirectoryWindow = Window & { showDirectoryPicker?: (options: { mode: 'read' }) => Promise<DirectoryHandle> };
-
 function errorMessage(error: unknown): string {
   if (error instanceof ReportDirectoryError) {
-    if (error.code === 'unsupported') return 'This browser does not support safe local directory reading. No file fallback is enabled.';
-    if (error.code === 'too_large') return 'A report exceeds its size limit. No report from this directory was loaded.';
-    if (error.code === 'invalid_encoding') return 'A report is not valid UTF-8. No report from this directory was loaded.';
-    if (error.code === 'entry_unavailable') return 'A selected report could not be read. No report from this directory was loaded.';
-    return 'A report is malformed or does not match its saved CLI schema. No report from this directory was loaded.';
+    if (error.code === 'too_large') return 'The pasted bundle or one of its reports exceeds its size limit. No report was loaded.';
+    return 'The bundle or a report is malformed or does not match its saved CLI schema. No report was loaded.';
   }
-  if (error instanceof DOMException && error.name === 'AbortError') return 'Directory selection was cancelled.';
-  return 'The selected directory could not be read. No report from this directory was loaded.';
+  return 'The local report bundle could not be loaded.';
 }
 
 function Metric({ label, metric }: { label: string; metric: PortfolioMetric }) {
@@ -102,23 +95,17 @@ function ReportPanel({ item }: { item: LoadedLocalReport }) {
 
 export default function ReportDirectoryView() {
   const [reports, setReports] = useState<LoadedLocalReport[]>([]);
-  const [status, setStatus] = useState('Choose a local directory containing saved report JSON files. Only four exact top-level filenames are read; nested folders, other files and network sources are ignored.');
+  const [bundle, setBundle] = useState('');
+  const [status, setStatus] = useState('Run gelt report-directory on a local reports folder, then paste its JSON output here.');
   const [busy, setBusy] = useState(false);
 
-  async function chooseDirectory() {
-    const picker = (window as DirectoryWindow).showDirectoryPicker;
-    if (!picker) {
-      setReports([]);
-      setStatus(errorMessage(new ReportDirectoryError('unsupported')));
-      return;
-    }
+  function loadBundle() {
     setBusy(true);
     setReports([]);
     try {
-      const handle = await picker({ mode: 'read' });
-      const next = await loadReportDirectory(handle);
+      const next = loadReportBundle(bundle);
       setReports(next);
-      setStatus(next.length ? `Loaded ${next.length} validated local report${next.length === 1 ? '' : 's'}. Files were read in the browser and were not uploaded.` : 'No supported report JSON files were found at the selected directory level.');
+      setStatus(next.length ? `Loaded ${next.length} schema-validated report${next.length === 1 ? '' : 's'} from caller-supplied local bundle data. Authenticity is not independently verified.` : 'The local bundle contains no supported reports.');
     } catch (error) {
       setStatus(errorMessage(error));
     } finally {
@@ -128,10 +115,12 @@ export default function ReportDirectoryView() {
 
   return <main className={styles.main} aria-labelledby="report-directory-title">
     <header className={styles.intro}><p className={styles.eyebrow}>LOCAL REPORT VIEWER</p><h1 id="report-directory-title">Saved reports</h1>
-      <p>Inspect read-only JSON reports selected from your device. The browser reads only <code>options-chain.json</code>, <code>risk-report.json</code>, <code>stress-test.json</code>, and <code>shadow-status.json</code> from the selected directory’s top level.</p>
-      <p>No files are uploaded or written. The viewer does not use network data, account credentials, or trading controls. N/A and partial coverage stay unavailable.</p>
-      <button type="button" onClick={chooseDirectory} disabled={busy}>{busy ? 'Reading reports…' : 'Choose report directory'}</button>
-      <p className={styles.limits}>Per-file limits: options chain 4 MiB, risk report 1 MiB, stress test 8 MiB, shadow status 1 MiB. Directory total limit: 14 MiB.</p>
+      <p>To read a local reports folder, run <code>gelt report-directory --directory /absolute/path --json</code> in a terminal and paste its output below. The CLI reads only the exact top-level filenames <code>options-chain.json</code>, <code>risk-report.json</code>, <code>stress-test.json</code>, and <code>shadow-status.json</code>, and rejects symbolic links.</p>
+      <p>The browser validates and renders the pasted bundle locally. It does not access files, upload reports, use network data or credentials, or expose trading controls. N/A and partial coverage stay unavailable.</p>
+      <label htmlFor="report-bundle">Saved report bundle JSON</label>
+      <textarea id="report-bundle" className={styles.bundleInput} value={bundle} onChange={event => setBundle(event.target.value)} spellCheck={false} autoCapitalize="off" autoCorrect="off" />
+      <button type="button" onClick={loadBundle} disabled={busy || bundle.length === 0}>{busy ? 'Validating reports…' : 'Load local report bundle'}</button>
+      <p className={styles.limits}>Per-file limits: options chain 4 MiB, risk report 1 MiB, stress test 8 MiB, shadow status 1 MiB. Directory total limit: 14 MiB. Bundle limit: 32 MiB.</p>
     </header>
     <p className={styles.status} role="status" aria-live="polite">{status}</p>
     {reports.length > 0 && <section className={styles.reports} aria-label="Validated local reports">{reports.map(item => <ReportPanel key={item.kind} item={item} />)}</section>}

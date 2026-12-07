@@ -131,6 +131,27 @@ func TestShadowStatusJSONRejectsEntryCountAboveReportLimit(t *testing.T) {
 	}
 }
 
+func TestShadowStatusJSONRejectsJournalAboveByteLimitBeforeDecode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	file, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("[")); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Truncate(shadow.RecordedStatusReportMaxBytes + 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
+	}
+}
+
 func TestShadowStatusDefaultJournalPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
