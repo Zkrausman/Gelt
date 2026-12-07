@@ -2,7 +2,7 @@
 type: Specification
 title: M24 read-only payoff and stress-test grid view
 timestamp: 2026-12-07T00:00:00Z
-status: implementation-candidate
+status: implemented
 execution_enabled: false
 ---
 
@@ -103,7 +103,7 @@ are synthetic test data only.
 
 ## Verification and review
 
-Local verification completed on the implementation candidate:
+Local verification completed on the reviewed source:
 
 - V2 worker/web suite with Node 22 and bounded workers: 113 test files passed,
   1 skipped; 2,252 tests passed, 28 skipped.
@@ -129,12 +129,18 @@ values are unavailable, without inferring a reason; the M23 IV boundary concern
 was checked against the producer input validator, which bounds source IV to
 `[0.01, 1]`, and endpoint/out-of-domain tests now cover that contract. The
 mobile browser fixture also exercises the maximum accepted underlying-label
-length to verify wrapping. A fresh review of the complete updated patch,
-exact-head hosted CI, and final self-review must complete before merge. No test or review result establishes
-source authenticity, model adequacy, profitability, or suitability for a live
-system.
+length to verify wrapping. Fresh independent functional and adversarial reviews
+found no actionable defects on reviewed head
+`27188e70168d33450997aaf4200c2314eb9d5f1a`. Exact-head hosted CI passed in
+[Gelt Continuous Integration run 47863542995](https://github.com/Zkrausman/Gelt/actions/runs/47863542995)
+and [V2 offline foundation run 47863542865](https://github.com/Zkrausman/Gelt/actions/runs/47863542865).
+No test or review result establishes source authenticity, model adequacy,
+profitability, or suitability for a live system.
 
 ## Delivery record
 
-Implementation candidate. Pull request, independent delta reviews, exact-head
-CI, merge SHA, and clean-master verification remain delivery gates.
+[PR #152](https://github.com/Zkrausman/Gelt/pull/152) merged after both
+required exact-head workflows passed. Reviewed head:
+`27188e70168d33450997aaf4200c2314eb9d5f1a`. Merge SHA:
+`9b4021a6bdc12cc0343f8d106c3533a403eeeab0`. Local `master` was fast-forwarded
+to `origin/master` at that SHA and verified clean.
