@@ -16,6 +16,15 @@ const RecordedStatusReportMaxBytes = 16 << 20
 var ErrRecordedReplayLimit = errors.New("recorded replay entry limit exceeded")
 var ErrRecordedStatusReportByteLimit = errors.New("recorded status report byte limit exceeded")
 
+var recordedStatusJournalFields = map[string]struct{}{
+	"id": {}, "plan_name": {}, "symbol": {}, "asset_class": {}, "side": {},
+	"entry_price": {}, "peak_price": {}, "exit_price": {}, "market_price": {},
+	"fill_price": {}, "quantity": {}, "amount_usd": {}, "pnl_usd": {},
+	"pnl_pct": {}, "stop_loss_pct": {}, "target_pct": {}, "slippage_pct": {},
+	"slippage_usd": {}, "status": {}, "intraday_only": {}, "signal_time": {},
+	"entry_time": {}, "exit_time": {},
+}
+
 // RecordedStatusEntry preserves field presence for journal P&L and slippage,
 // which ShadowTrade float64 fields cannot distinguish from absent or null.
 // An OPEN zero may be an unmarked entry, so it is conservatively unknown.
@@ -128,6 +137,9 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 				key, ok := keyToken.(string)
 				if !ok {
 					return fmt.Errorf("invalid JSON object key")
+				}
+				if _, allowed := recordedStatusJournalFields[key]; !allowed {
+					return fmt.Errorf("noncanonical shadow journal field")
 				}
 				if _, exists := seen[key]; exists {
 					return fmt.Errorf("duplicate JSON object key")

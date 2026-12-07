@@ -83,7 +83,8 @@ func TestShadowStatusUnknownAndInvalid(t *testing.T) {
 func TestShadowStatusJSONRejectsDuplicateJournalKeys(t *testing.T) {
 	for _, data := range []string{
 		`[{"id":"x","status":"CLOSED","status":"OPEN"}]`,
-		`[{"id":"x","status":"CLOSED","metadata":{"a":1,"a":2}}]`,
+		`[{"id":"x","status":"OPEN","Status":"CLOSED"}]`,
+		`[{"id":"x","ID":"other","status":"CLOSED"}]`,
 	} {
 		t.Run(data, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "shadow.json")
