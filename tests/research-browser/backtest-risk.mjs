@@ -87,6 +87,7 @@ try {
   assert.equal(await backtest.getByText('125.5 price × quantity units', { exact: true }).isVisible(), true);
   assert.equal(await backtest.getByText('Currency is not recorded by M19 Result.', { exact: true }).isVisible(), true);
   assert.equal(await backtest.getByText('price × quantity units', { exact: true }).isVisible(), true);
+  assert.equal(await backtest.getByText('M19 uses a fixed 10,000 price × quantity unit synthetic starting balance; currency is not recorded, and this is not M20 supplied-equity drawdown.', { exact: true }).isVisible(), true);
 
   await page.getByLabel('Select M20 risk report JSON (up to 1 MiB)').setInputFiles({ name: 'm20-risk-report.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(riskReport)) });
   await page.getByText('M20 data basis: caller_supplied_unverified. The supplied positions, chain values, and equity were not source-verified.', { exact: false }).waitFor();

@@ -17,10 +17,13 @@ tab and are not sent to a server.
 
 The M19 input uses the exact exported `Result` field names. Win rate is shown
 as a percentage because M19 records 0–100; profit factor is a ratio;
-drawdown is a percentage; and net P&L is shown in price-times-quantity units
-because `Result` does not record currency. A null profit factor is displayed
-as unavailable. The UI names only the local selected file and explicitly says
-that M19 has no source, symbol, strategy, or period provenance.
+drawdown is shown as a percentage against M19's fixed synthetic starting
+balance of 10,000 price-times-quantity units; and net P&L is shown in
+price-times-quantity units because `Result` does not record currency. The UI
+distinguishes M19's synthetic drawdown basis from M20's supplied-equity
+drawdown. A null profit factor is displayed as unavailable. The UI names only
+the local selected file and explicitly says that M19 has no source, symbol,
+strategy, or period provenance.
 
 The M20 input is the strict JSON output from `gelt risk-report`. It must retain
 `data_basis: caller_supplied_unverified`, metric coverage, missing item names,
@@ -61,7 +64,7 @@ The guardrail file itself and upstream source hashes remain unchanged.
 
 ## Verification evidence
 
-Local verification on the completed M21 candidate source:
+Local verification on the completed M21 candidate before the review clarification:
 
 - Go 1.26.1: `go build ./...`, `go test -race ./...`, `go vet ./...`, and
   `git diff --check` passed.
@@ -80,6 +83,12 @@ Local verification on the completed M21 candidate source:
 - `v2/IMPORT-MANIFEST.json` now explicitly records the already tracked local
   `v2/AGENTS.md` governance file; its contents and upstream entries were not
   changed. The import verifier passed with the corrected inventory.
+
+After the review clarification made the synthetic M19 drawdown basis explicit,
+the targeted parser/navigation tests passed again (36/36), the import verifier
+passed, the production build passed, the M21 browser acceptance passed with an
+assertion for that caveat, and `git diff --check` passed. The clarification did
+not change Go or scientific sources.
 
 Independent functional and adversarial reviews, exact-head hosted CI, and
 mergeability are PR delivery gates and will be recorded in the final delivery

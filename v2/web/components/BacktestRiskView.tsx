@@ -110,7 +110,7 @@ function M19Panel() {
         <Metric label="Win rate" value={state.report.WinRate} unit="%" note="M19 records this as a percentage from 0 to 100." />
         <Metric label="Net P&L" value={state.report.NetPnL} unit="price × quantity units" note="Currency is not recorded by M19 Result." />
         <Metric label="Profit factor" value={state.report.ProfitFactor} unit="ratio" note={state.report.ProfitFactor === null ? 'The selected report marks this value unavailable.' : undefined} />
-        <Metric label="Maximum drawdown" value={state.report.MaxDrawdownPct} unit="%" />
+        <Metric label="Maximum drawdown" value={state.report.MaxDrawdownPct} unit="%" note="M19 uses a fixed 10,000 price × quantity unit synthetic starting balance; currency is not recorded, and this is not M20 supplied-equity drawdown." />
       </dl>
     </>}
   </section>;

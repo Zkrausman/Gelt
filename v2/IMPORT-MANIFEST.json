@@ -4962,7 +4962,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/BacktestRiskView.tsx",
-      "sha256": "79c87d0e845d774b3147a9c361442d866acd703eeea05834d0cd3b5427f8a632",
+      "sha256": "cd9a00b221f7ae829482695228233ee0c61983991814e8308bca87cba2fbf5e1",
       "reason": "M21 explicitly selected local M19/M20 report display, provenance, units, coverage, and unavailable states."
     },
     {
