@@ -9,6 +9,15 @@ timestamp: 2026-07-27T00:00:00Z
 
 Welcome to the Gelt Trading Engine repository. This document provides core architectural constraints and engineering guardrails for AI coding assistants and autonomous agents interacting with this codebase.
 
+## Operating Authority & Trading Tiers
+
+* **Delegated engineering:** Zack is the owner. Herbert 2 may relay Zack's scoped engineering tasks and approvals, including branch pushes, PR creation, and merging only after independent review and required exact-source CI pass. Delegation does not expand operational authority, override security boundaries, or waive review, risk, or platform gates.
+* **Offline and synthetic:** Default development and verification use local supplied or synthetic inputs, deterministic replay, and isolated fixtures. Offline approval alone does not authorize credential access, provider requests, runtime activation, account mutations, or orders. Label simulated, recorded, and unavailable evidence accurately.
+* **Paper-only intent:** Current trading-product intent is Alpaca paper-only. Authorized read-only operations must validate the exact HTTPS paper account base `https://paper-api.alpaca.markets` (optional `/v2` and trailing slash); reject live, alternative, or ambiguous account endpoints and fail closed. The separately fixed HTTPS Alpaca market-data origin is informational, not an account or execution endpoint. Keep credentials private and never treat a validated URL, response, or simulation as proof of execution authority. Paper-order flow remains a future milestone requiring its own explicitly scoped authorization, implementation, risk and review gates; a milestone or engineering approval does not automatically authorize runtime orders.
+* **Real money locked:** No real-money operation, live-order route or live-account activation is authorized. Do not introduce a live fallback or weaken existing safeguards to enable paper workflows.
+
+**Historical scope:** ZAR-213 and ZAR-215 below describe the additive V2 baseline and durable ledger constraints; those V2 safeguards remain in force. The standalone V1 Go `gelt options-chain --lookup` delivered in [PR #141](https://github.com/Zkrausman/Gelt/pull/141) is an explicit read-only information path, not a V2 migration, execution integration, deployment activation, or verified provider interoperability. All existing repository verification, review, and Linux-only delivery gates still apply.
+
 ## 1. Core Language & Tooling
 *   **Checkout and commands:** Run repository commands from the checkout root (`git rev-parse --show-toplevel`). Paths below are relative to that root.
 *   **Go:** [go.mod](go.mod) declares Go 1.25.0. Use Go 1.26.1 to match [Go CI](.github/workflows/ci.yml).
