@@ -392,8 +392,8 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "13ee7356282105846dd954194627f9956571cb5d043965894a84327312e9fa83",
-      "reason": "Evidence-first workspace links; M24 payoff and stress view in supporting records."
+      "sha256": "e666432c2806b7ba77c31616356d6dd335bd519360f1fe383968ad7bfa5a1ac5",
+      "reason": "M26 adds discoverability link for the local saved-report viewer."
     },
     {
       "upstreamPath": "web/app/providers.tsx",
@@ -5012,6 +5012,46 @@
       "path": "web/lib/payoff-stress.ts",
       "sha256": "dbc955650ef144c5aab4af69b58dfe43bbef70c58d3578e038c1926ef53a3cb6",
       "reason": "M24 bounded strict M22/M23 report parser and types."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/report-directory/page.tsx",
+      "sha256": "c93926e302cd72c5423d2cacfa777c976d9b86f604fcd541f85148497487e92f",
+      "reason": "M26 local route for selecting saved read-only reports."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/ReportDirectoryView.module.css",
+      "sha256": "320e292948e21984acfcfd77a2b43b590d0de13ad7d6c1b2237dc61f0cda54d9",
+      "reason": "M26 responsive presentation for validated local reports."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/ReportDirectoryView.tsx",
+      "sha256": "99d32238d521a47b657119c373d9d70a9fe4b8f22e76a036305bccf8ac7adbb6",
+      "reason": "M26 browser-only directory reader with strict schemas, byte limits and direct-child checks."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/report-directory.test.ts",
+      "sha256": "16260f66514eb1a64812f8ce51cfe1a2ddd820f11d8875517abfdd2f5541bcbd",
+      "reason": "M26 strict report-directory parser and local-boundary unit tests."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/report-directory.ts",
+      "sha256": "0c6ee06fb6a78f5e75902216d93ea87c0190125143d3cb174052c1076bd8b08a",
+      "reason": "M26 bounded parser for options-chain, risk, stress and shadow-status JSON reports."
     }
   ],
   "retiredLocalEntries": []

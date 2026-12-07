@@ -68,3 +68,16 @@ are never bundled into the application.
 NODE_ENV=test GELT_OFFLINE_BACKTEST_RISK=fixture-only \
   node tests/research-browser/backtest-risk.mjs --offline-test-only
 ```
+
+## M26 local saved report directory
+
+The M26 runner selects a mocked local directory through the browser's read-only
+directory-picker contract. It loads all four strict report schemas, including
+the checked-in 20-page M25 mock report above 256 KiB, then checks provenance,
+coverage, narrow-screen scrolling, direct-child path validation, and absence of
+external or API requests. No fixture is uploaded or read from a live account.
+
+```sh
+NODE_ENV=test GELT_OFFLINE_REPORT_DIRECTORY=fixture-only \
+  node tests/research-browser/report-directory.mjs --offline-test-only
+```

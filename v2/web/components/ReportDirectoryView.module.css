@@ -1,0 +1,29 @@
+.main { max-width: 1440px; margin: auto; padding: clamp(1rem, 4vw, 3rem); min-width: 0; }
+.intro { max-width: 900px; margin-bottom: 1.25rem; }
+.eyebrow { color: var(--amber); font-size: .8rem; letter-spacing: .12em; font-weight: 650; }
+.intro h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; margin: .35rem 0 .8rem; }
+.intro p, .provenance, .note, .limits { color: var(--text-dim); overflow-wrap: anywhere; }
+.intro button { margin-top: .5rem; min-height: 2.65rem; }
+.limits { font-size: .85rem; }
+.status { padding: .8rem 1rem; background: var(--panel-2); border-left: 3px solid var(--amber); overflow-wrap: anywhere; }
+.reports { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; margin-top: 1rem; }
+.panel { min-width: 0; padding: clamp(.85rem, 2vw, 1.25rem); border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.panel h2 { font-size: 1.3rem; font-weight: 650; line-height: 1.25; }
+.panel h3 { margin-top: 1rem; font-size: 1.05rem; font-weight: 650; }
+.facts, .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: .6rem; margin: .75rem 0; }
+.facts > div, .metric { min-width: 0; padding: .65rem; background: var(--panel-2); border: 1px solid var(--border); border-radius: 5px; overflow-wrap: anywhere; }
+.facts dt, .metric dt { color: var(--text-dim); font-size: .85rem; }
+.facts dd, .metric dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.metric small { display: block; margin-top: .25rem; color: var(--text-dim); overflow-wrap: anywhere; }
+.tableScroll { max-width: 100%; margin-top: .75rem; overflow: auto; overscroll-behavior-inline: contain; border: 1px solid var(--border); }
+.tableScroll:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+.tableScroll table { width: 100%; min-width: 68rem; border-collapse: collapse; text-align: left; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.tableScroll caption { text-align: left; padding: .6rem; color: var(--text-dim); }
+.tableScroll th, .tableScroll td { padding: .55rem; border-bottom: 1px solid var(--border); white-space: nowrap; vertical-align: top; }
+.tableScroll thead { background: var(--panel-2); }
+.tableScroll tbody th { font-weight: 600; }
+.list { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.list li { display: grid; gap: .2rem; padding: .65rem; border: 1px solid var(--border); border-radius: 5px; overflow-wrap: anywhere; }
+.list li span { color: var(--text-dim); font-size: .9rem; }
+.note { padding-top: .35rem; }
+@media (max-width: 800px) { .reports { grid-template-columns: minmax(0, 1fr); } }
