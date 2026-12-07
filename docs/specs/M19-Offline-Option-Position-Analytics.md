@@ -109,5 +109,16 @@ On Linux, using Go 1.26.1, the following commands passed:
 - `git diff --check`
 
 The full race suite included all repository Go packages. Final exact-head
-verification and hosted CI remain merge gates. Independent functional and
-adversarial review evidence will be recorded before merge.
+verification and hosted CI remain merge gates.
+
+### Initial independent review
+
+The complete candidate patch at `2494bf98f41fb28b5c0e8d2f76369cb09da2ae7b`,
+based on `master` `3039c6b4c1042612d45d2900ea4201a9570a2132`, received fresh
+functional and adversarial review from separate reviewers. Both reported no
+findings and explicitly confirmed no blocker or high-severity issue remained.
+The reviewers inspected the complete supplied diff and the included
+`pkg/pricing` API seam. No remediation-delta round was required.
+
+The closeout specification, final complete-diff review, final local
+verification, and exact-head hosted CI are still required before merge.
