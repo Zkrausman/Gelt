@@ -37,10 +37,11 @@ inputs.
 
 Fixture parsing rejects unknown fields, duplicate keys, truncated input,
 missing required fields, invalid timestamps/symbols/numbers, and files over
-4 MiB. Local recorded-capture paths must be clean and absolute; symlink
-components and non-regular files are rejected. The five-minute stale-trade
-threshold is only a sentinel boundary for this synthetic test, not a market
-freshness rule.
+4 MiB. Local recorded-capture paths must be clean and absolute; Linux opens
+each component by descriptor with `O_NOFOLLOW`, rejecting symlinks and
+non-regular files without a path-check/open race. Other platforms fail closed
+for optional local captures. The five-minute stale-trade threshold is only a
+sentinel boundary for this synthetic test, not a market freshness rule.
 
 ## Changed files and verification
 
@@ -48,6 +49,9 @@ freshness rule.
   fixed fictional fixture with explicit synthetic provenance.
 - `pkg/options/replay/replay_test.go`: bounded strict fixture parser, local
   capture path checks, and regression tests around existing pure APIs.
+- `pkg/options/replay/open_nofollow_linux_test.go` and
+  `pkg/options/replay/open_nofollow_other_test.go`: Linux descriptor-relative
+  no-follow traversal and fail-closed platform fallback.
 - `pkg/options/replay/README.md`: provenance, scope, and offline run notes.
 - This specification.
 

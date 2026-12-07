@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -305,21 +306,20 @@ func canonicalUTC(raw string) (time.Time, bool) {
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
 func readBoundedRegularFile(path string) ([]byte, error) {
-	if pathHasSymlinkComponent(path) {
+	if !cleanAbsolutePath(path) {
 		return nil, ErrReplayFixtureInvalid
 	}
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > maxReplayFixtureBytes {
-		return nil, ErrReplayFixtureInvalid
-	}
-	file, err := os.Open(path)
+	file, err := openNoFollowRegularFile(path)
 	if err != nil {
 		return nil, ErrReplayFixtureInvalid
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
 		return nil, ErrReplayFixtureInvalid
+	}
+	if info.Size() > maxReplayFixtureBytes {
+		return nil, ErrReplayFixtureTooLarge
 	}
 	data, err := io.ReadAll(io.LimitReader(file, maxReplayFixtureBytes+1))
 	if err != nil {
@@ -358,10 +358,7 @@ func cleanAbsolutePath(path string) bool {
 
 func readSyntheticFixture(t *testing.T) replayFixture {
 	t.Helper()
-	data, err := readBoundedRegularFile(filepath.Clean(representativeFixturePath))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readRepositoryFixture(t)
 	fixture, err := parseReplayFixture(data)
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +367,18 @@ func readSyntheticFixture(t *testing.T) replayFixture {
 		t.Fatal("committed regression data is not labeled as constructed synthetic input")
 	}
 	return fixture
+}
+
+func readRepositoryFixture(t *testing.T) []byte {
+	t.Helper()
+	data, err := os.ReadFile(representativeFixturePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > maxReplayFixtureBytes {
+		t.Fatal(ErrReplayFixtureTooLarge)
+	}
+	return data
 }
 
 func observationByID(f replayFixture, id string) (replayObservation, bool) {
@@ -697,10 +706,7 @@ func TestSyntheticMissingObservationFailsClosedAndRepeatably(t *testing.T) {
 }
 
 func TestReplayFixtureRejectsMalformedDuplicateUnknownAndOversizedInputs(t *testing.T) {
-	data, err := readBoundedRegularFile(filepath.Clean(representativeFixturePath))
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readRepositoryFixture(t)
 	for name, candidate := range map[string][]byte{
 		"truncated":             data[:len(data)/2],
 		"duplicate key":         []byte(strings.Replace(string(data), `"schema_version": 1,`, `"schema_version": 1, "schema_version": 1,`, 1)),
@@ -736,6 +742,13 @@ func TestLocalCapturePathRejectsTraversalAndSymlinks(t *testing.T) {
 	if !cleanAbsolutePath(regularPath) || pathHasSymlinkComponent(regularPath) {
 		t.Fatal("regular clean local capture path was rejected")
 	}
+	if runtime.GOOS != "linux" {
+		t.Skip("descriptor-relative no-follow open is enabled for Linux delivery")
+	}
+	regularData, err := readBoundedRegularFile(regularPath)
+	if err != nil || string(regularData) != "{}" {
+		t.Fatalf("regular local capture read = %q, %v", regularData, err)
+	}
 	if !pathHasSymlinkComponent(linkPath) {
 		t.Fatal("symlinked local capture path was accepted")
 	}
@@ -748,6 +761,9 @@ func TestOptionalLocalRecordedCapture(t *testing.T) {
 	path := os.Getenv("GELT_LOCAL_SPY_OPTIONS_CAPTURE")
 	if path == "" {
 		t.Skip("set GELT_LOCAL_SPY_OPTIONS_CAPTURE to an explicit sanitized local capture")
+	}
+	if runtime.GOOS != "linux" {
+		t.Skip("descriptor-relative no-follow open is enabled for Linux delivery")
 	}
 	if !cleanAbsolutePath(path) {
 		t.Fatal("local capture path must be clean and absolute")

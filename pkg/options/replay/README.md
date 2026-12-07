@@ -26,10 +26,11 @@ An optional local-only recorded capture can be checked separately by setting
 single `TestOptionalLocalRecordedCapture` test. The input must use schema
 version 1 and provenance `local_recorded_capture` with status
 `local_only_not_reviewed`. Unknown and duplicate JSON fields are rejected;
-files are limited to 4 MiB, and symlinked paths are rejected. Do not commit a
-private capture or describe it as redistributable without an independent
-rights review. The test never contacts a market-data provider or reads
-credentials.
+files are limited to 4 MiB, and Linux opens each path component relative to a
+directory descriptor with `O_NOFOLLOW`. Other platforms fail closed for
+optional recorded captures. Do not commit a private capture or describe it as
+redistributable without an independent rights review. The test never contacts
+a market-data provider or reads credentials.
 
 The committed fixture does not use a real SPY options-chain capture because
 no fixture with verified public redistribution rights was present in the
