@@ -112,6 +112,10 @@ describe('read-only local report directory', () => {
     await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes(duplicate))]))).rejects.toMatchObject({ code: 'invalid_report' });
     await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes({ ...shadowReport, unexpected: true }))]))).rejects.toMatchObject({ code: 'invalid_report' });
     await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes({ ...shadowReport, entry_count: 3 }))]))).rejects.toMatchObject({ code: 'invalid_report' });
+    await expect(loadReportDirectory(directory([fileEntry('shadow-status.json', bytes({
+      ...shadowReport, entry_count: 4097, open_count: 0, closed_count: 4097, open_simulated_pnl_usd: null, open_pnl_known_count: 0,
+      closed_simulated_pnl_usd: null, closed_pnl_known_count: 0,
+    }))]))).rejects.toMatchObject({ code: 'invalid_report' });
   });
 
   it('bounds files before reading, rejects symlink-like resolved paths, and never traverses unknown or nested entries', async () => {

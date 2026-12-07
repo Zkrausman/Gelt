@@ -3,6 +3,7 @@ import { M23_STRESS_REPORT_MAX_BYTES, parseM23StressReport, type M23StressReport
 
 export const OPTIONS_CHAIN_REPORT_MAX_BYTES = 4 << 20;
 export const SHADOW_STATUS_REPORT_MAX_BYTES = OFFLINE_ANALYTICS_MAX_BYTES;
+export const SHADOW_STATUS_REPORT_MAX_ENTRIES = 4096;
 export const REPORT_DIRECTORY_MAX_TOTAL_BYTES = OPTIONS_CHAIN_REPORT_MAX_BYTES + OFFLINE_ANALYTICS_MAX_BYTES + M23_STRESS_REPORT_MAX_BYTES + SHADOW_STATUS_REPORT_MAX_BYTES;
 export const REPORT_DIRECTORY_MAX_ENTRIES = 4096;
 
@@ -269,7 +270,7 @@ function parseShadowStatus(source: string): ShadowStatusReport {
   const value = parseJSON(source);
   const fields = ['data_basis', 'entry_count', 'open_count', 'closed_count', 'open_simulated_pnl_usd', 'open_pnl_known_count', 'closed_simulated_pnl_usd', 'closed_pnl_known_count'];
   if (!isRecord(value) || !exactKeys(value, fields) || value.data_basis !== 'recorded_simulation_only' ||
-      !integer(value.entry_count, 0, 4096) || !integer(value.open_count, 0, value.entry_count) || !integer(value.closed_count, 0, value.entry_count) ||
+      !integer(value.entry_count, 0, SHADOW_STATUS_REPORT_MAX_ENTRIES) || !integer(value.open_count, 0, value.entry_count) || !integer(value.closed_count, 0, value.entry_count) ||
       value.entry_count !== value.open_count + value.closed_count ||
       !integer(value.open_pnl_known_count, 0, value.open_count) || !integer(value.closed_pnl_known_count, 0, value.closed_count) ||
       !(value.open_simulated_pnl_usd === null || finite(value.open_simulated_pnl_usd)) ||

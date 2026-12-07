@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +108,26 @@ func TestShadowStatusJSONIsSanitizedAndPreservesMissingness(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(after, data) {
 		t.Fatalf("journal changed: %v", err)
+	}
+}
+
+func TestShadowStatusJSONRejectsEntryCountAboveReportLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	var data strings.Builder
+	data.WriteByte('[')
+	for i := 0; i <= shadow.RecordedReplayMaxEntries; i++ {
+		if i > 0 {
+			data.WriteByte(',')
+		}
+		fmt.Fprintf(&data, `{"id":"closed-%d","status":"CLOSED"}`, i)
+	}
+	data.WriteByte(']')
+	if err := os.WriteFile(path, []byte(data.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
 	}
 }
 

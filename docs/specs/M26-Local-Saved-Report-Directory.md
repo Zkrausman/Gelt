@@ -22,6 +22,8 @@ ordinary text form remains summary-only.
 known simulated P&L. P&L remains `null` when any value for that status group is
 missing; the report labels its basis as `recorded_simulation_only` and does not
 include symbols, plan identifiers, journal paths, or account data.
+It fails closed above the existing 4,096-entry replay bound so its output stays
+within the local viewer's strict count schema.
 
 The web dashboard's **Saved CLI reports** route lets a user select a local
 directory through the browser's read-only directory picker. It recognizes only
@@ -56,7 +58,7 @@ access, dependency, or access/configuration change is introduced.
 - `pkg/broker/alpaca_paper_account.go` and its tests: strict options approval
   level field decoding.
 - `cmd/gelt/shadow_status.go` and its tests: aggregate-only JSON output with
-  explicit missingness and simulation provenance.
+  explicit missingness, simulation provenance, and the report entry bound.
 - `pkg/broker/m26_report_fixture_test.go` and
   `pkg/broker/testdata/m26-mock-options-chain.json.fixture`: mock-generated
   large multi-page report fixture.
@@ -77,16 +79,22 @@ access, dependency, or access/configuration change is introduced.
 Recorded checks on the current candidate:
 
 - Focused Go command and broker unit tests passed.
-- `go test -race ./...` passed.
-- `go vet ./...` and `go build ./...` passed.
+- With `GOCACHE=/tmp/gelt-m26-gocache`, `go test -race ./...`, `go vet ./...`,
+  and `go build ./...` passed after the origin/master sync and final Go change.
 - Focused V2 report-directory tests passed (5 tests).
+- Full V2 server tests passed (18); worker/web Vitest passed (2,257 tests,
+  28 skipped; 114 files passed and one skipped) with a 10-second per-test
+  timeout; script tests passed (59); the import inventory passed (82 upstream
+  paths and 599 candidate files). The repository-default 5-second timeout hit
+  once under local parallel contention; the same test passed alone.
 - `npm run build -w web` passed and emitted `/report-directory`.
 - Offline responsive browser acceptance passed using the generated 446,545-byte
   mock M25 report: all four report types, 2,000 rows, missingness, provenance,
   read-only selection, path checks, desktop/mobile layout, and no network calls.
-- Full V2 test suite and hosted exact-source CI are pending final rerun and PR.
+- Independent review and hosted exact-source PR checks are recorded with final
+  delivery.
 
 The large M25 JSON fixture was generated and checked entirely through a local
 mock TLS server. No Alpaca endpoint or credential was used. Independent
-functional and adversarial review dispositions and final exact-source CI
-results are added to this report before merge.
+functional and adversarial review dispositions and exact-source CI results are
+recorded with PR delivery evidence.

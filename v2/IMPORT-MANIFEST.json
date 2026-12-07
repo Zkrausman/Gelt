@@ -5042,7 +5042,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/report-directory.test.ts",
-      "sha256": "16260f66514eb1a64812f8ce51cfe1a2ddd820f11d8875517abfdd2f5541bcbd",
+      "sha256": "9a79486cb41aa113916215dc47438cdc40bb9983ce412ded5488003548279514",
       "reason": "M26 strict report-directory parser and local-boundary unit tests."
     },
     {
@@ -5050,7 +5050,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/report-directory.ts",
-      "sha256": "0c6ee06fb6a78f5e75902216d93ea87c0190125143d3cb174052c1076bd8b08a",
+      "sha256": "7da87f7a1d7228a317438abbb9cafe77da9eb5a195d5eed4505f441f3327003c",
       "reason": "M26 bounded parser for options-chain, risk, stress and shadow-status JSON reports."
     }
   ],

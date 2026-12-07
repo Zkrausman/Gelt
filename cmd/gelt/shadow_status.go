@@ -54,6 +54,9 @@ func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail()
 	}
+	if len(entries) > shadow.RecordedReplayMaxEntries {
+		return fail()
+	}
 	var summary shadowStatusJSON
 	summary.DataBasis = "recorded_simulation_only"
 	summary.EntryCount = len(entries)
