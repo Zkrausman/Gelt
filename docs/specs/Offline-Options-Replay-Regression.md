@@ -35,13 +35,13 @@ the portfolio analytics API and remain unavailable in risk calculations
 rather than becoming zero. Repeated output bytes are compared for identical
 inputs.
 
-Fixture parsing rejects unknown fields, duplicate keys, truncated input,
-missing required fields, invalid timestamps/symbols/numbers, and files over
-4 MiB. Local recorded-capture paths must be clean and absolute; Linux opens
-each component by descriptor with `O_NOFOLLOW`, rejecting symlinks and
-non-regular files without a path-check/open race. The final inode is first
-opened with `O_PATH` and checked before any data read, which rejects FIFOs and
-special files without blocking. The verified inode is read through
+Fixture parsing rejects duplicate keys, unknown or case-mismatched field
+names, truncated input, missing required fields, invalid timestamps/symbols/
+numbers, and files over 4 MiB. Local recorded-capture paths must be clean and
+absolute; Linux opens each component by descriptor with `O_NOFOLLOW`,
+rejecting symlinks and non-regular files without a path-check/open race. The
+final inode is first opened with `O_PATH` and checked before any data read,
+which rejects FIFOs and special files without blocking. The verified inode is read through
 `/proc/self/fd`; if procfs is unavailable, the optional reader fails closed.
 Other platforms fail closed for optional local captures. The five-minute
 stale-trade threshold is only a sentinel boundary for this synthetic test, not
@@ -72,8 +72,11 @@ Initial independent functional and adversarial reviews found two medium
 issues: a path-check/open symlink race and a FIFO open that could block before
 type validation. The fixes are in `fdd23a6` and `fec0253`; fresh functional
 and adversarial remediation reviews confirmed each fix and reported no
-blocker/high finding. The complete final review and exact-head hosted CI are
-recorded with the PR. No new dependencies are introduced.
+blocker/high finding. The complete review at `e95eef7` found a low/medium
+schema strictness gap because Go accepts case-folded JSON field names; this
+remediation enforces exact tag spelling and adds alternate-case rejection
+cases. A fresh delta review and exact-head hosted CI are delivery gates and
+are recorded with the PR. No new dependencies are introduced.
 
 ## Remaining limits
 

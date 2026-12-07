@@ -26,6 +26,7 @@ An optional local-only recorded capture can be checked separately by setting
 single `TestOptionalLocalRecordedCapture` test. The input must use schema
 version 1 and provenance `local_recorded_capture` with status
 `local_only_not_reviewed`. Unknown and duplicate JSON fields are rejected;
+field names must match their exact schema spelling, including case.
 files are limited to 4 MiB, and Linux opens each path component relative to a
 directory descriptor with `O_NOFOLLOW`. It inspects the final inode through
 `O_PATH` before opening regular files for reading, so FIFOs and other special

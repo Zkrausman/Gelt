@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -110,59 +111,137 @@ func parseReplayFixture(data []byte) (replayFixture, error) {
 
 func rejectDuplicateJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	var consume func() error
-	consume = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		switch delim {
-		case '{':
-			seen := make(map[string]struct{})
-			for decoder.More() {
-				keyToken, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				key, ok := keyToken.(string)
-				if !ok {
-					return ErrReplayFixtureInvalid
-				}
-				if _, exists := seen[key]; exists {
-					return ErrReplayFixtureInvalid
-				}
-				seen[key] = struct{}{}
-				if err := consume(); err != nil {
-					return err
-				}
-			}
-			end, err := decoder.Token()
-			if err != nil || end != json.Delim('}') {
-				return ErrReplayFixtureInvalid
-			}
-		case '[':
-			for decoder.More() {
-				if err := consume(); err != nil {
-					return err
-				}
-			}
-			end, err := decoder.Token()
-			if err != nil || end != json.Delim(']') {
-				return ErrReplayFixtureInvalid
-			}
-		default:
-			return ErrReplayFixtureInvalid
-		}
-		return nil
-	}
-	if err := consume(); err != nil {
+	if err := consumeFixtureJSONValue(decoder, reflect.TypeOf(replayFixture{})); err != nil {
 		return err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
+		return ErrReplayFixtureInvalid
+	}
+	return nil
+}
+
+func consumeFixtureJSONValue(decoder *json.Decoder, valueType reflect.Type) error {
+	for valueType.Kind() == reflect.Pointer {
+		valueType = valueType.Elem()
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return err
+	}
+	if token == nil {
+		return nil
+	}
+	delim, isDelim := token.(json.Delim)
+	switch valueType.Kind() {
+	case reflect.Struct:
+		if !isDelim || delim != '{' {
+			return consumeAnyJSONValue(decoder, token)
+		}
+		fields := make(map[string]reflect.Type, valueType.NumField())
+		for index := 0; index < valueType.NumField(); index++ {
+			field := valueType.Field(index)
+			name := strings.Split(field.Tag.Get("json"), ",")[0]
+			if name == "-" {
+				continue
+			}
+			if name == "" {
+				name = field.Name
+			}
+			fields[name] = field.Type
+		}
+		seen := make(map[string]struct{}, len(fields))
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return ErrReplayFixtureInvalid
+			}
+			fieldType, known := fields[key]
+			if !known {
+				return ErrReplayFixtureInvalid
+			}
+			if _, exists := seen[key]; exists {
+				return ErrReplayFixtureInvalid
+			}
+			seen[key] = struct{}{}
+			if err := consumeFixtureJSONValue(decoder, fieldType); err != nil {
+				return err
+			}
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim('}') {
+			return ErrReplayFixtureInvalid
+		}
+	case reflect.Slice, reflect.Array:
+		if !isDelim || delim != '[' {
+			return consumeAnyJSONValue(decoder, token)
+		}
+		for decoder.More() {
+			if err := consumeFixtureJSONValue(decoder, valueType.Elem()); err != nil {
+				return err
+			}
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim(']') {
+			return ErrReplayFixtureInvalid
+		}
+	default:
+		return consumeAnyJSONValue(decoder, token)
+	}
+	return nil
+}
+
+func consumeAnyJSONValue(decoder *json.Decoder, token json.Token) error {
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delim {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			key, isString := keyToken.(string)
+			if !isString {
+				return ErrReplayFixtureInvalid
+			}
+			if _, exists := seen[key]; exists {
+				return ErrReplayFixtureInvalid
+			}
+			seen[key] = struct{}{}
+			valueToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			if err := consumeAnyJSONValue(decoder, valueToken); err != nil {
+				return err
+			}
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim('}') {
+			return ErrReplayFixtureInvalid
+		}
+	case '[':
+		for decoder.More() {
+			valueToken, err := decoder.Token()
+			if err != nil {
+				return err
+			}
+			if err := consumeAnyJSONValue(decoder, valueToken); err != nil {
+				return err
+			}
+		}
+		end, err := decoder.Token()
+		if err != nil || end != json.Delim(']') {
+			return ErrReplayFixtureInvalid
+		}
+	default:
 		return ErrReplayFixtureInvalid
 	}
 	return nil
@@ -708,10 +787,12 @@ func TestSyntheticMissingObservationFailsClosedAndRepeatably(t *testing.T) {
 func TestReplayFixtureRejectsMalformedDuplicateUnknownAndOversizedInputs(t *testing.T) {
 	data := readRepositoryFixture(t)
 	for name, candidate := range map[string][]byte{
-		"truncated":             data[:len(data)/2],
-		"duplicate key":         []byte(strings.Replace(string(data), `"schema_version": 1,`, `"schema_version": 1, "schema_version": 1,`, 1)),
-		"unknown account field": []byte(strings.Replace(string(data), `"schema_version": 1,`, `"schema_version": 1, "account_number": "private-canary",`, 1)),
-		"missing required spot": []byte(strings.Replace(string(data), `"spot": 500.0,`, "", 1)),
+		"truncated":                      data[:len(data)/2],
+		"duplicate key":                  []byte(strings.Replace(string(data), `"schema_version": 1,`, `"schema_version": 1, "schema_version": 1,`, 1)),
+		"case-folded duplicate root key": []byte(strings.Replace(string(data), `"schema_version": 1,`, `"schema_version": 1, "SCHEMA_VERSION": 2,`, 1)),
+		"alternate-case nested key":      []byte(strings.Replace(string(data), `"spot": 500.0,`, `"spot": 500.0, "Spot": 500.0,`, 1)),
+		"unknown account field":          []byte(strings.Replace(string(data), `"schema_version": 1,`, `"schema_version": 1, "account_number": "private-canary",`, 1)),
+		"missing required spot":          []byte(strings.Replace(string(data), `"spot": 500.0,`, "", 1)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			for run := 0; run < 3; run++ {
