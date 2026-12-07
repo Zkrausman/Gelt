@@ -2,7 +2,7 @@
 type: Specification
 title: M23 offline option scenario stress reporting
 timestamp: 2026-12-07T00:00:00Z
-status: implementation-candidate
+status: implemented
 execution_enabled: false
 ---
 
@@ -119,13 +119,22 @@ and the command's `--help`/`-h` variants use static text.
 
 ## Verification and review
 
-Focused Go 1.26.1 tests pass: `GOTOOLCHAIN=go1.26.1 go test ./pkg/risk
-./cmd/gelt -count=1`. Repository-wide Go 1.26.1 build, race, vet and diff
-checks; independent functional/adversarial review; PR review; and exact-head
-hosted CI remain required before merge. Verification does not establish input
-authenticity, model adequacy, profitability or trading fitness.
+On feature commit `4085d26`, the focused tests and repository-wide Go 1.26.1
+verification passed:
 
-## Delivery record
+- `GOTOOLCHAIN=go1.26.1 go test ./cmd/gelt ./pkg/risk -count=1`
+- `GOTOOLCHAIN=go1.26.1 go build ./...`
+- `GOTOOLCHAIN=go1.26.1 go test -race ./...`
+- `GOTOOLCHAIN=go1.26.1 go vet ./...`
+- `git diff --check master...HEAD`
 
-Pending focused PR, review dispositions, exact-head CI, merge SHA and
-post-merge clean-master verification.
+Independent functional and adversarial initial reviews were performed against
+the complete feature patch. The adversarial review found that omitted or null
+rate/yield JSON fields could be decoded as zero; the fix now requires all
+schema fields, rejects nulls, and retains explicit-zero support. Fresh
+functional and adversarial remediation-delta reviews of commit `4085d26` both
+reported no blocker or high findings. A final fresh review and repeat of all
+required checks are run on the final reviewed head before merge; the PR's
+exact-head CI and merge receipt provide that final delivery evidence.
+Verification does not establish input authenticity, model adequacy,
+profitability or trading fitness.
