@@ -58,6 +58,7 @@ M23 provides its caller-supplied underlying label, as-of timestamp, reference
 spot, position count, and `caller_supplied_unverified` basis. Values use the
 caller quote units and explicit position multiplier. Delta/gamma are per
 underlying unit; theta per model year; vega/rho per absolute 1.0 change. IV
+diagnostics use the producer's annualized decimal IV input domain `[0.01, 1]`;
 axes use annualized decimal IV, additive decimal IV shocks, and elapsed
 24-hour decay days. IV skew slope is decimal IV per unit log-moneyness; term
 slope is decimal IV per ACT/365 year. Currency is not inferred.
@@ -105,8 +106,8 @@ are synthetic test data only.
 Local verification completed on the implementation candidate:
 
 - V2 worker/web suite with Node 22 and bounded workers: 113 test files passed,
-  1 skipped; 2,251 tests passed, 28 skipped.
-- Focused M24, local-file parser, navigation, and home regressions: 58 passed.
+  1 skipped; 2,252 tests passed, 28 skipped.
+- Focused M24, local-file parser, navigation, and home regressions: 59 passed.
 - Repository V2 script tests: 59 passed; TypeScript check and production build
   passed, including `/payoff-stress`.
 - V2 offline smoke passed for protected owner bootstrap, offline built services,
@@ -123,8 +124,13 @@ five-second timeout in the long-running worker cancellation-settlement test.
 That case passed in isolation; the complete worker/web suite passed with one to
 two workers as recorded above. No M24 code was implicated.
 
-Independent functional and adversarial review, exact-head hosted CI, and
-self-review must complete before merge. No test or review result establishes
+First delta review changed the M22 null-Greek explanation to report only that
+values are unavailable, without inferring a reason; the M23 IV boundary concern
+was checked against the producer input validator, which bounds source IV to
+`[0.01, 1]`, and endpoint/out-of-domain tests now cover that contract. The
+mobile browser fixture also exercises the maximum accepted underlying-label
+length to verify wrapping. A fresh review of the complete updated patch,
+exact-head hosted CI, and final self-review must complete before merge. No test or review result establishes
 source authenticity, model adequacy, profitability, or suitability for a live
 system.
 

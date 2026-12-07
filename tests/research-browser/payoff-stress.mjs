@@ -50,7 +50,7 @@ const complete = {
   value_coverage: coverage, greeks_coverage: coverage, issues: [],
 };
 const m23 = {
-  data_basis: 'caller_supplied_unverified', underlying: 'FICT', as_of: '2026-12-07T15:00:00Z', reference_spot: 100, position_count: 2,
+  data_basis: 'caller_supplied_unverified', underlying: 'F'.repeat(128), as_of: '2026-12-07T15:00:00Z', reference_spot: 100, position_count: 2,
   iv_diagnostics: {
     skew: [{ expiration: '2027-03-07T15:00:00Z', option_type: 'call', distinct_strike_count: 1, minimum_iv: 0.2, median_iv: 0.2, maximum_iv: 0.2, slope_per_log_moneyness: null, status: 'insufficient_strikes' }],
     term_structure: { points: [{ expiration: '2027-03-07T15:00:00Z', days_to_expiration: 90, observation_count: 2, minimum_iv: 0.2, median_iv: 0.25, maximum_iv: 0.3 }], slope_per_year: null, status: 'insufficient_expirations' },
@@ -104,7 +104,7 @@ try {
   assert.equal(await payoff.getByText('[95, unbounded)', { exact: true }).isVisible(), true);
   assert.equal(await payoff.getByText('Spot 110', { exact: true }).isVisible(), true);
   assert.equal(await payoff.getByText('12.5', { exact: false }).isVisible(), true);
-  assert.equal(await payoff.getByText('M22 records Greeks as unavailable at exact expiration.', { exact: true }).count(), 5);
+  assert.equal(await page.locator('.gelt-payoff-greeks .gelt-risk-unavailable').count(), 5);
 
   await page.getByLabel('Select M23 stress report JSON (up to 8 MiB)').setInputFiles({ name: 'm23-stress-report.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(m23)) });
   await page.getByText('M23 data basis: caller_supplied_unverified.', { exact: false }).waitFor();

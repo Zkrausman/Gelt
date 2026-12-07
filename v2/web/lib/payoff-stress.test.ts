@@ -104,6 +104,21 @@ describe('M23 stress report parsing', () => {
     expect(parseM23StressReport(JSON.stringify(report)).iv_diagnostics.term_structure.points).toHaveLength(2);
   });
 
+  it('accepts M23 producer IV domain endpoints and rejects values outside that domain', () => {
+    const report = m23();
+    report.iv_diagnostics.skew[0].minimum_iv = 0.01;
+    report.iv_diagnostics.skew[0].median_iv = 0.01;
+    report.iv_diagnostics.skew[0].maximum_iv = 0.01;
+    const point = report.iv_diagnostics.term_structure.points[0];
+    point.minimum_iv = 1;
+    point.median_iv = 1;
+    point.maximum_iv = 1;
+    expect(parseM23StressReport(JSON.stringify(report)).iv_diagnostics.skew[0].minimum_iv).toBe(0.01);
+    expect(parseM23StressReport(JSON.stringify(report)).iv_diagnostics.term_structure.points[0].maximum_iv).toBe(1);
+    report.iv_diagnostics.term_structure.points[0].maximum_iv = 1.01;
+    expect(() => parseM23StressReport(JSON.stringify(report))).toThrow(OfflineAnalyticsError);
+  });
+
   it.each([
     ['unknown root property', (report: ReturnType<typeof m23>) => { Object.assign(report, { Source: 'verified' }); }],
     ['incorrect caller data basis', (report: ReturnType<typeof m23>) => { report.data_basis = 'verified' as never; }],

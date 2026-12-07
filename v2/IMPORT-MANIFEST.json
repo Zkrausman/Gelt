@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "da8d48d0bae1c64ba045e530bb9be6828e6fa783c523d22404435f51eed3f029",
+      "sha256": "20d9146ab6756e4542082b6731d52c81b56eaff0524d53c478890bdad2bc2d54",
       "reason": "Focused evidence workspace styles; M24 payoff, diagnostics, and horizontally scrollable stress tables."
     },
     {
@@ -4994,7 +4994,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/PayoffStressView.tsx",
-      "sha256": "9ec8f8c5c6d7580e67a8bd7fc9592689cd52d82d672b02da6edfa635ee8c4c46",
+      "sha256": "39d7a430bc51654f329379402806c4f449df36566ae3c26ecd324af07459f9e4",
       "reason": "M24 local-file display for M22 payoff and M23 stress output."
     },
     {
@@ -5002,7 +5002,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/payoff-stress.test.ts",
-      "sha256": "6e249c0647075e9a5b1fd4947660ea1f9e6d90228ec02914ad34366b21bdef54",
+      "sha256": "3d0150918da41e0be04e936926da977e11c291b63de1b69031d76e07641fab1a",
       "reason": "M24 schema, coverage, missing-value, unbounded, duplicate-key and bounds tests."
     },
     {

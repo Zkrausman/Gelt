@@ -97,7 +97,7 @@ function GreeksList({ values, source, coverage }: {
     <dl className="gelt-risk-metrics gelt-payoff-greeks">
       {labels.map(([label, value, unit]) => <div className="gelt-risk-metric" key={label}>
         <dt>{label}</dt><dd>{value === null ? <span className="gelt-risk-unavailable">Unavailable</span> : formatNumber(value)} <span>{unit}</span></dd>
-        {value === null && <p>{coverage ? `${coverage.available_count} of ${coverage.required_count} positions available.` : 'M22 records Greeks as unavailable at exact expiration.'}</p>}
+        {value === null && coverage && <p>{coverage.available_count} of {coverage.required_count} positions available.</p>}
       </div>)}
     </dl>
     {missing.length > 0 && <p className="gelt-risk-missing">Missing position IDs: {missing.join(', ')}</p>}

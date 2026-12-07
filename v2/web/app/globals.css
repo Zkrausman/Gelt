@@ -120,6 +120,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .gelt-stress-scenario-table { min-width: 96rem; }
 .gelt-stress-scenario-table td:last-child { min-width: 18rem; white-space: normal; }
 .gelt-risk-missing { color: var(--text); overflow-wrap: anywhere; }
+.gelt-risk-scope { overflow-wrap: anywhere; }
 .gelt-stress-issues { margin-top: .75rem; overflow-wrap: anywhere; }
 .gelt-stress-issues summary { cursor: pointer; color: var(--amber); }
 .gelt-stress-issues ul { max-height: 14rem; overflow: auto; padding-left: 1.25rem; }
