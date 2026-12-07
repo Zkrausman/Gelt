@@ -51,8 +51,10 @@ caller's units. Equity is finite with absolute value at most `1e15`; supplied
 peak must be positive and current may not exceed peak. Exposure limits are
 `[0, 1e24]` USD; drawdown limits are `[0, 10000]` percent. The calculation
 uses float64, not exact-decimal accounting. Deterministic aggregation sorts
-positions by unique ID before summing. CLI JSON rejects unknown or duplicate
-object keys, invalid UTF-8, malformed/trailing values, and files over 1 MiB.
+positions by unique ID before compensated summation, reducing loss of small net
+exposures when large signed contributions cancel. CLI JSON rejects unknown or
+duplicate object keys, invalid UTF-8, malformed/trailing values, and files over
+1 MiB.
 On Linux, inputs must be regular files. It emits one JSON report only after
 complete validation and uses fixed non-sensitive error categories. A single
 final stdout write is attempted; a short or failed write returns an error and
@@ -66,12 +68,15 @@ Implementation files:
 - `cmd/gelt/risk_report.go`, `cmd/gelt/risk_report_test.go`,
   `cmd/gelt/main.go`, and `cmd/gelt/offline_help.go`
 - `pkg/risk/README.md` and `cmd/gelt/README.md`
+- `docs/specs/M20-Portfolio-Greeks-Read-Only-Risk-Report.md`: Round 2 numeric
+  audit update
 
 Tests cover signed call/put Greek aggregation, gross/net/absolute exposure,
-drawdown, exact threshold comparisons, metric-specific missing data,
-unavailable limit states, empty portfolios, validation boundaries, input
-immutability, permutation stability, concurrent deterministic calls, CLI JSON
-and help, strict parser behavior, file/resource failures, and output failure.
+small residuals after large signed cancellation, drawdown, exact threshold
+comparisons, metric-specific missing data, unavailable limit states, empty
+portfolios, validation boundaries, input immutability, permutation stability,
+concurrent deterministic calls, CLI JSON and help, strict parser behavior,
+file/resource failures, and output failure.
 
 ## Verification evidence
 
@@ -102,3 +107,11 @@ Its generated evidence SHA-256 was
 
 Independent source review and exact-head hosted CI are separate release gates
 and are not implied by these local checks.
+
+Round 2's numeric audit added a regression for a one-dollar net exposure
+between equal large signed exposures. Before the fix, the test failed with a
+reported net exposure of zero and the zero limit was incorrectly labeled
+within limit. On Linux with Go 1.26.1, the focused regression,
+`go test ./... -count=1`, `go test -race ./... -count=1`, `go build ./...`,
+`go vet ./...`, and `git diff --check` passed after compensated summation was
+added.
