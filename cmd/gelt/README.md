@@ -2,6 +2,30 @@
 
 The `cmd/gelt` package provides the command-line interface entry point for Gelt, handling subcommands for universe scanning, active trading plan management, shadow leaderboard inspection, and live engine execution.
 
+## Offline analysis
+
+`gelt risk-report INPUT.json` reads one explicitly named local JSON snapshot
+(up to 1 MiB) and writes a deterministic JSON report. The schema is the
+`risk.PortfolioRiskInput` API: `positions` is required (use `[]` for an
+explicit empty snapshot), with `id`, `underlying`, `option_type`, signed
+`quantity`, `multiplier`, and optional `option_mark_usd`,
+`underlying_spot_usd`, `delta`, `gamma`, `theta`, and `vega` per position.
+Current/peak equity and informational `limits` are optional at the top level.
+Unknown, duplicate, or noncanonical field names, invalid UTF-8 and trailing JSON
+values are rejected. `gelt help risk-report` shows the command help.
+
+All supplied values are unverified caller data. Missing marks/Greeks/equity are
+reported as unavailable with per-metric coverage; the report never substitutes
+zero. Long positions use positive quantity and shorts negative quantity.
+Greeks are supplied per share and scaled by quantity and contract multiplier;
+the command does not derive or normalize them. Limit comparisons only label
+`within_limit`, `exceeded`, `unavailable`, or `not_configured`. They have no
+decision, alert, strategy, account, or execution effect. The command reads no
+configuration, credentials, account, market data, or network service. It is a
+float64 report, not exact accounting or a trading recommendation. Success is
+one final JSON write; a short or failed output write can leave an incomplete
+prefix and returns a nonzero result.
+
 ## Supplied-CSV offline analysis
 
 `gelt help` (also `gelt --help` or `gelt -h`) lists the supplied-CSV commands
