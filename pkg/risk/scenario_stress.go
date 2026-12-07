@@ -427,8 +427,8 @@ func priceOptionStressPosition(input OptionStressInput, position OptionStressPos
 	remainingDays := daysToExpiration - decayDays
 	volatility := position.ImpliedVolatility + volatilityShift
 	if remainingDays == 0 {
-		// Intrinsic value is independent of IV at exact expiration. Use the valid
-		// caller IV only to satisfy Calculate's input contract; no Greeks exist.
+		// Intrinsic value is independent of IV at exact expiration, so ignore the
+		// IV shock and use the valid caller IV for Calculate's input contract.
 		volatility = position.ImpliedVolatility
 	} else if !finitePortfolioRisk(volatility) || volatility < minOptionStressVolatility || volatility > maxOptionStressVolatility {
 		return 0, OptionStressGreeks{}, OptionStressVolOutsideDomain, OptionStressVolOutsideDomain

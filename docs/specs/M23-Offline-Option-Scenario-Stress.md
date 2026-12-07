@@ -61,9 +61,12 @@ underlying unit, vega/rho per absolute 1.0 change, and theta per model year.
 At exact expiration intrinsic model value is available, volatility shifts do
 not affect intrinsic value, and Greeks are unavailable. A shock after any
 position expiration is unavailable; no exercise, assignment, settlement or
-cash proceeds are inferred. Spot, positive time or IV shocks outside the
-existing bounded `pkg/pricing` domain retain nil outputs with coverage and a
-fixed reason code. Values are never clamped or replaced by zero.
+cash proceeds are inferred. With positive time remaining, spot, time or IV
+shocks outside the existing bounded `pkg/pricing` domain retain nil outputs
+with coverage and a fixed reason code. At exact expiration, an IV shock does
+not affect intrinsic value; the supplied in-domain IV is used only to satisfy
+the pricing API and Greeks remain unavailable. Values are never clamped or
+replaced by zero.
 
 ## IV surface diagnostics
 

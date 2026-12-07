@@ -17,9 +17,11 @@ price-residual, vega, and strict endpoint-bracket rules are unchanged.
 
 `ErrModelDomain.Error()` is `outside model domain`. Multi-leg structure pricing
 uses the shared pricing bounds. Offline `pkg/risk` scenario stress accepts
-caller-supplied IV through `5.0`; a valid additive shock that moves a scenario
-outside the pricing domain leaves that scenario unavailable with the existing
-reason code. Additive IV shock axes remain bounded to `[-1, 1]` and are not
+caller-supplied IV through `5.0`; with positive time remaining, a valid
+additive shock that moves IV outside the pricing domain leaves that scenario
+unavailable with the existing reason code. At exact expiration, an IV shock is
+ignored because intrinsic value is independent of volatility; Greeks remain
+unavailable. Additive IV shock axes remain bounded to `[-1, 1]` and are not
 clamped or widened.
 
 The M24 M23-report parser accepts IV diagnostic summaries through `5.0`, in
@@ -59,6 +61,15 @@ fixture-generator regression test still treated IV above `1.0` as outside the
 producer domain. The assertion was updated to the inclusive `5.0` ceiling. Both
 fresh delta reviews then reported no blocker or high-severity finding and
 confirmed that the test rejects values above `5.0`.
+
+A final functional review requested an explicit exact-expiration qualification:
+positive-time shocks outside the IV domain remain unavailable, while an IV
+shock at exact expiration is ignored because intrinsic value is IV-independent.
+The M23 spec and risk README now state that rule, the code comment names the
+ignored IV shock, and the regression asserts the exact intrinsic value and
+unavailable Greeks for a 5.0 base IV with a +1.0 shock at expiration. Fresh
+functional and adversarial delta reviews both reported no blocker or
+high-severity finding.
 
 ## Verification evidence before final review
 
