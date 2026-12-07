@@ -176,6 +176,21 @@ func TestExtendedVolatilityDomainAndModelDomainError(t *testing.T) {
 	}
 }
 
+func TestCalculateAcceptsDeepOutOfTheMoneyCallWithinSupportedDomain(t *testing.T) {
+	for _, spot := range []float64{99.95, 100, 100.05} {
+		result, err := Calculate(Inputs{
+			Option: Call, Spot: spot, Strike: 250, Years: 1,
+			Rate: -0.5, DividendYield: 0.5, Volatility: 0.05,
+		})
+		if err != nil {
+			t.Fatalf("Calculate at spot %.2f rejected valid deep OTM call: %v", spot, err)
+		}
+		if !result.GreeksAvailable || result.Price < 0 || result.Price > 1e-12 || !finite(result.Price) {
+			t.Fatalf("Calculate at spot %.2f returned invalid price: %+v", spot, result)
+		}
+	}
+}
+
 func TestPutCallParityGreeksAndFiniteDifferences(t *testing.T) {
 	call := Inputs{Option: Call, Spot: 80, Strike: 95, Years: .75, Rate: .03, DividendYield: .02, Volatility: .25}
 	put := call

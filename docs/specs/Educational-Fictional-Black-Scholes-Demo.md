@@ -46,8 +46,10 @@ positive-time Greeks are N/A, including at the strike.
 The package admits only finite inputs with call/put, spot and strike in
 [0.01, 1e6], zero time or [1e-6, 10] years, rate [-1,1], continuous yield
 [0,1], and volatility [0.01,5]. These are API bounds, not operational policy or
-claims about general numerical stability. Negative or nonfinite model results
-are rejected. Implied volatility uses bounded bisection over [0.01,5] for at
+claims about general numerical stability. Nonfinite results and negative prices
+outside the documented floating-point roundoff envelope below are rejected;
+negative prices within the envelope are normalized to zero.
+Implied volatility uses bounded bisection over [0.01,5] for at
 most 64 iterations, requires an absolute price residual no greater than 1e-10
 and vega greater than 1e-6, and rejects targets outside the strict endpoint
 price bracket. This is neither external price discovery nor a volatility
@@ -112,3 +114,53 @@ passed. `git diff --check` passed. `go.mod` and `go.sum` are unchanged. No
 calibration or external library comparison is claimed; the independent decimal
 arithmetic reference is the comparison baseline. Repository-level checks were
 run with `GOTOOLCHAIN=go1.26.1` on this implementation candidate.
+
+## Numerical edge follow-up
+
+The bounded edge audit found that an accepted deep out-of-the-money call input
+could produce a negative subnormal price when its two CDF-weighted terms were
+subnormal and rounded in the wrong order. `Calculate` now clamps a negative
+price only when it is within this tolerance:
+
+`32 * machine epsilon * (abs(spot term) + abs(strike term)) + 128 * math.SmallestNonzeroFloat64`
+
+Larger negative results remain `ErrModelDomain`. For the reproduced Linux
+amd64 case, the negative result was about 60 smallest-subnormal units, within
+the explicit 128-unit allowance. This is a bounded floating-point correction,
+not a general accuracy guarantee.
+
+The regression covers spot values 99.95, 100, and 100.05 with strike 250, one
+year remaining, rate -0.5, dividend yield 0.5, and volatility 0.05. Before the
+fix, the spot 100.05 case failed with `outside model domain`; after the fix, all
+three return a finite nonnegative price no greater than 1e-12 with positive-time
+Greeks available.
+
+The focused regression command failed before the fix at spot 100.05 and passed
+afterward:
+`GOCACHE=/tmp/gelt-r2-go-cache go test ./pkg/pricing -run TestCalculateAcceptsDeepOutOfTheMoneyCallWithinSupportedDomain -count=1`.
+
+Changed files: `pkg/pricing/pricing.go`, `pkg/pricing/pricing_test.go`, and
+this specification. Fresh functional and adversarial delta reviews reported no
+blocker or high-severity finding. The first adversarial review suggested
+scaling the clamp by the evaluated CDF terms; the remediation did so. The fresh
+remediation review retained one low-confidence qualification that the 128-unit
+subnormal allowance is conservative; it accepted the reproduced case and
+synthetic sweep evidence as support, with no blocker or high-severity finding.
+
+Verification evidence for the follow-up:
+
+- `GOCACHE=/tmp/gelt-r2-go-cache go test ./pkg/pricing ./pkg/backtest -count=1`
+  passed.
+- Synthetic checks passed: 36,000 bounded Black-Scholes input cases, 3,850 IV
+  roundtrips, 4,608 finite-difference Greek checks, and 2,000 deterministic
+  multi-leg payoff and valuation cases.
+- `GOCACHE=/tmp/gelt-r2-go-cache go vet ./...` passed.
+- `GOFLAGS=-buildvcs=false GOCACHE=/tmp/gelt-r2-go-cache go build ./...` passed.
+- `GOFLAGS=-buildvcs=false GOCACHE=/tmp/gelt-r2-go-cache go test -race ./...`
+  passed on Linux amd64 with Go 1.26.8.
+- The plain `GOCACHE=/tmp/gelt-r2-go-cache go test -race ./...` command fails
+  only in `cmd/gelt/TestDegradedTelemetryPresentation`: its nested `go build`
+  exits because Go cannot obtain VCS status in this checkout. The same test and
+  complete suite pass with build VCS stamping disabled; no `cmd/gelt` files
+  changed.
+- `git diff --check` passed. Exact-head CI is pending the PR.
