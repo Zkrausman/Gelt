@@ -116,14 +116,17 @@ func validOptionStressJSON(data []byte) bool {
 	for _, key := range []string{"id", "option_type", "strike", "expiration", "quantity", "multiplier", "implied_volatility"} {
 		positionSchema.objectFields[key] = nil
 	}
+	positionSchema.requiredFields = []string{"id", "option_type", "strike", "expiration", "quantity", "multiplier", "implied_volatility"}
 	gridSchema := &optionStressJSONSchema{objectFields: map[string]*optionStressJSONSchema{}}
 	for _, key := range []string{"spot_multipliers", "volatility_shifts", "decay_days"} {
 		gridSchema.objectFields[key] = &optionStressJSONSchema{}
 	}
+	gridSchema.requiredFields = []string{"spot_multipliers", "volatility_shifts", "decay_days"}
 	rootSchema := &optionStressJSONSchema{objectFields: map[string]*optionStressJSONSchema{
 		"underlying": nil, "as_of": nil, "spot": nil, "risk_free_rate": nil,
 		"dividend_yield": nil, "positions": {arrayElement: positionSchema}, "grid": gridSchema,
 	}}
+	rootSchema.requiredFields = []string{"underlying", "as_of", "spot", "risk_free_rate", "dividend_yield", "positions", "grid"}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if !consumeOptionStressJSONValue(decoder, rootSchema) {
 		return false
@@ -133,13 +136,17 @@ func validOptionStressJSON(data []byte) bool {
 }
 
 type optionStressJSONSchema struct {
-	objectFields map[string]*optionStressJSONSchema
-	arrayElement *optionStressJSONSchema
+	objectFields   map[string]*optionStressJSONSchema
+	arrayElement   *optionStressJSONSchema
+	requiredFields []string
 }
 
 func consumeOptionStressJSONValue(decoder *json.Decoder, schema *optionStressJSONSchema) bool {
 	token, err := decoder.Token()
 	if err != nil {
+		return false
+	}
+	if token == nil {
 		return false
 	}
 	delim, isDelim := token.(json.Delim)
@@ -175,7 +182,17 @@ func consumeOptionStressJSONValue(decoder *json.Decoder, schema *optionStressJSO
 			}
 		}
 		closeToken, closeErr := decoder.Token()
-		return closeErr == nil && closeToken == json.Delim('}')
+		if closeErr != nil || closeToken != json.Delim('}') {
+			return false
+		}
+		if schema != nil {
+			for _, required := range schema.requiredFields {
+				if _, exists := seen[required]; !exists {
+					return false
+				}
+			}
+		}
+		return true
 	case '[':
 		for decoder.More() {
 			var child *optionStressJSONSchema

@@ -59,6 +59,11 @@ func TestOptionStressCLIRejectsMalformedJSONWithoutSuccessOutput(t *testing.T) {
 		{"malformed", `{`},
 		{"unknown field", `{"unknown":true}`},
 		{"case alias", `{"Underlying":"FICT"}`},
+		{"omitted rate", strings.Replace(validOptionStressInput, `"risk_free_rate":0.03,`, "", 1)},
+		{"omitted dividend yield", strings.Replace(validOptionStressInput, `"dividend_yield":0.01,`, "", 1)},
+		{"null rate", strings.Replace(validOptionStressInput, `"risk_free_rate":0.03`, `"risk_free_rate":null`, 1)},
+		{"null dividend yield", strings.Replace(validOptionStressInput, `"dividend_yield":0.01`, `"dividend_yield":null`, 1)},
+		{"null volatility shift", strings.Replace(validOptionStressInput, `"volatility_shifts":[0,0.1]`, `"volatility_shifts":[null,0.1]`, 1)},
 		{"duplicate root key", `{"underlying":"FICT","underlying":"OTHER"}`},
 		{"duplicate position key", `{"positions":[{"id":"a","id":"b"}]}`},
 		{"duplicate grid key", `{"grid":{"decay_days":[],"decay_days":[]}}`},
@@ -78,6 +83,16 @@ func TestOptionStressCLIRejectsMalformedJSONWithoutSuccessOutput(t *testing.T) {
 	var out, diagnostic bytes.Buffer
 	if code := runOptionStressTest([]string{path}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "stress-test: invalid_input\n" {
 		t.Fatalf("invalid UTF-8 code=%d stdout=%q stderr=%q", code, out.String(), diagnostic.String())
+	}
+}
+
+func TestOptionStressCLIAllowsExplicitZeroRates(t *testing.T) {
+	input := strings.Replace(validOptionStressInput, `"risk_free_rate":0.03`, `"risk_free_rate":0`, 1)
+	input = strings.Replace(input, `"dividend_yield":0.01`, `"dividend_yield":0`, 1)
+	path := writeOptionStressInput(t, []byte(input))
+	var out, diagnostic bytes.Buffer
+	if code := runOptionStressTest([]string{path}, &out, &diagnostic); code != 0 || out.Len() == 0 || diagnostic.Len() != 0 {
+		t.Fatalf("explicit zero rates should remain valid: code=%d stdout_bytes=%d stderr=%q", code, out.Len(), diagnostic.String())
 	}
 }
 

@@ -38,8 +38,9 @@ expiration remain nil; IV shifts have no pricing effect at exact expiration,
 where intrinsic value is used and Greeks are unavailable. IV diagnostics are
 unweighted descriptions of unique supplied expiry/type/strike observations.
 
-Input JSON is limited to 1 MiB and rejects unknown/case-alias/duplicate object
-fields, invalid UTF-8 and trailing values. The API bounds requests to 200
+Input JSON is limited to 1 MiB and requires all documented root, position and
+grid fields; it rejects nulls, unknown/case-alias/duplicate object fields,
+invalid UTF-8 and trailing values. The API bounds requests to 200
 positions, 729 grid cells, 25,000 position/scenario cells and the documented
 pricing domain. The CLI reads no configuration, credentials, account, market
 data, provider or network service. It does not select a strategy, recommend a

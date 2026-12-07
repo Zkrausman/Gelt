@@ -91,8 +91,10 @@ maturity.
 
 `gelt stress-test INPUT.json` accepts one local regular file (or `-- INPUT.json`)
 up to 1 MiB. It rejects invalid UTF-8, duplicate/case-aliased/noncanonical
-object keys, unknown fields, malformed input and trailing JSON values with a
-fixed stderr code. It writes one indented deterministic JSON report, limited
+object keys, unknown fields, omitted required fields, null values, malformed
+input and trailing JSON values with a fixed stderr code. Explicit numeric zero
+rates and yields remain valid; omitted or null assumptions are never silently
+replaced with zero. It writes one indented deterministic JSON report, limited
 to 8 MiB; failed or short writes return nonzero. It reads no credentials,
 configuration, account, provider or network service. `gelt help stress-test`
 and the command's `--help`/`-h` variants use static text.
