@@ -51,13 +51,17 @@ The reference marks the positions at the supplied spot, supplied IVs and zero
 decay. Each scenario applies its spot multiplier, adds its IV shift to each
 position IV, and subtracts decay days from each position's remaining ACT/365
 model time. Per-position model values are signed by quantity and explicit
-multiplier, then summed only when every position is modelable. The report's
+multiplier, then summed with deterministic compensated float64 accumulation
+only when every position is modelable. Compensation reduces loss of small net
+residuals after large signed contributions cancel; it does not make the report
+exact-decimal accounting. The report's
 `net_value_change` is the scenario net model value minus the complete reference
 net value; it is nil if either aggregate is unavailable.
 
 Net delta, gamma, theta, vega and rho are summed with signed quantity and
-multiplier only if every position provides Greeks. Delta/gamma are per
-underlying unit, vega/rho per absolute 1.0 change, and theta per model year.
+multiplier using the same compensated accumulation, only if every position
+provides Greeks. Delta/gamma are per underlying unit, vega/rho per absolute
+1.0 change, and theta per model year.
 At exact expiration intrinsic model value is available, volatility shifts do
 not affect intrinsic value, and Greeks are unavailable. A shock after any
 position expiration is unavailable; no exercise, assignment, settlement or
@@ -108,8 +112,9 @@ and the command's `--help`/`-h` variants use static text.
   pricing/Greek aggregates, coverage/reason reporting and descriptive IV
   skew/term-structure diagnostics.
 - `pkg/risk/scenario_stress_test.go`: direct Black-Scholes references, shock
-  ordering, skew/term summaries, domain/unavailable/expiry behavior, malformed
-  inputs, no-mutation and concurrent determinism.
+  ordering, small residual retention after large signed cancellation,
+  skew/term summaries, domain/unavailable/expiry behavior, malformed inputs,
+  no-mutation and concurrent determinism.
 - `cmd/gelt/option_stress_cli.go`: strict bounded JSON reader, offline CLI,
   deterministic output and fixed diagnostics.
 - `cmd/gelt/main.go`, `cmd/gelt/offline_help.go`: command dispatch and help.
@@ -118,7 +123,7 @@ and the command's `--help`/`-h` variants use static text.
   dispatch regression checks.
 - `pkg/risk/README.md`, `cmd/gelt/README.md`: API and command assumptions.
 - `docs/specs/M23-Offline-Option-Scenario-Stress.md`: this implementation
-  specification and verification report.
+  specification and Round 2 numeric audit update.
 
 ## Verification and review
 
@@ -130,6 +135,13 @@ verification passed:
 - `GOTOOLCHAIN=go1.26.1 go test -race ./...`
 - `GOTOOLCHAIN=go1.26.1 go vet ./...`
 - `git diff --check master...HEAD`
+
+Round 2's numeric audit added a scenario regression with a positive modeled
+value smaller than one ULP between equal large signed values. The test failed
+before the fix because the report aggregate did not retain that residual. On
+Linux with Go 1.26.1, the focused regression, `go test ./... -count=1`,
+`go test -race ./... -count=1`, `go build ./...`, `go vet ./...`, and
+`git diff --check` passed after compensated summation was added.
 
 Independent functional and adversarial initial reviews were performed against
 the complete feature patch. The adversarial review found that omitted or null

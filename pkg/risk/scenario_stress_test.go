@@ -90,11 +90,57 @@ func TestAnalyzeOptionStressProducesSortedGridAndModelValueChange(t *testing.T) 
 		wantGreeks.Vega += model.Vega * scale
 		wantGreeks.Rho += model.Rho * scale
 	}
-	if math.Abs(*report.Reference.Valuation.NetModelValue-wantValue) > 1e-12 || !reflect.DeepEqual(*report.Reference.Valuation.NetGreeks, wantGreeks) {
-		t.Fatalf("reference value/Greeks = %g/%+v, want %g/%+v", *report.Reference.Valuation.NetModelValue, report.Reference.Valuation.NetGreeks, wantValue, wantGreeks)
+	gotGreeks := report.Reference.Valuation.NetGreeks
+	if math.Abs(*report.Reference.Valuation.NetModelValue-wantValue) > 1e-12 || gotGreeks == nil {
+		t.Fatalf("reference value/Greeks = %g/%+v, want %g/%+v", *report.Reference.Valuation.NetModelValue, gotGreeks, wantValue, wantGreeks)
+	}
+	for _, pair := range [][2]float64{
+		{gotGreeks.Delta, wantGreeks.Delta}, {gotGreeks.Gamma, wantGreeks.Gamma},
+		{gotGreeks.Theta, wantGreeks.Theta}, {gotGreeks.Vega, wantGreeks.Vega}, {gotGreeks.Rho, wantGreeks.Rho},
+	} {
+		if math.Abs(pair[0]-pair[1]) > 1e-12*math.Max(1, math.Abs(pair[1])) {
+			t.Fatalf("reference Greeks = %+v, want within float tolerance of %+v", gotGreeks, wantGreeks)
+		}
 	}
 	if base.ValueCoverage.RequiredCount != 4 || base.ValueCoverage.AvailableCount != 4 || len(base.Issues) != 0 {
 		t.Fatalf("complete base coverage = %+v issues=%+v", base.ValueCoverage, base.Issues)
+	}
+}
+
+func TestAnalyzeOptionStressNetValueRetainsResidualAfterCancellation(t *testing.T) {
+	asOf := time.Date(2026, time.January, 2, 15, 0, 0, 0, time.UTC)
+	expiration := asOf.Add(365 * 24 * time.Hour)
+	input := OptionStressInput{
+		Underlying: "FICT", AsOf: asOf, Spot: 900_000,
+		Positions: []OptionStressPosition{
+			{ID: "a-large-long", OptionType: pricing.Call, Strike: 0.01, Expiration: expiration, Quantity: maxPortfolioRiskQuantity, Multiplier: maxPortfolioRiskMultiplier, ImpliedVolatility: 0.01},
+			{ID: "b-small-residual", OptionType: pricing.Call, Strike: 941_400, Expiration: expiration, Quantity: 1, Multiplier: 1, ImpliedVolatility: 0.01},
+			{ID: "c-large-short", OptionType: pricing.Call, Strike: 0.01, Expiration: expiration, Quantity: -maxPortfolioRiskQuantity, Multiplier: maxPortfolioRiskMultiplier, ImpliedVolatility: 0.01},
+		},
+		Grid: OptionStressGrid{SpotMultipliers: []float64{1}, VolatilityShifts: []float64{0}, DecayDays: []float64{0}},
+	}
+
+	model, err := pricing.Calculate(pricing.Inputs{
+		Option: pricing.Call, Spot: input.Spot, Strike: input.Positions[1].Strike,
+		Years: 1, Volatility: 0.01,
+	})
+	if err != nil || model.Price <= 0 {
+		t.Fatalf("residual position model price = %+v, err=%v", model, err)
+	}
+	large, err := pricing.Calculate(pricing.Inputs{
+		Option: pricing.Call, Spot: input.Spot, Strike: input.Positions[0].Strike,
+		Years: 1, Volatility: 0.01,
+	})
+	if err != nil || model.Price >= math.Nextafter(large.Price*1e8, math.Inf(1))-large.Price*1e8 {
+		t.Fatalf("fixture residual %.17g is not below the large contribution's float spacing", model.Price)
+	}
+	report, err := AnalyzeOptionStress(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := report.Reference.Valuation.NetModelValue
+	if got == nil || math.Abs(*got-model.Price) > 1e-12 {
+		t.Fatalf("net model value = %v, want residual position value %.17g after cancellation", got, model.Price)
 	}
 }
 

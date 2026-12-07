@@ -404,13 +404,14 @@ func valueOptionStressPositions(input OptionStressInput, spot, volatilityShift, 
 		GreeksCoverage: greeksCoverage, Issues: issues,
 	}
 	if valueCoverage.AvailableCount == count {
-		valuation.NetModelValue = portfolioRiskFloatPointer(modelSum.sum)
+		valuation.NetModelValue = portfolioRiskFloatPointer(modelSum.total())
 	} else {
 		valuation.ModelValueStatus = "unavailable"
 	}
 	if greeksCoverage.AvailableCount == count {
 		valuation.NetGreeks = &OptionStressGreeks{
-			Delta: deltaSum.sum, Gamma: gammaSum.sum, Theta: thetaSum.sum, Vega: vegaSum.sum, Rho: rhoSum.sum,
+			Delta: deltaSum.total(), Gamma: gammaSum.total(), Theta: thetaSum.total(),
+			Vega: vegaSum.total(), Rho: rhoSum.total(),
 		}
 	}
 	return valuation, nil
@@ -465,15 +466,25 @@ func (acc *optionStressAccumulator) add(id string, value float64) error {
 	if !finitePortfolioRisk(value) {
 		return optionStressInputError("position %q produces a nonfinite scenario result", id)
 	}
-	y := value - acc.compensation
-	updated := acc.sum + y
-	acc.compensation = (updated - acc.sum) - y
+	updated := acc.sum + value
 	if !finitePortfolioRisk(updated) {
+		return optionStressInputError("aggregate at position %q is nonfinite", id)
+	}
+	if math.Abs(acc.sum) >= math.Abs(value) {
+		acc.compensation += (acc.sum - updated) + value
+	} else {
+		acc.compensation += (value - updated) + acc.sum
+	}
+	if !finitePortfolioRisk(acc.compensation) || !finitePortfolioRisk(updated+acc.compensation) {
 		return optionStressInputError("aggregate at position %q is nonfinite", id)
 	}
 	acc.sum = updated
 	acc.available++
 	return nil
+}
+
+func (acc optionStressAccumulator) total() float64 {
+	return acc.sum + acc.compensation
 }
 
 func optionStressCoverage(required int, acc optionStressAccumulator) OptionStressCoverage {

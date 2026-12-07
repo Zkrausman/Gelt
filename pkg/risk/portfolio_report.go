@@ -273,9 +273,10 @@ func AnalyzePortfolioRisk(input PortfolioRiskInput) (PortfolioRiskReport, error)
 }
 
 type portfolioRiskAccumulator struct {
-	sum       float64
-	available int
-	missing   []string
+	sum          float64
+	compensation float64
+	available    int
+	missing      []string
 }
 
 func (a *portfolioRiskAccumulator) add(id string, value *float64, scale float64) error {
@@ -290,11 +291,19 @@ func (a *portfolioRiskAccumulator) addContribution(id string, contribution float
 	if !finitePortfolioRisk(contribution) {
 		return portfolioRiskInputError("position %q produces a nonfinite aggregate contribution", id)
 	}
-	sum := a.sum + contribution
-	if !finitePortfolioRisk(sum) {
+	updated := a.sum + contribution
+	if !finitePortfolioRisk(updated) {
 		return portfolioRiskInputError("aggregate for position %q is nonfinite", id)
 	}
-	a.sum = sum
+	if math.Abs(a.sum) >= math.Abs(contribution) {
+		a.compensation += (a.sum - updated) + contribution
+	} else {
+		a.compensation += (contribution - updated) + a.sum
+	}
+	if !finitePortfolioRisk(a.compensation) || !finitePortfolioRisk(updated+a.compensation) {
+		return portfolioRiskInputError("aggregate for position %q is nonfinite", id)
+	}
+	a.sum = updated
 	a.available++
 	return nil
 }
@@ -306,7 +315,7 @@ func (a portfolioRiskAccumulator) metric(required int) PortfolioRiskMetric {
 	}
 	metric := PortfolioRiskMetric{Coverage: coverage}
 	if len(a.missing) == 0 {
-		metric.Value = portfolioRiskFloatPointer(a.sum)
+		metric.Value = portfolioRiskFloatPointer(a.sum + a.compensation)
 	}
 	return metric
 }

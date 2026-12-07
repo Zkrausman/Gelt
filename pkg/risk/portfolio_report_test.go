@@ -170,6 +170,33 @@ func TestAnalyzePortfolioRiskEmptySnapshotIsCompleteZero(t *testing.T) {
 	}
 }
 
+func TestAnalyzePortfolioRiskNetExposureRetainsResidualAfterCancellation(t *testing.T) {
+	largeLong := completeRiskPosition("a-large-long", maxPortfolioRiskQuantity, pricing.Call, 0, maxPortfolioRiskInputValue, maxPortfolioRiskInputValue, 0, 0, 0)
+	largeLong.Multiplier = maxPortfolioRiskMultiplier
+	largeShort := completeRiskPosition("c-large-short", -maxPortfolioRiskQuantity, pricing.Put, 0, maxPortfolioRiskInputValue, maxPortfolioRiskInputValue, 0, 0, 0)
+	largeShort.Multiplier = maxPortfolioRiskMultiplier
+	smallLong := completeRiskPosition("b-small-long", 1, pricing.Call, 0, maxPortfolioRiskInputValue, 1e-6, 0, 0, 0)
+	smallLong.Multiplier = 1
+	input := PortfolioRiskInput{
+		Positions: []PortfolioRiskPosition{largeLong, smallLong, largeShort},
+		Limits:    PortfolioRiskLimits{MaxAbsoluteNetDeltaAdjustedExposureUSD: riskReportFloat(0)},
+	}
+
+	report, err := AnalyzePortfolioRisk(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := *report.Exposure.NetDeltaAdjustedExposureUSD.Value; got != 1 {
+		t.Fatalf("net delta-adjusted exposure = %.17g, want retained residual 1 after cancellation", got)
+	}
+	if got := *report.Exposure.AbsoluteNetDeltaAdjustedExposureUSD.Value; got != 1 {
+		t.Fatalf("absolute net delta-adjusted exposure = %.17g, want 1", got)
+	}
+	if got := report.LimitEvaluations[2].Status; got != PortfolioRiskLimitExceeded {
+		t.Fatalf("zero absolute-net limit status = %q, want exceeded", got)
+	}
+}
+
 func TestAnalyzePortfolioRiskRejectsInvalidAndAmbiguousDomains(t *testing.T) {
 	valid := completeRiskPosition("valid", 1, pricing.Call, 1, 10, 0.5, 0.1, -0.1, 0.2)
 	for _, tc := range []struct {
