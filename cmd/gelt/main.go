@@ -136,6 +136,9 @@ func main() {
 	command := os.Args[1]
 
 	switch command {
+	case "shadow-receipt":
+		os.Exit(runShadowReceipt(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "options-chain":
 		os.Exit(runOptionsChain(os.Args[2:], os.Stdout, os.Stderr))
 
