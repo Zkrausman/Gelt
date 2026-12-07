@@ -156,6 +156,7 @@ func TestOptionStressDiagnosticsLeaveSlopeUnavailableWhenCoordinatesCollapse(t *
 func TestOptionStressUnavailableDomainsAndExactExpiration(t *testing.T) {
 	input := optionStressFixture()
 	input.Positions = input.Positions[:1]
+	input.Positions[0].ImpliedVolatility = 5.0
 	input.Grid = OptionStressGrid{
 		SpotMultipliers: []float64{1, 10}, VolatilityShifts: []float64{0, 1}, DecayDays: []float64{0, 90, 91},
 	}
@@ -182,12 +183,59 @@ func TestOptionStressUnavailableDomainsAndExactExpiration(t *testing.T) {
 		t.Fatalf("out-of-domain shocked spot was invented: %+v", spotUnavailable)
 	}
 	expiry := byShock(1, 1, 90)
-	if expiry.NetModelValue == nil || expiry.NetGreeks != nil || expiry.ModelValueStatus != "complete" || len(expiry.Issues) != 1 || expiry.Issues[0].Reason != OptionStressGreeksAtExpiration {
+	wantIntrinsic := math.Max(input.Spot-input.Positions[0].Strike, 0) * float64(input.Positions[0].Quantity*input.Positions[0].Multiplier)
+	// The +1.0 IV shock exceeds the model ceiling, but has no effect on expiry
+	// intrinsic value; only Greeks remain unavailable at exact expiration.
+	if expiry.NetModelValue == nil || *expiry.NetModelValue != wantIntrinsic || expiry.NetGreeks != nil || expiry.ModelValueStatus != "complete" || len(expiry.Issues) != 1 || expiry.Issues[0].Reason != OptionStressGreeksAtExpiration {
 		t.Fatalf("expiry should retain intrinsic value and disclose unavailable Greeks: %+v", expiry)
 	}
 	pastExpiry := byShock(1, 0, 91)
 	if pastExpiry.NetModelValue != nil || pastExpiry.NetGreeks != nil || pastExpiry.ValueCoverage.MissingPositionIDs[0] != input.Positions[0].ID || pastExpiry.Issues[0].Reason != OptionStressBeyondExpiration {
 		t.Fatalf("scenario crossing expiration should be unavailable: %+v", pastExpiry)
+	}
+}
+
+func TestOptionStressAcceptsExtendedIVDomainAndKeepsShockAxisBounds(t *testing.T) {
+	for _, volatility := range []float64{1.5, 3.0, 5.0} {
+		t.Run(strconv.FormatFloat(volatility, 'f', 1, 64), func(t *testing.T) {
+			input := optionStressFixture()
+			input.Positions = input.Positions[:1]
+			input.Positions[0].ImpliedVolatility = volatility
+			input.Grid = OptionStressGrid{
+				SpotMultipliers: []float64{1}, VolatilityShifts: []float64{-1, 0, 1}, DecayDays: []float64{0},
+			}
+			report, err := AnalyzeOptionStress(input)
+			if err != nil {
+				t.Fatalf("AnalyzeOptionStress at %.1f IV: %v", volatility, err)
+			}
+			if report.Diagnostics.Skew[0].MinimumIV != volatility || report.Diagnostics.Skew[0].MaximumIV != volatility ||
+				report.Diagnostics.TermStructure.Points[0].MinimumIV != volatility || report.Diagnostics.TermStructure.Points[0].MaximumIV != volatility {
+				t.Fatalf("diagnostics did not preserve supplied %.1f IV: %+v", volatility, report.Diagnostics)
+			}
+			if report.Reference.Valuation.NetModelValue == nil || report.Reference.Valuation.NetGreeks == nil {
+				t.Fatalf("reference valuation unavailable at valid %.1f IV: %+v", volatility, report.Reference.Valuation)
+			}
+			for _, shift := range []float64{-1.0, 0, 1.0} {
+				scenarioIndex := stressScenarioIndex(report, 1, shift, 0)
+				if scenarioIndex < 0 {
+					t.Fatalf("scenario %.1f not found in %d scenarios", shift, len(report.Scenarios))
+				}
+				scenario := report.Scenarios[scenarioIndex]
+				if volatility+shift <= maxOptionStressVolatility {
+					if scenario.NetModelValue == nil || scenario.NetGreeks == nil {
+						t.Errorf("valid %.1f IV plus %.1f shift unavailable: %+v", volatility, shift, scenario)
+					}
+				} else if scenario.NetModelValue != nil || scenario.NetGreeks != nil || len(scenario.Issues) == 0 || scenario.Issues[0].Reason != OptionStressVolOutsideDomain {
+					t.Errorf("IV %.1f plus %.1f exceeded the model bound without an unavailable state: %+v", volatility, shift, scenario)
+				}
+			}
+		})
+	}
+
+	input := optionStressFixture()
+	input.Grid.VolatilityShifts = []float64{1.01}
+	if _, err := AnalyzeOptionStress(input); !errors.Is(err, ErrInvalidOptionStressInput) {
+		t.Fatalf("additive IV shock outside unchanged [-1,1] axis was accepted: %v", err)
 	}
 }
 
@@ -220,6 +268,7 @@ func TestAnalyzeOptionStressRejectsInvalidAndUnboundedInputs(t *testing.T) {
 		"excess quantity":         func(input *OptionStressInput) { input.Positions[0].Quantity = maxPortfolioRiskQuantity + 1 },
 		"zero multiplier":         func(input *OptionStressInput) { input.Positions[0].Multiplier = 0 },
 		"invalid volatility":      func(input *OptionStressInput) { input.Positions[0].ImpliedVolatility = 0 },
+		"volatility above 5.0":    func(input *OptionStressInput) { input.Positions[0].ImpliedVolatility = 5.01 },
 		"expiration before as-of": func(input *OptionStressInput) { input.Positions[0].Expiration = input.AsOf.Add(-time.Second) },
 		"expiration beyond bound": func(input *OptionStressInput) { input.Positions[0].Expiration = input.AsOf.Add(3651 * 24 * time.Hour) },
 		"missing spot axis":       func(input *OptionStressInput) { input.Grid.SpotMultipliers = nil },

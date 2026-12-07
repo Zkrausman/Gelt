@@ -34,7 +34,7 @@ nonempty `OptionStressGrid`.
 Each position has a unique bounded ID, `call` or `put`, strike in
 `[0.01, 1e6]`, expiration from as-of through 3,650 24-hour days later, nonzero
 signed quantity in `[-10,000, 10,000]`, multiplier in `[1, 10,000]`, and
-caller-supplied annualized IV in `[0.01, 1]`. Repeated lots at the same expiry,
+caller-supplied annualized IV in `[0.01, 5]`. Repeated lots at the same expiry,
 type and strike must agree on IV.
 
 Each grid axis has 1-9 unique finite values. Spot multipliers are in
@@ -61,9 +61,12 @@ underlying unit, vega/rho per absolute 1.0 change, and theta per model year.
 At exact expiration intrinsic model value is available, volatility shifts do
 not affect intrinsic value, and Greeks are unavailable. A shock after any
 position expiration is unavailable; no exercise, assignment, settlement or
-cash proceeds are inferred. Spot, positive time or IV shocks outside the
-existing bounded `pkg/pricing` domain retain nil outputs with coverage and a
-fixed reason code. Values are never clamped or replaced by zero.
+cash proceeds are inferred. With positive time remaining, spot, time or IV
+shocks outside the existing bounded `pkg/pricing` domain retain nil outputs
+with coverage and a fixed reason code. At exact expiration, an IV shock does
+not affect intrinsic value; the supplied in-domain IV is used only to satisfy
+the pricing API and Greeks remain unavailable. Values are never clamped or
+replaced by zero.
 
 ## IV surface diagnostics
 

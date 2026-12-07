@@ -23,7 +23,7 @@ func TestGeneratedModelsUseBoundedPricingAndPreserveUnavailable(t *testing.T) {
 		if row.Model == nil {
 			t.Fatalf("complete row %s has no model output", row.ID)
 		}
-		if !finite(row.Model.ImpliedVolatility) || row.Model.ImpliedVolatility < 0.01 || row.Model.ImpliedVolatility > 1 ||
+		if !finite(row.Model.ImpliedVolatility) || row.Model.ImpliedVolatility < 0.01 || row.Model.ImpliedVolatility > 5 ||
 			!finite(row.Model.Delta) || !finite(row.Model.Gamma) || !finite(row.Model.Vega) || !finite(row.Model.Theta) || !finite(row.Model.Rho) {
 			t.Fatalf("nonfinite or out-of-domain output for %s: %+v", row.ID, row.Model)
 		}

@@ -75,10 +75,12 @@ rate/yield, 1-200 positions and nonempty shock axes (at most 9 values each and
 later. Spot multipliers are `[0.1, 10]`, additive IV shifts are `[-1, 1]`,
 decay is `[0, 3650]` days, and position/scenario cells are capped at 25,000.
 Position quantity and multiplier are each bounded by 10,000; strike is
-`[0.01, 1e6]`; supplied IV is `[0.01, 1]`. Spot and pricing assumptions use
-`pkg/pricing` bounds. A shocked spot, time, or IV outside that model domain is
-left unavailable with a fixed reason and coverage, never clamped. All amounts
-use caller quote units and bounded float64 analysis. No provider, strategy,
+`[0.01, 1e6]`; supplied IV is `[0.01, 5]`. Spot and pricing assumptions use
+`pkg/pricing` bounds. With positive time remaining, a shocked spot, time, or IV
+outside that model domain is unavailable with a fixed reason and coverage,
+never clamped. At exact expiration, an IV shock does not affect intrinsic value
+and Greeks remain unavailable. All amounts use caller quote units and bounded
+float64 analysis. No provider, strategy,
 alert, account, circuit-breaker or execution path is invoked.
 
 ## Architecture

@@ -4938,7 +4938,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/fictional-options.generated.json",
-      "sha256": "b8c9d4a79842c2aca90f5e3da2d0922233eb98a4dca62c3aa1a46c0d91cdb18f",
+      "sha256": "77e7642d49e0f0bacc289b3d7b5e92a860492f1af75b54942c6ec2ca179c8438",
       "reason": "M17 deterministic fixture model outputs generated offline through pkg/pricing."
     },
     {
@@ -5002,7 +5002,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/payoff-stress.test.ts",
-      "sha256": "3d0150918da41e0be04e936926da977e11c291b63de1b69031d76e07641fab1a",
+      "sha256": "134c462c3ca205de26f0124e3770b0aed76908f6085895852dcd5bd42ca469c5",
       "reason": "M24 schema, coverage, missing-value, unbounded, duplicate-key and bounds tests."
     },
     {
@@ -5010,7 +5010,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/payoff-stress.ts",
-      "sha256": "b2a08ae58f780d6eaf4caf013484a75cc8b59b1e3f893495ddfdacca0d204f4e",
+      "sha256": "dbc955650ef144c5aab4af69b58dfe43bbef70c58d3578e038c1926ef53a3cb6",
       "reason": "M24 bounded strict M22/M23 report parser and types."
     }
   ],

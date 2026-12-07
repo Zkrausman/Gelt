@@ -45,9 +45,9 @@ positive-time Greeks are N/A, including at the strike.
 
 The package admits only finite inputs with call/put, spot and strike in
 [0.01, 1e6], zero time or [1e-6, 10] years, rate [-1,1], continuous yield
-[0,1], and volatility [0.01,1]. These are API bounds, not operational policy or
+[0,1], and volatility [0.01,5]. These are API bounds, not operational policy or
 claims about general numerical stability. Negative or nonfinite model results
-are rejected. Implied volatility uses bounded bisection over [0.01,1] for at
+are rejected. Implied volatility uses bounded bisection over [0.01,5] for at
 most 64 iterations, requires an absolute price residual no greater than 1e-10
 and vega greater than 1e-6, and rejects targets outside the strict endpoint
 price bracket. This is neither external price discovery nor a volatility

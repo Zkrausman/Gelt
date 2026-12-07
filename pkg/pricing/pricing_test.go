@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -76,7 +77,7 @@ func TestInclusiveInputBoundaries(t *testing.T) {
 		"minimum yield":      func(i *Inputs) { i.DividendYield = 0 },
 		"maximum yield":      func(i *Inputs) { i.DividendYield = 1 },
 		"minimum volatility": func(i *Inputs) { i.Volatility = .01 },
-		"maximum volatility": func(i *Inputs) { i.Volatility = 1 },
+		"maximum volatility": func(i *Inputs) { i.Volatility = maxVolatility },
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := base
@@ -105,7 +106,7 @@ func TestInvalidInputsAndIVTargets(t *testing.T) {
 		func(i *Inputs) { i.Years = -1 }, func(i *Inputs) { i.Years = 1e-9 }, func(i *Inputs) { i.Years = 11 },
 		func(i *Inputs) { i.Rate = -1.01 }, func(i *Inputs) { i.Rate = 1.01 },
 		func(i *Inputs) { i.DividendYield = -.01 }, func(i *Inputs) { i.DividendYield = 1.01 },
-		func(i *Inputs) { i.Volatility = 0 }, func(i *Inputs) { i.Volatility = 1.01 },
+		func(i *Inputs) { i.Volatility = 0 }, func(i *Inputs) { i.Volatility = maxVolatility + .01 },
 		func(i *Inputs) { i.Spot = math.NaN() }, func(i *Inputs) { i.Strike = math.Inf(1) },
 		func(i *Inputs) { i.Years = math.NaN() }, func(i *Inputs) { i.Rate = math.Inf(-1) },
 		func(i *Inputs) { i.DividendYield = math.NaN() }, func(i *Inputs) { i.Volatility = math.Inf(1) },
@@ -139,6 +140,39 @@ func TestInvalidInputsAndIVTargets(t *testing.T) {
 	}
 	if _, err := ImpliedVolatility(lowVega, lowVegaResult.Price); err == nil {
 		t.Fatal("low-vega IV accepted")
+	}
+}
+
+func TestExtendedVolatilityDomainAndModelDomainError(t *testing.T) {
+	if got := ErrModelDomain.Error(); got != "outside model domain" {
+		t.Fatalf("ErrModelDomain text = %q", got)
+	}
+
+	base := Inputs{Option: Call, Spot: 100, Strike: 100, Years: 1, Rate: .05}
+	for _, volatility := range []float64{1.5, 3.0, 5.0} {
+		t.Run(strconv.FormatFloat(volatility, 'f', 1, 64), func(t *testing.T) {
+			in := base
+			in.Volatility = volatility
+			result, err := Calculate(in)
+			if err != nil || !result.GreeksAvailable || !finite(result.Price) || !finite(result.Vega) {
+				t.Fatalf("Calculate at %.1f volatility = %+v, %v", volatility, result, err)
+			}
+			if result.Price <= 0 || result.Vega <= 0 {
+				t.Fatalf("high-volatility model outputs are not positive: %+v", result)
+			}
+			if volatility < maxVolatility {
+				implied, ivErr := ImpliedVolatility(in, result.Price)
+				if ivErr != nil || math.Abs(implied-volatility) > 1e-8 {
+					t.Fatalf("ImpliedVolatility at %.1f = %.12g, %v", volatility, implied, ivErr)
+				}
+			}
+		})
+	}
+
+	tooHigh := base
+	tooHigh.Volatility = 5.01
+	if result, err := Calculate(tooHigh); err != ErrModelDomain || result != (Result{}) {
+		t.Fatalf("volatility above 5.0 accepted: %+v, %v", result, err)
 	}
 }
 
