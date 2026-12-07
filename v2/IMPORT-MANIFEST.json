@@ -376,8 +376,8 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "fd9f8a3e3cfccc61bf12d58e4c5e715a79b43df07e62d4d25fc698c555b5b793",
-      "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
+      "sha256": "da8d48d0bae1c64ba045e530bb9be6828e6fa783c523d22404435f51eed3f029",
+      "reason": "Focused evidence workspace styles; M24 payoff, diagnostics, and horizontally scrollable stress tables."
     },
     {
       "upstreamPath": "web/app/layout.tsx",
@@ -392,8 +392,8 @@
       "upstreamSha256": "108687feab6c956af2bdb2326bb3bf5d1fbbeab53c7bf73addbd557e9a853e2f",
       "status": "modified",
       "path": "web/app/page.tsx",
-      "sha256": "a46e05dfeb9b0ca22927dd5b0d2345286bd1ffbe53efafe81aa5bf8f7fc48f2c",
-      "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
+      "sha256": "13ee7356282105846dd954194627f9956571cb5d043965894a84327312e9fa83",
+      "reason": "Evidence-first workspace links; M24 payoff and stress view in supporting records."
     },
     {
       "upstreamPath": "web/app/providers.tsx",
@@ -4362,8 +4362,8 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/gelt-home.test.ts",
-      "sha256": "95b21583f4d677b16fd71ab2c736905fa218d41a8ff0f331badaa45b02942ef5",
-      "reason": "Gelt UI stripdown: truthful evidence-first home and unauthenticated recorded-view rendering regressions"
+      "sha256": "6d9440cd488c426aa9156bb4d0b7d73b76bdcaa2bba36d7b54531220b5e78d25",
+      "reason": "Evidence-first home regression coverage including the M24 supporting-record link."
     },
     {
       "upstreamPath": null,
@@ -4770,16 +4770,16 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/WorkspaceNavigation.tsx",
-      "sha256": "be37a9fa2cf3a8ad4ad2f1eb45abbd2ba3f3a48deb7aed29077addb18c1dcd16",
-      "reason": "Current-page indication for existing shared navigation links; presentation only, existing destinations and trading-disabled notice retained."
+      "sha256": "0d87b25020b07beaf55e756da6caeb5f4de2dccb9c093f7f6dda879268a3ee17",
+      "reason": "Shared current-page navigation with the M24 payoff/stress route; trading-disabled notice retained."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "0dbcf7d7938e1ef26a6d38eacd00191291e74922e255b44ead82be503697ec76",
-      "reason": "Offline static route and presentation regression checks; no new routes or runtime behavior tested."
+      "sha256": "64659a08f32b19211383bbc6a66f80ae7312d7660640fdee1e0ee436f69990ab",
+      "reason": "Offline shared-navigation labels and current-route assertions, including M24."
     },
     {
       "upstreamPath": null,
@@ -4970,16 +4970,48 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/backtest-risk.test.ts",
-      "sha256": "28fd2a130eacafecf95809586d4c36ee8cf03c5a9d23209e12000e0ef29a7d7f",
-      "reason": "M21 parser schema, duplicate-key, value, coverage, and limit-state regression tests."
+      "sha256": "dacf508ab4758565f0e72e5fada69fb91f03439ec5b133cf9ec79318f06f0003",
+      "reason": "M21 parser regressions; malformed M20 fixture typed against report contract for strict V2 compilation."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/backtest-risk.ts",
-      "sha256": "600d00a88c7e67c830c49089411b62ffb2ef2817b97db357a19bd3c7565e4893",
-      "reason": "M21 bounded offline M19/M20 JSON parsing with strict schema and consistency checks."
+      "sha256": "392c8a43c2d7a49add14172dfb734ec712c43bade75c1c078b9ff1e114c67334",
+      "reason": "M21 bounded M19/M20 parsing with optional bounded file-read cap for M24 M23 stress reports."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/payoff-stress/page.tsx",
+      "sha256": "921c7749d6ce073fc2bc20b3d87055527d9e75e84b20bee92dc9b9f0247cb145",
+      "reason": "M24 local-only payoff and stress page route."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/PayoffStressView.tsx",
+      "sha256": "9ec8f8c5c6d7580e67a8bd7fc9592689cd52d82d672b02da6edfa635ee8c4c46",
+      "reason": "M24 local-file display for M22 payoff and M23 stress output."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/payoff-stress.test.ts",
+      "sha256": "6e249c0647075e9a5b1fd4947660ea1f9e6d90228ec02914ad34366b21bdef54",
+      "reason": "M24 schema, coverage, missing-value, unbounded, duplicate-key and bounds tests."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/payoff-stress.ts",
+      "sha256": "b2a08ae58f780d6eaf4caf013484a75cc8b59b1e3f893495ddfdacca0d204f4e",
+      "reason": "M24 bounded strict M22/M23 report parser and types."
     }
   ],
   "retiredLocalEntries": []

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseM19BacktestResult, parseM20PortfolioRiskReport, readOfflineAnalyticsFile } from './backtest-risk';
+import { parseM19BacktestResult, parseM20PortfolioRiskReport, readOfflineAnalyticsFile, type M20PortfolioRiskReport } from './backtest-risk';
 
 const m19 = {
   TotalBars: 80,
@@ -14,7 +14,7 @@ const m19 = {
 const complete = (value: number) => ({ value, coverage: { required_count: 2, available_count: 2, missing_items: [] } });
 const partial = () => ({ value: null, coverage: { required_count: 2, available_count: 1, missing_items: ['position-b'] } });
 
-function m20Report() {
+function m20Report(): M20PortfolioRiskReport {
   return {
     data_basis: 'caller_supplied_unverified',
     position_count: 2,
@@ -69,6 +69,8 @@ describe('offline backtest and portfolio risk report parsing', () => {
     await expect(readOfflineAnalyticsFile(invalidUtf8)).rejects.toThrow(/invalid_encoding/);
     const oversized = new File([new Uint8Array((1 << 20) + 1)], 'large.json');
     await expect(readOfflineAnalyticsFile(oversized)).rejects.toThrow(/too_large/);
+    await expect(readOfflineAnalyticsFile(oversized, 2 << 20)).resolves.toHaveLength((1 << 20) + 1);
+    await expect(readOfflineAnalyticsFile(good, (8 << 20) + 1)).rejects.toThrow(/too_large/);
   });
 
   it('accepts M20 coverage, unavailable Greeks, supplied units, drawdown and informational limit states', () => {
@@ -82,7 +84,7 @@ describe('offline backtest and portfolio risk report parsing', () => {
   });
 
   it.each([
-    ['unverified source basis missing', (report: ReturnType<typeof m20Report>) => { report.data_basis = 'verified'; }],
+    ['unverified source basis missing', (report: ReturnType<typeof m20Report>) => { Object.assign(report, { data_basis: 'verified' }); }],
     ['coverage value inconsistency', (report: ReturnType<typeof m20Report>) => { report.net_greeks.gamma.value = null; }],
     ['coverage count does not match portfolio', (report: ReturnType<typeof m20Report>) => { report.net_greeks.gamma.coverage.required_count = 1; }],
     ['unsorted missing item list', (report: ReturnType<typeof m20Report>) => { report.net_greeks.delta.coverage.missing_items = ['position-z', 'position-a']; report.net_greeks.delta.coverage.available_count = 0; }],
