@@ -131,8 +131,8 @@ was checked against the producer input validator, which bounds source IV to
 mobile browser fixture also exercises the maximum accepted underlying-label
 length to verify wrapping. Fresh independent functional and adversarial reviews
 found no actionable defects on reviewed head
-`27188e70168d33450997aaf4200c2314eb9d5f1a`. Exact-head hosted CI passed in
-[Gelt Continuous Integration run 47863542995](https://github.com/Zkrausman/Gelt/actions/runs/47863542995)
+`27188e70168d33450997aaf4200c2314eb9d5f1a`. Exact-head hosted CI passed on
+that same commit in [Gelt Continuous Integration run 47863542995](https://github.com/Zkrausman/Gelt/actions/runs/47863542995)
 and [V2 offline foundation run 47863542865](https://github.com/Zkrausman/Gelt/actions/runs/47863542865).
 No test or review result establishes source authenticity, model adequacy,
 profitability, or suitability for a live system.
