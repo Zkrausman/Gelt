@@ -108,3 +108,19 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .gelt-risk-limits strong { text-align: right; color: var(--text-dim); font-size: .9rem; }
 @media (max-width: 800px) { .gelt-offline-report-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 500px) { .gelt-risk-file-control { grid-template-columns: minmax(0, 1fr); } .gelt-risk-file-control label { grid-column: 1; } .gelt-risk-file-control button { justify-self: start; } .gelt-risk-limits li { grid-template-columns: minmax(0, 1fr); } .gelt-risk-limits strong { text-align: left; } }
+.gelt-payoff-stress-panels { grid-template-columns: minmax(0, 1fr); }
+.gelt-payoff-stress .gelt-payoff-greeks { grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); }
+.gelt-payoff-break-evens { display: grid; gap: .45rem; padding-left: 1.25rem; font-variant-numeric: tabular-nums; }
+.gelt-stress-table-scroll { max-width: 100%; margin: .75rem 0 1rem; overflow-x: auto; overscroll-behavior-inline: contain; }
+.gelt-stress-table { width: 100%; min-width: 52rem; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.gelt-stress-table caption { padding: .5rem 0; color: var(--text-dim); text-align: left; }
+.gelt-stress-table th, .gelt-stress-table td { padding: .55rem .65rem; border-bottom: 1px solid var(--border); vertical-align: top; white-space: nowrap; }
+.gelt-stress-table thead { background: var(--panel-2); }
+.gelt-stress-table td small { display: block; max-width: 18rem; color: var(--text-dim); white-space: normal; overflow-wrap: anywhere; }
+.gelt-stress-scenario-table { min-width: 96rem; }
+.gelt-stress-scenario-table td:last-child { min-width: 18rem; white-space: normal; }
+.gelt-risk-missing { color: var(--text); overflow-wrap: anywhere; }
+.gelt-risk-scope { overflow-wrap: anywhere; }
+.gelt-stress-issues { margin-top: .75rem; overflow-wrap: anywhere; }
+.gelt-stress-issues summary { cursor: pointer; color: var(--amber); }
+.gelt-stress-issues ul { max-height: 14rem; overflow: auto; padding-left: 1.25rem; }

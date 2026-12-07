@@ -7,7 +7,7 @@ import { usePathname } from 'next/navigation';
 export function NavigationHeader({ pathname }: { pathname: string | null }) {
   const current = (href: string): 'page' | undefined => pathname === href ? 'page' : undefined;
   return <header className="gelt-header"><Link className="gelt-brand" href="/" aria-current={current('/')}>Gelt</Link>
-    <nav aria-label="Gelt navigation"><Link href="/research" aria-current={current('/research')}>Evidence</Link><Link href="/orders" aria-current={current('/orders')}>Readiness</Link><Link href="/simulation" aria-current={current('/simulation')}>Synthetic test results</Link><Link href="/backtest-risk" aria-current={current('/backtest-risk')}>Backtest &amp; Portfolio Risk</Link><Link href="/history" aria-current={current('/history')}>History</Link><Link href="/connect" aria-current={current('/connect')}>Owner session</Link></nav>
+    <nav aria-label="Gelt navigation"><Link href="/research" aria-current={current('/research')}>Evidence</Link><Link href="/orders" aria-current={current('/orders')}>Readiness</Link><Link href="/simulation" aria-current={current('/simulation')}>Synthetic test results</Link><Link href="/backtest-risk" aria-current={current('/backtest-risk')}>Backtest &amp; Portfolio Risk</Link><Link href="/payoff-stress" aria-current={current('/payoff-stress')}>Payoff &amp; Stress Grid</Link><Link href="/history" aria-current={current('/history')}>History</Link><Link href="/connect" aria-current={current('/connect')}>Owner session</Link></nav>
     <span className="gelt-disabled">Trading disabled</span>
   </header>;
 }

@@ -78,6 +78,20 @@ jobs:
           path: ${{ runner.temp }}/gelt-backtest-risk
           if-no-files-found: warn
           retention-days: 7
+      - name: M24 offline payoff and stress responsive browser acceptance
+        run: node tests/research-browser/payoff-stress.mjs --offline-test-only
+        env:
+          NODE_ENV: test
+          GELT_OFFLINE_PAYOFF_STRESS: fixture-only
+          GELT_PAYOFF_STRESS_SCREENSHOTS: ${{ runner.temp }}/gelt-payoff-stress
+      - name: Retain M24 payoff and stress browser screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: m24-payoff-stress-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/gelt-payoff-stress
+          if-no-files-found: warn
+          retention-days: 7
       - name: Running fictional option-chain fixture browser acceptance
         run: node tests/research-browser/options-fixture.mjs --offline-test-only
         env:

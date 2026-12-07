@@ -292,8 +292,9 @@ export function parseM20PortfolioRiskReport(source: string): M20PortfolioRiskRep
   };
 }
 
-export async function readOfflineAnalyticsFile(file: File): Promise<string> {
-  if (file.size > OFFLINE_ANALYTICS_MAX_BYTES) fail('too_large');
+export async function readOfflineAnalyticsFile(file: File, maximumBytes = OFFLINE_ANALYTICS_MAX_BYTES): Promise<string> {
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 8 * OFFLINE_ANALYTICS_MAX_BYTES) fail('too_large');
+  if (file.size > maximumBytes) fail('too_large');
   let bytes: ArrayBuffer;
   try { bytes = await file.arrayBuffer(); }
   catch { return fail('invalid_encoding'); }
