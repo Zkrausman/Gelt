@@ -54,3 +54,17 @@ The first hosted bundled headless-shell launch failed before interactions becaus
 that binary lacked a usable Ubuntu sandbox profile. That failure is retained; it
 is not a visual pass. Do not disable AppArmor, namespaces, TLS checks or sandbox
 flags to make an unsupported browser launch.
+
+## M21 backtest and portfolio risk view
+
+The M21 runner drives the public read-only `/backtest-risk` page with explicit
+synthetic test files only. It checks M19/M20 provenance labels, metric units,
+incomplete coverage, informational limits, clear/error states, desktop and
+mobile layout, and rejects external/API requests. The product page starts
+empty and reads selected report bytes in the browser tab; test fixture numbers
+are never bundled into the application.
+
+```sh
+NODE_ENV=test GELT_OFFLINE_BACKTEST_RISK=fixture-only \
+  node tests/research-browser/backtest-risk.mjs --offline-test-only
+```

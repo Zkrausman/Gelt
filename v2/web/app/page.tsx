@@ -24,6 +24,7 @@ export default function Home() {
       <p><Link href="/history">Order history & timeline</Link> — recorded ledger facts, with requests, acknowledgements and fills kept distinct.</p>
       <p><Link href="/connect">Owner session & connection</Link> — existing protected setup and account-selection controls.</p>
       <p><Link href="/options-fixture">Fictional option-chain examples</Link> — offline educational observations only, no actual market data.</p>
+      <p><Link href="/backtest-risk">Backtest &amp; Portfolio Greeks / Risk</Link> — explicitly selected M19/M20 offline reports with provenance and unavailable states.</p>
       <p>Start with a permitted viewer session when a protected view requires one. Viewing evidence grants no order or promotion authority.</p>
     </section>
   </main>;

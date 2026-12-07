@@ -76,3 +76,35 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .gelt-supplied-controls button { justify-self: start; }
 .gelt-supplied-text { max-width: 100%; padding: .85rem; background: var(--bg); border: 1px solid var(--border); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; max-height: 32rem; overflow: auto; }
 .gelt-supplied-times { list-style: disc; padding-left: 1.3rem; overflow-wrap: anywhere; }
+.gelt-backtest-risk { max-width: 1440px; margin: auto; padding: clamp(1rem, 4vw, 3rem); min-width: 0; }
+.gelt-offline-report-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; margin-top: 1rem; align-items: start; }
+.gelt-risk-card { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: clamp(.9rem, 2vw, 1.35rem); }
+.gelt-risk-card-heading { border-bottom: 1px solid var(--border); padding-bottom: .6rem; }
+.gelt-risk-card-heading h2 { font-size: 1.35rem; font-weight: 650; line-height: 1.25; }
+.gelt-risk-description, .gelt-risk-scope { margin: .8rem 0; color: var(--text-dim); }
+.gelt-risk-file-control { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .55rem .75rem; align-items: end; margin: 1rem 0; }
+.gelt-risk-file-control label { grid-column: 1 / -1; color: var(--text-dim); }
+.gelt-risk-file-control input { width: 100%; min-width: 0; }
+.gelt-risk-file-control button { min-height: 2.65rem; white-space: nowrap; }
+.gelt-risk-state { margin: .8rem 0; padding: .8rem; border-left: 3px solid var(--amber); background: var(--panel-2); overflow-wrap: anywhere; }
+.gelt-risk-provenance { margin: .9rem 0; color: var(--text-dim); overflow-wrap: anywhere; }
+.gelt-risk-provenance strong { color: var(--text); }
+.gelt-risk-scope strong { color: var(--text); font-variant-numeric: tabular-nums; }
+.gelt-risk-metric-group { margin-top: 1.25rem; }
+.gelt-risk-metric-group h3 { font-size: 1.08rem; font-weight: 650; }
+.gelt-risk-metric-group > p { margin: .35rem 0 .7rem; color: var(--text-dim); font-size: .9rem; }
+.gelt-risk-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: .65rem; margin: .65rem 0; min-width: 0; }
+.gelt-risk-metric { min-width: 0; padding: .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); overflow-wrap: anywhere; }
+.gelt-risk-metric dt { color: var(--text-dim); font-size: .9rem; }
+.gelt-risk-metric dd { margin: .25rem 0; font-size: 1.08rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.gelt-risk-metric dd span:not(.gelt-risk-unavailable) { color: var(--text-dim); font-size: .78rem; font-weight: 450; }
+.gelt-risk-metric p { margin-top: .25rem; color: var(--text-dim); font-size: .8rem; }
+.gelt-risk-metric .gelt-risk-missing { color: var(--text); }
+.gelt-risk-unavailable { color: var(--text-dim); font-size: .95rem; font-weight: 550; }
+.gelt-risk-limits { display: grid; gap: .55rem; padding: 0; margin: .7rem 0 0; list-style: none; }
+.gelt-risk-limits li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: .2rem .75rem; padding: .65rem; border: 1px solid var(--border); border-radius: 5px; overflow-wrap: anywhere; }
+.gelt-risk-limits li span:first-child { text-transform: capitalize; }
+.gelt-risk-limits li span:last-child { grid-column: 1 / -1; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.gelt-risk-limits strong { text-align: right; color: var(--text-dim); font-size: .9rem; }
+@media (max-width: 800px) { .gelt-offline-report-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 500px) { .gelt-risk-file-control { grid-template-columns: minmax(0, 1fr); } .gelt-risk-file-control label { grid-column: 1; } .gelt-risk-file-control button { justify-self: start; } .gelt-risk-limits li { grid-template-columns: minmax(0, 1fr); } .gelt-risk-limits strong { text-align: left; } }
