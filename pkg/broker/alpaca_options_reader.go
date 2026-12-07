@@ -29,11 +29,15 @@ var (
 )
 
 const (
-	optionsDataOrigin = "https://data.alpaca.markets"
-	optionsDataPath   = "/v1beta1/options/snapshots"
-	optionsPageSize   = 50
-	optionsPageCap    = 3
-	optionsBodyLimit  = 256 * 1024
+	optionsDataOrigin        = "https://data.alpaca.markets"
+	optionsDataPath          = "/v1beta1/options/snapshots"
+	optionsPageSize          = 50
+	optionsPageCap           = 3
+	optionsChainPageSize     = 100
+	optionsChainDefaultPages = 20
+	optionsChainMaxPages     = 50
+	optionsBodyLimit         = 2 * 1024 * 1024
+	optionsFixtureBodyLimit  = 256 * 1024
 )
 
 // OptionsReader is a standalone human-facing information reader. Its named
@@ -60,11 +64,21 @@ type OptionsReadReport struct {
 	MissingSnapshots int
 }
 
+// OptionsChainFilters limits one read-only chain request. Empty fields leave
+// that filter unset; MaxPages zero selects the bounded default.
+type OptionsChainFilters struct {
+	StrikeMin string
+	StrikeMax string
+	Type      string
+	MaxPages  int
+}
+
 var (
 	optionsRoot   = regexp.MustCompile(`^[A-Z]{1,6}$`)
 	optionsSymbol = regexp.MustCompile(`^([A-Z]{1,6})([0-9]{6})([CP])([0-9]{8})$`)
 	optionsDate   = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}$`)
 	optionsNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+	optionsStrike = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 )
 
 type optionIdentity struct{ root, date, right string }
@@ -118,7 +132,7 @@ func (r *OptionsReader) ReadContracts(ctx context.Context, key, secret, underlyi
 		return OptionsReadReport{}, ErrOptionsReadConfig
 	}
 	query := url.Values{"underlying_symbols": {underlying}, "root_symbol": {underlying}, "expiration_date": {expiry}, "status": {"active"}}
-	return r.readPages(ctx, key, secret, r.paperOrigin+"/v2/options/contracts", query, "Paper contract metadata — requested underlying="+underlying+" expiry="+expiry, "", func(obj map[string]any) ([]optionDisplayRow, error) {
+	return r.readPages(ctx, key, secret, r.paperOrigin+"/v2/options/contracts", query, "Paper contract metadata — requested underlying="+underlying+" expiry="+expiry, "", optionsPageSize, optionsPageCap, func(obj map[string]any) ([]optionDisplayRow, error) {
 		list, ok := obj["option_contracts"].([]any)
 		if !ok || len(list) > optionsPageSize {
 			return nil, ErrOptionsReadResponse
@@ -150,18 +164,87 @@ func ValidateOptionsChainSelection(underlying, expiry, feed string) error {
 // ReadChain displays observations for one exact underlying/root and expiry.
 // Feed must be declared; there is no default or entitlement fallback.
 func (r *OptionsReader) ReadChain(ctx context.Context, key, secret, underlying, expiry, feed string) (OptionsReadReport, error) {
+	return r.ReadChainFiltered(ctx, key, secret, underlying, expiry, feed, OptionsChainFilters{})
+}
+
+// ValidateOptionsChainFilters checks exact decimal strike bounds, option type,
+// and the page-count ceiling without performing I/O.
+func ValidateOptionsChainFilters(filters OptionsChainFilters) error {
+	if filters.MaxPages < 0 || filters.MaxPages > optionsChainMaxPages ||
+		(filters.Type != "" && filters.Type != "call" && filters.Type != "put") {
+		return ErrOptionsReadConfig
+	}
+	var min, max *big.Rat
+	var ok bool
+	if filters.StrikeMin != "" {
+		min, ok = validOptionsStrikeFilter(filters.StrikeMin)
+		if !ok {
+			return ErrOptionsReadConfig
+		}
+	}
+	if filters.StrikeMax != "" {
+		max, ok = validOptionsStrikeFilter(filters.StrikeMax)
+		if !ok {
+			return ErrOptionsReadConfig
+		}
+	}
+	if min != nil && max != nil && min.Cmp(max) > 0 {
+		return ErrOptionsReadConfig
+	}
+	return nil
+}
+
+// ReadChainFiltered validates provider results against the requested filters as
+// well as sending them upstream, so an inconsistent response cannot render a
+// misleading partial view.
+func (r *OptionsReader) ReadChainFiltered(ctx context.Context, key, secret, underlying, expiry, feed string, filters OptionsChainFilters) (OptionsReadReport, error) {
 	if err := r.validate(ctx, key, secret); err != nil {
 		return OptionsReadReport{}, err
 	}
 	if err := ValidateOptionsChainSelection(underlying, expiry, feed); err != nil {
 		return OptionsReadReport{}, err
 	}
+	if err := ValidateOptionsChainFilters(filters); err != nil {
+		return OptionsReadReport{}, err
+	}
+	if filters.MaxPages == 0 {
+		filters.MaxPages = optionsChainDefaultPages
+	}
 	query := url.Values{"root_symbol": {underlying}, "expiration_date": {expiry}, "feed": {feed}}
-	return r.readPages(ctx, key, secret, optionsDataOrigin+optionsDataPath+"/"+underlying, query, "Market-data option chain — requested underlying="+underlying+" expiry="+expiry, feed, func(obj map[string]any) ([]optionDisplayRow, error) {
+	if filters.StrikeMin != "" {
+		query.Set("strike_price_gte", filters.StrikeMin)
+	}
+	if filters.StrikeMax != "" {
+		query.Set("strike_price_lte", filters.StrikeMax)
+	}
+	if filters.Type != "" {
+		query.Set("type", filters.Type)
+	}
+	min, _ := validOptionsStrikeFilter(filters.StrikeMin)
+	max, _ := validOptionsStrikeFilter(filters.StrikeMax)
+	heading := "Market-data option chain — requested underlying=" + underlying + " expiry=" + expiry
+	if filters.StrikeMin != "" {
+		heading += " strike-min>=" + filters.StrikeMin
+	}
+	if filters.StrikeMax != "" {
+		heading += " strike-max<=" + filters.StrikeMax
+	}
+	if filters.Type != "" {
+		heading += " type=" + filters.Type
+	}
+	return r.readPages(ctx, key, secret, optionsDataOrigin+optionsDataPath+"/"+underlying, query, heading, feed, optionsChainPageSize, filters.MaxPages, func(obj map[string]any) ([]optionDisplayRow, error) {
 		return snapshotDisplayRows(obj, func(symbol string) bool {
 			id, ok := parseOptionIdentity(symbol)
-			return ok && id.root == underlying && id.date == expiry
-		})
+			if !ok || id.root != underlying || id.date != expiry || (filters.Type != "" && id.right != filters.Type) {
+				return false
+			}
+			strikeDigits, err := strconv.ParseInt(symbol[len(symbol)-8:], 10, 64)
+			if err != nil {
+				return false
+			}
+			strike := new(big.Rat).SetFrac(big.NewInt(strikeDigits), big.NewInt(1000))
+			return (min == nil || strike.Cmp(min) >= 0) && (max == nil || strike.Cmp(max) <= 0)
+		}, optionsChainPageSize)
 	}, nil)
 }
 
@@ -176,9 +259,17 @@ func (r *OptionsReader) ReadSnapshots(ctx context.Context, key, secret string, s
 		return OptionsReadReport{}, err
 	}
 	query := url.Values{"symbols": {strings.Join(symbols, ",")}, "feed": {feed}}
-	return r.readPages(ctx, key, secret, optionsDataOrigin+optionsDataPath, query, "Market-data option snapshots", feed, func(obj map[string]any) ([]optionDisplayRow, error) {
-		return snapshotDisplayRows(obj, func(symbol string) bool { return selected[symbol] })
+	return r.readPages(ctx, key, secret, optionsDataOrigin+optionsDataPath, query, "Market-data option snapshots", feed, optionsPageSize, optionsPageCap, func(obj map[string]any) ([]optionDisplayRow, error) {
+		return snapshotDisplayRows(obj, func(symbol string) bool { return selected[symbol] }, optionsPageSize)
 	}, selected)
+}
+
+func validOptionsStrikeFilter(raw string) (*big.Rat, bool) {
+	if len(raw) == 0 || len(raw) > 32 || !optionsStrike.MatchString(raw) {
+		return nil, false
+	}
+	n, ok := new(big.Rat).SetString(raw)
+	return n, ok && n.Sign() >= 0
 }
 
 func selectedOptionsSymbols(symbols []string, feed string) (map[string]bool, error) {
@@ -200,13 +291,13 @@ type optionDisplayRow struct {
 	quote        *SuppliedOptionQuote
 }
 
-func (r *OptionsReader) readPages(ctx context.Context, key, secret, endpoint string, query url.Values, heading, feed string, decode func(map[string]any) ([]optionDisplayRow, error), selected map[string]bool) (OptionsReadReport, error) {
+func (r *OptionsReader) readPages(ctx context.Context, key, secret, endpoint string, query url.Values, heading, feed string, pageSize, pageCap int, decode func(map[string]any) ([]optionDisplayRow, error), selected map[string]bool) (OptionsReadReport, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	query.Set("limit", strconv.Itoa(optionsPageSize))
+	query.Set("limit", strconv.Itoa(pageSize))
 	seenTokens := map[string]bool{}
 	rows := map[string]string{}
-	for page := 1; page <= optionsPageCap; page++ {
+	for page := 1; page <= pageCap; page++ {
 		obj, err := r.optionsPage(ctx, key, secret, endpoint, query)
 		if err != nil {
 			return OptionsReadReport{}, err
@@ -232,7 +323,7 @@ func (r *OptionsReader) readPages(ctx context.Context, key, secret, endpoint str
 		if !ok || !validOptionsCursor(next, key, secret) || seenTokens[next] || len(pageRows) == 0 {
 			return OptionsReadReport{}, ErrOptionsReadResponse
 		}
-		if page == optionsPageCap {
+		if page == pageCap {
 			return OptionsReadReport{}, ErrOptionsReadPageLimit
 		}
 		seenTokens[next] = true
@@ -438,9 +529,9 @@ func optionalContractDatum(m map[string]any, valueName, dateName string, integer
 	return raw + "@" + date, nil
 }
 
-func snapshotDisplayRows(obj map[string]any, allowed func(string) bool) ([]optionDisplayRow, error) {
+func snapshotDisplayRows(obj map[string]any, allowed func(string) bool, maxRows int) ([]optionDisplayRow, error) {
 	snapshots, ok := obj["snapshots"].(map[string]any)
-	if !ok || len(snapshots) > optionsPageSize {
+	if !ok || len(snapshots) > maxRows {
 		return nil, ErrOptionsReadResponse
 	}
 	rows := make([]optionDisplayRow, 0, len(snapshots))

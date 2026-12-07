@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -90,9 +91,9 @@ func TestOptionsChainLookupDispatch(t *testing.T) {
 			var out, diagnostic bytes.Buffer
 			loads, reads := 0, 0
 			ctx := context.Background()
-			code := runOptionsChainLookup(ctx, tc.args, &out, &diagnostic, func() (optionsPaperConfig, error) { loads++; return credentials, tc.loadErr }, func(got context.Context, c optionsPaperConfig, root, date, feed string) (broker.OptionsReadReport, error) {
+			code := runOptionsChainLookup(ctx, tc.args, &out, &diagnostic, func() (optionsPaperConfig, error) { loads++; return credentials, tc.loadErr }, func(got context.Context, c optionsPaperConfig, root, date, feed string, filters broker.OptionsChainFilters) (broker.OptionsReadReport, error) {
 				reads++
-				if got != ctx || c != credentials || root != args[0] || date != args[1] || feed != args[2] {
+				if got != ctx || c != credentials || root != args[0] || date != args[1] || feed != args[2] || filters.MaxPages != 20 {
 					t.Fatal("unexpected selection or configuration")
 				}
 				if tc.empty {
@@ -138,7 +139,7 @@ func TestOptionsChainLookupOutputFailure(t *testing.T) {
 	var diagnostic bytes.Buffer
 	loads, reads := 0, 0
 	load := func() (optionsPaperConfig, error) { loads++; return parseOptionsPaperEnv(mockOptionsEnv) }
-	read := func(context.Context, optionsPaperConfig, string, string, string) (broker.OptionsReadReport, error) {
+	read := func(context.Context, optionsPaperConfig, string, string, string, broker.OptionsChainFilters) (broker.OptionsReadReport, error) {
 		reads++
 		return broker.OptionsReadReport{Text: "synthetic report\n"}, nil
 	}
@@ -148,5 +149,57 @@ func TestOptionsChainLookupOutputFailure(t *testing.T) {
 	diagnostic.Reset()
 	if code := runOptionsChainLookup(context.Background(), args, optionsFixtureShortWriter{}, &diagnostic, load, read); code != 1 || loads != 1 || reads != 1 || diagnostic.String() != "options-chain: output_error\n" {
 		t.Fatal("short output did not fail")
+	}
+}
+
+func TestOptionsChainLookupFlagParsing(t *testing.T) {
+	got, err := parseOptionsChainLookupArgs([]string{
+		"--type", "call", "AAPL", "2026-08-21", "indicative",
+		"--strike-min=190.5", "--strike-max", "210", "--max-pages", "50", "--json",
+	})
+	want := optionsChainLookupSelection{
+		underlying: "AAPL", expiry: "2026-08-21", feed: "indicative",
+		filters: broker.OptionsChainFilters{StrikeMin: "190.5", StrikeMax: "210", Type: "call", MaxPages: 50}, json: true,
+	}
+	if err != nil || got != want {
+		t.Fatalf("parsed selection=%+v err=%v", got, err)
+	}
+	for _, args := range [][]string{
+		{"AAPL", "2026-08-21", "indicative", "--strike-min"},
+		{"AAPL", "2026-08-21", "indicative", "--strike-min="},
+		{"AAPL", "2026-08-21", "indicative", "--strike-min", "NaN"},
+		{"AAPL", "2026-08-21", "indicative", "--strike-min", "1e2"},
+		{"AAPL", "2026-08-21", "indicative", "--strike-min", "210", "--strike-max", "200"},
+		{"AAPL", "2026-08-21", "indicative", "--type", "CALL"},
+		{"AAPL", "2026-08-21", "indicative", "--max-pages", "0"},
+		{"AAPL", "2026-08-21", "indicative", "--max-pages", "51"},
+		{"AAPL", "2026-08-21", "indicative", "--max-pages", "2", "--max-pages", "3"},
+		{"AAPL", "2026-08-21", "indicative", "--json=true"},
+		{"AAPL", "2026-08-21", "indicative", "--unknown"},
+	} {
+		if _, err := parseOptionsChainLookupArgs(args); err == nil {
+			t.Fatalf("invalid arguments accepted: %q", args)
+		}
+	}
+}
+
+func TestOptionsChainLookupJSON(t *testing.T) {
+	credentials, _ := parseOptionsPaperEnv(mockOptionsEnv)
+	var out, diagnostic bytes.Buffer
+	reads := 0
+	read := func(_ context.Context, got optionsPaperConfig, root, expiry, feed string, filters broker.OptionsChainFilters) (broker.OptionsReadReport, error) {
+		reads++
+		if got != credentials || root != "AAPL" || expiry != "2026-08-21" || feed != "opra" || filters.Type != "put" || filters.MaxPages != 20 {
+			t.Fatal("JSON lookup lost selected filters")
+		}
+		return broker.OptionsReadReport{Text: "synthetic report\n", Records: 1, Pages: 2}, nil
+	}
+	args := []string{"AAPL", "2026-08-21", "opra", "--type=put", "--json"}
+	if code := runOptionsChainLookup(context.Background(), args, &out, &diagnostic, func() (optionsPaperConfig, error) { return credentials, nil }, read); code != 0 || diagnostic.Len() != 0 || reads != 1 {
+		t.Fatal("JSON lookup failed")
+	}
+	var got optionsChainJSONReport
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil || got.Underlying != "AAPL" || got.Type != "put" || got.Records != 1 || got.Pages != 2 || !strings.Contains(got.Text, "EXPLICIT READ-ONLY") || strings.Contains(out.String(), "synthetic-secret") {
+		t.Fatal("JSON output was malformed or included unsafe content")
 	}
 }

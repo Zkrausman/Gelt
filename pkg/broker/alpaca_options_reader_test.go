@@ -104,9 +104,23 @@ func contractQuery(cursor string) url.Values {
 }
 
 func chainQuery(feed, cursor string) url.Values {
-	q := url.Values{"root_symbol": {optionTestRoot}, "expiration_date": {optionTestDate}, "feed": {feed}, "limit": {"50"}}
+	q := url.Values{"root_symbol": {optionTestRoot}, "expiration_date": {optionTestDate}, "feed": {feed}, "limit": {"100"}}
 	if cursor != "" {
 		q.Set("page_token", cursor)
+	}
+	return q
+}
+
+func filteredChainQuery(feed, cursor, min, max, optionType string) url.Values {
+	q := chainQuery(feed, cursor)
+	if min != "" {
+		q.Set("strike_price_gte", min)
+	}
+	if max != "" {
+		q.Set("strike_price_lte", max)
+	}
+	if optionType != "" {
+		q.Set("type", optionType)
 	}
 	return q
 }
@@ -177,6 +191,81 @@ func TestOptionsReaderChainAndMissingObservations(t *testing.T) {
 	}
 }
 
+func TestOptionsReaderChainFiltersAreQueriedAndEnforced(t *testing.T) {
+	filters := OptionsChainFilters{StrikeMin: "200", StrikeMax: "210", Type: "call", MaxPages: 2}
+	reader, attempts := optionsFixture(t, []optionFixtureStep{
+		{"data.alpaca.markets", optionsDataPath + "/" + optionTestRoot, filteredChainQuery("indicative", "", "200", "210", "call"), 0, chainPage(optionTestCall, `{}`, `"filtered-page-two"`)},
+		{"data.alpaca.markets", optionsDataPath + "/" + optionTestRoot, filteredChainQuery("indicative", "filtered-page-two", "200", "210", "call"), 0, chainPage(optionTestOther, `{}`, "null")},
+	})
+	got, err := reader.ReadChainFiltered(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative", filters)
+	if err != nil || got.Pages != 2 || got.Records != 2 || attempts.Load() != 2 || !strings.Contains(got.Text, optionTestCall) || !strings.Contains(got.Text, optionTestOther) ||
+		!strings.Contains(got.Text, "strike-min>=200 strike-max<=210 type=call") {
+		t.Fatalf("filtered chain: %+v, %v", got, err)
+	}
+
+	// The provider is expected to apply the query filters. An inconsistent page
+	// is rejected in full instead of silently rendering a misleading subset.
+	for _, symbol := range []string{optionTestPut, "AAPL260821C00211000"} {
+		reader, attempts = optionsFixture(t, []optionFixtureStep{{
+			"data.alpaca.markets", optionsDataPath + "/" + optionTestRoot,
+			filteredChainQuery("indicative", "", "200", "210", "call"), 0,
+			chainPage(symbol, `{}`, "null"),
+		}})
+		got, err = reader.ReadChainFiltered(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative", filters)
+		assertOptionError(t, got, err, ErrOptionsReadResponse)
+		if attempts.Load() != 1 {
+			t.Fatal("inconsistent filtered response attempted fallback")
+		}
+	}
+}
+
+func TestOptionsReaderChainFilterValidationDoesNotRequest(t *testing.T) {
+	reader, attempts := optionsFixture(t, nil)
+	for _, filters := range []OptionsChainFilters{
+		{StrikeMin: "NaN"}, {StrikeMin: "1e2"}, {StrikeMax: "-1"},
+		{StrikeMin: "210", StrikeMax: "200"}, {Type: "CALL"},
+		{MaxPages: -1}, {MaxPages: optionsChainMaxPages + 1},
+	} {
+		got, err := reader.ReadChainFiltered(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative", filters)
+		assertOptionError(t, got, err, ErrOptionsReadConfig)
+	}
+	if attempts.Load() != 0 {
+		t.Fatal("invalid filters touched transport")
+	}
+}
+
+func TestOptionsReaderChainDefaultAndMaximumPages(t *testing.T) {
+	for _, pageCount := range []int{optionsChainDefaultPages, optionsChainMaxPages} {
+		t.Run(fmt.Sprintf("%d-pages", pageCount), func(t *testing.T) {
+			steps := make([]optionFixtureStep, 0, pageCount)
+			for page := 1; page <= pageCount; page++ {
+				cursor := ""
+				if page > 1 {
+					cursor = fmt.Sprintf("page-%d", page)
+				}
+				next := "null"
+				if page < pageCount {
+					next = fmt.Sprintf(`"page-%d"`, page+1)
+				}
+				symbol := fmt.Sprintf("AAPL260821C%08d", 200000+page)
+				steps = append(steps, optionFixtureStep{
+					"data.alpaca.markets", optionsDataPath + "/" + optionTestRoot,
+					chainQuery("indicative", cursor), 0, chainPage(symbol, `{}`, next),
+				})
+			}
+			reader, attempts := optionsFixture(t, steps)
+			filters := OptionsChainFilters{}
+			if pageCount != optionsChainDefaultPages {
+				filters.MaxPages = pageCount
+			}
+			got, err := reader.ReadChainFiltered(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative", filters)
+			if err != nil || got.Pages != pageCount || got.Records != pageCount || int(attempts.Load()) != pageCount {
+				t.Fatalf("page boundary: report=%+v err=%v requests=%d", got, err, attempts.Load())
+			}
+		})
+	}
+}
+
 func TestOptionsReaderSelectedSnapshots(t *testing.T) {
 	reader, attempts := optionsFixture(t, []optionFixtureStep{
 		{"data.alpaca.markets", optionsDataPath, snapshotQuery("opra", "", optionTestPut, optionTestCall), 0, chainPage(optionTestCall, `{}`, "null")},
@@ -234,21 +323,22 @@ func TestOptionsReaderPaginationFailuresNoPartialReport(t *testing.T) {
 		name  string
 		steps []optionFixtureStep
 		want  error
+		pages int
 	}{
-		{"missing-token", []optionFixtureStep{chainStep("", `{"snapshots":{}}`)}, ErrOptionsReadResponse},
-		{"empty-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `""`))}, ErrOptionsReadResponse},
-		{"credential-echo", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"`+optionTestSecret+`"`))}, ErrOptionsReadResponse},
-		{"long-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"`+strings.Repeat("a", 513)+`"`))}, ErrOptionsReadResponse},
-		{"blank-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `" a"`))}, ErrOptionsReadResponse},
-		{"nonterminal-empty", []optionFixtureStep{chainStep("", `{"snapshots":{},"next_page_token":"more"}`)}, ErrOptionsReadResponse},
-		{"repeated-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), chainStep("p2", chainPage(optionTestPut, `{}`, `"p2"`))}, ErrOptionsReadResponse},
-		{"duplicate-symbol", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), chainStep("p2", chainPage(optionTestCall, `{}`, "null"))}, ErrOptionsReadResponse},
-		{"cap", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), chainStep("p2", chainPage(optionTestPut, `{}`, `"p3"`)), chainStep("p3", chainPage(optionTestOther, `{}`, `"p4"`))}, ErrOptionsReadPageLimit},
-		{"later-unavailable", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), {"data.alpaca.markets", optionsDataPath + "/" + optionTestRoot, chainQuery("indicative", "p2"), 403, optionTestSecret}}, ErrOptionsReadUnavailable},
+		{"missing-token", []optionFixtureStep{chainStep("", `{"snapshots":{}}`)}, ErrOptionsReadResponse, 0},
+		{"empty-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `""`))}, ErrOptionsReadResponse, 0},
+		{"credential-echo", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"`+optionTestSecret+`"`))}, ErrOptionsReadResponse, 0},
+		{"long-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"`+strings.Repeat("a", 513)+`"`))}, ErrOptionsReadResponse, 0},
+		{"blank-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `" a"`))}, ErrOptionsReadResponse, 0},
+		{"nonterminal-empty", []optionFixtureStep{chainStep("", `{"snapshots":{},"next_page_token":"more"}`)}, ErrOptionsReadResponse, 0},
+		{"repeated-token", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), chainStep("p2", chainPage(optionTestPut, `{}`, `"p2"`))}, ErrOptionsReadResponse, 0},
+		{"duplicate-symbol", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), chainStep("p2", chainPage(optionTestCall, `{}`, "null"))}, ErrOptionsReadResponse, 0},
+		{"cap", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), chainStep("p2", chainPage(optionTestPut, `{}`, `"p3"`)), chainStep("p3", chainPage(optionTestOther, `{}`, `"p4"`))}, ErrOptionsReadPageLimit, 3},
+		{"later-unavailable", []optionFixtureStep{chainStep("", chainPage(optionTestCall, `{}`, `"p2"`)), {"data.alpaca.markets", optionsDataPath + "/" + optionTestRoot, chainQuery("indicative", "p2"), 403, optionTestSecret}}, ErrOptionsReadUnavailable, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reader, attempts := optionsFixture(t, tc.steps)
-			got, err := reader.ReadChain(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative")
+			got, err := reader.ReadChainFiltered(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative", OptionsChainFilters{MaxPages: tc.pages})
 			assertOptionError(t, got, err, tc.want)
 			if int(attempts.Load()) != len(tc.steps) {
 				t.Fatalf("unexpected transport attempts: %d", attempts.Load())
@@ -321,7 +411,7 @@ func TestOptionsReaderEmptyAndPageSize(t *testing.T) {
 		t.Fatal("empty result was not truthfully reported")
 	}
 	var entries []string
-	for i := 1; i <= optionsPageSize+1; i++ {
+	for i := 1; i <= optionsChainPageSize+1; i++ {
 		entries = append(entries, fmt.Sprintf(`"AAPL260821C%08d":{}`, i))
 	}
 	reader, attempts = optionsFixture(t, []optionFixtureStep{chainStep("", `{"snapshots":{`+strings.Join(entries, ",")+`},"next_page_token":null}`)})
@@ -383,7 +473,7 @@ func TestOptionsReaderSnapshotRejectsExtraSymbol(t *testing.T) {
 
 func TestOptionsReaderExactPageAndBodyBoundaries(t *testing.T) {
 	var entries []string
-	for i := 1; i <= optionsPageSize; i++ {
+	for i := 1; i <= optionsChainPageSize; i++ {
 		entries = append(entries, fmt.Sprintf(`"AAPL260821C%08d":{}`, i))
 	}
 	prefix := `{"snapshots":{` + strings.Join(entries, ",") + `},"next_page_token":null,"padding":"`
@@ -391,7 +481,7 @@ func TestOptionsReaderExactPageAndBodyBoundaries(t *testing.T) {
 	body := prefix + strings.Repeat("x", optionsBodyLimit-len(prefix)-len(suffix)) + suffix
 	reader, attempts := optionsFixture(t, []optionFixtureStep{chainStep("", body)})
 	got, err := reader.ReadChain(context.Background(), optionTestKey, optionTestSecret, optionTestRoot, optionTestDate, "indicative")
-	if err != nil || got.Records != optionsPageSize || got.Pages != 1 || attempts.Load() != 1 {
+	if err != nil || got.Records != optionsChainPageSize || got.Pages != 1 || attempts.Load() != 1 {
 		t.Fatal("exact local page/body boundary rejected")
 	}
 }

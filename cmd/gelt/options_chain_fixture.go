@@ -9,11 +9,14 @@ import (
 )
 
 const optionsChainFixtureHelp = "Usage: gelt options-chain UNDERLYING EXPIRY FEED PAGE.json [PAGE2.json [PAGE3.json]]\n" +
-	"Usage: gelt options-chain --lookup UNDERLYING EXPIRY FEED\n" +
+	"Usage: gelt options-chain --lookup UNDERLYING EXPIRY FEED [--strike-min PRICE] [--strike-max PRICE] [--type call|put] [--max-pages N] [--json]\n" +
 	"Without --lookup, the offline fixture viewer performs no network request.\n" +
 	"Supply one to three local JSON response bodies in declared page order.\n" +
 	"EXPIRY is YYYY-MM-DD; FEED is indicative or opra (a declaration only).\n" +
-	"Each page is limited to 256 KiB. Final page must have next_page_token:null.\n" +
+	"Offline fixture pages are limited to 256 KiB; explicit lookup pages are limited to 2 MiB.\n" +
+	"Explicit lookup sends at most 100 snapshots per page; --max-pages defaults to 20 and accepts 1 through 50.\n" +
+	"Strike bounds are nonnegative decimal prices; minimum must not exceed maximum.\n" +
+	"--json emits the validated report and selection metadata as JSON.\n" +
 	"Offline mode reads no credentials and has no transport.\n" +
 	"Explicit --lookup uses private project-local .env literals APCA_API_BASE_URL, APCA_API_KEY_ID and APCA_API_SECRET_KEY.\n" +
 	"The base must be the exact approved HTTPS paper account origin; option snapshots use Alpaca’s separate fixed HTTPS market-data origin.\n" +

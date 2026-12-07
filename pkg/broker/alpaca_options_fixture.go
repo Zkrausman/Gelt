@@ -4,7 +4,7 @@ import "fmt"
 
 const (
 	OptionsChainFixtureMaxPages     = optionsPageCap
-	OptionsChainFixtureMaxPageBytes = optionsBodyLimit
+	OptionsChainFixtureMaxPageBytes = optionsFixtureBodyLimit
 )
 
 // ReplayOptionsChainFixture validates explicitly supplied page bodies in their
@@ -22,7 +22,7 @@ func ReplayOptionsChainFixture(underlying, expiry, feed string, pages [][]byte) 
 	rows := make(map[string]string)
 	seenTokens := make(map[string]bool)
 	for i, body := range pages {
-		if len(body) > optionsBodyLimit {
+		if len(body) > optionsFixtureBodyLimit {
 			return OptionsReadReport{}, ErrOptionsReadResponse
 		}
 		obj, err := decodeOptionsObject(body)
@@ -32,7 +32,7 @@ func ReplayOptionsChainFixture(underlying, expiry, feed string, pages [][]byte) 
 		pageRows, err := snapshotDisplayRows(obj, func(symbol string) bool {
 			id, ok := parseOptionIdentity(symbol)
 			return ok && id.root == underlying && id.date == expiry
-		})
+		}, optionsPageSize)
 		if err != nil {
 			return OptionsReadReport{}, err
 		}
