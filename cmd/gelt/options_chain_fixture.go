@@ -9,11 +9,15 @@ import (
 )
 
 const optionsChainFixtureHelp = "Usage: gelt options-chain UNDERLYING EXPIRY FEED PAGE.json [PAGE2.json [PAGE3.json]]\n" +
-	"Offline fixture viewer only; live lookup is unverified and is not performed.\n" +
+	"Usage: gelt options-chain --lookup UNDERLYING EXPIRY FEED\n" +
+	"Without --lookup, the offline fixture viewer performs no network request.\n" +
 	"Supply one to three local JSON response bodies in declared page order.\n" +
 	"EXPIRY is YYYY-MM-DD; FEED is indicative or opra (a declaration only).\n" +
 	"Each page is limited to 256 KiB. Final page must have next_page_token:null.\n" +
-	"No credentials, transport, order integration or account permission check.\n"
+	"Offline mode reads no credentials and has no transport.\n" +
+	"Explicit --lookup uses private project-local .env literals APCA_API_BASE_URL, APCA_API_KEY_ID and APCA_API_SECRET_KEY.\n" +
+	"The base must be the exact approved HTTPS paper account origin; option snapshots use Alpaca’s separate fixed HTTPS market-data origin.\n" +
+	"No order or account operation, provider fallback or entitlement claim.\n"
 
 func runOptionsChainFixture(args []string, stdout, stderr io.Writer) int {
 	fail := func(code string) int {

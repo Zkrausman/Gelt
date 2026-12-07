@@ -119,7 +119,7 @@ func globalHelp(version string) string {
 		"Other commands:\n" + otherCommandHelp
 }
 
-const otherCommandHelp = `  options-chain                        View supplied option-chain JSON fixtures offline
+const otherCommandHelp = `  options-chain                        View offline option-chain fixtures or explicitly request read-only lookup
   paper-account                        Explicit read-only paper account diagnostic (network)
   version                              Show Gelt CLI version
   status / telemetry                   Show sample portfolio values (may contact a configured integration)

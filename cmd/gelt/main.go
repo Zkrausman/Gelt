@@ -137,7 +137,7 @@ func main() {
 
 	switch command {
 	case "options-chain":
-		os.Exit(runOptionsChainFixture(os.Args[2:], os.Stdout, os.Stderr))
+		os.Exit(runOptionsChain(os.Args[2:], os.Stdout, os.Stderr))
 
 	case "paper-account":
 		os.Exit(runPaperAccount(os.Args[2:], os.Stdout, os.Stderr))

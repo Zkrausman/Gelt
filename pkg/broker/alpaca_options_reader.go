@@ -139,14 +139,22 @@ func (r *OptionsReader) ReadContracts(ctx context.Context, key, secret, underlyi
 	}, nil)
 }
 
+// ValidateOptionsChainSelection checks the explicit bounded selection without I/O.
+func ValidateOptionsChainSelection(underlying, expiry, feed string) error {
+	if !optionsRoot.MatchString(underlying) || !validOptionsDate(expiry) || !validOptionsFeed(feed) {
+		return ErrOptionsReadConfig
+	}
+	return nil
+}
+
 // ReadChain displays observations for one exact underlying/root and expiry.
 // Feed must be declared; there is no default or entitlement fallback.
 func (r *OptionsReader) ReadChain(ctx context.Context, key, secret, underlying, expiry, feed string) (OptionsReadReport, error) {
 	if err := r.validate(ctx, key, secret); err != nil {
 		return OptionsReadReport{}, err
 	}
-	if !optionsRoot.MatchString(underlying) || !validOptionsDate(expiry) || !validOptionsFeed(feed) {
-		return OptionsReadReport{}, ErrOptionsReadConfig
+	if err := ValidateOptionsChainSelection(underlying, expiry, feed); err != nil {
+		return OptionsReadReport{}, err
 	}
 	query := url.Values{"root_symbol": {underlying}, "expiration_date": {expiry}, "feed": {feed}}
 	return r.readPages(ctx, key, secret, optionsDataOrigin+optionsDataPath+"/"+underlying, query, "Market-data option chain — requested underlying="+underlying+" expiry="+expiry, feed, func(obj map[string]any) ([]optionDisplayRow, error) {
