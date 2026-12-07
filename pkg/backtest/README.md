@@ -20,6 +20,35 @@ graph TD
 - **Strategy & Plan Support**: Backtests both individual strategies and combined Trading Plan ensembles.
 - **Fail-Closed Historical Input**: Before any evaluation, rejects empty series, nonpositive or non-increasing Unix-second timestamps, non-finite values, nonpositive OHLC prices, negative volume, and inconsistent OHLC bounds. A valid single-bar series is accepted. Evaluation times come from the supplied bars; there is no wall-clock timestamp fallback.
 
+## Offline option position analytics
+
+`AnalyzeOptionPositions` is a separate deterministic API for explicitly supplied
+open option lots and chronologically ordered chain snapshots. It supports
+European calls and puts and does not change `Engine.Run` or select a strategy.
+Each lot supplies its contract identity, signed quantity, explicit contract
+multiplier, per-share entry premium, and entry instant. Each snapshot supplies
+one underlying's spot, continuously compounded annual rate, continuous dividend
+yield, and bid/ask quotes. Timestamps and expiration instants are normalized to
+UTC; time to expiry uses ACT/365.
+
+Position marks and P&L attribution use the arithmetic quote midpoint. A complete
+matching quote is required for every active lot at each snapshot; missing quotes
+reject the request so portfolio totals are never silently partial. Midpoint
+implied volatility, theoretical value, and position-scaled Greeks use
+`pkg/pricing`'s bounded European Black-Scholes model. At exact expiration only
+intrinsic model value is returned; IV and Greeks are unavailable. Zero or
+unbracketed midpoints and time outside the model's positive maturity range keep
+midpoint P&L available while model fields remain unavailable.
+
+The result attributes open-position P&L by lot and call/put side. Model equity
+is caller-supplied initial model equity plus midpoint unrealized P&L; drawdown
+uses that series and the initial equity baseline. Ending position win rate is
+the share of supplied lots with positive unrealized midpoint P&L at the final
+snapshot. It is not a completed-trade win rate. This API has no close events,
+cash, fees, margin, exercise/assignment, liquidation, strategy, recommendation,
+provider, account, or execution semantics. Monetary and Greek calculations use
+bounded `float64` values and are numerical analytics, not exact accounting.
+
 ## Opt-in causal replay (TASK_010-A)
 
 `Engine.Run` and the existing `gelt backtest` command retain the legacy model
