@@ -133,6 +133,13 @@ No dependency, package manifest or lockfile changed.
   exercise style and lack of early exercise. The disclosure and browser
   regression were added. Fresh functional and adversarial delta reviews both
   confirmed the finding resolved, with no remaining blocker/high finding.
+- The first exact-head CI run for `7ce9cc88` passed Go, scientific, Node 22 V2
+  tests, build and smoke, but the fixture browser check found browser-dependent
+  mobile header geometry. The mobile table now uses explicit column widths and
+  measured scroll alignment. The second delta review found a low coverage gap
+  around full header visibility; the third delta adds full-region checks for
+  the identity, bid and ask headers. Both third-round reviewers reported no
+  blocker/high finding.
 - Go 1.26.1 `go build ./...`, `go test -race ./...`, and `go vet ./...` passed;
   focused generator/pricing tests passed.
 - V2 full tests, production build, offline smoke and import verification
@@ -144,4 +151,5 @@ No dependency, package manifest or lockfile changed.
   supplied-evidence regressions and zero external/API requests. Desktop and
   mobile screenshots were inspected.
 - Final review of this updated specification, exact-head hosted CI and merge
-  state are delivery gates recorded on the pull request.
+  state for the latest reviewed commit are delivery gates recorded on the pull
+  request.

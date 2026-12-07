@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "6812d2471e6916426623016d7754f28dcfa6b77a1619fda87ed1a27f1ca1d72c",
+      "sha256": "4b62f03e4e74164f0502ed7ee7a49bc0de8f16c87d8715f51b02cc2f7da86ae0",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {

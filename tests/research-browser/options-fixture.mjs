@@ -102,14 +102,27 @@ try {
   assert.equal(await page.getByLabel('Maximum strike').evaluate(el => el.getBoundingClientRect().width > 0), true);
   assert.ok(await page.getByText('On narrow screens, scroll the table sideways to see all columns.').isVisible());
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'narrow.png'), fullPage: true });
-  assert.ok(await region.evaluate(el => {
-    el.scrollLeft = el.scrollWidth;
+  const scrolledHeaders = await region.evaluate(el => {
     const headers = el.querySelectorAll('thead th');
     const identity = headers[0], bid = headers[4], ask = headers[5];
-    el.scrollLeft = Math.min(el.scrollWidth - el.clientWidth, ask.offsetLeft + ask.offsetWidth - el.clientWidth);
-    return el.scrollLeft > 0 && identity.getBoundingClientRect().right <= bid.getBoundingClientRect().left + 1 &&
-      ask.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
-  }), 'narrow scrolled identity, bid and ask headers do not overlap');
+    const identityRight = identity.getBoundingClientRect().right;
+    const bidLeft = bid.getBoundingClientRect().left;
+    el.scrollLeft = Math.max(0, Math.min(el.scrollWidth - el.clientWidth, el.scrollLeft + bidLeft - identityRight));
+    const identityBounds = identity.getBoundingClientRect(), bidBounds = bid.getBoundingClientRect();
+    const askBounds = ask.getBoundingClientRect(), regionBounds = el.getBoundingClientRect();
+    const insideRegion = bounds => bounds.left >= regionBounds.left - 1 && bounds.right <= regionBounds.right + 1;
+    return {
+      ok: el.scrollLeft > 0 && insideRegion(identityBounds) && insideRegion(bidBounds) && insideRegion(askBounds) &&
+        identityBounds.right <= bidBounds.left + 1,
+      scrollLeft: el.scrollLeft,
+      regionWidth: el.clientWidth,
+      identityRight: identityBounds.right,
+      bidLeft: bidBounds.left,
+      askRight: askBounds.right,
+      regionRight: regionBounds.right,
+    };
+  });
+  assert.ok(scrolledHeaders.ok, `narrow scrolled headers overlap or clip: ${JSON.stringify(scrolledHeaders)}`);
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'narrow-scrolled.png'), fullPage: true });
   await page.getByRole('button', { name: 'Empty fixture' }).focus();
   await page.keyboard.press('Enter');
