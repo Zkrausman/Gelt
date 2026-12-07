@@ -51,22 +51,62 @@ try {
   await page.getByRole('heading', { name: 'Fictional option-chain observations' }).waitFor();
   const table = page.getByRole('table');
   assert.equal(await table.getByRole('row').count(), 5);
-  assert.equal(await table.getByRole('columnheader').count(), 5);
+  assert.equal(await table.getByRole('columnheader').count(), 7);
   assert.equal(await table.getByRole('rowheader').count(), 4);
   assert.equal(await table.getByRole('cell', { name: '0.00', exact: true }).count(), 1);
-  assert.equal(await table.getByRole('cell', { name: 'N/A', exact: true }).count(), 2);
+  assert.equal(await table.getByRole('cell', { name: 'N/A', exact: true }).count(), 3);
   assert.equal(await page.getByRole('button', { name: 'Populated fixture' }).getAttribute('aria-pressed'), 'true');
+  const firstRow = table.getByRole('row').nth(1);
+  assert.ok((await firstRow.getByRole('cell').nth(5).innerText()).includes('35.44%'));
+  assert.ok((await firstRow.getByRole('cell').nth(5).innerText()).includes('Delta'));
+  assert.ok((await firstRow.getByRole('cell').nth(5).innerText()).includes('Rho'));
+  await page.getByText('Fixture-only model assumptions').click();
+  assert.ok(await page.getByText(/European Black–Scholes/).isVisible());
+  assert.ok(await page.getByText(/does not model early exercise/).isVisible());
+  assert.ok(await page.getByText(/365-day basis/).isVisible());
+  assert.ok(await page.getByText(/generated the static fixture model snapshot offline/).isVisible());
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'desktop.png'), fullPage: true });
+
+  const expiration = page.getByRole('combobox', { name: 'Filter by expiration' });
+  await expiration.selectOption('2027-01-15');
+  assert.equal(await table.getByRole('row').count(), 3);
+  assert.deepEqual(await table.getByRole('rowheader').allTextContents(), ['Fiction A', 'Fiction C']);
+  await expiration.selectOption('all');
+  const minimumStrike = page.getByRole('spinbutton', { name: 'Minimum strike' });
+  await minimumStrike.fill('95');
+  assert.deepEqual(await table.getByRole('rowheader').allTextContents(), ['Fiction C', 'Fiction D']);
+  await minimumStrike.fill('101');
+  await page.getByRole('spinbutton', { name: 'Maximum strike' }).fill('99');
+  await page.getByRole('status').filter({ hasText: 'No fictional rows match' }).waitFor();
+  assert.equal(await table.count(), 0);
+  await page.getByRole('button', { name: 'Clear filters and sort' }).click();
+  await table.waitFor();
+
+  const ivHeader = table.getByRole('columnheader', { name: 'Fixture model (IV / Greeks)' });
+  await ivHeader.getByRole('button').click();
+  assert.equal(await ivHeader.getAttribute('aria-sort'), 'ascending');
+  assert.deepEqual(await table.getByRole('rowheader').allTextContents(), ['Fiction B', 'Fiction A', 'Fiction C', 'Fiction D']);
+  await ivHeader.getByRole('button').click();
+  assert.equal(await ivHeader.getAttribute('aria-sort'), 'descending');
+  assert.deepEqual(await table.getByRole('rowheader').allTextContents(), ['Fiction C', 'Fiction A', 'Fiction B', 'Fiction D']);
+  await page.getByRole('button', { name: 'Clear filters and sort' }).click();
+
   await page.setViewportSize({ width: 375, height: 812 });
   const region = page.getByRole('region', { name: 'Fictional option-chain table' });
   await region.focus();
   assert.ok(await region.evaluate(el => el === document.activeElement && el.scrollWidth > el.clientWidth));
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  assert.equal(await page.getByLabel('Filter by expiration').evaluate(el => el.getBoundingClientRect().width > 0), true);
+  assert.equal(await page.getByLabel('Minimum strike').evaluate(el => el.getBoundingClientRect().width > 0), true);
+  assert.equal(await page.getByLabel('Maximum strike').evaluate(el => el.getBoundingClientRect().width > 0), true);
   assert.ok(await page.getByText('On narrow screens, scroll the table sideways to see all columns.').isVisible());
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'narrow.png'), fullPage: true });
   assert.ok(await region.evaluate(el => {
     el.scrollLeft = el.scrollWidth;
-    const [identity, , , bid, ask] = el.querySelectorAll('thead th');
+    const headers = el.querySelectorAll('thead th');
+    const identity = headers[0], bid = headers[4], ask = headers[5];
+    el.scrollLeft = Math.min(el.scrollWidth - el.clientWidth, ask.offsetLeft + ask.offsetWidth - el.clientWidth);
     return el.scrollLeft > 0 && identity.getBoundingClientRect().right <= bid.getBoundingClientRect().left + 1 &&
       ask.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1;
   }), 'narrow scrolled identity, bid and ask headers do not overlap');
@@ -135,7 +175,7 @@ N/A means not supplied, not zero. No account or order permission verified.
   await page.getByRole('status').filter({hasText:'No report supplied'}).waitFor();
   assert.equal(await page.locator('pre').count(),0);
   assert.deepEqual(unexpected, [], 'no external or API requests');
-  console.log('PASS fictional options fixture: actual Next navigation, semantic rows, zero and N/A, desktop/narrow, keyboard, empty, malformed, return to populated; supplied CLI reports, source/time labels, unavailable and clearing; no provider/API calls');
+  console.log('PASS fictional options fixture: actual Next navigation, generated IV/Greeks and assumptions, expiration/strike filtering, numeric IV sorting with unavailable last, desktop/narrow responsive layout, keyboard, empty/malformed, return to populated; supplied CLI reports and clearing; no provider/API calls');
 } finally {
   await browser?.close();
   if (web.exitCode === null && web.signalCode === null) { web.kill('SIGTERM'); await Promise.race([webExited, delay(3000)]); }

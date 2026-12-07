@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "2b04b051fa5948950bfff335d414e1550a1d7e1f4e0a622742f404e4f52703be",
+      "sha256": "6812d2471e6916426623016d7754f28dcfa6b77a1619fda87ed1a27f1ca1d72c",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -4890,24 +4890,24 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/FictionalOptionsView.tsx",
-      "sha256": "e968d05a798022c39111e7c2b258668a5a52f1d93275c081e5cf1f8d27b5b396",
-      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+      "sha256": "8c19d6bda19894abb39d75790139b5ac5182533fdd7b34cc3ee127a8de785ad8",
+      "reason": "M17 fixture-only generated pricing plus interactive filters and sorting; offline display only."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/fictional-options.ts",
-      "sha256": "ad66a39273edadb9461eb58228ea8f8e8e35bd0a00c2dc60d4b19dacfda964ac",
-      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+      "sha256": "ac64eac2da2acbe445fcccd652f3921946addf73a653c8d9fb1f863127cace8b",
+      "reason": "M17 validates and filters the generated fixture pricing snapshot locally; no transport."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/fictional-options.test.ts",
-      "sha256": "3f546ff7522a1aa1f2a1ea8161265a98e0dd767cad796583dfecf081fc6cfa33",
-      "reason": "M16 fixed fictional educational option-chain fixture, offline display only."
+      "sha256": "ddcc40f44f433be613cd22bb03115910d6dcfc01220ab3e922d2aa985b47b549",
+      "reason": "M17 fixture pricing values, unavailable states, filter/sort and malformed-input tests."
     },
     {
       "upstreamPath": null,
@@ -4932,6 +4932,14 @@
       "path": "web/lib/supplied-options-evidence.test.ts",
       "sha256": "0133ca3aa681df05585c5cb7bc60b62052876b5baee2df2f8b0a18719d3e6dfc",
       "reason": "M17 supplied local read-only CLI evidence viewer unit tests."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/fictional-options.generated.json",
+      "sha256": "b8c9d4a79842c2aca90f5e3da2d0922233eb98a4dca62c3aa1a46c0d91cdb18f",
+      "reason": "M17 deterministic fixture model outputs generated offline through pkg/pricing."
     }
   ],
   "retiredLocalEntries": []
