@@ -148,6 +148,9 @@ func main() {
 	case "shadow-metrics":
 		os.Exit(runShadowMetrics(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "risk-report":
+		os.Exit(runRiskReport(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "shadow-status":
 		os.Exit(runShadowStatus(os.Args[2:], os.Stdout, os.Stderr))
 

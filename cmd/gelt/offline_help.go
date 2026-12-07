@@ -137,6 +137,7 @@ const otherCommandHelp = `  options-chain                        View offline op
   plan [active|list]                    Display active or available trading plans (activation is daemon-owned)
   shadow-receipt                       Replay supplied fictional order, acknowledgment and fill records
   shadow-metrics                       View supplied retrospective shadow journal metrics offline
+  risk-report                          Aggregate explicitly supplied portfolio Greeks and exposure offline
   shadow-status                        Show recorded simulated shadow entries and P&L (not live)
   shadow                               Display live vs shadow trading plan performance leaderboard
   shadow cycles [--latest] [--symbol=] [--json] Emit full scan cycle snapshots
@@ -219,6 +220,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 			if args[1] == "shadow-metrics" {
 				return true, writeOfflineHelp(shadowMetricsHelp, stdout, stderr)
 			}
+			if args[1] == "risk-report" {
+				return true, writeOfflineHelp(riskReportHelp, stdout, stderr)
+			}
 			if args[1] == "options-chain" {
 				return true, writeOfflineHelp(optionsChainFixtureHelp, stdout, stderr)
 			}
@@ -239,6 +243,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 		}
 		if args[0] == "shadow-metrics" {
 			return true, writeOfflineHelp(shadowMetricsHelp, stdout, stderr)
+		}
+		if args[0] == "risk-report" {
+			return true, writeOfflineHelp(riskReportHelp, stdout, stderr)
 		}
 		if args[0] == "options-chain" {
 			return true, writeOfflineHelp(optionsChainFixtureHelp, stdout, stderr)
