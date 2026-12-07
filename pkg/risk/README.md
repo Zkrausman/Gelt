@@ -45,6 +45,42 @@ must be finite with absolute value at most `1e15`; a supplied peak must be
 positive, and current equity may not exceed a supplied peak. Aggregation uses
 float64 and is for reporting, not exact accounting or trading decisions.
 
+## Offline option scenario stress report (M23)
+
+`AnalyzeOptionStress(OptionStressInput)` evaluates explicitly supplied
+European call/put positions over the Cartesian product of reference-spot
+multipliers, additive decimal-IV shifts, and elapsed 24-hour decay days. The
+reference uses the supplied spot, each supplied annualized IV, and zero decay.
+Each cell reports complete signed net model value and net Greeks only when all
+positions support the metric. Scenario value change is relative to the
+reference and is nil if either aggregate is unavailable. At exact expiration
+intrinsic value remains available and Greeks are nil; a horizon beyond any
+position's expiration is reported unavailable without assuming settlement.
+
+IV skew is described per expiration and option type using the unweighted
+least-squares slope of IV against `log(strike / reference spot)`; fewer than
+two distinct strikes produce a nil slope. If distinct strikes collapse to the
+same finite-precision regression coordinate, the slope is nil with status
+`insufficient_moneyness_resolution`. Term structure reports the unweighted
+median, minimum and maximum supplied IV by expiration and a descriptive slope
+per year when at least two expirations are supplied; indistinguishable
+finite-precision times leave it nil with `insufficient_time_resolution`.
+Repeated positions at the same expiration/type/strike count as one surface
+observation and must agree on IV. These are summaries of caller values, not
+fitted surfaces, forecasts or recommendations.
+
+The request requires one underlying, an as-of instant, spot, continuous annual
+rate/yield, 1-200 positions and nonempty shock axes (at most 9 values each and
+729 scenarios total). Expirations lie between as-of and 3650 24-hour days
+later. Spot multipliers are `[0.1, 10]`, additive IV shifts are `[-1, 1]`,
+decay is `[0, 3650]` days, and position/scenario cells are capped at 25,000.
+Position quantity and multiplier are each bounded by 10,000; strike is
+`[0.01, 1e6]`; supplied IV is `[0.01, 1]`. Spot and pricing assumptions use
+`pkg/pricing` bounds. A shocked spot, time, or IV outside that model domain is
+left unavailable with a fixed reason and coverage, never clamped. All amounts
+use caller quote units and bounded float64 analysis. No provider, strategy,
+alert, account, circuit-breaker or execution path is invoked.
+
 ## Architecture
 
 ```mermaid
