@@ -866,8 +866,11 @@ func TestLocalCaptureRejectsOversizedFile(t *testing.T) {
 		t.Skip("Linux descriptor-relative file checks are enabled for delivery")
 	}
 	oversizedPath := filepath.Join(t.TempDir(), "oversized.json")
+	if err := os.WriteFile(oversizedPath, nil, 0o600); err != nil {
+		t.Fatalf("create oversized-file test input: %v", err)
+	}
 	if err := os.Truncate(oversizedPath, maxReplayFixtureBytes+1); err != nil {
-		t.Skipf("oversized-file setup unavailable: %v", err)
+		t.Fatalf("size oversized-file test input: %v", err)
 	}
 	if _, err := readBoundedRegularFile(oversizedPath); !errors.Is(err, ErrReplayFixtureTooLarge) {
 		t.Fatalf("oversized local file error = %v", err)
