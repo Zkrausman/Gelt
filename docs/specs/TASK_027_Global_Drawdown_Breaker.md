@@ -1,6 +1,8 @@
 ---
 type: specification
 title: TASK_027: Global Drawdown Circuit Breaker
+status: implemented
+timestamp: 2026-12-07T00:00:00Z
 ---
 
 # TASK_027: Global Drawdown Circuit Breaker
@@ -30,3 +32,33 @@ Implement a Global Drawdown Circuit Breaker that monitors the live trading engin
 
 ## Result
 A robust circuit breaker is integrated into the core `TradingPlan` execution pipeline, providing automated safety guardrails against out-of-control drawdown events.
+
+## Round 1 audit follow-up
+
+`EquityCurveMonitor` now starts halted when initial equity is non-finite. Its
+drawdown check latches the halt when current equity, the configured threshold,
+or the stored high-water mark is non-finite, before arithmetic or high-water
+mark updates. `ResetHalt` clears the halt only when the supplied reset equity is
+finite. Existing finite-input arithmetic and strict threshold comparison are
+unchanged; signal routing is unchanged.
+
+### Changed files
+
+- `pkg/risk/circuit_breaker.go`
+- `pkg/risk/circuit_breaker_test.go`
+- `docs/specs/TASK_027_Global_Drawdown_Breaker.md`
+
+### Verification evidence
+
+| Command | Result |
+| --- | --- |
+| `GOCACHE=/tmp/gelt-risk-audit-gocache GOFLAGS=-buildvcs=false GOTOOLCHAIN=go1.26.1 go test -race ./... -count=1` | PASS |
+| `GOCACHE=/tmp/gelt-risk-audit-gocache GOFLAGS=-buildvcs=false GOTOOLCHAIN=go1.26.1 go build ./...` | PASS |
+| `GOCACHE=/tmp/gelt-risk-audit-gocache GOFLAGS=-buildvcs=false GOTOOLCHAIN=go1.26.1 go vet ./...` | PASS |
+| `git diff --check` | PASS |
+
+Go VCS stamping was disabled for local checks because the worktree's automatic
+VCS status probe runs from `/home/zack`; source compilation and repository tests
+still ran on this checkout. Independent functional and adversarial reviews of
+the code remediation delta reported no blocker or high findings. Final review
+covers this specification update and the complete changed-file diff.

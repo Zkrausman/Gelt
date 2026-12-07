@@ -14,7 +14,7 @@ type EquityCurveMonitor struct {
 func NewEquityCurveMonitor(initialEquity float64) *EquityCurveMonitor {
 	return &EquityCurveMonitor{
 		hwm:       initialEquity,
-		haltState: false,
+		haltState: !finitePortfolioRisk(initialEquity),
 	}
 }
 
@@ -23,6 +23,14 @@ func NewEquityCurveMonitor(initialEquity float64) *EquityCurveMonitor {
 func (e *EquityCurveMonitor) CheckDrawdown(currentEquity float64, maxDrawdownPercent float64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
+	// An invalid observation, threshold, or stored high-water mark makes the
+	// percentage comparison unreliable. Keep the guard closed until an explicit
+	// reset supplies a finite equity value.
+	if !finitePortfolioRisk(currentEquity) || !finitePortfolioRisk(maxDrawdownPercent) || !finitePortfolioRisk(e.hwm) {
+		e.haltState = true
+		return
+	}
 
 	// Update High-Water Mark
 	if currentEquity > e.hwm {
@@ -53,7 +61,7 @@ func (e *EquityCurveMonitor) IsHalted() bool {
 func (e *EquityCurveMonitor) ResetHalt(newInitialEquity float64) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.haltState = false
+	e.haltState = !finitePortfolioRisk(newInitialEquity)
 	e.hwm = newInitialEquity
 }
 

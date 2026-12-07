@@ -1,6 +1,7 @@
 package risk
 
 import (
+	"math"
 	"testing"
 )
 
@@ -35,5 +36,60 @@ func TestEquityCurveMonitor_CheckDrawdown(t *testing.T) {
 	monitor.ResetHalt(10600.0)
 	if monitor.IsHalted() {
 		t.Errorf("Expected not halted after reset")
+	}
+}
+
+func TestEquityCurveMonitorFailsClosedOnInvalidArithmeticInputs(t *testing.T) {
+	tests := []struct {
+		name    string
+		initial float64
+		current float64
+		limit   float64
+	}{
+		{name: "NaN current equity", initial: 100, current: math.NaN(), limit: 2},
+		{name: "infinite current equity", initial: 100, current: math.Inf(1), limit: 2},
+		{name: "NaN threshold", initial: 100, current: 90, limit: math.NaN()},
+		{name: "infinite threshold", initial: 100, current: 90, limit: math.Inf(1)},
+		{name: "nonfinite high-water mark", initial: math.Inf(1), current: 90, limit: 2},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			monitor := NewEquityCurveMonitor(test.initial)
+			monitor.CheckDrawdown(test.current, test.limit)
+			if !monitor.IsHalted() {
+				t.Fatal("invalid drawdown arithmetic must halt the monitor")
+			}
+		})
+	}
+}
+
+func TestEquityCurveMonitorInvalidResetCannotClearHalt(t *testing.T) {
+	monitor := NewEquityCurveMonitor(100)
+	monitor.CheckDrawdown(80, 2)
+	if !monitor.IsHalted() {
+		t.Fatal("expected setup drawdown to halt the monitor")
+	}
+
+	monitor.ResetHalt(math.NaN())
+	if !monitor.IsHalted() {
+		t.Fatal("reset with nonfinite equity must not clear the monitor")
+	}
+}
+
+func TestNewEquityCurveMonitorWithNonfiniteInitialEquityStartsHalted(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		initial float64
+	}{
+		{name: "NaN", initial: math.NaN()},
+		{name: "positive infinity", initial: math.Inf(1)},
+		{name: "negative infinity", initial: math.Inf(-1)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			monitor := NewEquityCurveMonitor(test.initial)
+			if !monitor.IsHalted() {
+				t.Fatal("nonfinite initial equity must start the monitor halted")
+			}
+		})
 	}
 }
