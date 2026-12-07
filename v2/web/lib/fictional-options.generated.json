@@ -1,0 +1,70 @@
+{
+  "asOf": "2026-12-07",
+  "assumptions": {
+    "underlyingSpot": 90,
+    "annualRate": 0.02,
+    "continuousDividendYield": 0
+  },
+  "rows": [
+    {
+      "id": "Fiction A",
+      "side": "call",
+      "expiration": "2027-01-15",
+      "strike": 90,
+      "bid": 4.1,
+      "ask": 4.4,
+      "model": {
+        "midpointPrice": 4.25,
+        "impliedVolatility": 0.35444958068415866,
+        "delta": 0.5304396906666183,
+        "gamma": 0.03814701516089217,
+        "vega": 11.702315165853197,
+        "theta": -20.2797460176017,
+        "rho": 4.646830997923771
+      }
+    },
+    {
+      "id": "Fiction B",
+      "side": "put",
+      "expiration": "2027-02-19",
+      "strike": 90,
+      "bid": 0,
+      "ask": 0.3,
+      "model": {
+        "midpointPrice": 0.15,
+        "impliedVolatility": 0.018425870328064777,
+        "delta": -0.3110483396767476,
+        "gamma": 0.47317106167254486,
+        "vega": 14.317594580951805,
+        "theta": -0.0877357015737148,
+        "rho": -5.705977923966703
+      }
+    },
+    {
+      "id": "Fiction C",
+      "side": "call",
+      "expiration": "2027-01-15",
+      "strike": 100,
+      "bid": 2.2,
+      "ask": 2.5,
+      "model": {
+        "midpointPrice": 2.35,
+        "impliedVolatility": 0.48740629789172085,
+        "delta": 0.2849396070097084,
+        "gamma": 0.02367429411312568,
+        "vega": 9.98676743956348,
+        "theta": -23.243825538162096,
+        "rho": 2.4890082756280596
+      }
+    },
+    {
+      "id": "Fiction D",
+      "side": "put",
+      "expiration": "2027-02-19",
+      "strike": 100,
+      "bid": null,
+      "ask": null,
+      "model": null
+    }
+  ]
+}
