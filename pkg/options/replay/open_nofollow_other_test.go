@@ -9,3 +9,7 @@ import "os"
 func openNoFollowRegularFile(string) (*os.File, error) {
 	return nil, ErrReplayFixtureInvalid
 }
+
+func createReplayTestFIFO(string) error {
+	return ErrReplayFixtureInvalid
+}

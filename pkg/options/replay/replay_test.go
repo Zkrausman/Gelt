@@ -757,6 +757,42 @@ func TestLocalCapturePathRejectsTraversalAndSymlinks(t *testing.T) {
 	}
 }
 
+func TestLocalCaptureRejectsFIFOWithoutBlocking(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux descriptor-relative file checks are enabled for delivery")
+	}
+	fifoPath := filepath.Join(t.TempDir(), "capture.fifo")
+	if err := createReplayTestFIFO(fifoPath); err != nil {
+		t.Skipf("FIFO creation unavailable: %v", err)
+	}
+	readResult := make(chan error, 1)
+	go func() {
+		_, err := readBoundedRegularFile(fifoPath)
+		readResult <- err
+	}()
+	select {
+	case err := <-readResult:
+		if !errors.Is(err, ErrReplayFixtureInvalid) {
+			t.Fatalf("FIFO read error = %v, want non-regular file rejection", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("FIFO rejection blocked instead of failing promptly")
+	}
+}
+
+func TestLocalCaptureRejectsOversizedFile(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux descriptor-relative file checks are enabled for delivery")
+	}
+	oversizedPath := filepath.Join(t.TempDir(), "oversized.json")
+	if err := os.Truncate(oversizedPath, maxReplayFixtureBytes+1); err != nil {
+		t.Skipf("oversized-file setup unavailable: %v", err)
+	}
+	if _, err := readBoundedRegularFile(oversizedPath); !errors.Is(err, ErrReplayFixtureTooLarge) {
+		t.Fatalf("oversized local file error = %v", err)
+	}
+}
+
 func TestOptionalLocalRecordedCapture(t *testing.T) {
 	path := os.Getenv("GELT_LOCAL_SPY_OPTIONS_CAPTURE")
 	if path == "" {

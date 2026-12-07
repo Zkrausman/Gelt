@@ -39,9 +39,13 @@ Fixture parsing rejects unknown fields, duplicate keys, truncated input,
 missing required fields, invalid timestamps/symbols/numbers, and files over
 4 MiB. Local recorded-capture paths must be clean and absolute; Linux opens
 each component by descriptor with `O_NOFOLLOW`, rejecting symlinks and
-non-regular files without a path-check/open race. Other platforms fail closed
-for optional local captures. The five-minute stale-trade threshold is only a
-sentinel boundary for this synthetic test, not a market freshness rule.
+non-regular files without a path-check/open race. The final inode is first
+opened with `O_PATH` and checked before any data read, which rejects FIFOs and
+special files without blocking. The verified inode is read through
+`/proc/self/fd`; if procfs is unavailable, the optional reader fails closed.
+Other platforms fail closed for optional local captures. The five-minute
+stale-trade threshold is only a sentinel boundary for this synthetic test, not
+a market freshness rule.
 
 ## Changed files and verification
 
