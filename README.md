@@ -104,7 +104,7 @@ M31 accepts the M30 report plus an explicit status file:
   docs/examples/shadow-status.synthetic.json
 ```
 
-Despite the command's `--dry-run` flag, this appends one immutable observation to `~/.gelt/journals/shadow_journal.observations.json`. It does not write the trade journal, create a simulated fill, or make a risk decision. The example statuses are explicitly `unavailable`; they are not current system status.
+Despite the command's `--dry-run` flag, this appends one immutable observation to `~/.gelt/journals/shadow_journal.json`. It does not write the trade journal, create a simulated fill, or make a risk decision. The example statuses are explicitly `unavailable`; they are not current system status.
 
 Command help describes the input limits and flags:
 

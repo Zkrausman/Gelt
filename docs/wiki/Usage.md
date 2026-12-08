@@ -11,7 +11,7 @@
   Incomplete input remains unavailable. The command does not select, rank, or
   recommend candidates.
 - `gelt shadow-cycle --dry-run REPORT.json STATUS.json` appends an immutable
-  observation to `~/.gelt/journals/shadow_journal.observations.json`. It does
+  observation to `~/.gelt/journals/shadow_journal.json`. It does
   not write a trade record or simulated fill. Despite the name, it does persist
   an observation file; use an isolated home directory when testing if you want
   to keep that record separate.

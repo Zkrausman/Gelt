@@ -46,6 +46,6 @@ as unverified supplied data.
 
 `./gelt shadow-cycle --dry-run "$reports_dir/m30-spreads.json" docs/examples/shadow-status.synthetic.json`
 appends an immutable observation to
-`~/.gelt/journals/shadow_journal.observations.json`. The supplied statuses are
+`~/.gelt/journals/shadow_journal.json`. The supplied statuses are
 unavailable; they are not current risk or circuit-breaker state. No trade,
 simulated fill, or decision is created.
