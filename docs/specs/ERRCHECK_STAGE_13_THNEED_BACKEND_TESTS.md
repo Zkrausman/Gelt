@@ -47,6 +47,7 @@ behavior. No external data, providers, or orders are used.
   `028cdba` passed this gate on Go 1.26.11:
   <https://github.com/Zkrausman/Gelt/actions/runs/48148705372>.
 - `git diff --check` passed; `go.mod` and `go.sum` are unchanged.
-- Final fresh independent and adversarial review and the required post-review
-  verification remain pending. Exact-head and exact-master CI receipts will be
-  recorded in the delivery PR.
+- The initial fresh independent and adversarial reviews of candidate `fadfd94`
+  reported no blocker/high findings. The final fresh reviews of this updated
+  candidate and the required post-review verification remain pending.
+  Exact-head and exact-master CI receipts will be recorded in the delivery PR.
