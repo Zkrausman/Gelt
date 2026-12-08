@@ -64,11 +64,15 @@ On the implementation branch, compared against `origin/master` at
   module findings it says are not called by this code. CI's pinned Go 1.26.11
   check is the authoritative toolchain result and remains pending.
 - `git diff --check` — passed.
-- Initial independent review and fresh independent/adversarial remediation-delta
-  reviews found no blocker/high issue. The initial adversarial review's medium
-  concern about restoring a logger installed independently of environment was
-  resolved by snapshotting and restoring the exact prior logger. Fresh complete
-  final review and verification are pending.
+- Initial and remediation-delta reviews, followed by fresh complete final
+  independent/adversarial reviews of the reviewed source, found no blocker/high
+  issues. The initial adversarial review's medium concern about restoring a
+  logger installed independently of environment was resolved by snapshotting
+  and restoring the exact prior logger.
+- Post-review final verification: `go test ./...`, `go test -race ./...`,
+  `go build ./...`, `go vet ./...`, patch-only lint, and `git diff --check` all
+  passed. Full default lint remains at the existing 110 capped findings above.
+- Exact-head hosted CI and exact-master CI are pending PR creation and merge.
 
 ## Evidence gaps and supersession
 
