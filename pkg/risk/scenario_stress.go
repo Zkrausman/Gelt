@@ -380,10 +380,9 @@ func valueOptionStressPositions(input OptionStressInput, spot, volatilityShift, 
 		}
 		if greekReason != "" {
 			deltaSum.missing = append(deltaSum.missing, position.ID)
-			gammaSum.missing = append(gammaSum.missing, position.ID)
-			thetaSum.missing = append(thetaSum.missing, position.ID)
-			vegaSum.missing = append(vegaSum.missing, position.ID)
-			rhoSum.missing = append(rhoSum.missing, position.ID)
+			// Delta coverage carries the shared missing-position list for the
+			// aggregate Greeks. The other sums track availability counts only;
+			// their missing-ID slices are not exposed in the report.
 			issues = append(issues, OptionStressIssue{PositionID: position.ID, Metric: "greeks", Reason: greekReason})
 		} else {
 			for _, entry := range []struct {

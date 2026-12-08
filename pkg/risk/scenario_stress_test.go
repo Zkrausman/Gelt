@@ -232,7 +232,9 @@ func TestOptionStressUnavailableDomainsAndExactExpiration(t *testing.T) {
 	wantIntrinsic := math.Max(input.Spot-input.Positions[0].Strike, 0) * float64(input.Positions[0].Quantity*input.Positions[0].Multiplier)
 	// The +1.0 IV shock exceeds the model ceiling, but has no effect on expiry
 	// intrinsic value; only Greeks remain unavailable at exact expiration.
-	if expiry.NetModelValue == nil || *expiry.NetModelValue != wantIntrinsic || expiry.NetGreeks != nil || expiry.ModelValueStatus != "complete" || len(expiry.Issues) != 1 || expiry.Issues[0].Reason != OptionStressGreeksAtExpiration {
+	if expiry.NetModelValue == nil || *expiry.NetModelValue != wantIntrinsic || expiry.NetGreeks != nil || expiry.ModelValueStatus != "complete" ||
+		expiry.GreeksCoverage.AvailableCount != 0 || len(expiry.GreeksCoverage.MissingPositionIDs) != 1 || expiry.GreeksCoverage.MissingPositionIDs[0] != input.Positions[0].ID ||
+		len(expiry.Issues) != 1 || expiry.Issues[0].Reason != OptionStressGreeksAtExpiration {
 		t.Fatalf("expiry should retain intrinsic value and disclose unavailable Greeks: %+v", expiry)
 	}
 	pastExpiry := byShock(1, 0, 91)
