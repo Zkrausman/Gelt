@@ -42,7 +42,9 @@ func TestLongOptionsCallSetup(t *testing.T) {
 	strat := NewLongOptionsStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize LongOptions strategy: %v", err)
+	}
 	closes, volumes := generateBullishCloses(60)
 
 	sig, err := strat.Evaluate(context.Background(), time.Now(), "SPY", closes, volumes)
@@ -67,7 +69,9 @@ func TestLongOptionsPutSetup(t *testing.T) {
 	strat := NewLongOptionsStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize LongOptions strategy: %v", err)
+	}
 	closes, volumes := generateBearishCloses(60)
 
 	sig, err := strat.Evaluate(context.Background(), time.Now(), "QQQ", closes, volumes)
@@ -92,7 +96,9 @@ func TestLongOptionsDebitEnforcement(t *testing.T) {
 	strat := NewLongOptionsStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize LongOptions strategy: %v", err)
+	}
 
 	validContract := options.OptionContract{
 		Symbol:        "SPY260814C00500000",

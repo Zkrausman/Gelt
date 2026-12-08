@@ -12,7 +12,9 @@ func TestBreakoutVolStrategy_Evaluate(t *testing.T) {
 	strat := NewBreakoutVolStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize BreakoutVol strategy: %v", err)
+	}
 
 	tests := []struct {
 		name       string
@@ -104,7 +106,9 @@ func TestBreakoutVolStrategy_Info(t *testing.T) {
 	strat := NewBreakoutVolStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize BreakoutVol strategy: %v", err)
+	}
 	if strat.Name() != "BreakoutVol" {
 		t.Errorf("Name() = %v, want BreakoutVol", strat.Name())
 	}

@@ -12,7 +12,9 @@ func TestTrendConfluenceStrategy_Evaluate(t *testing.T) {
 	strat := NewTrendConfluenceStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize TrendConfluence strategy: %v", err)
+	}
 
 	tests := []struct {
 		name       string
@@ -103,7 +105,9 @@ func TestTrendConfluenceStrategy_Info(t *testing.T) {
 	strat := NewTrendConfluenceStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize TrendConfluence strategy: %v", err)
+	}
 	if strat.Name() != "TrendConfluence" {
 		t.Errorf("Name() = %v, want TrendConfluence", strat.Name())
 	}

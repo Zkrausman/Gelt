@@ -12,7 +12,9 @@ func TestBreakoutATRReadiness(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	evaluate := func(period int, c []float64) (StrategySignal, error) {
 		s := NewBreakoutVolStrategy()
-		s.Init(nil)
+		if err := s.Init(nil); err != nil {
+			t.Fatalf("failed to initialize BreakoutVol strategy: %v", err)
+		}
 		s.SetParams(map[string]float64{"atr_period": float64(period)})
 		return s.Evaluate(context.Background(), at, "TEST", c, make([]float64, len(c)))
 	}
