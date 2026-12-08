@@ -51,6 +51,7 @@ contracts.
   `da63329` passed this gate on Go 1.26.11:
   <https://github.com/Zkrausman/Gelt/actions/runs/48151947298>.
 - `git diff --check` passed; `go.mod` and `go.sum` are unchanged.
-- Final fresh independent and adversarial review and the required post-review
-  verification remain pending. Exact-head and exact-master CI receipts will be
-  recorded in the delivery PR.
+- Initial fresh independent and adversarial reviews of candidate `b81639f`
+  reported no blocker/high findings. Final fresh reviews of this updated
+  candidate and the required post-review verification remain pending.
+- Exact-head and exact-master CI receipts will be recorded in the delivery PR.
