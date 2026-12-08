@@ -50,4 +50,3 @@ behavior. No external data, providers, or orders are used.
 - Final fresh independent and adversarial review and the required post-review
   verification remain pending. Exact-head and exact-master CI receipts will be
   recorded in the delivery PR.
-- Exact-head and exact-master CI receipts will be recorded in the delivery PR.
