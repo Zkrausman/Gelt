@@ -189,6 +189,9 @@ type optionsChainJSONReport struct {
 }
 
 func runOptionsChain(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "--enrich" {
+		return runOptionsChainEnrich(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "--lookup" {
 		return runOptionsChainLookup(context.Background(), args[1:], stdout, stderr, readOptionsPaperEnv, readOptionsChain)
 	}
