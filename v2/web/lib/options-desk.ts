@@ -433,12 +433,14 @@ export function buildExpirationCurve(report: M30DeskReport, structureIndex: numb
   if (!Number.isSafeInteger(samples) || samples < 3 || samples > 301 || structureIndex < 0 || structureIndex >= report.structures.length) return null;
   const structure = report.structures[structureIndex], definition = report.definitions[structureIndex];
   if (!structure.expiration_payoff || (structure.status !== 'analyzed' && structure.status !== 'partial') ||
-      structure.quote_coverage.available !== structure.quote_coverage.required || structure.legs.length !== definition.legs.length || structure.legs.length === 0) return null;
+      structure.quote_coverage.available !== structure.quote_coverage.required ||
+      structure.model_coverage.available !== structure.model_coverage.required ||
+      structure.legs.length !== definition.legs.length || structure.legs.length === 0) return null;
   const chain = new Map(report.chain.options.map(item => [item.symbol, item]));
   const legs = definition.legs.map((requested, index) => {
     const data = chain.get(requested.symbol), result = structure.legs[index], identity = occIdentity(requested.symbol);
     if (!data || !identity || identity.expiration !== data.expiration || identity.side !== data.type || identity.strike !== data.strike ||
-        result.liquidity_status !== 'fresh_quote_quality_pass' || result.midpoint === null ||
+        result.liquidity_status !== 'fresh_quote_quality_pass' || result.model_status !== 'available' || result.midpoint === null ||
         requested.quantity === 0 || requested.multiplier <= 0 || result.midpoint !== data.midpoint) return null;
     return { identity, quantity: requested.quantity, multiplier: requested.multiplier, premium: result.midpoint };
   });

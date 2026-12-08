@@ -18,14 +18,16 @@ describe('offline options desk report parsing and chart data', () => {
       chain: { data_basis: 'caller_supplied_unverified', as_of: report.as_of, spot: report.spot, risk_free_rate: report.risk_free_rate, dividend_yield: 0, premium_basis: 'fresh_quote_quality_pass_midpoint' },
       chain_report: chain, input: { structures: [{ id: 'vertical', kind: 'vertical_spread', legs: [{ symbol: 'MOCK270115C00100000', quantity: 1, multiplier: 100 }, { symbol: 'MOCK270115C00105000', quantity: -1, multiplier: 100 }] }] },
       structures: [{ id: 'vertical', kind: 'vertical_spread', status: 'partial', reasons: ['missing_quote'], quote_coverage: { required: 2, available: 1 }, model_coverage: { required: 2, available: 1 }, legs: [
-        { symbol: 'MOCK270115C00100000', quantity: 1, multiplier: 100, bid: 4, ask: 4.2, midpoint: 4.1, quote_at: '2026-12-07T14:59:00Z', liquidity_status: 'fresh_quote_quality_pass', model_status: 'modeled', flags: [], reasons: [] },
+        { symbol: 'MOCK270115C00100000', quantity: 1, multiplier: 100, bid: 4, ask: 4.2, midpoint: 4.1, quote_at: '2026-12-07T14:59:00Z', liquidity_status: 'fresh_quote_quality_pass', model_status: 'available', flags: [], reasons: [] },
         { symbol: 'MOCK270115C00105000', quantity: -1, multiplier: 100, bid: null, ask: null, midpoint: null, quote_at: null, liquidity_status: 'missing_quote', model_status: 'unavailable', flags: ['missing_quote'], reasons: ['missing_quote'] },
       ], expiration_payoff: { premium_basis: 'fresh_quote_quality_pass_midpoint', max_profit_pnl: { value: 1, unbounded: false }, max_loss_pnl: { value: -2, unbounded: false }, break_even_regions: [] }, net_model_value: null, net_greeks: null, risk_check: null }],
     };
     const parsed = parseM30SpreadReport(JSON.stringify(m30));
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
     parsed.structures[0].quote_coverage.available = 2;
+    parsed.structures[0].model_coverage.available = 2;
     parsed.structures[0].legs[1].liquidity_status = 'fresh_quote_quality_pass';
+    parsed.structures[0].legs[1].model_status = 'available';
     parsed.structures[0].legs[1].midpoint = 2;
     parsed.chain.options[1].midpoint = 2;
     const curve = buildExpirationCurve(parsed, 0, 3);
@@ -33,6 +35,9 @@ describe('offline options desk report parsing and chart data', () => {
     expect(curve?.[0].pnl).toBeCloseTo(-210);
     expect(curve?.[1].pnl).toBeCloseTo(-210);
     expect(curve?.[2].pnl).toBeCloseTo(290);
+    parsed.structures[0].model_coverage.available = 1;
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.structures[0].model_coverage.available = 2;
     parsed.chain.options[0].strike = 101;
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
   });
