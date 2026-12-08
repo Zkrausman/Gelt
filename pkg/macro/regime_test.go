@@ -3,6 +3,7 @@ package macro
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 )
@@ -21,19 +22,19 @@ func TestReadRegimeMatrix_MissingFile(t *testing.T) {
 }
 
 func TestReadRegimeMatrix_Concurrency(t *testing.T) {
-	tmpFile, err := os.CreateTemp("", "regime_matrix_*.json")
-	if err != nil {
-		t.Fatalf("Failed to create temp file: %v", err)
-	}
-	defer os.Remove(tmpFile.Name())
+	matrixPath := filepath.Join(t.TempDir(), "regime_matrix.json")
 
 	initialMatrix := RegimeMatrix{
 		Score:           75.0,
 		MarketSentiment: 80.0,
 	}
-	data, _ := json.Marshal(initialMatrix)
-	tmpFile.Write(data)
-	tmpFile.Close()
+	data, err := json.Marshal(initialMatrix)
+	if err != nil {
+		t.Fatalf("Failed to marshal initial regime matrix: %v", err)
+	}
+	if err := os.WriteFile(matrixPath, data, 0600); err != nil {
+		t.Fatalf("Failed to write initial regime matrix: %v", err)
+	}
 
 	var wg sync.WaitGroup
 	readersCount := 10
@@ -48,8 +49,17 @@ func TestReadRegimeMatrix_Concurrency(t *testing.T) {
 				Score:           float64(i),
 				MarketSentiment: float64(i),
 			}
-			newData, _ := json.Marshal(newMatrix)
-			os.WriteFile(tmpFile.Name(), newData, 0644)
+			newData, err := json.Marshal(newMatrix)
+			if err != nil {
+				MatrixMutex.Unlock()
+				t.Errorf("Failed to marshal concurrent regime matrix: %v", err)
+				return
+			}
+			if err := os.WriteFile(matrixPath, newData, 0600); err != nil {
+				MatrixMutex.Unlock()
+				t.Errorf("Failed to write concurrent regime matrix: %v", err)
+				return
+			}
 			MatrixMutex.Unlock()
 		}
 	}()
@@ -59,7 +69,7 @@ func TestReadRegimeMatrix_Concurrency(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 100; j++ {
-				_, err := ReadRegimeMatrix(tmpFile.Name())
+				_, err := ReadRegimeMatrix(matrixPath)
 				if err != nil {
 					// We might occasionally catch it mid-write if OS locking isn't atomic
 					// But ReadRegimeMatrix has RLock, while writer has Lock on MatrixMutex
