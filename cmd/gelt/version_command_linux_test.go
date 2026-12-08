@@ -22,7 +22,11 @@ func TestVersionCommandMainBrokenPipes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer writer.Close()
+			defer func() {
+				if err := writer.Close(); err != nil {
+					t.Errorf("close %s pipe writer: %v", name, err)
+				}
+			}()
 			if err := reader.Close(); err != nil {
 				t.Fatal(err)
 			}
