@@ -1,0 +1,47 @@
+---
+type: implementation-specification
+title: M32 Local Analytical Options Desk
+ticket: M32
+status: implemented-pending-exact-source-ci
+timestamp: 2026-12-08T00:00:00Z
+---
+
+# M32: Local Analytical Options Desk
+
+## Scope
+
+Add a responsive, dark-mode V2 workspace route that reads explicitly selected M29 enriched-chain, M30 hypothetical-spread, and M31 observation-journal JSON files in the browser. The view is local-first and descriptive. It does not contact a provider, request credentials, submit orders, select strategies, make trading decisions, or describe supplied journal status as current runtime health.
+
+## Behavior
+
+- Each report is read from a user-selected local file with a strict size limit, UTF-8 decoding, duplicate-key rejection, bounded JSON parsing, and schema/value validation.
+- M29 marks, flags, IV and Greeks remain as supplied. Missing values stay unavailable. Selectors filter the IV/Greek chart by measure, expiration, and option type.
+- M30 structure details show reported quote/model coverage, net model value, max loss, and descriptive risk coverage. The terminal payoff curve is recomputed only when every leg has a supported OCC contract symbol, complete fresh quote-quality coverage, and midpoint values equal to the selected chain report.
+- M31 entries show recorded time, source kind, hash prefix, and caller-supplied risk/circuit-breaker statuses. The view does not validate cryptographic hashes or elevate them into present status.
+- Parsing and control-update durations are measured using `performance.now()` in the current browser session and disclosed as device/report-size dependent.
+- The interface is keyboard-focusable, tabular-numeric, and responsive at narrow widths; charts are local SVG with no third-party plotting dependency.
+
+## Limits
+
+- M29: 8 MiB and 2,000 contracts.
+- M30: 16 MiB, 50 structures, and 200 total legs.
+- M31: 8 MiB and 4,096 observations.
+- Values are presented in source quote units; this display does not add currency or underlying metadata absent from the reports.
+
+## Changed files
+
+- `v2/web/app/options-desk/page.tsx`
+- `v2/web/components/OptionsDesk.tsx`
+- `v2/web/components/OptionsDesk.module.css`
+- `v2/web/lib/options-desk.ts`
+- `v2/web/lib/options-desk.test.ts`
+- `v2/web/components/WorkspaceNavigation.tsx`
+- `v2/web/lib/workspace-navigation.test.ts`
+- `v2/web/app/page.tsx`
+- `docs/specs/M32-options-desk.md`
+
+## Verification
+
+Local verification: focused V2 tests passed (18/18), TypeScript compile passed, and the V2 web production build passed. Pinned Playwright CLI 0.1.25 accepted Go-generated M29/M30/M31 files on desktop and 390×844 mobile; no external report requests occurred. Local browser measurements: M29 2,557 bytes parsed in 2.2 ms; M30 9,347 bytes parsed in 2.3 ms; M31 journal 11,136 bytes parsed in 2.8 ms. A metric-selection interaction measured 4.1 ms. These are one-session observations, not performance guarantees.
+
+Root `go test ./...`, `go test -race ./...`, `go vet ./...`, `go build ./...`, and three 3-second parser/status fuzz runs passed. Local full V2 `npm test` did not pass (440 failures/26 files; durable ledger, observed evidence, and provisioning unavailable); the V2 smoke check likewise failed at observed snapshot receipt initialization. The host has Node 24.21.0 while repository CI uses Node 22, and no Node 22 installation was present. `npm run lint -w web` entered Next's interactive first-time ESLint setup and exited; no lint configuration was changed. Pinned golangci-lint v2.15.0 reported 141 existing findings across unchanged Go files. Pinned govulncheck v1.10.0 reported Go standard library issues because local Go is 1.26.8; repository CI uses Go 1.26.11. These repository-wide local toolchain/backlog results do not originate in M32 files; exact-head CI and review remain required before merge.
