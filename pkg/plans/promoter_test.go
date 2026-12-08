@@ -45,7 +45,9 @@ func TestPlanHotSwapper_AlertOnlyMode(t *testing.T) {
 	// Register and set an initial active plan
 	initialPlan := NewOptionsAlphaPlan()
 	registry.Register(initialPlan)
-	registry.SetActive(initialPlan.Name())
+	if err := registry.SetActive(initialPlan.Name()); err != nil {
+		t.Fatalf("Failed to set initial active plan: %v", err)
+	}
 
 	swapper := NewPlanHotSwapper(registry, false) // Alert only mode
 	ctx := context.Background()
