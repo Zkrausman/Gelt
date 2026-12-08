@@ -120,7 +120,7 @@ func TestShadowStatusJSONIsSanitizedAndPreservesMissingness(t *testing.T) {
 	if code := writeShadowStatusJSON(shadow.NewStore(path, ""), &out, &diagnostic); code != 0 || diagnostic.Len() != 0 {
 		t.Fatalf("code=%d stderr=%q", code, diagnostic.String())
 	}
-	want := "{\"data_basis\":\"recorded_simulation_only\",\"entry_count\":3,\"open_count\":1,\"closed_count\":2,\"open_simulated_pnl_usd\":1.25,\"open_pnl_known_count\":1,\"closed_simulated_pnl_usd\":null,\"closed_pnl_known_count\":1}\n"
+	want := "{\"data_basis\":\"recorded_simulation_only\",\"entry_count\":3,\"open_count\":1,\"closed_count\":2,\"open_simulated_pnl_usd\":1.25,\"open_pnl_known_count\":1,\"closed_simulated_pnl_usd\":null,\"closed_pnl_known_count\":1,\"analytical_observation_count\":0,\"supplied_risk_within_limits_count\":0,\"supplied_risk_limit_exceeded_count\":0,\"supplied_risk_unavailable_count\":0,\"supplied_circuit_breaker_clear_count\":0,\"supplied_circuit_breaker_halted_count\":0,\"supplied_circuit_breaker_unavailable_count\":0}\n"
 	if out.String() != want || strings.Contains(out.String(), "private-") {
 		t.Fatalf("unexpected sanitized JSON: %s", out.String())
 	}
@@ -171,6 +171,23 @@ func TestShadowStatusJSONRejectsJournalAboveByteLimitBeforeDecode(t *testing.T) 
 	}
 }
 
+func TestShadowStatusFailsClosedOnCorruptObservationJournal(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tradePath := filepath.Join(home, ".gelt", "journals", "shadow_journal.json")
+	observationPath := shadow.ShadowObservationJournalPath(tradePath)
+	if err := os.MkdirAll(filepath.Dir(observationPath), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(observationPath, []byte(`[{`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := runShadowStatus([]string{"--json"}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-status: journal replay unavailable\n" {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out.String(), diagnostic.String())
+	}
+}
+
 func TestShadowStatusDefaultJournalPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -194,7 +211,7 @@ func TestShadowStatusDefaultJournalPath(t *testing.T) {
 		t.Fatalf("code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
 	}
 	out.Reset()
-	if code := runShadowStatus([]string{"--json"}, &out, &diagnostic); code != 0 || out.String() != "{\"data_basis\":\"recorded_simulation_only\",\"entry_count\":1,\"open_count\":0,\"closed_count\":1,\"open_simulated_pnl_usd\":null,\"open_pnl_known_count\":0,\"closed_simulated_pnl_usd\":-2,\"closed_pnl_known_count\":1}\n" || diagnostic.Len() != 0 {
+	if code := runShadowStatus([]string{"--json"}, &out, &diagnostic); code != 0 || out.String() != "{\"data_basis\":\"recorded_simulation_only\",\"entry_count\":1,\"open_count\":0,\"closed_count\":1,\"open_simulated_pnl_usd\":null,\"open_pnl_known_count\":0,\"closed_simulated_pnl_usd\":-2,\"closed_pnl_known_count\":1,\"analytical_observation_count\":0,\"supplied_risk_within_limits_count\":0,\"supplied_risk_limit_exceeded_count\":0,\"supplied_risk_unavailable_count\":0,\"supplied_circuit_breaker_clear_count\":0,\"supplied_circuit_breaker_halted_count\":0,\"supplied_circuit_breaker_unavailable_count\":0}\n" || diagnostic.Len() != 0 {
 		t.Fatalf("JSON code=%d out=%q diagnostic=%q", code, out.String(), diagnostic.String())
 	}
 }

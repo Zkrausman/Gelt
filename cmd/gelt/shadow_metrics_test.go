@@ -89,6 +89,20 @@ func TestShadowMetricsRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestShadowMetricsFailsClosedOnCorruptObservationSidecar(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journal.json")
+	if err := os.WriteFile(path, []byte(`[]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(shadow.ShadowObservationJournalPath(path), []byte(`[{`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out, diagnostic bytes.Buffer
+	if code := runShadowMetrics([]string{path}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "shadow-metrics: invalid_observation_journal\n" {
+		t.Fatalf("code=%d out=%q stderr=%q", code, out.String(), diagnostic.String())
+	}
+}
+
 func TestShadowMetricsHelp(t *testing.T) {
 	for _, args := range [][]string{{"help", "shadow-metrics"}, {"--help", "shadow-metrics"}, {"-h", "shadow-metrics"}, {"shadow-metrics", "--help"}, {"shadow-metrics", "-h"}} {
 		var out, diagnostic bytes.Buffer
