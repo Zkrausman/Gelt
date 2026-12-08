@@ -256,7 +256,10 @@ func TestFeatureQueryExplicitAndDegraded(t *testing.T) {
 	}
 
 	// Test 3: Metrics endpoint with empty metricSymbol should return degraded status
-	req3, _ := http.NewRequest("GET", "/api/v1/metrics", nil)
+	req3, err := http.NewRequest("GET", "/api/v1/metrics", nil)
+	if err != nil {
+		t.Fatalf("create degraded metrics request: %v", err)
+	}
 	rr3 := httptest.NewRecorder()
 	s.mux.ServeHTTP(rr3, req3)
 	if rr3.Code != http.StatusBadRequest {
