@@ -35,7 +35,21 @@ errors. No runtime contract is superseded.
 
 ## Verification
 
-Focused `go test ./pkg/config` and `go test -race ./pkg/config` passed.
-The uncapped `pkg/config` errcheck scan reports no findings, and
-`git diff --check` passed. Full repository verification and independent delta
-reviews remain pending before delivery.
+`go test ./...`, `go test -race ./...`, `go build ./...`, and `go vet ./...`
+passed on Go 1.26.8. All four repository bounded pricing/risk fuzz targets
+passed (3 seconds each). Pinned patch-only lint reported 0 issues using
+golangci-lint v2.15.0 source from the local module cache. Go proxy DNS
+timeouts prevented `go run ...@v2.15.0`; the cached source at
+`golangci-lint/v2@v2.15.0` was built locally with VCS stamping disabled, and
+that binary self-reports `(devel)` because the module cache has no Git metadata.
+The uncapped `pkg/config` errcheck scan reports no findings. `git diff
+--check` passed, and `go.mod`/`go.sum` are unchanged.
+
+Pinned govulncheck v1.10.0 on local Go 1.26.8 exits 3 with 12 reachable
+standard-library advisories fixed in Go 1.26.11, plus 2 imported-package and
+40 module advisories it reports as not called. The exact-base CI run on
+Go 1.26.11 passed: <https://github.com/Zkrausman/Gelt/actions/runs/48164926491>.
+Exact-head CI remains a delivery gate.
+
+Fresh independent and adversarial initial reviews reported no blocker/high
+findings. Final review of this closeout spec remains pending.
