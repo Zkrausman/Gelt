@@ -14,6 +14,11 @@ func setupTestDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("failed to open test db: %v", err)
 	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("failed to close test db: %v", err)
+		}
+	})
 
 	query := `
 	CREATE TABLE IF NOT EXISTS feature_cache (
@@ -43,7 +48,6 @@ func setupTestDB(t *testing.T) *sql.DB {
 
 func TestCachingProvider(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 
 	now := time.Now().Truncate(time.Second) // truncate to avoid nanosecond precision issues with sqlite
 
@@ -106,7 +110,6 @@ func TestCachingProvider(t *testing.T) {
 
 func TestCachingProviderDifferentRange(t *testing.T) {
 	db := setupTestDB(t)
-	defer db.Close()
 
 	now := time.Now().Truncate(time.Second)
 
@@ -197,7 +200,6 @@ func TestCachingProviderDisjointRanges(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			db := setupTestDB(t)
-			defer db.Close()
 
 			base := time.Date(2025, time.February, 1, 9, 0, 0, 0, time.UTC)
 			at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
@@ -259,7 +261,6 @@ func TestCachingProviderOverlappingRanges(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			db := setupTestDB(t)
-			defer db.Close()
 
 			base := time.Date(2025, time.February, 1, 9, 0, 0, 0, time.UTC)
 			at := func(minute int) time.Time { return base.Add(time.Duration(minute) * time.Minute) }
