@@ -54,12 +54,12 @@ type observationM30Basis struct {
 }
 
 type observationM30Report struct {
-	DataBasis      string                `json:"data_basis"`
-	Interpretation string                `json:"interpretation"`
-	Chain          observationM30Basis   `json:"chain"`
-	ChainReport    json.RawMessage       `json:"chain_report"`
-	Input          json.RawMessage       `json:"input"`
-	Structures     []json.RawMessage     `json:"structures"`
+	DataBasis      string              `json:"data_basis"`
+	Interpretation string              `json:"interpretation"`
+	Chain          observationM30Basis `json:"chain"`
+	ChainReport    json.RawMessage     `json:"chain_report"`
+	Input          json.RawMessage     `json:"input"`
+	Structures     []json.RawMessage   `json:"structures"`
 }
 
 type observationDefinitionInput struct {
@@ -147,8 +147,8 @@ func validObservationM29(report json.RawMessage) bool {
 		}
 	}
 	var input struct {
-		Snapshots      json.RawMessage `json:"snapshots"`
-		NextPageToken  json.RawMessage `json:"next_page_token"`
+		Snapshots     json.RawMessage `json:"snapshots"`
+		NextPageToken json.RawMessage `json:"next_page_token"`
 	}
 	if err := json.Unmarshal(value.Input, &input); err != nil || !isObjectJSON(input.Snapshots) || string(bytes.TrimSpace(input.NextPageToken)) != "null" {
 		return false
@@ -221,18 +221,7 @@ func validObservationDefinitions(raw json.RawMessage) bool {
 	seen := make(map[string]struct{}, len(value.Structures))
 	legCount := 0
 	for _, structure := range value.Structures {
-		if structure.ID == "" || len(structure.ID) > 128 || strings.TrimSpace(structure.ID) != structure.ID {
-			return false
-		}
-		expectedLegs := 2
-		switch structure.Kind {
-		case "vertical_spread", "straddle", "strangle":
-		case "iron_condor":
-			expectedLegs = 4
-		default:
-			return false
-		}
-		if len(structure.Legs) != expectedLegs {
+		if structure.ID == "" || len(structure.ID) > 128 || strings.TrimSpace(structure.ID) != structure.ID || structure.Kind == "" {
 			return false
 		}
 		if _, exists := seen[structure.ID]; exists {
@@ -244,7 +233,7 @@ func validObservationDefinitions(raw json.RawMessage) bool {
 			return false
 		}
 		for _, leg := range structure.Legs {
-			if leg.Symbol == "" || len(leg.Symbol) > 21 || leg.Quantity == 0 || leg.Quantity < -10_000 || leg.Quantity > 10_000 || leg.Multiplier < 1 || leg.Multiplier > 10_000 {
+			if leg.Symbol == "" || len(leg.Symbol) > 21 {
 				return false
 			}
 		}

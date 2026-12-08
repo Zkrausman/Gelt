@@ -35,6 +35,33 @@ func makeShadowCycleM30Report(t *testing.T) []byte {
 	return encoded
 }
 
+func makeShadowCycleM30InvalidLegReport(t *testing.T) []byte {
+	t.Helper()
+	chainRaw := makeScanSpreadM29Report(t, scanSpreadChainFixture(t, "", ""))
+	var chain scanSpreadChainReport
+	if err := json.Unmarshal(chainRaw, &chain); err != nil {
+		t.Fatal(err)
+	}
+	definitions := scanSpreadsInput{Structures: []scanSpreadDefinition{scanSpreadDefinitions().Structures[0]}}
+	definitions.Structures[0].Legs[0].Quantity = 0
+	inputRaw, err := json.Marshal(definitions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := analyzeScanSpreads(chain, chainRaw, definitions, inputRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Structures) != 1 || report.Structures[0].Status != "invalid" {
+		t.Fatalf("fixture should describe an invalid structure: %+v", report.Structures)
+	}
+	encoded, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
 func writeShadowCycleInputs(t *testing.T, dir string, report []byte, riskStatus, breakerStatus, observedAt string) (string, string) {
 	t.Helper()
 	reportPath := filepath.Join(dir, "analysis.json")
@@ -152,6 +179,23 @@ func TestShadowCycleDryRunAcceptsValidatedM30AndRejectsBadInputsWithoutJournal(t
 				t.Fatalf("code=%d receipt=%+v out=%q stderr=%q", code, receipt, out.String(), diagnostic.String())
 			}
 		})
+	}
+}
+
+func TestShadowCyclePreservesValidatedM30InvalidStructure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	reportPath, statusPath := writeShadowCycleInputs(t, t.TempDir(), makeShadowCycleM30InvalidLegReport(t),
+		"unavailable", "unavailable", "2026-12-08T20:00:00Z")
+	var out, diagnostic bytes.Buffer
+	if code := runShadowCycle([]string{"--dry-run", reportPath, statusPath}, &out, &diagnostic); code != 0 {
+		t.Fatalf("validated invalid-structure report was not preserved: code=%d stdout=%q stderr=%q", code, out.String(), diagnostic.String())
+	}
+	store := shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), "")
+	entries, err := store.LoadShadowObservations()
+	if err != nil || len(entries) != 1 || entries[0].SourceKind != "m30_scan_spreads" {
+		t.Fatalf("validated invalid-structure observation missing: entries=%d err=%v", len(entries), err)
 	}
 }
 
