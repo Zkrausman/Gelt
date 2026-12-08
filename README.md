@@ -80,6 +80,8 @@ go test ./...
 These are introductory source and help checks, not integration or operating
 acceptance. The CLI integration test suite requires separate operational
 authorization; follow [repository instructions](AGENTS.md) for delivery checks.
+Delivery CI also runs the pinned `golangci-lint` and text-mode `govulncheck`
+checks documented in [AGENTS.md](AGENTS.md).
 
 ## Usage
 
