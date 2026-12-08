@@ -5,13 +5,17 @@ const chain = {
   analysis: { data_basis: 'caller_supplied_unverified', model: 'European Black-Scholes; descriptive only', as_of: '2026-12-07T15:00:00Z', spot: 100, risk_free_rate: .03, dividend_yield: 0, max_quote_age: '5m0s', expiration_time_convention: '16:00 America/New_York on OCC expiration date', options: [
     { symbol: 'MOCK270115C00100000', expiration: '2027-01-15', type: 'call', strike: 100, bid: 4, ask: 4.2, midpoint: 4.1, quote_at: '2026-12-07T14:59:00Z', flags: [], implied_volatility: .25, delta: .5, gamma: .03, vega: .2, theta: -.04, rho: .1 },
     { symbol: 'MOCK270115C00105000', expiration: '2027-01-15', type: 'call', strike: 105, bid: null, ask: null, midpoint: null, quote_at: null, flags: ['missing_quote'], implied_volatility: null, delta: null, gamma: null, vega: null, theta: null, rho: null },
-  ] }, input: { source: 'synthetic fixture', snapshots: {} },
+  ] }, input: { source: 'synthetic fixture', snapshots: {
+    MOCK270115C00100000: { latestQuote: { bp: 4, ap: 4.2, bs: 5, as: 5, t: '2026-12-07T14:59:00Z' } },
+    MOCK270115C00105000: { latestQuote: null },
+  } },
 };
 
 describe('offline options desk report parsing and chart data', () => {
   it('keeps unavailable chain marks and uses only complete fresh quote quality legs for payoff', () => {
     const report = parseM29OptionsReport(JSON.stringify(chain));
     expect(report.options[1].midpoint).toBeNull();
+    expect(report.source_quotes['MOCK270115C00100000']?.bid_size).toBe(5);
     expect(buildChainMetricPoints(report.options, 'delta', 'all', 'all').map(point => point.y)).toEqual([.5, null]);
     const m30 = {
       data_basis: 'caller_supplied_unverified', interpretation: 'explicit_hypothetical_structure_analysis; no candidate ranking or recommendation',
@@ -26,10 +30,11 @@ describe('offline options desk report parsing and chart data', () => {
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
     parsed.structures[0].quote_coverage.available = 2;
     parsed.structures[0].model_coverage.available = 2;
-    parsed.structures[0].legs[1].liquidity_status = 'fresh_quote_quality_pass';
-    parsed.structures[0].legs[1].model_status = 'available';
-    parsed.structures[0].legs[1].midpoint = 2;
-    parsed.chain.options[1].midpoint = 2;
+    parsed.structures[0].status = 'analyzed';
+    parsed.structures[0].reasons = [];
+    Object.assign(parsed.chain.options[1], { bid: 1.9, ask: 2.1, midpoint: 2, quote_at: '2026-12-07T14:59:00Z', flags: [], implied_volatility: .3, delta: .4, gamma: .02, vega: .1, theta: -.03, rho: .08 });
+    parsed.chain.source_quotes['MOCK270115C00105000'] = { bid: 1.9, ask: 2.1, bid_size: 5, ask_size: 5, quote_at: '2026-12-07T14:59:00Z' };
+    Object.assign(parsed.structures[0].legs[1], { bid: 1.9, ask: 2.1, midpoint: 2, quote_at: '2026-12-07T14:59:00Z', liquidity_status: 'fresh_quote_quality_pass', model_status: 'available', flags: [], reasons: [] });
     const curve = buildExpirationCurve(parsed, 0, 3);
     expect(curve?.map(point => point.spot)).toEqual([0, 100, 200]);
     expect(curve?.[0].pnl).toBeCloseTo(-210);
@@ -41,6 +46,32 @@ describe('offline options desk report parsing and chart data', () => {
     parsed.structures[0].model_coverage.available = 1;
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
     parsed.structures[0].model_coverage.available = 2;
+    parsed.chain.options[1].quote_at = '2026-12-07T14:00:00Z';
+    parsed.structures[0].legs[1].quote_at = '2026-12-07T14:00:00Z';
+    parsed.chain.source_quotes['MOCK270115C00105000']!.quote_at = '2026-12-07T14:00:00Z';
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.chain.options[1].quote_at = '2026-12-07T14:59:00Z';
+    parsed.structures[0].legs[1].quote_at = '2026-12-07T14:59:00Z';
+    parsed.chain.source_quotes['MOCK270115C00105000']!.quote_at = '2026-12-07T14:59:00Z';
+    parsed.chain.options[1].flags = ['crossed_market'];
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.chain.options[1].flags = [];
+    parsed.chain.options[1].bid = 2.2;
+    parsed.chain.options[1].ask = 2;
+    parsed.structures[0].legs[1].bid = 2.2;
+    parsed.structures[0].legs[1].ask = 2;
+    parsed.chain.source_quotes['MOCK270115C00105000']!.bid = 2.2;
+    parsed.chain.source_quotes['MOCK270115C00105000']!.ask = 2;
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.chain.options[1].bid = 1.9;
+    parsed.chain.options[1].ask = 2.1;
+    parsed.structures[0].legs[1].bid = 1.9;
+    parsed.structures[0].legs[1].ask = 2.1;
+    parsed.chain.source_quotes['MOCK270115C00105000']!.bid = 1.9;
+    parsed.chain.source_quotes['MOCK270115C00105000']!.ask = 2.1;
+    parsed.chain.source_quotes['MOCK270115C00105000']!.bid_size = 0;
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.chain.source_quotes['MOCK270115C00105000']!.bid_size = 5;
     parsed.chain.options[0].strike = 101;
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
   });
@@ -50,6 +81,8 @@ describe('offline options desk report parsing and chart data', () => {
     expect(() => parseM29OptionsReport('\u00a0' + JSON.stringify(chain))).toThrow(OptionsDeskError);
     const localTime = structuredClone(chain);
     localTime.analysis.as_of = '2026-12-07T15:00:00';
+    expect(() => parseM29OptionsReport(JSON.stringify(localTime))).toThrow(OptionsDeskError);
+    localTime.analysis.as_of = '2026-02-31T15:00:00Z';
     expect(() => parseM29OptionsReport(JSON.stringify(localTime))).toThrow(OptionsDeskError);
   });
 

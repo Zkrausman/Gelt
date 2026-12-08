@@ -35,6 +35,7 @@ export type M29DeskReport = {
   risk_free_rate: number;
   max_quote_age: string;
   options: ChainOption[];
+  source_quotes: Record<string, { bid: number; ask: number; bid_size: number; ask_size: number; quote_at: string } | null>;
 };
 
 export type SpreadDefinition = {
@@ -212,7 +213,33 @@ export async function readOptionsDeskFile(file: File, maxBytes: number): Promise
 
 function validTimestamp(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 64 || !/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-](?:0\d|1\d|2[0-3]):[0-5]\d)$/.test(value)) return false;
-  return Number.isFinite(Date.parse(value)) && !Number.isNaN(new Date(value).getTime());
+  const date = value.slice(0, 10);
+  return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date && Number.isFinite(Date.parse(value));
+}
+
+function parseQuoteAge(value: string): number | null {
+  const part = /([0-9]+(?:\.[0-9]+)?)(ns|us|µs|μs|ms|s|m|h)/gy;
+  const scales: Record<string, number> = { ns: 1e-6, us: 1e-3, 'µs': 1e-3, 'μs': 1e-3, ms: 1, s: 1e3, m: 60e3, h: 3600e3 };
+  let offset = 0, milliseconds = 0;
+  while (offset < value.length) {
+    part.lastIndex = offset;
+    const match = part.exec(value);
+    if (!match) return null;
+    milliseconds += Number(match[1]) * scales[match[2]];
+    offset = part.lastIndex;
+  }
+  return offset > 0 && Number.isFinite(milliseconds) && milliseconds >= 0 && milliseconds <= 24 * 60 * 60 * 1000 ? milliseconds : null;
+}
+
+function hasFreshChainQuote(option: ChainOption, report: M29DeskReport): boolean {
+  const source = report.source_quotes[option.symbol];
+  if (option.flags.length !== 0 || option.bid === null || option.ask === null || option.midpoint === null || option.quote_at === null ||
+      option.bid <= 0 || option.ask <= option.bid || option.midpoint !== option.bid + (option.ask - option.bid) / 2 ||
+      option.implied_volatility === null || option.delta === null || option.gamma === null || option.vega === null || option.theta === null || !source ||
+      source.bid !== option.bid || source.ask !== option.ask || source.bid_size <= 0 || source.ask_size <= 0 || Date.parse(source.quote_at) !== Date.parse(option.quote_at)) return false;
+  const maxAge = parseQuoteAge(report.max_quote_age);
+  const quoteAt = Date.parse(source.quote_at), asOf = Date.parse(report.as_of);
+  return maxAge !== null && Number.isFinite(quoteAt) && Number.isFinite(asOf) && quoteAt <= asOf && asOf - quoteAt <= maxAge;
 }
 
 function parseChainOption(value: unknown): ChainOption {
@@ -241,12 +268,27 @@ export function parseM29OptionsReport(source: string): M29DeskReport {
       analysis.model !== 'European Black-Scholes; descriptive only' || analysis.dividend_yield !== 0 ||
       analysis.expiration_time_convention !== '16:00 America/New_York on OCC expiration date' ||
       !validTimestamp(analysis.as_of) || !Array.isArray(analysis.options) || analysis.options.length > 2_000) return fail();
+  const options = analysis.options.map(parseChainOption);
+  const snapshots = isRecord(root.input.snapshots) ? root.input.snapshots : {};
+  const sourceQuotes: M29DeskReport['source_quotes'] = {};
+  for (const option of options) {
+    const snapshot = recordOrNull(snapshots[option.symbol]);
+    const quote = snapshot && recordOrNull(snapshot.latestQuote);
+    if (!quote || !finite(quote.bp) || !finite(quote.ap) || !safeInteger(quote.bs) || !safeInteger(quote.as) ||
+        typeof quote.t !== 'string' || !validTimestamp(quote.t)) {
+      sourceQuotes[option.symbol] = null;
+      continue;
+    }
+    sourceQuotes[option.symbol] = { bid: quote.bp, ask: quote.ap, bid_size: quote.bs, ask_size: quote.as, quote_at: quote.t };
+  }
   return {
     data_basis: 'caller_supplied_unverified', as_of: analysis.as_of,
     spot: number(analysis.spot, 0.01, 1e6), risk_free_rate: number(analysis.risk_free_rate, -1, 1),
-    max_quote_age: string(analysis.max_quote_age, 32), options: analysis.options.map(parseChainOption),
+    max_quote_age: string(analysis.max_quote_age, 32), options, source_quotes: sourceQuotes,
   };
 }
+
+function recordOrNull(value: unknown): Record<string, unknown> | null { return isRecord(value) ? value : null; }
 
 function parseCoverage(value: unknown): MetricCoverage {
   const row = record(value);
@@ -439,9 +481,9 @@ export function buildExpirationCurve(report: M30DeskReport, structureIndex: numb
   const chain = new Map(report.chain.options.map(item => [item.symbol, item]));
   const legs = definition.legs.map((requested, index) => {
     const data = chain.get(requested.symbol), result = structure.legs[index], identity = occIdentity(requested.symbol);
-    if (!data || !identity || identity.expiration !== data.expiration || identity.side !== data.type || identity.strike !== data.strike ||
+    if (!data || !identity || identity.expiration !== data.expiration || identity.side !== data.type || identity.strike !== data.strike || !hasFreshChainQuote(data, report.chain) ||
         result.liquidity_status !== 'fresh_quote_quality_pass' || result.model_status !== 'available' || result.midpoint === null ||
-        requested.quantity === 0 || requested.multiplier <= 0 || result.midpoint !== data.midpoint) return null;
+        requested.quantity === 0 || requested.multiplier <= 0 || result.midpoint !== data.midpoint || result.bid !== data.bid || result.ask !== data.ask || result.quote_at !== data.quote_at) return null;
     return { identity, quantity: requested.quantity, multiplier: requested.multiplier, premium: result.midpoint };
   });
   if (legs.some(item => item === null)) return null;
