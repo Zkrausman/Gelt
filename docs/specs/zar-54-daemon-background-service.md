@@ -41,7 +41,7 @@ This file acts as a lightweight communication layer between the background daemo
 
 ### CLI Interface (`cmd/gelt/main.go`)
 - **`gelt shadow daemon [--interval=15m]`**: Parses the interval, instantiates the `Daemon`, and blocks on `RunBackground` until interrupted.
-- **`gelt shadow status`**: Reads the `gelt_daemon_status.json` file to report the running state, PID, cycle metrics, and total deployed capital to the console.
+- **`gelt shadow status`**: Reads `status.json` from `~/.gelt/daemon` to report the running state, PID, cycle metrics, and total deployed capital to the console.
 
 ## Telemetry Persistence
 `Daemon.publishCycle` calls `writeTelemetry` before publishing the matching
