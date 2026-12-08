@@ -145,6 +145,9 @@ func main() {
 	case "scan-spreads":
 		os.Exit(runScanSpreads(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "shadow-cycle":
+		os.Exit(runShadowCycle(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "paper-account":
 		os.Exit(runPaperAccount(os.Args[2:], os.Stdout, os.Stderr))
 
