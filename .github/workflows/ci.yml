@@ -48,5 +48,12 @@ jobs:
       - name: Execute tests
         run: go test -v -race ./...
 
+      - name: Run bounded numerical fuzz targets
+        run: |
+          go test -run=^$ -fuzz=FuzzCalculateGreeksInvariants -fuzztime=3s -parallel=2 ./pkg/pricing
+          go test -run=^$ -fuzz=FuzzVerticalSpreadPayoffBounds -fuzztime=3s -parallel=2 ./pkg/pricing
+          go test -run=^$ -fuzz=FuzzIronCondorPayoffBounds -fuzztime=3s -parallel=2 ./pkg/pricing
+          go test -run=^$ -fuzz=FuzzPortfolioRiskDescriptiveLimits -fuzztime=3s -parallel=2 ./pkg/risk
+
       - name: Vet Go packages
         run: go vet ./...
