@@ -17,17 +17,19 @@ func TestRedditClient_FetchSubreddit(t *testing.T) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/access_token") {
 			// Mock authentication response
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]interface{}{
+			if err := json.NewEncoder(w).Encode(map[string]interface{}{
 				"access_token": "mock_token",
 				"expires_in":   3600,
-			})
+			}); err != nil {
+				t.Errorf("encode mock authentication response: %v", err)
+			}
 			return
 		}
 
 		if strings.HasPrefix(r.URL.Path, "/r/wallstreetbets/hot.json") {
 			// Mock reddit API response
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{
+			if _, err := w.Write([]byte(`{
 				"data": {
 					"children": [
 						{
@@ -40,7 +42,9 @@ func TestRedditClient_FetchSubreddit(t *testing.T) {
 						}
 					]
 				}
-			}`))
+			}`)); err != nil {
+				t.Errorf("write mock subreddit response: %v", err)
+			}
 			return
 		}
 
@@ -88,17 +92,19 @@ func TestRedditEngine_StartPolling(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/access_token") {
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]interface{}{
+			if err := json.NewEncoder(w).Encode(map[string]interface{}{
 				"access_token": "mock_token",
 				"expires_in":   3600,
-			})
+			}); err != nil {
+				t.Errorf("encode mock authentication response: %v", err)
+			}
 			return
 		}
 
 		if strings.HasPrefix(r.URL.Path, "/r/options/hot.json") {
 			callCount.Add(1)
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{
+			if _, err := w.Write([]byte(`{
 				"data": {
 					"children": [
 						{
@@ -111,7 +117,9 @@ func TestRedditEngine_StartPolling(t *testing.T) {
 						}
 					]
 				}
-			}`))
+			}`)); err != nil {
+				t.Errorf("write mock polling response: %v", err)
+			}
 			return
 		}
 		http.NotFound(w, r)
