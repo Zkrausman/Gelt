@@ -2,6 +2,11 @@
   "name": "gelt-offline-research-browser-tests",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node run.mjs --offline-test-only" },
-  "devDependencies": { "@playwright/test": "1.56.1" }
+  "scripts": {
+    "test": "node run.mjs --offline-test-only"
+  },
+  "devDependencies": {
+    "@playwright/cli": "0.1.25",
+    "@playwright/test": "1.56.1"
+  }
 }
