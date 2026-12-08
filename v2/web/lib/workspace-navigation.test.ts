@@ -9,6 +9,7 @@ const destinations = [
   ['/research', 'Evidence'],
   ['/orders', 'Readiness'],
   ['/simulation', 'Synthetic test results'],
+  ['/options-desk', 'Options desk'],
   ['/backtest-risk', 'Backtest &amp; Portfolio Risk'],
   ['/payoff-stress', 'Payoff &amp; Stress Grid'],
   ['/history', 'History'],
@@ -19,7 +20,7 @@ const links = (markup: string) => [...markup.matchAll(/<a\b[^>]*>[^<]*<\/a>/g)].
 const current = (markup: string) => links(markup).filter(link => link.includes('aria-current="page"'));
 
 describe('offline shared navigation current-page indication', () => {
-  it.each(destinations)('N01–N08 indicates only the matching existing route %s', (path) => {
+  it.each(destinations)('indicates only the matching existing route %s', (path) => {
     const html = render(path);
     expect(current(html)).toHaveLength(1);
     expect(current(html)[0]).toContain(`href="${path}"`);

@@ -26,6 +26,7 @@ export default function Home() {
       <p><Link href="/options-fixture">Fictional option-chain examples</Link> — offline educational observations only, no actual market data.</p>
       <p><Link href="/backtest-risk">Backtest &amp; Portfolio Greeks / Risk</Link> — explicitly selected M19/M20 offline reports with provenance and unavailable states.</p>
       <p><Link href="/payoff-stress">Payoff &amp; Stress-Test Grid</Link> — explicitly selected M22/M23 offline outputs with unbounded and missing states.</p>
+      <p><Link href="/options-desk">Options desk</Link> — local M29/M30 analytical reports and M31 observation journals, supplied evidence only.</p>
       <p><Link href="/report-directory">Saved CLI reports</Link> — read-only local report viewer for options-chain, risk-report, stress-test and shadow-status JSON.</p>
       <p>Start with a permitted viewer session when a protected view requires one. Viewing evidence grants no order or promotion authority.</p>
     </section>
