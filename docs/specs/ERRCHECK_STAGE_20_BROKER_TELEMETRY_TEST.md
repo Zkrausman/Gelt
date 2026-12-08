@@ -32,7 +32,9 @@ credentials, external provider, or telemetry production path is introduced.
 
 ## Verification
 
-On candidate `ac6b1f10431c31130a25d2e2e7024cf42259b49a`, focused
+Verification ran on implementation candidate
+`ac6b1f10431c31130a25d2e2e7024cf42259b49a`; final report-only commit is
+`1a87eee8a1ce560c6cf3e3590e47cf81b49a7026`. Focused
 `go test ./pkg/broker`, `go test ./...`, `go test -race ./...`, `go build ./...`,
 and `go vet ./...` passed on Go 1.26.8. The four bounded pricing/risk fuzz
 targets (`FuzzCalculateGreeksInvariants`, `FuzzVerticalSpreadPayoffBounds`,
