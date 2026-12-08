@@ -179,7 +179,9 @@ func TestThneedBackend_QueueFull(t *testing.T) {
 		t.Error("Expected fallback Log to be called due to queue full")
 	}
 
-	backend.Flush(ctx)
+	if err := backend.Flush(ctx); err != nil {
+		t.Fatalf("flush failed: %v", err)
+	}
 }
 
 func TestThneedBackend_MkdirError(t *testing.T) {
@@ -188,11 +190,19 @@ func TestThneedBackend_MkdirError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create temp file: %v", err)
 	}
-	defer os.Remove(file.Name())
+	defer func() {
+		if err := os.Remove(file.Name()); err != nil {
+			t.Errorf("failed to remove temporary file: %v", err)
+		}
+	}()
 
 	fallback := &mockFallback{}
 	backend := NewThneedBackend(file.Name()+"/invalid_dir", true, fallback)
-	defer backend.Flush(context.Background())
+	defer func() {
+		if err := backend.Flush(context.Background()); err != nil {
+			t.Errorf("flush failed during cleanup: %v", err)
+		}
+	}()
 
 	ctx := context.Background()
 	event := TradeTelemetryEvent{
@@ -215,7 +225,9 @@ func TestThneedBackend_LogTradeClosed(t *testing.T) {
 	backend := NewThneedBackend(t.TempDir(), true, nil)
 
 	// Close it
-	backend.Flush(context.Background())
+	if err := backend.Flush(context.Background()); err != nil {
+		t.Fatalf("flush failed: %v", err)
+	}
 
 	ctx := context.Background()
 	event := TradeTelemetryEvent{
