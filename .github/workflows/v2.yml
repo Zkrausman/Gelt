@@ -69,6 +69,34 @@ jobs:
           version="$(npm --prefix tests/research-browser exec -- playwright-cli --version)"
           test "$version" = "0.1.25"
           printf 'Verified Playwright CLI %s\n' "$version"
+      - name: Set up pinned Go for M32 synthetic report fixtures
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Generate M29/M30/M31 UI fixtures through the offline CLI pipeline
+        run: go test ./cmd/gelt -run TestM33MultiExpirySuppliedAnalyticsJournalRoundTrip -count=1
+        env:
+          GELT_OPTIONS_DESK_FIXTURE_DIR: ${{ runner.temp }}/gelt-options-desk-${{ github.sha }}
+      - name: M32 supplied-report options desk browser acceptance
+        run: |
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$browser" && test -x "$browser"
+          GELT_TEST_BROWSER_PATH="$browser" node tests/research-browser/options-desk.mjs --offline-test-only
+        env:
+          NODE_ENV: test
+          GELT_OFFLINE_OPTIONS_DESK: fixture-only
+          GELT_OPTIONS_DESK_FIXTURE_DIR: ${{ runner.temp }}/gelt-options-desk-${{ github.sha }}
+          GELT_OPTIONS_DESK_SCREENSHOTS: ${{ runner.temp }}/gelt-options-desk-screenshots-${{ github.sha }}
+      - name: Retain M32 supplied-report desk browser screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: m32-options-desk-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/gelt-options-desk-screenshots-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 7
       - name: M21 offline backtest and portfolio risk responsive browser acceptance
         run: node tests/research-browser/backtest-risk.mjs --offline-test-only
         env:

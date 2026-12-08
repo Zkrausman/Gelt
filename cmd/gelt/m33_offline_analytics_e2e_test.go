@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -200,11 +201,58 @@ func TestM33MultiExpirySuppliedAnalyticsJournalRoundTrip(t *testing.T) {
 	if _, err := os.Stat(tradePath); !os.IsNotExist(err) {
 		t.Fatalf("offline observation created or modified trade journal: %v", err)
 	}
+	m33ExportOptionsDeskFixtures(t, enrichedOutput.Bytes(), spreadOutput.Bytes(), entries)
 	receiptOutput.Reset()
 	diagnostic.Reset()
 	if code := runShadowCycle([]string{"--dry-run", m30Path, statusPath}, &receiptOutput, &diagnostic); code != 0 || diagnostic.Len() != 0 || !bytes.Contains(receiptOutput.Bytes(), []byte(`"already_present":true`)) {
 		t.Fatalf("M31 identical observation replay was not idempotent: code=%d receipt=%q stderr=%q", code, receiptOutput.String(), diagnostic.String())
 	}
+}
+
+func m33ExportOptionsDeskFixtures(t *testing.T, m29, m30 []byte, entries []shadow.ShadowObservation) {
+	t.Helper()
+	dir := os.Getenv("GELT_OPTIONS_DESK_FIXTURE_DIR")
+	if dir == "" {
+		return
+	}
+	destination, err := filepath.Abs(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{os.TempDir()}
+	if runnerTemp := os.Getenv("RUNNER_TEMP"); runnerTemp != "" {
+		allowed = append(allowed, runnerTemp)
+	}
+	insideTemp := false
+	for _, root := range allowed {
+		absoluteRoot, rootErr := filepath.EvalSymlinks(root)
+		if rootErr != nil {
+			continue
+		}
+		if filepath.Dir(destination) == absoluteRoot && strings.HasPrefix(filepath.Base(destination), "gelt-options-desk-") {
+			insideTemp = true
+			break
+		}
+	}
+	if !insideTemp {
+		t.Fatalf("browser fixture output must be a dedicated directory below the system temp root: %q", destination)
+	}
+	//nolint:gosec // G703: an exclusive directory directly under a canonical temp root; no pre-existing path is followed.
+	if err := os.Mkdir(destination, 0700); err != nil {
+		t.Fatal(err)
+	}
+	m31, err := json.MarshalIndent(entries, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The directory is an exclusive, mode-0700 child of a canonical temp root;
+	// names are fixed, so these are confined test fixture outputs.
+	//nolint:gosec // G703: directory is exclusively created under a canonical temp root; filenames are constants.
+	m33Write(t, filepath.Join(destination, "m29-enriched.json"), m29)
+	//nolint:gosec // G703: directory is exclusively created under a canonical temp root; filenames are constants.
+	m33Write(t, filepath.Join(destination, "m30-spreads.json"), m30)
+	//nolint:gosec // G703: directory is exclusively created under a canonical temp root; filenames are constants.
+	m33Write(t, filepath.Join(destination, "m31-observations.json"), m31)
 }
 
 func m33SyntheticChain(t *testing.T, contracts []m33Contract) ([]byte, map[string]float64) {
@@ -271,6 +319,7 @@ func m33Straddle(id, callSymbol, putSymbol string) scanSpreadDefinition {
 
 func m33Write(t *testing.T, path string, data []byte) {
 	t.Helper()
+	//nolint:gosec // G703: callers use fresh test temp paths or the validated exclusive M33 fixture directory.
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
