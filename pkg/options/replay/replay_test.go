@@ -384,7 +384,7 @@ func canonicalUTC(raw string) (time.Time, bool) {
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }
 
-func readBoundedRegularFile(path string) ([]byte, error) {
+func readBoundedRegularFile(path string) (contents []byte, retErr error) {
 	if !cleanAbsolutePath(path) {
 		return nil, ErrReplayFixtureInvalid
 	}
@@ -392,7 +392,12 @@ func readBoundedRegularFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, ErrReplayFixtureInvalid
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && retErr == nil {
+			contents = nil
+			retErr = ErrReplayFixtureInvalid
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
 		return nil, ErrReplayFixtureInvalid
