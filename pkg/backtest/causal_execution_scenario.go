@@ -16,8 +16,6 @@ const (
 
 	ExecutionScenarioInvalidScenario         CausalErrorCode = "invalid_execution_scenario"
 	ExecutionScenarioInsufficientExitFeeCash CausalErrorCode = "insufficient_exit_fee_cash"
-
-	executionScenarioRateDenominator = int64(10000)
 )
 
 // ExecutionScenario is mandatory declared model input. Neither field is inferred

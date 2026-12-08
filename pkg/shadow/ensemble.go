@@ -952,54 +952,6 @@ func scoreForSignal(sig string) float64 {
 	}
 }
 
-// ── Inline lightweight indicator implementations ─────────────────────────────
-func emaOf(prices []float64, period int) float64 {
-	if len(prices) < period {
-		return prices[len(prices)-1]
-	}
-	k := 2.0 / float64(period+1)
-	ema := prices[0]
-	for _, p := range prices[1:] {
-		ema = p*k + ema*(1-k)
-	}
-	return ema
-}
-func rsiOf(prices []float64, period int) float64 {
-	if len(prices) < period+1 {
-		return 50.0
-	}
-	var gains, losses float64
-	for i := len(prices) - period; i < len(prices); i++ {
-		delta := prices[i] - prices[i-1]
-		if delta > 0 {
-			gains += delta
-		} else {
-			losses -= delta
-		}
-	}
-	avgG := gains / float64(period)
-	avgL := losses / float64(period)
-	if avgL == 0 {
-		return 100.0
-	}
-	rs := avgG / avgL
-	return 100.0 - (100.0 / (1.0 + rs))
-}
-func vwapOf(closes, volumes []float64) float64 {
-	n := len(closes)
-	if n == 0 {
-		return 0
-	}
-	var cumPV, cumV float64
-	for i := 0; i < n; i++ {
-		cumPV += closes[i] * volumes[i]
-		cumV += volumes[i]
-	}
-	if cumV == 0 {
-		return closes[n-1]
-	}
-	return cumPV / cumV
-}
 func (e *EnsembleEngine) now() time.Time {
 	if e.timeFunc != nil {
 		return e.timeFunc()
