@@ -19,7 +19,8 @@ dependencies.
 - `BenchmarkCalculate` prices one fixed European call; `BenchmarkImpliedVolatility`
   solves IV for that same call's calculated price.
 - `BenchmarkAnalyzeOptionPositions` analyzes eight supplied call/put lots over
-  eight seven-day chain snapshots, producing 64 marks.
+  eight seven-day chain snapshots, producing eight portfolio marks with 64
+  position marks total.
 - `BenchmarkAnalyzeOptionStress3D` uses the existing four-position fixture and
   a 3 × 3 × 2 grid (18 scenarios).
 - `BenchmarkAnalyzeOptionStress3DAtExpiration` uses the same fixture with the
@@ -47,6 +48,20 @@ observed timing ranges. Other workload timing ranges overlap, so no general
 pricing, backtest, or stress throughput improvement is claimed.
 The backtest baseline ranged from 25,440 to 25,442 B/op; all other per-row
 allocation measurements were invariant across repetitions.
+
+## Raw five-run samples
+
+Each entry is `ns/op / B/op / allocs/op`, in the same order as the commands
+below. These samples are retained so the medians, ranges, and allocation counts
+can be independently checked.
+
+| Workload | Before samples | After samples |
+| --- | --- | --- |
+| Pricing Calculate | `155.7/0/0, 157.7/0/0, 156.3/0/0, 157.7/0/0, 156.4/0/0` | `155.5/0/0, 155.5/0/0, 156.0/0/0, 155.5/0/0, 158.3/0/0` |
+| Pricing IV | `6986/0/0, 7060/0/0, 7059/0/0, 6995/0/0, 7028/0/0` | `7022/0/0, 6999/0/0, 7025/0/0, 7098/0/0, 6999/0/0` |
+| Backtest positions | `506942/25442/221, 508109/25440/221, 557674/25440/221, 521523/25440/221, 518652/25440/221` | `506710/25440/221, 523944/25440/221, 512547/25440/221, 508424/25440/221, 492127/25440/221` |
+| Stress 3D complete | `67390/6232/75, 72107/6232/75, 82336/6232/75, 67956/6232/75, 66120/6232/75` | `69499/6232/75, 75316/6232/75, 80491/6232/75, 68612/6232/75, 59037/6232/75` |
+| Stress 3D at expiration | `83717/12304/210, 70789/12304/210, 87203/12304/210, 80118/12304/210, 80960/12304/210` | `45325/8272/102, 62257/8272/102, 63999/8272/102, 59831/8272/102, 63732/8272/102` |
 
 # Allocation change
 
