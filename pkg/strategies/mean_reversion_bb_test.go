@@ -11,7 +11,9 @@ func TestMeanReversionBBStrategy_Name(t *testing.T) {
 	s := NewMeanReversionBBStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	s.Init(registry)
+	if err := s.Init(registry); err != nil {
+		t.Fatalf("failed to initialize MeanReversionBB strategy: %v", err)
+	}
 	if s.Name() != "MeanReversionBB" {
 		t.Errorf("expected MeanReversionBB, got %s", s.Name())
 	}
@@ -21,7 +23,9 @@ func TestMeanReversionBBStrategy_Description(t *testing.T) {
 	s := NewMeanReversionBBStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	s.Init(registry)
+	if err := s.Init(registry); err != nil {
+		t.Fatalf("failed to initialize MeanReversionBB strategy: %v", err)
+	}
 	if s.Description() == "" {
 		t.Error("expected description to be populated")
 	}
@@ -31,7 +35,9 @@ func TestMeanReversionBBStrategy_Evaluate(t *testing.T) {
 	s := NewMeanReversionBBStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	s.Init(registry)
+	if err := s.Init(registry); err != nil {
+		t.Fatalf("failed to initialize MeanReversionBB strategy: %v", err)
+	}
 
 	tests := []struct {
 		name          string

@@ -13,7 +13,9 @@ func TestVerticalSpreadStrategy_Evaluate(t *testing.T) {
 	strat := NewVerticalSpreadStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize VerticalSpread strategy: %v", err)
+	}
 
 	// Create some dummy data (need at least 50 points for MACD/EMA to initialize properly)
 	closes := make([]float64, 100)
@@ -54,7 +56,9 @@ func TestVerticalSpreadStrategy_EvaluateSpreadOrder(t *testing.T) {
 	strat := NewVerticalSpreadStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize VerticalSpread strategy: %v", err)
+	}
 
 	validLongCall := options.OptionContract{
 		Symbol:        "SPY240119C00400000",

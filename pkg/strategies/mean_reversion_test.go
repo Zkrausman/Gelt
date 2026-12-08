@@ -12,7 +12,9 @@ func TestMeanReversionStrategy_Evaluate(t *testing.T) {
 	strat := NewMeanReversionStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize MeanReversion strategy: %v", err)
+	}
 
 	tests := []struct {
 		name       string
@@ -149,7 +151,9 @@ func TestMeanReversionStrategy_Info(t *testing.T) {
 	strat := NewMeanReversionStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("failed to initialize MeanReversion strategy: %v", err)
+	}
 	if strat.Name() != "MeanReversion" {
 		t.Errorf("Name() = %v, want MeanReversion", strat.Name())
 	}
