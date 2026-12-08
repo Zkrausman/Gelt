@@ -90,7 +90,7 @@ func TestComparisonFundingAndPrecedence(t *testing.T) {
 	s.FixedFee = "9.99999999"
 	s.FeeBps = "10000"
 	e, callback := comparisonFixture()
-	r, err := e.RunComparisonCausal(nil, "TEST", causalBars(21), "0", s)
+	r, err := e.RunComparisonCausal(context.TODO(), "TEST", causalBars(21), "0", s)
 	comparisonError(t, r, err, CausalNumericRange, 20)
 	if len(callback.calls) != 0 {
 		t.Fatal("evaluated before fatal control")
@@ -107,7 +107,7 @@ func TestComparisonFundingAndPrecedence(t *testing.T) {
 	bars[20].High = 1000000
 	s = comparisonScenario()
 	s.BuyAdverseBps = "1"
-	r, err = e.RunComparisonCausal(nil, "TEST", bars, "0", s)
+	r, err = e.RunComparisonCausal(context.TODO(), "TEST", bars, "0", s)
 	comparisonError(t, r, err, CausalNumericRange, 20)
 	if len(callback.calls) != 0 {
 		t.Fatal("funding hid range")
@@ -119,7 +119,7 @@ func TestComparisonOneStrategyReplayAndCompatibility(t *testing.T) {
 		bars := causalBars(n)
 		e, s := comparisonFixture()
 		s.keepPrefix = true
-		r, err := e.RunComparisonCausal(nil, "TEST", bars, "100", comparisonScenario())
+		r, err := e.RunComparisonCausal(context.TODO(), "TEST", bars, "100", comparisonScenario())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,7 +136,7 @@ func TestComparisonOneStrategyReplayAndCompatibility(t *testing.T) {
 			}
 		}
 		old, _ := comparisonFixture()
-		reference, err := old.RunExecutionScenarioCausal(nil, "TEST", bars, "100", comparisonScenario())
+		reference, err := old.RunExecutionScenarioCausal(context.TODO(), "TEST", bars, "100", comparisonScenario())
 		if err != nil || !reflect.DeepEqual(r.Strategy, reference) {
 			t.Fatal("old API changed")
 		}
@@ -146,7 +146,7 @@ func TestComparisonOneStrategyReplayAndCompatibility(t *testing.T) {
 		s.name = "PRIVATE"
 		return causalCompleteSignal("BreakoutVol", symbol, at), nil
 	}
-	r, err := e.RunComparisonCausal(nil, "TEST", causalBars(21), "100", comparisonScenario())
+	r, err := e.RunComparisonCausal(context.TODO(), "TEST", causalBars(21), "100", comparisonScenario())
 	if err == nil || !reflect.DeepEqual(r, ComparisonCausalResult{}) || len(s.calls) != 1 {
 		t.Fatal("identity/retry")
 	}
@@ -191,7 +191,7 @@ func TestComparisonDomainFailures(t *testing.T) {
 			cash := "100"
 			scenario := comparisonScenario()
 			tc.edit(e, bars, &cash, &scenario)
-			r, err := e.RunComparisonCausal(nil, "TEST", bars, cash, scenario)
+			r, err := e.RunComparisonCausal(context.TODO(), "TEST", bars, cash, scenario)
 			comparisonError(t, r, err, tc.code, tc.index)
 			if len(s.calls) != 0 {
 				t.Fatal("callback before validation")
@@ -200,7 +200,7 @@ func TestComparisonDomainFailures(t *testing.T) {
 	}
 	for _, n := range []int{0, 10001} {
 		e, _ := comparisonFixture()
-		r, err := e.RunComparisonCausal(nil, "TEST", causalBars(n), "100", comparisonScenario())
+		r, err := e.RunComparisonCausal(context.TODO(), "TEST", causalBars(n), "100", comparisonScenario())
 		if err == nil || !reflect.DeepEqual(r, ComparisonCausalResult{}) {
 			t.Fatal("bar bound")
 		}
@@ -260,7 +260,7 @@ func TestComparisonIndependentQuoteAndFeeOracles(t *testing.T) {
 				bars[i].Close = price
 			}
 			e, _ := comparisonFixture()
-			r, err := e.RunComparisonCausal(nil, "TEST", bars, "100", s)
+			r, err := e.RunComparisonCausal(context.TODO(), "TEST", bars, "100", s)
 			// High-priced, lower-principal lots may violate the existing minimum
 			// quantity. That rejection must not be hidden by cash or rounded up.
 			target := (int64(1000000000) - 12345678) * 10000 / (10000 + mustComparisonInt(rate))
@@ -294,11 +294,11 @@ func TestComparisonIndependentQuoteAndFeeOracles(t *testing.T) {
 
 func TestComparisonTypedNilAndSanitizedFailure(t *testing.T) {
 	var strategy *causalTestStrategy
-	r, err := NewStrategyEngine(strategy).RunComparisonCausal(nil, "TEST", causalBars(21), "100", comparisonScenario())
+	r, err := NewStrategyEngine(strategy).RunComparisonCausal(context.TODO(), "TEST", causalBars(21), "100", comparisonScenario())
 	comparisonError(t, r, err, CausalInvalidEvaluator, -1)
 	e, s := comparisonFixture()
 	e.plan = &causalTestPlan{name: "Plan"}
-	r, err = e.RunComparisonCausal(nil, "TEST", causalBars(21), "100", comparisonScenario())
+	r, err = e.RunComparisonCausal(context.TODO(), "TEST", causalBars(21), "100", comparisonScenario())
 	comparisonError(t, r, err, CausalInvalidEvaluator, -1)
 	if len(s.calls) != 0 {
 		t.Fatal("invalid evaluator called")
@@ -307,7 +307,7 @@ func TestComparisonTypedNilAndSanitizedFailure(t *testing.T) {
 	s.fn = func(context.Context, time.Time, string, []float64, []float64) (strategies.StrategySignal, error) {
 		return strategies.StrategySignal{}, errors.New("PRIVATE_CALLBACK_SECRET")
 	}
-	r, err = e.RunComparisonCausal(nil, "TEST", causalBars(21), "100", comparisonScenario())
+	r, err = e.RunComparisonCausal(context.TODO(), "TEST", causalBars(21), "100", comparisonScenario())
 	comparisonError(t, r, err, CausalEvaluatorError, 19)
 	if err.Error() != "causal comparison: evaluator_error" || len(s.calls) != 1 {
 		t.Fatal("raw error or retry")

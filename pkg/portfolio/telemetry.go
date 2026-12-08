@@ -118,26 +118,56 @@ func (st SessionTelemetry) FormatDashboard() string {
 	}
 
 	var sb strings.Builder
+	writeFormatted := func(format string, values ...any) bool {
+		_, err := fmt.Fprintf(&sb, format, values...)
+		return err == nil
+	}
 	sb.WriteString("================================================================================\n")
 	sb.WriteString("  GELT SESSION TELEMETRY & PORTFOLIO DASHBOARD (v0.1.0)\n")
 	sb.WriteString("================================================================================\n")
-	sb.WriteString(fmt.Sprintf("  Account ID:            %s\n", st.AccountID))
-	sb.WriteString(fmt.Sprintf("  Account Value:         $%.2f USD\n", st.AccountValue))
-	sb.WriteString(fmt.Sprintf("  Available Cash:        $%.2f USD\n", st.CashBalance))
-	sb.WriteString(fmt.Sprintf("  Buying Power:          $%.2f USD\n", st.BuyingPower))
+	if !writeFormatted("  Account ID:            %s\n", st.AccountID) {
+		return ""
+	}
+	if !writeFormatted("  Account Value:         $%.2f USD\n", st.AccountValue) {
+		return ""
+	}
+	if !writeFormatted("  Available Cash:        $%.2f USD\n", st.CashBalance) {
+		return ""
+	}
+	if !writeFormatted("  Buying Power:          $%.2f USD\n", st.BuyingPower) {
+		return ""
+	}
 	sb.WriteString("\n-- SESSION PERFORMANCE ---------------------------------------------------------\n")
-	sb.WriteString(fmt.Sprintf("  Starting Capital:      $%.2f USD\n", st.StartingCapital))
-	sb.WriteString(fmt.Sprintf("  Realized PnL:          %s$%.2f (%s%.2f%%)\n", realizedSign, st.RealizedPnL, realizedSign, realizedPct))
-	sb.WriteString(fmt.Sprintf("  Unrealized PnL:        %s$%.2f\n", unrealizedSign, st.UnrealizedPnL))
-	sb.WriteString(fmt.Sprintf("  Win / Loss Record:     %d Wins / %d Losses (%.1f%% Win Rate)\n", st.WinCount, st.LossCount, winRate))
+	if !writeFormatted("  Starting Capital:      $%.2f USD\n", st.StartingCapital) {
+		return ""
+	}
+	if !writeFormatted("  Realized PnL:          %s$%.2f (%s%.2f%%)\n", realizedSign, st.RealizedPnL, realizedSign, realizedPct) {
+		return ""
+	}
+	if !writeFormatted("  Unrealized PnL:        %s$%.2f\n", unrealizedSign, st.UnrealizedPnL) {
+		return ""
+	}
+	if !writeFormatted("  Win / Loss Record:     %d Wins / %d Losses (%.1f%% Win Rate)\n", st.WinCount, st.LossCount, winRate) {
+		return ""
+	}
 	sb.WriteString("\n-- RISK & GOVERNANCE AUDIT -----------------------------------------------------\n")
-	sb.WriteString(fmt.Sprintf("  Active Positions:      %d / %d Max Positions\n", st.ActivePositions, st.MaxPositions))
-	sb.WriteString(fmt.Sprintf("  Daily Loss Used:       $%.2f / $%.2f Cap (%.1f%% used)\n", st.DailyLossUsed, st.DailyLossCap, dailyLossPct))
-	sb.WriteString(fmt.Sprintf("  Trailing Stop Enforced: %.1f%%\n", st.TrailingStopPct))
+	if !writeFormatted("  Active Positions:      %d / %d Max Positions\n", st.ActivePositions, st.MaxPositions) {
+		return ""
+	}
+	if !writeFormatted("  Daily Loss Used:       $%.2f / $%.2f Cap (%.1f%% used)\n", st.DailyLossUsed, st.DailyLossCap, dailyLossPct) {
+		return ""
+	}
+	if !writeFormatted("  Trailing Stop Enforced: %.1f%%\n", st.TrailingStopPct) {
+		return ""
+	}
 	sb.WriteString("  Options Status:        DISABLED (Equities Only)\n")
 	sb.WriteString("\n-- SYSTEM & THNEED SYNC --------------------------------------------------------\n")
-	sb.WriteString(fmt.Sprintf("  Robinhood MCP:         CONNECTED (%dms round-trip)\n", st.MCPLatencyMs))
-	sb.WriteString(fmt.Sprintf("  Thneed Journal:        %d Trade Rationales Logged\n", st.JournalCount))
+	if !writeFormatted("  Robinhood MCP:         CONNECTED (%dms round-trip)\n", st.MCPLatencyMs) {
+		return ""
+	}
+	if !writeFormatted("  Thneed Journal:        %d Trade Rationales Logged\n", st.JournalCount) {
+		return ""
+	}
 	sb.WriteString("================================================================================\n")
 
 	return sb.String()

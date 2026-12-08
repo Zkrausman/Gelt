@@ -450,20 +450,21 @@ func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []f
 				}
 			}
 			if evalErr != nil {
-				if e.cfg.AIFailurePolicy == "disable_strategy" {
+				switch e.cfg.AIFailurePolicy {
+				case "disable_strategy":
 					e.disabledMu.Lock()
 					e.disabled[stratName] = true
 					e.disabledMu.Unlock()
 					fmt.Printf("[AI FAILURE] Strategy %s disabled due to recurring API errors: %v\n", stratName, evalErr)
 					sig = "HOLD"
 					rationale = "AI bridge failed, strategy disabled"
-				} else if e.cfg.AIFailurePolicy == "exit" || e.cfg.AIFailurePolicy == "halt_daemon" {
+				case "exit", "halt_daemon":
 					fmt.Printf("[AI FAILURE] Halting daemon due to recurring API errors: %v\n", evalErr)
 					e.disabledMu.Lock()
 					e.disabled["__FATAL_EXIT__"] = true
 					e.disabledMu.Unlock()
 					return
-				} else if e.cfg.AIFailurePolicy == "alert_and_hold" {
+				case "alert_and_hold":
 					fmt.Printf("[AI FAILURE] Alert: Strategy %s encountered recurring API errors: %v\n", stratName, evalErr)
 					sig = "HOLD"
 					rationale = "AI bridge failed, holding"
@@ -708,7 +709,8 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 				return scanErr
 			}
 			for _, s := range sigs {
-				if s.Signal == "BUY" {
+				switch s.Signal {
+				case "BUY":
 					if e.cfg.DurationMode == "session" && equityClosed && !strings.EqualFold(s.AssetClass, "CRYPTO") {
 						// Apply the off-RTH safety reason before duplicate detection so the
 						// persisted signal truthfully records why entry was prohibited.
@@ -729,7 +731,8 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 						}
 					}
 				}
-				if s.Signal == "BUY" {
+				switch s.Signal {
+				case "BUY":
 					if preClose && !strings.EqualFold(s.AssetClass, "CRYPTO") {
 						s.Signal = "HOLD"
 						s.Rationale = "[PRE-CLOSE SWEEP] New long entry blocked after 15:50 ET. " + s.Rationale
@@ -797,7 +800,7 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 							e.alert(trade, "BUY_SIGNAL")
 						}
 					}
-				} else if s.Signal == "SELL" {
+				case "SELL":
 					trades, err := e.store.Load()
 					if err != nil {
 						slog.Error("shadow sell journal load failed; halting session", "error", err)

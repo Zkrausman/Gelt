@@ -58,7 +58,7 @@ func TestBacktestCausalFundedActualRouteAndMandatoryCapital(t *testing.T) {
 		{"100.00000000", "90.00000000", "100.00000000", 1, 0, "present", false},
 	} {
 		t.Run(test.capital, func(t *testing.T) {
-			code, output, diagnostic := fundedCLITestRun(nil,
+			code, output, diagnostic := fundedCLITestRun(context.TODO(),
 				"BreakoutVol", "TEST", path, test.capital)
 			if code != 0 || diagnostic != "" {
 				t.Fatalf("actual route failed: %d %q", code, diagnostic)
@@ -106,14 +106,14 @@ func TestBacktestCausalFundedActualRouteAndMandatoryCapital(t *testing.T) {
 		{"BreakoutVol", "TEST", path},
 		{"BreakoutVol", "TEST", path, "100", "PRIVATE_EXTRA"},
 	} {
-		code, output, diagnostic := fundedCLITestRun(nil, args...)
+		code, output, diagnostic := fundedCLITestRun(context.TODO(), args...)
 		if code == 0 || output != "" ||
 			diagnostic != fundedCLIUsage+"backtest-causal-funded: invalid_arguments\n" {
 			t.Fatalf("argument handling differs: %d %q %q", code, output, diagnostic)
 		}
 	}
 	for _, target := range []string{"", "breakoutvol", "DefaultPlan", "PRIVATE_TARGET\nsecret"} {
-		code, output, diagnostic := fundedCLITestRun(nil, target, "TEST", path, "100")
+		code, output, diagnostic := fundedCLITestRun(context.TODO(), target, "TEST", path, "100")
 		if code == 0 || output != "" ||
 			diagnostic != "backtest-causal-funded: unsupported_target\n" {
 			t.Fatalf("unsupported target escaped: %d %q %q", code, output, diagnostic)
@@ -129,7 +129,7 @@ func TestBacktestCausalFundedCapitalGrammarReachesCoreUnchanged(t *testing.T) {
 		"1000001", "١٠", "PRIVATE_CASH", strings.Repeat("9", 33),
 	} {
 		t.Run(strconv.Quote(token), func(t *testing.T) {
-			code, output, diagnostic := fundedCLITestRun(nil,
+			code, output, diagnostic := fundedCLITestRun(context.TODO(),
 				"BreakoutVol", "TEST", path, token)
 			if code == 0 || output != "" ||
 				diagnostic != "backtest-causal-funded: invalid_model_cash\n" {
@@ -139,7 +139,7 @@ func TestBacktestCausalFundedCapitalGrammarReachesCoreUnchanged(t *testing.T) {
 	}
 	short := causalCLITestFile(t, causalCLITestPositiveCSV(19))
 	for _, token := range []string{"0", "0.00000001", "10.0", "1000000.00000000"} {
-		code, output, diagnostic := fundedCLITestRun(nil, "BreakoutVol", "TEST", short, token)
+		code, output, diagnostic := fundedCLITestRun(context.TODO(), "BreakoutVol", "TEST", short, token)
 		if code != 0 || diagnostic != "" {
 			t.Fatalf("valid capital rejected: %q %d %q", token, code, diagnostic)
 		}
@@ -291,7 +291,7 @@ func TestBacktestCausalFundedControlledOpenLossAndRecovery(t *testing.T) {
 
 	var stdout, stderr bytes.Buffer
 	s := &fundedCLITestStrategy{BreakoutVolStrategy: strategies.NewBreakoutVolStrategy()}
-	code := runBacktestCausalFundedEngine(nil, "TEST", fundedCLITestBars(24),
+	code := runBacktestCausalFundedEngine(context.TODO(), "TEST", fundedCLITestBars(24),
 		"100", backtest.NewStrategyEngine(s), &stdout, &stderr)
 	if code != 0 || stderr.Len() != 0 || stdout.String() != output || s.calls != 5 {
 		t.Fatalf("typed seam differs: %d %q calls=%d", code, stderr.String(), s.calls)
@@ -347,7 +347,7 @@ func TestBacktestCausalFundedCSVFilesAndCancellationSanitized(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := causalCLITestFile(t, test.content)
-			code, output, diagnostic := fundedCLITestRun(nil, test.target, "TEST", path, "100")
+			code, output, diagnostic := fundedCLITestRun(context.TODO(), test.target, "TEST", path, "100")
 			if code == 0 || output != "" ||
 				diagnostic != "backtest-causal-funded: "+test.want+"\n" {
 				t.Fatalf("CSV failure differs: %d %q %q", code, output, diagnostic)
@@ -357,13 +357,13 @@ func TestBacktestCausalFundedCSVFilesAndCancellationSanitized(t *testing.T) {
 	for _, path := range []string{
 		filepath.Join(t.TempDir(), "PRIVATE_MISSING.csv"), t.TempDir(),
 	} {
-		code, output, diagnostic := fundedCLITestRun(nil, "BreakoutVol", "TEST", path, "100")
+		code, output, diagnostic := fundedCLITestRun(context.TODO(), "BreakoutVol", "TEST", path, "100")
 		if code == 0 || output != "" ||
 			diagnostic != "backtest-causal-funded: input_file\n" {
 			t.Fatalf("file error leaked: %d %q %q", code, output, diagnostic)
 		}
 	}
-	code, output, diagnostic := fundedCLITestRun(nil,
+	code, output, diagnostic := fundedCLITestRun(context.TODO(),
 		"BreakoutVol", "PRIVATE_symbol\n", good, "100")
 	if code == 0 || output != "" ||
 		diagnostic != "backtest-causal-funded: invalid_symbol\n" {
@@ -729,7 +729,7 @@ func (w *fundedCLITestWriter) Write(p []byte) (int, error) {
 
 func TestBacktestCausalFundedOneWriteAndFailureRetainsPrefix(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(21))
-	_, expected, diagnostic := fundedCLITestRun(nil, "BreakoutVol", "TEST", path, "100")
+	_, expected, diagnostic := fundedCLITestRun(context.TODO(), "BreakoutVol", "TEST", path, "100")
 	if diagnostic != "" || expected == "" {
 		t.Fatal("reference summary failed")
 	}
@@ -737,7 +737,7 @@ func TestBacktestCausalFundedOneWriteAndFailureRetainsPrefix(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			writer := &fundedCLITestWriter{mode: mode}
 			var stderr bytes.Buffer
-			code := runBacktestCausalFunded(nil,
+			code := runBacktestCausalFunded(context.TODO(),
 				[]string{"BreakoutVol", "TEST", path, "100"}, writer, &stderr)
 			if writer.calls != 1 {
 				t.Fatalf("output retried: %d", writer.calls)
@@ -769,13 +769,13 @@ func TestBacktestCausalFundedOneWriteAndFailureRetainsPrefix(t *testing.T) {
 	}
 	for _, mode := range []string{"short", "prefix-error", "error"} {
 		stderr := &fundedCLITestWriter{mode: mode}
-		if code := runBacktestCausalFunded(nil, nil, io.Discard, stderr); code == 0 ||
+		if code := runBacktestCausalFunded(context.TODO(), nil, io.Discard, stderr); code == 0 ||
 			stderr.calls != 1 {
 			t.Fatal("stderr failure became success or retried")
 		}
 	}
 	var stderr bytes.Buffer
-	if code := runBacktestCausalFunded(nil,
+	if code := runBacktestCausalFunded(context.TODO(),
 		[]string{"BreakoutVol", "TEST", path, "100"}, nil, &stderr); code == 0 ||
 		stderr.String() != "backtest-causal-funded: output_error\n" {
 		t.Fatal("nil stdout was accepted")

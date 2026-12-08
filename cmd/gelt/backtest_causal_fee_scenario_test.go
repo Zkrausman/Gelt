@@ -820,7 +820,7 @@ func TestFeeScenarioCLIOutputFailures(t *testing.T) {
 	engine, _ := feeScenarioCLIEngine("buy")
 	stdout := &feeScenarioCLIWriter{}
 	var stderr bytes.Buffer
-	if runBacktestCausalFeesEngine(nil, "TEST", feeScenarioCLIBars(21, 100),
+	if runBacktestCausalFeesEngine(context.TODO(), "TEST", feeScenarioCLIBars(21, 100),
 		"100", scenario, engine, stdout, &stderr) != 0 ||
 		stdout.calls != 1 || stderr.Len() != 0 {
 		t.Fatal("successful output did not make exactly one attempt")
@@ -839,11 +839,11 @@ func TestFeeScenarioCLIOutputFailures(t *testing.T) {
 		failingStderr.calls != 1 {
 		t.Fatal("stderr failure became success or was retried")
 	}
-	if runBacktestCausalFees(nil, nil, nil, nil) == 0 {
+	if runBacktestCausalFees(context.TODO(), nil, nil, nil) == 0 {
 		t.Fatal("nil outputs on argument failure became success")
 	}
 	stderr.Reset()
-	if runBacktestCausalFeesEngine(nil, "TEST", nil, "100", scenario,
+	if runBacktestCausalFeesEngine(context.TODO(), "TEST", nil, "100", scenario,
 		nil, nil, &stderr) == 0 ||
 		stderr.String() != "backtest-causal-fees: invalid_evaluator\n" {
 		t.Fatal("nil engine was not handled")

@@ -964,7 +964,7 @@ func TestFeeScenarioCancellationAndInputIsolation(t *testing.T) {
 		return out, nil
 	}
 	isolated, isolationErr := NewStrategyEngine(mutating).RunFeeScenarioCausal(
-		nil, "TEST", bars, "10", FeeScenario{"1", "0"})
+		context.TODO(), "TEST", bars, "10", FeeScenario{"1", "0"})
 	if isolationErr != nil {
 		t.Fatalf("input isolation failed: %v", isolationErr)
 	}

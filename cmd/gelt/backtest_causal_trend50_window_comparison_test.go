@@ -12,7 +12,7 @@ func TestTrend50WindowCLIProjectionAndOutput(t *testing.T) {
 	b := trend50TestBars(54, false)
 	w := backtest.DeclaredComparisonWindow{StartInclusiveUnix: b[53].Timestamp, EndExclusiveUnix: b[53].Timestamp + 1}
 	s := comparisonCLIScenario()
-	r, e := backtest.RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	r, e := backtest.RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -30,7 +30,7 @@ func TestTrend50WindowCLIProjectionAndOutput(t *testing.T) {
 		t.Fatal("forged score")
 	}
 	var out, err bytes.Buffer
-	if runBacktestCausalTrend50WindowComparisonData(nil, "TEST", b, w, "100", s, &out, &err) != 0 {
+	if runBacktestCausalTrend50WindowComparisonData(context.TODO(), "TEST", b, w, "100", s, &out, &err) != 0 {
 		t.Fatal(err.String())
 	}
 	for _, v := range []string{"starting equity", "replay index - 50", "reseeds", "conditional on normalized signals"} {
@@ -41,7 +41,7 @@ func TestTrend50WindowCLIProjectionAndOutput(t *testing.T) {
 	if out.Len() > 8192 {
 		t.Fatal("output bound")
 	}
-	if runBacktestCausalTrend50WindowComparisonData(nil, "TEST", b, w, "100", s, nil, &err) != 1 {
+	if runBacktestCausalTrend50WindowComparisonData(context.TODO(), "TEST", b, w, "100", s, nil, &err) != 1 {
 		t.Fatal("nil writer")
 	}
 }
@@ -55,11 +55,11 @@ func TestTrend50WindowCLIAdmissionAndShortWrite(t *testing.T) {
 	s := comparisonCLIScenario()
 	var err bytes.Buffer
 	sw := &twShortWriter{}
-	if runBacktestCausalTrend50WindowComparisonData(nil, "TEST", b, w, "100", s, sw, &err) != 1 || sw.calls != 1 || err.String() != "backtest-causal-trend50-window-compare: output_error\n" {
+	if runBacktestCausalTrend50WindowComparisonData(context.TODO(), "TEST", b, w, "100", s, sw, &err) != 1 || sw.calls != 1 || err.String() != "backtest-causal-trend50-window-compare: output_error\n" {
 		t.Fatalf("short write calls %d error %q", sw.calls, err.String())
 	}
 	err.Reset()
-	if runBacktestCausalTrend50WindowComparison(nil, nil, &bytes.Buffer{}, &err) != 1 || !strings.Contains(err.String(), "invalid_arguments") {
+	if runBacktestCausalTrend50WindowComparison(context.TODO(), nil, &bytes.Buffer{}, &err) != 1 || !strings.Contains(err.String(), "invalid_arguments") {
 		t.Fatal(err.String())
 	}
 	ctx, cancel := context.WithCancel(context.Background())

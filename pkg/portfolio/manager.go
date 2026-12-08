@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"gelt/pkg/regime"
-	"gelt/pkg/strategies"
 	"gelt/pkg/risk"
+	"gelt/pkg/strategies"
 )
 
 // PortfolioManager orchestrates multiple trading strategies concurrently,
@@ -144,10 +144,13 @@ func (pm *PortfolioManager) EvaluateStrategies(
 	var buys []result
 
 	for _, res := range validSignals {
-		if res.signal.Signal == strategies.SignalSell {
+		switch res.signal.Signal {
+		case strategies.SignalSell:
 			sells = append(sells, res)
-		} else if res.signal.Signal == strategies.SignalBuy {
+		case strategies.SignalBuy:
 			buys = append(buys, res)
+		case strategies.SignalHold, strategies.SignalAgentReview:
+			// These signals do not enter the sell/buy collision queues.
 		}
 	}
 

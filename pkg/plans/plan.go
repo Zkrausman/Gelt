@@ -2,10 +2,10 @@
 package plans
 
 import (
-	"errors"
-	"gelt/pkg/config"
 	"context"
+	"errors"
 	"fmt"
+	"gelt/pkg/config"
 	"sort"
 	"strings"
 	"time"
@@ -95,21 +95,22 @@ func (p *BasePlan) Init(registry *data.FeatureRegistry) error {
 			var hasBuy, hasSell bool
 
 			for k, v := range source {
-				if k == "BuyThreshold" || k == "buy_threshold" {
+				switch k {
+				case "BuyThreshold", "buy_threshold":
 					if hasBuy && buy != v {
 						return fmt.Errorf("duplicate conflicting buy threshold alias in source")
 					}
 					buy = v
 					hasBuy = true
 					mergedParams["BuyThreshold"] = v
-				} else if k == "SellThreshold" || k == "sell_threshold" {
+				case "SellThreshold", "sell_threshold":
 					if hasSell && sell != v {
 						return fmt.Errorf("duplicate conflicting sell threshold alias in source")
 					}
 					sell = v
 					hasSell = true
 					mergedParams["SellThreshold"] = v
-				} else {
+				default:
 					if (k == "atr_stop_multiplier" || k == "atr_target_multiplier") && v <= 0 {
 						return fmt.Errorf("invalid %s override: must be > 0, got %f", k, v)
 					}
@@ -186,7 +187,7 @@ func (p *BasePlan) Evaluate(ctx context.Context, evalTime time.Time, symbol stri
 	var totalTarget float64
 
 	var rationales []string
-	var assetClass strategies.AssetClass = strategies.AssetEquity
+	var assetClass = strategies.AssetEquity
 
 	for _, ws := range p.strategies {
 		sig, err := ws.Strategy.Evaluate(ctx, evalTime, symbol, closes, volumes)

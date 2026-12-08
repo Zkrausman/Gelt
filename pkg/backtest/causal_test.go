@@ -193,9 +193,10 @@ func causalOracle(t *testing.T, got float64, expected, kind string) {
 	}
 	want, _ := rational.Float64()
 	base := 1e-8
-	if kind == "quantity" {
+	switch kind {
+	case "quantity":
 		base = 1e-12
-	} else if kind == "factor" {
+	case "factor":
 		base = 1e-10
 	}
 	if math.IsNaN(got) || math.IsInf(got, 0) || math.Abs(got-want) > base+1e-12*math.Abs(want) {
@@ -435,7 +436,7 @@ func TestCausalDisabledActivationAndEnabledZeroRejection(t *testing.T) {
 				}
 				return out, nil
 			}
-			result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(21))
+			result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(21))
 			causalWantFailure(t, result, err, CausalUnsupported, 20)
 		})
 	}
@@ -579,19 +580,19 @@ func TestCausalExactIdentityMatrices(t *testing.T) {
 				mutation.sig(&out)
 				return out, nil
 			}
-			result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(20))
+			result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(20))
 			causalWantFailure(t, result, err, CausalEvaluatorIdentity, 19)
 		})
 		t.Run("top plan/"+mutation.name, func(t *testing.T) {
 			p := causalNewPlan()
 			p.after = mutation.plan
-			result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+			result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 			causalWantFailure(t, result, err, CausalEvaluatorIdentity, 19)
 		})
 		t.Run("component/"+mutation.name, func(t *testing.T) {
 			p := causalNewPlan()
 			p.after = func(out *plans.PlanEvaluation) { mutation.sig(&out.StrategySignals[0]) }
-			result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+			result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 			causalWantFailure(t, result, err, CausalEvaluatorIdentity, 19)
 		})
 	}
@@ -680,7 +681,7 @@ func TestCausalPlanCompleteSetsAndMembershipChanges(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := causalNewPlan()
 			p.after = func(out *plans.PlanEvaluation) { tc.edit(p, out) }
-			result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(21))
+			result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(21))
 			causalWantFailure(t, result, err, tc.code, 19)
 			if p.calls != 1 {
 				t.Fatalf("failed plan was retried %d times", p.calls)
@@ -696,7 +697,7 @@ func TestCausalPlanCompleteSetsAndMembershipChanges(t *testing.T) {
 			out.ConsensusSignal = consensus
 			out.StrategySignals = out.StrategySignals[:1]
 		}
-		result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+		result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 		causalWantFailure(t, result, err, CausalPlanMembership, 19)
 	}
 
@@ -705,11 +706,11 @@ func TestCausalPlanCompleteSetsAndMembershipChanges(t *testing.T) {
 		out.StrategySignals[0].Signal = strategies.SignalAgentReview
 		out.ConsensusSignal = strategies.SignalHold
 	}
-	result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+	result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 	causalWantFailure(t, result, err, CausalUnsupported, 19)
 	p = causalNewPlan()
 	p.after = func(out *plans.PlanEvaluation) { out.StrategySignals[0].AgentPrompt = "SECRET" }
-	result, err = NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+	result, err = NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 	causalWantFailure(t, result, err, CausalUnsupported, 19)
 }
 
@@ -769,7 +770,7 @@ func TestCausalInvalidPlanDeclarationsAndEvaluatorConfiguration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := causalNewPlan()
 			tc.edit(p)
-			result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+			result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 			causalWantFailure(t, result, err, CausalPlanMembership, -1)
 			if p.calls != 0 {
 				t.Fatal("invalid declaration reached Evaluate")
@@ -785,17 +786,17 @@ func TestCausalInvalidPlanDeclarationsAndEvaluatorConfiguration(t *testing.T) {
 		NewPlanEngine(nil), NewPlanEngine(nilPlan),
 		{strategy: causalNewStrategy(), plan: causalNewPlan()},
 	} {
-		result, err := engine.RunCausal(nil, "TEST", causalBars(20))
+		result, err := engine.RunCausal(context.TODO(), "TEST", causalBars(20))
 		causalWantFailure(t, result, err, CausalInvalidEvaluator, -1)
 	}
 	for _, name := range []string{"", strings.Repeat("A", 129), "A\nB", string([]byte{0xff})} {
 		s := causalNewStrategy()
 		s.name = name
-		result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(20))
+		result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(20))
 		causalWantFailure(t, result, err, CausalInvalidEvaluator, -1)
 		p := causalNewPlan()
 		p.name = name
-		result, err = NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(20))
+		result, err = NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(20))
 		causalWantFailure(t, result, err, CausalInvalidEvaluator, -1)
 	}
 }
@@ -832,22 +833,22 @@ func TestCausalWholeInputPreflightAndBoundaries(t *testing.T) {
 			bars := causalBars(25)
 			tc.edit(bars)
 			s := causalNewStrategy()
-			result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", bars)
+			result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", bars)
 			causalWantFailure(t, result, err, CausalInvalidInput, tc.index)
 			if len(s.calls) != 0 {
 				t.Fatal("whole input was not checked before evaluation")
 			}
 			p := causalNewPlan()
-			result, err = NewPlanEngine(p).RunCausal(nil, "TEST", bars)
+			result, err = NewPlanEngine(p).RunCausal(context.TODO(), "TEST", bars)
 			causalWantFailure(t, result, err, CausalInvalidInput, tc.index)
 			if p.calls != 0 {
 				t.Fatal("invalid whole input reached plan")
 			}
 		})
 	}
-	result, err := NewStrategyEngine(causalNewStrategy()).RunCausal(nil, "TEST", nil)
+	result, err := NewStrategyEngine(causalNewStrategy()).RunCausal(context.TODO(), "TEST", nil)
 	causalWantFailure(t, result, err, CausalInvalidInput, -1)
-	result, err = NewStrategyEngine(causalNewStrategy()).RunCausal(nil, "TEST", causalBars(10001))
+	result, err = NewStrategyEngine(causalNewStrategy()).RunCausal(context.TODO(), "TEST", causalBars(10001))
 	causalWantFailure(t, result, err, CausalResourceLimit, -1)
 
 	for _, price := range []float64{0.01, 1000000} {
@@ -881,14 +882,14 @@ func TestCausalWholeInputPreflightAndBoundaries(t *testing.T) {
 func TestCausalSymbolValidation(t *testing.T) {
 	for _, symbol := range []string{"", "test", "1TEST", "T EST", "T\nEST", "Ä", "A_B", strings.Repeat("A", 17)} {
 		s := causalNewStrategy()
-		result, err := NewStrategyEngine(s).RunCausal(nil, symbol, causalBars(20))
+		result, err := NewStrategyEngine(s).RunCausal(context.TODO(), symbol, causalBars(20))
 		causalWantFailure(t, result, err, CausalInvalidSymbol, -1)
 		if len(s.calls) != 0 {
 			t.Fatal("invalid symbol reached evaluator")
 		}
 	}
 	for _, symbol := range []string{"A", "BRK.B", "A-1", strings.Repeat("A", 16)} {
-		result, err := NewStrategyEngine(causalNewStrategy()).RunCausal(nil, symbol, causalBars(20))
+		result, err := NewStrategyEngine(causalNewStrategy()).RunCausal(context.TODO(), symbol, causalBars(20))
 		if err != nil || result.Symbol != symbol || result.Evaluations[0].Symbol != symbol {
 			t.Fatalf("valid symbol rejected: %q %v", symbol, err)
 		}
@@ -927,13 +928,13 @@ func TestCausalEvaluationDomainsAndExactPercentageBounds(t *testing.T) {
 				tc.edit(&out)
 				return out, nil
 			}
-			result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(21))
+			result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(21))
 			causalWantFailure(t, result, err, tc.code, 19)
 		})
 		t.Run("component/"+tc.name, func(t *testing.T) {
 			p := causalNewPlan()
 			p.after = func(out *plans.PlanEvaluation) { tc.edit(&out.StrategySignals[0]) }
-			result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(21))
+			result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(21))
 			causalWantFailure(t, result, err, tc.code, 19)
 		})
 		// Only fields present on PlanEvaluation are copied into this case.
@@ -948,7 +949,7 @@ func TestCausalEvaluationDomainsAndExactPercentageBounds(t *testing.T) {
 				out.ConsensusSignal, out.WeightedScore = s.Signal, s.Score
 				out.StopLossPct, out.TargetPct = s.StopLossPct, s.TargetPct
 			}
-			result, err := NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(21))
+			result, err := NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(21))
 			causalWantFailure(t, result, err, tc.code, 19)
 		})
 	}
@@ -992,7 +993,7 @@ func TestCausalEqualOrOverlappingNewLevelsFail(t *testing.T) {
 			}
 			return out, nil
 		}
-		result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", bars)
+		result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", bars)
 		causalWantFailure(t, result, err, CausalNumericRange, 20)
 	}
 }
@@ -1003,14 +1004,14 @@ func TestCausalErrorsCancellationAndSanitization(t *testing.T) {
 	s.fn = func(_ context.Context, _ time.Time, _ string, _, _ []float64) (strategies.StrategySignal, error) {
 		return strategies.StrategySignal{}, secret
 	}
-	result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(21))
+	result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(21))
 	causalWantFailure(t, result, err, CausalEvaluatorError, 19)
 	if errors.Is(err, secret) || len(s.calls) != 1 {
 		t.Fatal("raw callback error retained or failed callback retried")
 	}
 	p := causalNewPlan()
 	p.err = secret
-	result, err = NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(21))
+	result, err = NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(21))
 	causalWantFailure(t, result, err, CausalEvaluatorError, 19)
 	if p.calls != 1 {
 		t.Fatal("plan error was swallowed or retried")
@@ -1021,7 +1022,7 @@ func TestCausalErrorsCancellationAndSanitization(t *testing.T) {
 	child.fn = func(_ context.Context, _ time.Time, _ string, _, _ []float64) (strategies.StrategySignal, error) {
 		return strategies.StrategySignal{}, secret
 	}
-	result, err = NewPlanEngine(p).RunCausal(nil, "TEST", causalBars(21))
+	result, err = NewPlanEngine(p).RunCausal(context.TODO(), "TEST", causalBars(21))
 	causalWantFailure(t, result, err, CausalEvaluatorError, 19)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1061,7 +1062,7 @@ func TestCausalErrorsCancellationAndSanitization(t *testing.T) {
 		out.Signal = strategies.SignalBuy
 		return out, nil
 	}
-	result, err = NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(21))
+	result, err = NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(21))
 	causalWantFailure(t, result, err, CausalEvaluatorError, 20)
 
 	// An evaluator requiring a longer warmup fails honestly at fixed index 19.
@@ -1072,7 +1073,7 @@ func TestCausalErrorsCancellationAndSanitization(t *testing.T) {
 		}
 		return causalCompleteSignal(s.name, symbol, at), nil
 	}
-	result, err = NewStrategyEngine(s).RunCausal(nil, "TEST", causalBars(60))
+	result, err = NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", causalBars(60))
 	causalWantFailure(t, result, err, CausalEvaluatorError, 19)
 	if len(s.calls) != 1 {
 		t.Fatal("fixed warmup was silently skipped")
@@ -1186,7 +1187,7 @@ func TestCausalNumericNotionalAndAccumulationEnvelope(t *testing.T) {
 	causalOracle(t, result.GrossProfit, "1000000", "money")
 
 	bars, s = makeRun(0.02000001)
-	result, err := NewStrategyEngine(s).RunCausal(nil, "TEST", bars)
+	result, err := NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", bars)
 	causalWantFailure(t, result, err, CausalNumericRange, 23)
 
 	bars = causalBars(22)
@@ -1198,11 +1199,11 @@ func TestCausalNumericNotionalAndAccumulationEnvelope(t *testing.T) {
 		}
 		return strategies.SignalSell
 	}, 0, 0)
-	result, err = NewStrategyEngine(s).RunCausal(nil, "TEST", bars)
+	result, err = NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", bars)
 	causalWantFailure(t, result, err, CausalNumericRange, 21)
 
 	s = causalScript(causalBuyThenHold, 0, 0)
-	result, err = NewStrategyEngine(s).RunCausal(nil, "TEST", bars)
+	result, err = NewStrategyEngine(s).RunCausal(context.TODO(), "TEST", bars)
 	causalWantFailure(t, result, err, CausalNumericRange, 21)
 }
 
@@ -1317,7 +1318,7 @@ func TestCausalLegacyWholeResultAndAPIBehaviorPreserved(t *testing.T) {
 	alwaysBuy := func(int) strategies.SignalType { return strategies.SignalBuy }
 
 	legacyStrategy := causalScript(alwaysBuy, 5, 20)
-	legacy, err := NewStrategyEngine(legacyStrategy).Run(nil, "TEST", bars)
+	legacy, err := NewStrategyEngine(legacyStrategy).Run(context.TODO(), "TEST", bars)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1344,7 +1345,7 @@ func TestCausalLegacyWholeResultAndAPIBehaviorPreserved(t *testing.T) {
 		out.ConsensusSignal = strategies.SignalBuy
 		out.StopLossPct, out.TargetPct = 5, 20
 	}
-	legacyPlan, err := NewPlanEngine(p).Run(nil, "TEST", bars)
+	legacyPlan, err := NewPlanEngine(p).Run(context.TODO(), "TEST", bars)
 	if err != nil || legacyPlan != want || p.calls != 3 {
 		t.Fatalf("legacy plan API changed: %+v calls=%d err=%v", legacyPlan, p.calls, err)
 	}
@@ -1352,11 +1353,11 @@ func TestCausalLegacyWholeResultAndAPIBehaviorPreserved(t *testing.T) {
 	// The old API still accepts a positive price outside the new envelope.
 	legacyBars := causalBars(1)
 	causalSetBar(legacyBars, 0, 0.001, 0.001, 0.001, 0.001)
-	legacy, err = NewStrategyEngine(causalNewStrategy()).Run(nil, "TEST", legacyBars)
+	legacy, err = NewStrategyEngine(causalNewStrategy()).Run(context.TODO(), "TEST", legacyBars)
 	if err != nil || legacy != (Result{TotalBars: 1}) {
 		t.Fatalf("causal domain leaked into legacy validation: %+v %v", legacy, err)
 	}
-	result, err := NewStrategyEngine(causalNewStrategy()).RunCausal(nil, "TEST", legacyBars)
+	result, err := NewStrategyEngine(causalNewStrategy()).RunCausal(context.TODO(), "TEST", legacyBars)
 	causalWantFailure(t, result, err, CausalInvalidInput, 0)
 }
 

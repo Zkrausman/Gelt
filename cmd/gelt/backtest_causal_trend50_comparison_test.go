@@ -129,7 +129,7 @@ func TestTrend50CLICommand(t *testing.T) {
 	for _, n := range []int{1, 49, 50, 51} {
 		path := causalCLITestFile(t, trend50CSV(n))
 		var out, err bytes.Buffer
-		code := runBacktestCausalTrend50Comparison(nil, []string{"TrendConfluence", "TEST", path, "100", "1", "0", "0", "0"}, &out, &err)
+		code := runBacktestCausalTrend50Comparison(context.TODO(), []string{"TrendConfluence", "TEST", path, "100", "1", "0", "0", "0"}, &out, &err)
 		if code != 0 || err.Len() != 0 || out.Len() > 8192 || strings.Contains(out.String(), path) || !strings.Contains(out.String(), backtest.Trend50ComparisonModelIdentity) {
 			t.Fatalf("n=%d code=%d out=%s err=%s", n, code, out.String(), err.String())
 		}
@@ -137,19 +137,19 @@ func TestTrend50CLICommand(t *testing.T) {
 	path := causalCLITestFile(t, trend50CSV(51))
 	for _, bad := range [][]string{nil, {"PRIVATE", "TEST", path, "100", "0", "0", "0", "0"}, {"TrendConfluence", "TEST", path, "100", "0", "0", "PRIVATE", "0"}} {
 		var out, err bytes.Buffer
-		if runBacktestCausalTrend50Comparison(nil, bad, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
+		if runBacktestCausalTrend50Comparison(context.TODO(), bad, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
 			t.Fatal("privacy failure")
 		}
 	}
 	malformed := causalCLITestFile(t, trend50CSV(51)+"PRIVATE_BAD_ROW\n")
 	var out, err bytes.Buffer
-	if runBacktestCausalTrend50Comparison(nil, []string{"PRIVATE", "TEST", malformed, "100", "0", "0", "0", "0"}, &out, &err) != 1 || !strings.Contains(err.String(), "invalid_csv") || strings.Contains(err.String(), "PRIVATE") {
+	if runBacktestCausalTrend50Comparison(context.TODO(), []string{"PRIVATE", "TEST", malformed, "100", "0", "0", "0", "0"}, &out, &err) != 1 || !strings.Contains(err.String(), "invalid_csv") || strings.Contains(err.String(), "PRIVATE") {
 		t.Fatal("tail precedence")
 	}
 	for _, fail := range []bool{true, false} {
 		w := &feeScenarioCLIWriter{fail: fail, short: !fail, prefix: 17}
 		err.Reset()
-		if runBacktestCausalTrend50Comparison(nil, []string{"TrendConfluence", "TEST", path, "100", "0", "0", "0", "0"}, w, &err) != 1 || w.calls != 1 || err.String() != "backtest-causal-trend50-compare: output_error\n" {
+		if runBacktestCausalTrend50Comparison(context.TODO(), []string{"TrendConfluence", "TEST", path, "100", "0", "0", "0", "0"}, w, &err) != 1 || w.calls != 1 || err.String() != "backtest-causal-trend50-compare: output_error\n" {
 			t.Fatal("single output")
 		}
 	}
@@ -167,7 +167,7 @@ func TestTrend50CLIReferenceEventsFromBars(t *testing.T) {
 	bars[51].High = 200
 	bars[51].Low = 1
 	s := backtest.ExecutionScenario{FixedFee: "1", FeeBps: "100", BuyAdverseBps: "100", SellAdverseBps: "100"}
-	r, err := backtest.RunTrend50ComparisonCausal(nil, "TEST", bars, "100", s)
+	r, err := backtest.RunTrend50ComparisonCausal(context.TODO(), "TEST", bars, "100", s)
 	if err != nil {
 		t.Fatal(err)
 	}

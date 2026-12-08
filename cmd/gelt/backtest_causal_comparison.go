@@ -371,7 +371,7 @@ func backtestCausalComparisonSummary(r backtest.ComparisonCausalResult, bars []b
 	fixed, bps, target, declarationOK := executionScenarioCLIDeclaration(r.Scenario)
 	buy, buyOK := executionCLIAdverseRate(scenario.BuyAdverseBps)
 	sell, sellOK := executionCLIAdverseRate(scenario.SellAdverseBps)
-	if !initialOK || !declarationOK || !buyOK || !sellOK || !windowReferenceEvents(nil, bars, r.Strategy, initial, fixed, bps, target, buy, sell) {
+	if !initialOK || !declarationOK || !buyOK || !sellOK || !windowReferenceEvents(context.TODO(), bars, r.Strategy, initial, fixed, bps, target, buy, sell) {
 		return "", false
 	}
 	money := func(s string) string { return fundedCLIDecimal(s) }

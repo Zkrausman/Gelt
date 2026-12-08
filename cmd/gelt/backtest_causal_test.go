@@ -297,7 +297,7 @@ func TestBacktestCausalCLIArgumentsAndUnsupportedTargets(t *testing.T) {
 	}
 	path := causalCLITestFile(t, causalCLITestCSV("1,100,100,100,100,0"))
 	for _, target := range []string{"", "breakoutvol", "DefaultPlan", "PRIVATE_TARGET\nsecret", "../BreakoutVol"} {
-		code, stdout, stderr := causalCLITestRun(nil, target, "TEST", path)
+		code, stdout, stderr := causalCLITestRun(context.TODO(), target, "TEST", path)
 		want := "Supported target: BreakoutVol only (offline standalone subset; plan routes unsupported).\n" +
 			"backtest-causal: unsupported_target\n"
 		if code == 0 || stdout != "" || stderr != want ||
@@ -315,7 +315,7 @@ func TestBacktestCausalCLIArgumentsAndUnsupportedTargets(t *testing.T) {
 func TestBacktestCausalCLIRejectsBeforeTargetResolution(t *testing.T) {
 	path := causalCLITestFile(t,
 		causalCLITestCSV("1,100,100,100,100,0", "2,100,PRIVATE_PARSE,100,100,0"))
-	code, stdout, stderr := causalCLITestRun(nil, "PRIVATE_TARGET", "TEST", path)
+	code, stdout, stderr := causalCLITestRun(context.TODO(), "PRIVATE_TARGET", "TEST", path)
 	if code == 0 || stdout != "" || stderr != "backtest-causal: invalid_csv\n" {
 		t.Fatalf("whole input not rejected first: %d %q %q", code, stdout, stderr)
 	}
@@ -323,7 +323,7 @@ func TestBacktestCausalCLIRejectsBeforeTargetResolution(t *testing.T) {
 
 func TestBacktestCausalCLIPathAndNumericFailuresSanitized(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "PRIVATE_MISSING.csv")
-	code, stdout, stderr := causalCLITestRun(nil, "BreakoutVol", "TEST", missing)
+	code, stdout, stderr := causalCLITestRun(context.TODO(), "BreakoutVol", "TEST", missing)
 	if code == 0 || stdout != "" || stderr != "backtest-causal: input_file\n" {
 		t.Fatalf("path failure not sanitized: %d %q %q", code, stdout, stderr)
 	}
@@ -337,14 +337,14 @@ func TestBacktestCausalCLIPathAndNumericFailuresSanitized(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := causalCLITestFile(t, causalCLITestCSV(row))
-			code, stdout, stderr := causalCLITestRun(nil, "BreakoutVol", "TEST", path)
+			code, stdout, stderr := causalCLITestRun(context.TODO(), "BreakoutVol", "TEST", path)
 			if code == 0 || stdout != "" || stderr != "backtest-causal: invalid_input\n" {
 				t.Fatalf("domain failure differs: %d %q %q", code, stdout, stderr)
 			}
 		})
 	}
 	path := causalCLITestFile(t, causalCLITestCSV("1,100,100,100,100,0"))
-	code, stdout, stderr = causalCLITestRun(nil, "BreakoutVol", "PRIVATE_symbol\n", path)
+	code, stdout, stderr = causalCLITestRun(context.TODO(), "BreakoutVol", "PRIVATE_symbol\n", path)
 	if code == 0 || stdout != "" || stderr != "backtest-causal: invalid_symbol\n" {
 		t.Fatalf("symbol failure differs: %d %q %q", code, stdout, stderr)
 	}
@@ -389,7 +389,7 @@ func causalCLITestRequireSummary(t *testing.T, output string, fragments ...strin
 
 func TestBacktestCausalCLIActualBreakoutNextOpenAndEndOpen(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(21))
-	code, stdout, stderr := causalCLITestRun(nil, "BreakoutVol", "TEST", path)
+	code, stdout, stderr := causalCLITestRun(context.TODO(), "BreakoutVol", "TEST", path)
 	if code != 0 || stderr != "" {
 		t.Fatalf("positive fixture failed: %d %q", code, stderr)
 	}
@@ -445,7 +445,7 @@ func TestBacktestCausalCLIActualBreakoutNextOpenAndEndOpen(t *testing.T) {
 
 	// With no successor, the signal remains pending and creates no fill.
 	shortPath := causalCLITestFile(t, causalCLITestPositiveCSV(20))
-	code, stdout, stderr = causalCLITestRun(nil, "BreakoutVol", "TEST", shortPath)
+	code, stdout, stderr = causalCLITestRun(context.TODO(), "BreakoutVol", "TEST", shortPath)
 	if code != 0 || stderr != "" {
 		t.Fatalf("20-bar fixture failed: %d %q", code, stderr)
 	}
@@ -457,7 +457,7 @@ func TestBacktestCausalCLIActualBreakoutNextOpenAndEndOpen(t *testing.T) {
 
 func TestBacktestCausalCLIShortSeriesAndCancellation(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(19))
-	code, stdout, stderr := causalCLITestRun(nil, "BreakoutVol", "TEST", path)
+	code, stdout, stderr := causalCLITestRun(context.TODO(), "BreakoutVol", "TEST", path)
 	if code != 0 || stderr != "" {
 		t.Fatalf("short series failed: %d %q", code, stderr)
 	}
@@ -566,7 +566,7 @@ func TestBacktestCausalCLIPendingMayBeNoOp(t *testing.T) {
 		BreakoutVolStrategy: strategies.NewBreakoutVolStrategy(),
 	}
 	var stdout, stderr bytes.Buffer
-	code := runBacktestCausalEngine(nil, "TEST", bars,
+	code := runBacktestCausalEngine(context.TODO(), "TEST", bars,
 		backtest.NewStrategyEngine(s), &stdout, &stderr)
 	if code != 0 || stderr.Len() != 0 || s.calls != 2 {
 		t.Fatalf("no-op fixture failed: %d %q calls=%d", code, stderr.String(), s.calls)
@@ -669,7 +669,7 @@ func TestBacktestCausalCLIOutputFailureSanitized(t *testing.T) {
 		t.Fatal("resolver failed")
 	}
 	var stderr bytes.Buffer
-	code := runBacktestCausalEngine(nil, "TEST", bars, engine,
+	code := runBacktestCausalEngine(context.TODO(), "TEST", bars, engine,
 		causalCLIWriteError{}, &stderr)
 	if code == 0 || stderr.String() != "backtest-causal: output_error\n" {
 		t.Fatalf("output failure not sanitized: %d %q", code, stderr.String())

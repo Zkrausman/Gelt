@@ -373,7 +373,7 @@ func ExecuteMCPOrder(cfg *MCPConfig, symbol string, quantity float64, amountUSD 
 
 func executeMCPOrderInternal(cfg *MCPConfig, symbol string, quantity float64, amountUSD float64, side string, randReader io.Reader) (*OrderResult, error) {
 	if cfg == nil || cfg.ServerURL == "" {
-		return nil, fmt.Errorf("Robinhood MCP Server URL is not configured")
+		return nil, fmt.Errorf("robinhood MCP server URL is not configured")
 	}
 
 	accountNumber := cfg.AccountID
@@ -433,11 +433,11 @@ func executeMCPOrderInternal(cfg *MCPConfig, symbol string, quantity float64, am
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == 401 {
-		return nil, fmt.Errorf("Robinhood MCP Authentication Required (HTTP 401 Unauthorized). Please set auth_token in ~/.gelt/mcp.json")
+		return nil, fmt.Errorf("robinhood MCP authentication required (HTTP 401 unauthorized). Please set auth_token in ~/.gelt/mcp.json")
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("Robinhood MCP server returned HTTP status %d %s", resp.StatusCode, resp.Status)
+		return nil, fmt.Errorf("robinhood MCP server returned HTTP status %d %s", resp.StatusCode, resp.Status)
 	}
 
 	var mcpResp MCPResponse

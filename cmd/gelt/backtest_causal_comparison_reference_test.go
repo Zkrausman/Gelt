@@ -20,7 +20,7 @@ func wholeReferenceResult(t *testing.T, bars []backtest.OHLCV, protected bool) b
 	} else {
 		e, _ = feeScenarioCLIEngine("buy")
 	}
-	r, err := e.RunComparisonCausal(nil, "TEST", bars, "100", comparisonCLIScenario())
+	r, err := e.RunComparisonCausal(context.TODO(), "TEST", bars, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestWholeReferenceProducerCompatibility(t *testing.T) {
 	}
 	s := backtest.ExecutionScenario{FixedFee: "9.99999999", FeeBps: "10000", BuyAdverseBps: "0", SellAdverseBps: "0"}
 	e, _ := feeScenarioCLIEngine("hold")
-	if _, err := e.RunComparisonCausal(nil, "TEST", feeScenarioCLIBars(21, 100), "0", s); err == nil || !strings.Contains(err.Error(), "numeric_range") {
+	if _, err := e.RunComparisonCausal(context.TODO(), "TEST", feeScenarioCLIBars(21, 100), "0", s); err == nil || !strings.Contains(err.Error(), "numeric_range") {
 		t.Fatalf("zero target: %v", err)
 	}
 }
@@ -149,7 +149,7 @@ func TestWholeReferenceCancelAndNilWriter(t *testing.T) {
 	}
 	e, _ = feeScenarioCLIEngine("buy")
 	err.Reset()
-	if runBacktestCausalComparisonEngine(nil, "TEST", feeScenarioCLIBars(22, 100), "100", comparisonCLIScenario(), e, nil, &err) != 1 || err.String() != "backtest-causal-compare: output_error\n" {
+	if runBacktestCausalComparisonEngine(context.TODO(), "TEST", feeScenarioCLIBars(22, 100), "100", comparisonCLIScenario(), e, nil, &err) != 1 || err.String() != "backtest-causal-compare: output_error\n" {
 		t.Fatalf("nil writer: %q", err.String())
 	}
 }

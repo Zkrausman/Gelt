@@ -51,11 +51,18 @@ func FormatDiscordEmbed(telemetry TradeTelemetry, eventType string, severity Ale
 	// Green/0x00FF00 for Buy/Profit
 	// Red/0xFF0000 for Stop Loss/Risk
 	// Amber/0xFFA500 for Regime Swaps
-	if severity == SeverityCritical {
+	switch severity {
+	case SeverityCritical:
 		color = 0xFF0000 // Red
-	} else if severity == SeverityWarning {
+	case SeverityWarning:
 		color = 0xFFA500 // Amber
-	} else {
+	case SeverityInfo:
+		if eventType == "BUY" || eventType == "PROFIT" {
+			color = 0x00FF00 // Green
+		} else {
+			color = 0x808080 // Default grey for other info
+		}
+	default:
 		// Assuming INFO is green for positive actions like buy/profit
 		if eventType == "BUY" || eventType == "PROFIT" {
 			color = 0x00FF00 // Green
@@ -65,11 +72,12 @@ func FormatDiscordEmbed(telemetry TradeTelemetry, eventType string, severity Ale
 	}
 
 	// A more explicit check based on the requirement wording:
-	if eventType == "BUY_SIGNAL" || eventType == "PROFIT_TAKE" {
+	switch eventType {
+	case "BUY_SIGNAL", "PROFIT_TAKE":
 		color = 0x00FF00
-	} else if eventType == "STOP_LOSS" || eventType == "RISK_LIMIT" {
+	case "STOP_LOSS", "RISK_LIMIT":
 		color = 0xFF0000
-	} else if eventType == "REGIME_SWAP" {
+	case "REGIME_SWAP":
 		color = 0xFFA500
 	}
 

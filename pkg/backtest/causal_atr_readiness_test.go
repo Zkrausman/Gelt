@@ -39,22 +39,22 @@ func TestConfiguredBreakoutATRReadinessOfflineModes(t *testing.T) {
 			var err error
 			switch mode {
 			case "causal":
-				result, err = engine.RunCausal(nil, "TEST", bars)
+				result, err = engine.RunCausal(context.TODO(), "TEST", bars)
 				zero = CausalResult{}
 			case "funded":
-				result, err = engine.RunFundedCausal(nil, "TEST", bars, "100")
+				result, err = engine.RunFundedCausal(context.TODO(), "TEST", bars, "100")
 				zero = FundedCausalResult{}
 			case "fee":
-				result, err = engine.RunFeeScenarioCausal(nil, "TEST", bars, "100", FeeScenario{FixedFee: "0.10", FeeBps: "5"})
+				result, err = engine.RunFeeScenarioCausal(context.TODO(), "TEST", bars, "100", FeeScenario{FixedFee: "0.10", FeeBps: "5"})
 				zero = FeeScenarioCausalResult{}
 			case "execution":
-				result, err = engine.RunExecutionScenarioCausal(nil, "TEST", bars, "100", scenario)
+				result, err = engine.RunExecutionScenarioCausal(context.TODO(), "TEST", bars, "100", scenario)
 				zero = ExecutionScenarioCausalResult{}
 			case "comparison":
-				result, err = engine.RunComparisonCausal(nil, "TEST", bars, "100", scenario)
+				result, err = engine.RunComparisonCausal(context.TODO(), "TEST", bars, "100", scenario)
 				zero = ComparisonCausalResult{}
 			case "window":
-				result, err = engine.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{bars[23].Timestamp, bars[25].Timestamp}, "100", scenario)
+				result, err = engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{bars[23].Timestamp, bars[25].Timestamp}, "100", scenario)
 				zero = WindowComparisonResult{}
 			}
 			if !reflect.DeepEqual(result, zero) {

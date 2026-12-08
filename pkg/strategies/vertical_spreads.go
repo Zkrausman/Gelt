@@ -91,15 +91,16 @@ func (s *VerticalSpreadStrategy) EvaluateSpreadOrder(longLeg, shortLeg options.O
 		return 0.0, fmt.Errorf("mismatched expiration dates: long leg DTE %d, short leg DTE %d", longLeg.DaysToExpiry, shortLeg.DaysToExpiry)
 	}
 
-	if longLeg.Type == options.Call {
+	switch longLeg.Type {
+	case options.Call:
 		if longLeg.Strike >= shortLeg.Strike {
 			return 0.0, fmt.Errorf("invalid Bull Call Spread: long strike (%.2f) must be lower than short strike (%.2f)", longLeg.Strike, shortLeg.Strike)
 		}
-	} else if longLeg.Type == options.Put {
+	case options.Put:
 		if longLeg.Strike <= shortLeg.Strike {
 			return 0.0, fmt.Errorf("invalid Bear Put Spread: long strike (%.2f) must be higher than short strike (%.2f)", longLeg.Strike, shortLeg.Strike)
 		}
-	} else {
+	default:
 		return 0.0, fmt.Errorf("unknown option type: %s", longLeg.Type)
 	}
 

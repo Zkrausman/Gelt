@@ -211,7 +211,7 @@ func validateRecordedStatus(entries []RecordedStatusEntry) ([]RecordedStatusEntr
 		// field presence separately. A placeholder or incomplete simulated fill
 		// cannot establish even a zero slippage observation.
 		if e.RecordedSlippageUSD != nil {
-			e.ShadowTrade.SlippageUSD = *e.RecordedSlippageUSD
+			e.SlippageUSD = *e.RecordedSlippageUSD
 			if !finiteNonnegative(*e.RecordedSlippageUSD) || !hasRecordedSimulatedFill(*e) {
 				e.RecordedSlippageUSD = nil
 			}
