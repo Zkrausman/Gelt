@@ -28,7 +28,10 @@ func TestDeployment_ServiceBehavior(t *testing.T) {
 }
 
 func TestDeployment_SetupScript_Validation(t *testing.T) {
-	wd, _ := os.Getwd()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("get working directory: %v", err)
+	}
 	repoRoot := filepath.Join(wd, "..", "..")
 	scriptPath := filepath.Join(repoRoot, "deploy", "setup-vm.sh")
 
@@ -38,15 +41,25 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	homeDir := filepath.Join(tmpDir, "home")
 	systemdDir := filepath.Join(tmpDir, "systemd")
 
-	os.MkdirAll(optDir, 0755)
-	os.MkdirAll(homeDir, 0755)
-	os.MkdirAll(systemdDir, 0755)
+	if err := os.MkdirAll(optDir, 0700); err != nil {
+		t.Fatalf("create opt fixture directory: %v", err)
+	}
+	if err := os.MkdirAll(homeDir, 0700); err != nil {
+		t.Fatalf("create home fixture directory: %v", err)
+	}
+	if err := os.MkdirAll(systemdDir, 0700); err != nil {
+		t.Fatalf("create systemd fixture directory: %v", err)
+	}
 
 	// Create mock binary source
 	binDir := filepath.Join(tmpDir, "bin", "linux")
-	os.MkdirAll(binDir, 0755)
+	if err := os.MkdirAll(binDir, 0700); err != nil {
+		t.Fatalf("create binary fixture directory: %v", err)
+	}
 	mockBin := filepath.Join(binDir, "gelt")
-	os.WriteFile(mockBin, []byte("mockbinary"), 0755)
+	if err := os.WriteFile(mockBin, []byte("mockbinary"), 0600); err != nil {
+		t.Fatalf("write mock binary: %v", err)
+	}
 
 	// Read the real service template into the repo mock so sed works properly
 	realSvcPath := filepath.Join(repoRoot, "deploy", "gelt-shadow.service")
@@ -55,16 +68,29 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 		t.Fatalf("Failed to read real service template for mock: %v", err)
 	}
 	deployDir := filepath.Join(tmpDir, "deploy")
-	os.MkdirAll(deployDir, 0755)
-	os.WriteFile(filepath.Join(deployDir, "gelt-shadow.service"), realSvcData, 0644)
+	if err := os.MkdirAll(deployDir, 0700); err != nil {
+		t.Fatalf("create deploy fixture directory: %v", err)
+	}
+	// #nosec G703 -- deployDir is created below t.TempDir above.
+	if err := os.WriteFile(filepath.Join(deployDir, "gelt-shadow.service"), realSvcData, 0600); err != nil {
+		t.Fatalf("write mock service template: %v", err)
+	}
 
 	// Mock binaries for the script to prevent permission denied errors
 	mockBinDir := filepath.Join(tmpDir, "mockbin")
-	os.MkdirAll(mockBinDir, 0755)
+	if err := os.MkdirAll(mockBinDir, 0700); err != nil {
+		t.Fatalf("create mock bin directory: %v", err)
+	}
 
 	createMock := func(name string) {
 		p := filepath.Join(mockBinDir, name)
-		os.WriteFile(p, []byte("#!/bin/bash\nexit 0\n"), 0755)
+		if err := os.WriteFile(p, []byte("#!/bin/bash\nexit 0\n"), 0600); err != nil {
+			t.Fatalf("write mock %s command: %v", name, err)
+		}
+		// #nosec G302 -- mock commands must be executable for PATH lookup and remain inside owner-private t.TempDir.
+		if err := os.Chmod(p, 0700); err != nil {
+			t.Fatalf("make mock %s command executable: %v", name, err)
+		}
 	}
 	createMock("useradd")
 	createMock("chown")
@@ -73,7 +99,13 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	createMock("id")
 
 	pStat := filepath.Join(mockBinDir, "stat")
-	os.WriteFile(pStat, []byte("#!/bin/bash\necho \"gelt:gelt\"\n"), 0755)
+	if err := os.WriteFile(pStat, []byte("#!/bin/bash\necho \"gelt:gelt\"\n"), 0600); err != nil {
+		t.Fatalf("write initial mock stat command: %v", err)
+	}
+	// #nosec G302 -- stat must be executable for PATH lookup and remains inside owner-private t.TempDir.
+	if err := os.Chmod(pStat, 0700); err != nil {
+		t.Fatalf("make initial mock stat command executable: %v", err)
+	}
 
 	env := os.Environ()
 	pathIdx := -1
@@ -142,7 +174,9 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	}
 
 	// Test 1: Missing source artifact
-	os.Remove(mockBin)
+	if err := os.Remove(mockBin); err != nil {
+		t.Fatalf("remove source fixture for missing-binary case: %v", err)
+	}
 	cmd := exec.Command("bash", scriptPath, "0000000000000000000000000000000000000000000000000000000000000000")
 	cmd.Dir = tmpDir
 	cmd.Env = scriptEnv
@@ -208,7 +242,13 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 
 	// Test 6: Incorrect ownership
 	realHash = setupExecutableFixture()
-	os.WriteFile(pStat, []byte("#!/bin/bash\necho \"root:root\"\n"), 0755)
+	if err := os.WriteFile(pStat, []byte("#!/bin/bash\necho \"root:root\"\n"), 0600); err != nil {
+		t.Fatalf("write incorrect-owner stat command: %v", err)
+	}
+	// #nosec G302 -- stat must be executable for PATH lookup and remains inside owner-private t.TempDir.
+	if err := os.Chmod(pStat, 0700); err != nil {
+		t.Fatalf("make incorrect-owner stat command executable: %v", err)
+	}
 	cmd = exec.Command("bash", scriptPath, realHash)
 	cmd.Dir = tmpDir
 	cmd.Env = scriptEnv
@@ -221,7 +261,13 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	}
 
 	// Restore ownership mock to success
-	os.WriteFile(pStat, []byte("#!/bin/bash\necho \"gelt:gelt\"\n"), 0755)
+	if err := os.WriteFile(pStat, []byte("#!/bin/bash\necho \"gelt:gelt\"\n"), 0600); err != nil {
+		t.Fatalf("restore mock stat command: %v", err)
+	}
+	// #nosec G302 -- stat must be executable for PATH lookup and remains inside owner-private t.TempDir.
+	if err := os.Chmod(pStat, 0700); err != nil {
+		t.Fatalf("restore mock stat command executable bit: %v", err)
+	}
 
 	// Test 7: Successful Hash matching (lowercase)
 	realHash = setupExecutableFixture()
@@ -273,7 +319,9 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	)
 
 	// Create required mock directories for the script
-	os.MkdirAll(filepath.Join(optDirUnsafe, "bin", "linux"), 0755)
+	if err := os.MkdirAll(filepath.Join(optDirUnsafe, "bin", "linux"), 0700); err != nil {
+		t.Fatalf("create unsafe-path fixture directory: %v", err)
+	}
 
 	cmd = exec.Command("bash", scriptPath, realHash)
 	cmd.Dir = tmpDir
