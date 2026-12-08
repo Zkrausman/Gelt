@@ -1,13 +1,18 @@
 package main
 
 import (
-	"fmt"
 	"io"
 
 	"gelt/pkg/reportdir"
 )
 
 const reportDirectoryUsage = "Usage: gelt report-directory --directory ABSOLUTE_PATH --json\n"
+
+// writeDiagnostic is best-effort because its callers already return a failure
+// status; a second output error cannot change that status.
+func writeDiagnostic(w io.Writer, message string) {
+	_, _ = io.WriteString(w, message)
+}
 
 func runReportDirectory(args []string, stdout, stderr io.Writer) int {
 	directory := ""
@@ -16,38 +21,38 @@ func runReportDirectory(args []string, stdout, stderr io.Writer) int {
 		switch args[i] {
 		case "--directory":
 			if directory != "" || i+1 >= len(args) || args[i+1] == "" {
-				fmt.Fprint(stderr, reportDirectoryUsage)
+				writeDiagnostic(stderr, reportDirectoryUsage)
 				return 1
 			}
 			directory = args[i+1]
 			i++
 		case "--json":
 			if jsonOutput {
-				fmt.Fprint(stderr, reportDirectoryUsage)
+				writeDiagnostic(stderr, reportDirectoryUsage)
 				return 1
 			}
 			jsonOutput = true
 		default:
-			fmt.Fprint(stderr, reportDirectoryUsage)
+			writeDiagnostic(stderr, reportDirectoryUsage)
 			return 1
 		}
 	}
 	if directory == "" || !jsonOutput || stdout == nil {
-		fmt.Fprint(stderr, reportDirectoryUsage)
+		writeDiagnostic(stderr, reportDirectoryUsage)
 		return 1
 	}
 	output, err := reportdir.LoadDirectory(directory)
 	if err != nil {
 		if err == reportdir.ErrTooLarge {
-			fmt.Fprintln(stderr, "report-directory: size_limit")
+			writeDiagnostic(stderr, "report-directory: size_limit\n")
 		} else {
-			fmt.Fprintln(stderr, "report-directory: local_read_unavailable")
+			writeDiagnostic(stderr, "report-directory: local_read_unavailable\n")
 		}
 		return 1
 	}
 	n, err := stdout.Write(output)
 	if err != nil || n != len(output) {
-		fmt.Fprintln(stderr, "report-directory: output_unavailable")
+		writeDiagnostic(stderr, "report-directory: output_unavailable\n")
 		return 1
 	}
 	return 0
