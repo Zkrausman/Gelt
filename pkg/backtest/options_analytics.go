@@ -454,31 +454,29 @@ func markOptionPosition(position OptionAnalyticsPosition, quote OptionAnalyticsQ
 		Years: years, Rate: snapshot.Rate, DividendYield: snapshot.DividendYield, Volatility: 0.2,
 	}
 	iv, err := pricing.ImpliedVolatility(modelInput, midpoint)
-	if err != nil {
-		return mark, nil
-	}
-	modelInput.Volatility = iv
-	model, err := pricing.Calculate(modelInput)
-	if err != nil || !model.GreeksAvailable {
-		return mark, nil
-	}
-	scale := float64(position.Quantity) * float64(position.Contract.Multiplier)
-	greeks := OptionPositionGreeks{
-		Delta: model.Delta * scale,
-		Gamma: model.Gamma * scale,
-		Vega:  model.Vega * scale,
-		Theta: model.Theta * scale,
-		Rho:   model.Rho * scale,
-	}
-	for _, value := range []float64{model.Price, iv, greeks.Delta, greeks.Gamma, greeks.Vega, greeks.Theta, greeks.Rho} {
-		if !finiteOptionAnalytics(value) {
-			return OptionPositionMark{}, optionAnalyticsInputError("position %q produces nonfinite model output", position.ID)
+	if err == nil {
+		modelInput.Volatility = iv
+		model, modelErr := pricing.Calculate(modelInput)
+		if modelErr == nil && model.GreeksAvailable {
+			scale := float64(position.Quantity) * float64(position.Contract.Multiplier)
+			greeks := OptionPositionGreeks{
+				Delta: model.Delta * scale,
+				Gamma: model.Gamma * scale,
+				Vega:  model.Vega * scale,
+				Theta: model.Theta * scale,
+				Rho:   model.Rho * scale,
+			}
+			for _, value := range []float64{model.Price, iv, greeks.Delta, greeks.Gamma, greeks.Vega, greeks.Theta, greeks.Rho} {
+				if !finiteOptionAnalytics(value) {
+					return OptionPositionMark{}, optionAnalyticsInputError("position %q produces nonfinite model output", position.ID)
+				}
+			}
+			mark.ModelPrice = floatPointer(model.Price)
+			mark.ImpliedVol = floatPointer(iv)
+			mark.Greeks = &greeks
+			mark.PricingStatus = OptionPricingModeled
 		}
 	}
-	mark.ModelPrice = floatPointer(model.Price)
-	mark.ImpliedVol = floatPointer(iv)
-	mark.Greeks = &greeks
-	mark.PricingStatus = OptionPricingModeled
 	return mark, nil
 }
 
