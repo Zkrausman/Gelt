@@ -367,3 +367,71 @@ func TestPaperOrderListValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestPaperOrderMultilegLifecycle(t *testing.T) {
+	r := paperTestRequest()
+	r.Legs = append(r.Legs, PaperOrderLeg{paperTestOtherSymbol, "sell", 1, "sell_to_open"})
+	// Parent order response omits symbol/side for mleg. The nested legs use
+	// Alpaca's ratio_qty string, with exact contract and side/intent.
+	mleg := func(status, qty, avg string, nested bool) string {
+		s := paperExampleStatus(status, qty, avg)
+		s = strings.Replace(s, `"order_class":"simple"`, `"order_class":"mleg"`, 1)
+		s = strings.Replace(s, `"symbol":"`+paperTestSymbol+`"`, `"symbol":""`, 1)
+		s = strings.Replace(s, `"side":"buy"`, `"side":""`, 1)
+		s = strings.Replace(s, `"asset_class":"us_option"`, `"asset_class":""`, 1)
+		if nested {
+			s = strings.Replace(s, `"legs":null`, `"legs":[{"symbol":"`+paperTestSymbol+`","side":"buy","position_intent":"buy_to_open","asset_class":"us_option","ratio_qty":"1"},{"symbol":"`+paperTestOtherSymbol+`","side":"sell","position_intent":"sell_to_open","asset_class":"us_option","ratio_qty":"1"}]`, 1)
+		}
+		return s
+	}
+	var reads atomic.Int32
+	a, calls := paperOrderFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch {
+		case req.Method == http.MethodPost && req.URL.Path == "/v2/orders":
+			paperAccountJSON(w, mleg("new", "0", "null", true))
+		case req.Method == http.MethodGet && req.URL.Path == "/v2/orders:by_client_order_id":
+			paperAccountJSON(w, mleg("partially_filled", "1", `"1.2"`, false))
+		case req.Method == http.MethodGet && req.URL.Path == "/v2/orders/"+paperTestID:
+			if req.URL.Query().Get("nested") != "true" {
+				t.Error("missing nested parameter")
+			}
+			switch reads.Add(1) {
+			case 1, 2:
+				paperAccountJSON(w, mleg("partially_filled", "1", `"1.2"`, true))
+			default:
+				paperAccountJSON(w, mleg("canceled", "1", `"1.2"`, true))
+			}
+		case req.Method == http.MethodGet && req.URL.Path == "/v2/orders":
+			paperAccountJSON(w, "["+mleg("partially_filled", "1", `"1.2"`, true)+"]")
+		case req.Method == http.MethodDelete && req.URL.Path == "/v2/orders/"+paperTestID:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Error("unexpected mleg route")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	ctx := context.Background()
+	p, err := a.Submit(ctx, r)
+	if err != nil || len(p.Observation.Legs) != 2 || p.State != "ACKNOWLEDGMENT_RECORDED" {
+		t.Fatal("mleg submit", err)
+	}
+	p, err = a.GetByClientOrderID(ctx, r.ClientOrderID)
+	if err != nil || p.State != "PARTIAL_FILL_RECORDED" || len(p.Observation.Legs) != 2 {
+		t.Fatal("mleg recovery", err)
+	}
+	list, err := a.ListOpen(ctx)
+	if err != nil || len(list) != 1 || len(list[0].Observation.Legs) != 2 {
+		t.Fatal("mleg list", err)
+	}
+	p, err = a.Cancel(ctx, paperTestID)
+	if err != nil || !p.CancelRequestAcknowledged || p.Observation.Status != "partially_filled" {
+		t.Fatal("mleg cancel acknowledgment", err)
+	}
+	p, err = a.GetStatus(ctx, paperTestID)
+	if err != nil || p.Observation.Status != "canceled" || p.RecordedFillQuantity != 1 {
+		t.Fatal("mleg cancel poll", err)
+	}
+	if calls.Load() != 7 {
+		t.Fatal("unexpected request count", calls.Load())
+	}
+}
