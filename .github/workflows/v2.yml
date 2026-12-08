@@ -64,6 +64,11 @@ jobs:
           GELT_OFFLINE_RESEARCH: fixture-only
       - name: Install isolated pinned Playwright test tooling
         run: npm --prefix tests/research-browser ci --ignore-scripts --no-audit --no-fund
+      - name: Verify pinned Playwright CLI
+        run: |
+          version="$(npm --prefix tests/research-browser exec -- playwright-cli --version)"
+          test "$version" = "0.1.25"
+          printf 'Verified Playwright CLI %s\n' "$version"
       - name: M21 offline backtest and portfolio risk responsive browser acceptance
         run: node tests/research-browser/backtest-risk.mjs --offline-test-only
         env:

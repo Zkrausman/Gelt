@@ -1,11 +1,16 @@
 # Synthetic offline research Playwright acceptance
 
-This separate test-only package pins Playwright 1.56.1, without changing the V2
-imported dependency boundary. It drives the real built Next application, owner
+This separate test-only package pins `@playwright/test` 1.56.1 for its acceptance
+runners and `@playwright/cli` 0.1.25 for local interactive inspection, without
+changing the V2 imported dependency boundary. It drives the real built Next application, owner
 bootstrap controls, protected research BFF and immutable research store. The
 immutable 18-result Paper2Agent artifact is hash-pinned. Owner sessions, service
 secrets and storage are disposable synthetic fixtures. No broker/worker process,
 external authentication, market data or order execution is involved.
+
+For manual UI inspection, use the repo-local CLI and the synthetic-only steps in
+[the UI verification skill](../../.agents/skills/ui-verification/SKILL.md). The
+CLI is not the `@playwright/test` API and does not enable Playwright MCP.
 
 After the standard V2 build, on an ordinary non-root sandbox-capable host:
 
