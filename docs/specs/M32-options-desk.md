@@ -38,12 +38,14 @@ Add a responsive, dark-mode V2 workspace route that reads explicitly selected M2
 - `v2/web/lib/options-desk.test.ts`
 - `v2/web/components/WorkspaceNavigation.tsx`
 - `v2/web/lib/workspace-navigation.test.ts`
-- `v2/web/app/page.tsx`
+- `v2/IMPORT-MANIFEST.json`
 - `docs/specs/M32-options-desk.md`
 
 ## Verification
 
 Local verification: focused V2 tests passed (18/18), TypeScript compile passed, and the V2 web production build passed. Pinned Playwright CLI 0.1.25 accepted Go-generated M29/M30/M31 files on desktop and 390×844 mobile; no external report requests occurred. Local browser measurements: M29 2,557 bytes parsed in 2.2 ms; M30 9,347 bytes parsed in 2.3 ms; M31 journal 11,136 bytes parsed in 2.8 ms. A metric-selection interaction measured 4.1 ms. These are one-session observations, not performance guarantees.
+
+The first exact-head CI attempt exposed V2 import-integrity accounting: the desk navigation and new files were missing current entries in `v2/IMPORT-MANIFEST.json`, and a homepage link changed a checksum-pinned file. The homepage link was removed; the route remains discoverable in shared workspace navigation. Manifest hashes and added-file entries now cover the M32 route, UI, tests, and navigation. `node scripts/verify-import.mjs` passes (82 upstream paths, 604 candidate files), as do the focused desk/navigation tests (18/18). The full local V2 suite was rerun under Node 24.21.0 and failed in unrelated local durable-storage setup (432 failures across 25 files); exact-head CI is being rerun after this correction.
 
 Root `go test ./...`, `go test -race ./...`, `go vet ./...`, `go build ./...`, and three 3-second parser/status fuzz runs passed. Local full V2 `npm test` did not pass (440 failures/26 files; durable ledger, observed evidence, and provisioning unavailable); the V2 smoke check likewise failed at observed snapshot receipt initialization. The host has Node 24.21.0 while repository CI uses Node 22, and no Node 22 installation was present. `npm run lint -w web` entered Next's interactive first-time ESLint setup and exited; no lint configuration was changed. Pinned golangci-lint v2.15.0 reported 141 existing findings across unchanged Go files. Pinned govulncheck v1.10.0 reported Go standard library issues because local Go is 1.26.8; repository CI uses Go 1.26.11. These repository-wide local toolchain/backlog results do not originate in M32 files; exact-head CI and review remain required before merge.
 

@@ -4770,16 +4770,16 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/WorkspaceNavigation.tsx",
-      "sha256": "0d87b25020b07beaf55e756da6caeb5f4de2dccb9c093f7f6dda879268a3ee17",
-      "reason": "Shared current-page navigation with the M24 payoff/stress route; trading-disabled notice retained."
+      "sha256": "56f32a5a8b75f072a5aef8e15bd6704deb72b13fddd67ddb87eb7a7d4f4b5797",
+      "reason": "Shared current-page navigation with the M24 payoff/stress and M32 offline options-desk routes; trading-disabled notice retained."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "64659a08f32b19211383bbc6a66f80ae7312d7660640fdee1e0ee436f69990ab",
-      "reason": "Offline shared-navigation labels and current-route assertions, including M24."
+      "sha256": "cd789607e132b3edb3aeac9f3d74e167479fd0ad521105cfd1443b620521d6c1",
+      "reason": "Offline shared-navigation labels and current-route assertions, including M24 and M32."
     },
     {
       "upstreamPath": null,
@@ -5052,6 +5052,46 @@
       "path": "web/lib/report-directory.ts",
       "sha256": "8bc853a99bfa77a991a05a33d75bde354c54b4443ead5289957dbcd63a54d829",
       "reason": "M26 bounded parser for options-chain, risk, stress and shadow-status JSON reports."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/options-desk/page.tsx",
+      "sha256": "dba3a15e6aac7099401bb6fb32baee592f558419da919c083621719ed0a8a8f2",
+      "reason": "M32 Next.js page for the local supplied-report options desk."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/OptionsDesk.tsx",
+      "sha256": "e3bd1ef434a860410a931273799dcac137e87a7dd96f3eca00b8664add000757",
+      "reason": "M32 responsive analytical options-desk interface for supplied reports."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/OptionsDesk.module.css",
+      "sha256": "f5146b59928f9ab2dbf82fc9ecc0620b43f5604197708a28ca6f65ce957f6ca1",
+      "reason": "M32 dark-mode responsive options-desk layout and chart styles."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/options-desk.ts",
+      "sha256": "6f8b54eea01790fafbcbd6b6f8bdaae6778267d9a13db4bc3e2b66c10e6fd20c",
+      "reason": "M32 bounded parsing, validation, and derived display model for supplied reports."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/options-desk.test.ts",
+      "sha256": "abef3ad44a346e60795d4090d9d8ba18436f5fc9a38728ad77584945680e6118",
+      "reason": "M32 offline parsing and report-validation tests."
     }
   ],
   "retiredLocalEntries": []
