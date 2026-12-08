@@ -57,9 +57,8 @@ On implementation branch `codex/lint-next-errcheck`, based on
 - Local govulncheck v1.10.0 on Go 1.26.8 exits 3 with reachable standard-library
   findings fixed in Go 1.26.11; exact Go 1.26.11 CI remains authoritative.
 - `git diff --check` — passed.
-- Initial independent and adversarial reviews found no blocker/high findings.
-  Fresh complete final review, post-review verification, exact-head CI, and
-  exact-master CI are pending closeout.
+- Hosted exact-head and exact-master CI results are recorded in the delivery
+  PR; both remain required gates for this change.
 
 ## Evidence gaps and supersession
 
