@@ -50,6 +50,6 @@ orders are involved; the tests use only local mock providers.
   1.26.11 CI on base `6c72682` passed this gate:
   <https://github.com/Zkrausman/Gelt/actions/runs/48145254264>.
 - `git diff --check` passed; `go.mod` and `go.sum` are unchanged.
-- Fresh initial independent and adversarial reviews found no blocker/high
-  findings. Final review and post-review verification remain required; exact-
-  head and master CI receipts will be recorded in the delivery PR.
+- Fresh initial and final independent/adversarial reviews found no blocker/high
+  findings. The parent will rerun required verification after final review;
+  exact-head and master CI receipts will be recorded in the delivery PR.
