@@ -34,6 +34,25 @@ func execRun(t *testing.T, bars []OHLCV, cash string, s ExecutionScenario, signa
 	execCheckFlows(t, r)
 	return r
 }
+
+func causalJSONFields(t *testing.T, value any) map[string]json.RawMessage {
+	t.Helper()
+
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatalf("marshal comparison value: %v", err)
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatalf("decode comparison value: %v", err)
+	}
+	if fields == nil {
+		t.Fatal("comparison value did not encode as a JSON object")
+	}
+	return fields
+}
+
 func TestExecutionPriceAdverseRationalOracle(t *testing.T) {
 	for _, p := range []float64{.01, .1, 100, 999999, 2000000} {
 		for _, rate := range []int64{0, 1, 37, 100, 9999} {
@@ -105,11 +124,8 @@ func TestExecutionZeroRateB2aEquivalence(t *testing.T) {
 				t.Fatal("reference equivalence")
 			}
 			// Compare every inherited accounting field by its public JSON key, not a selected metric.
-			x, _ := json.Marshal(a)
-			y, _ := json.Marshal(b)
-			var am, bm map[string]json.RawMessage
-			json.Unmarshal(x, &am)
-			json.Unmarshal(y, &bm)
+			am := causalJSONFields(t, a)
+			bm := causalJSONFields(t, b)
 			for k, v := range am {
 				if k == "model_identity" || k == "cost_identity" || k == "scenario" || k == "replay_float_gross_diagnostic" || k == "cash_flows" {
 					continue
@@ -119,12 +135,8 @@ func TestExecutionZeroRateB2aEquivalence(t *testing.T) {
 				}
 			}
 			for i, f := range a.CashFlows {
-				x, _ := json.Marshal(f)
-				y, _ := json.Marshal(b.CashFlows[i])
-				am = make(map[string]json.RawMessage)
-				bm = make(map[string]json.RawMessage)
-				json.Unmarshal(x, &am)
-				json.Unmarshal(y, &bm)
+				am = causalJSONFields(t, f)
+				bm = causalJSONFields(t, b.CashFlows[i])
 				for k, v := range am {
 					if !reflect.DeepEqual(v, bm[k]) {
 						t.Fatalf("flow %s", k)
