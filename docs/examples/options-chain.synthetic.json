@@ -1,0 +1,27 @@
+{
+  "source": "gelt-readme-synthetic-example",
+  "metadata": {
+    "purpose": "fictional option quotes for the offline README quickstart"
+  },
+  "snapshots": {
+    "MOCK270115C00100000": {
+      "latestQuote": {
+        "bp": 3.3936766,
+        "ap": 3.4622358,
+        "bs": 1,
+        "as": 1,
+        "t": "2026-12-07T14:59:00Z"
+      }
+    },
+    "MOCK270115C00105000": {
+      "latestQuote": {
+        "bp": 1.5032539,
+        "ap": 1.5336227,
+        "bs": 1,
+        "as": 1,
+        "t": "2026-12-07T14:59:00Z"
+      }
+    }
+  },
+  "next_page_token": null
+}

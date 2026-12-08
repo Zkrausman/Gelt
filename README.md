@@ -1,169 +1,153 @@
-# Gelt 🪙
+# Gelt
 
-## V2 status snapshot (2026-10-06; partial, execution disabled)
+**Offline-first Go analysis and risk tooling, with a local options desk and a paper-only brokerage tier.**
 
-Source was checked at [master `d78c39f`](https://github.com/Zkrausman/Gelt/tree/d78c39f146a18a567b3cf6a836eb51bd5ab27ae9).
-V1 Go code, history and guardrails remain preserved. V2 includes the offline
-foundation, protected M3 account-connection boundary, worker-owned M4 SQLite
-ledger, internal M5 order lifecycle, M6 connection/simulation UI, M7 read-only
-ledger history and a partial M8 home workspace. The M5 lifecycle and synthetic
-companion components are not wired into a production order path. Production
-execution, preview, confirmation, dispatch, cancellation and reconciliation
-capabilities remain false.
+Gelt works with supplied or synthetic inputs for option pricing, hypothetical spread payoff, portfolio-risk descriptions, and deterministic backtests. Its local web desk reads reports you select from disk. Missing quote/model values stay unavailable; malformed reports are rejected. The offline analytical path does not fetch market data or submit orders.
 
-Hosted Go, Ubuntu Node 22 and native Windows Node 22 checks passed for that
-source head; [exact jobs and retained failures](v2/README.md#source-and-hosted-disposition-snapshot-2026-10-06)
-are recorded in the V2 README. These automated offline checks do not establish
-live OAuth/browser/provider compatibility, owner-machine portability or release
-acceptance. **M8 remains open.** Exact-order authorization, supervised
-reconciliation and explicit owner acceptance remain separate gates; see
-[ZAR-219](docs/specs/ZAR-219-Integrated-Offline-Trading-Screen.md).
+> **Scope:** The screenshots and JSON examples below are synthetic. They are not quotes, forecasts, recommendations, or evidence of profitability. Alpaca paper-only workflows are the authorized brokerage tier. Real-money operation and live endpoints are locked.
 
-## Historical M2 foundation snapshot — ZAR-213 (2026-09-18)
+## The local options desk
 
-The following snapshot describes the M2 checkpoint only; the dated current status
-above supersedes its module-absence and pending-gate statements.
+The desk reads explicitly selected M29 enriched-chain, M30 spread-analysis, and M31 observation-journal JSON. The page labels the data as caller-supplied and unverified; it does not request credentials or contact a provider.
 
-Owner capability GO authorizes the non-executing OpenTerminal-derived foundation
-under `v2/`; V1 Go code/history/guardrails remain intact. The web landing page,
-market backend and disabled worker run offline on loopback, without brokers or
-the legacy daemon. See the [M2 specification](docs/specs/ZAR-213-V2-Baseline.md) for startup commands,
-exact upstream pin/license/import accounting, security boundaries and actual
-local checks. M3 account protection, M4 ledger and M5+ orders are **not** present.
-Parent-owned archival publication, PR/CI and review gates are not claimed here;
-stop before merge. Earlier V1/cloud roadmap material below is historical context,
-not authority to deploy or trade.
+![Gelt options desk showing synthetic, caller-supplied option data and unavailable coverage](docs/assets/options-desk-desktop.png)
 
-**Gelt** is a local agentic trading engine and financial governance suite designed for Robinhood Agentic Trading via the Model Context Protocol (MCP).
+*Synthetic fixture, not live market data. The displayed unavailable values and stale-quote flag are intentional.*
 
-## Core Architecture
+<details>
+<summary>Mobile layout (390 × 844)</summary>
 
-Gelt is built to provide robust, localized, and cost-effective trading capabilities, connecting directly to Robinhood through the Model Context Protocol. The architecture consists of several key components:
+![Responsive options desk showing the same synthetic fixture on mobile](docs/assets/options-desk-mobile.png)
+</details>
 
-- **Go Backend**: The core trading engine and CLI tool built in Go for performance, concurrency, and reliability.
-- **Robinhood MCP Integration**: Facilitates the direct connection to your Robinhood agentic account to safely and securely submit trades.
-- **Macro Matrix**: Constantly polls macroeconomic indicators (EFFR, CPI, 10-Year Treasury Yields, NFP via the FRED API) to fuel passive market regime detection and adapt strategies accordingly.
-- **SQLite Trade Journal**: A fully local embedded database for persisting trade records, metrics, and application state without heavy infrastructure requirements.
-- **Options Engine**: A dedicated engine within the ecosystem for analyzing, strategizing, and executing option trades.
+## What is here
+
+| Area | What it does | Boundary |
+| --- | --- | --- |
+| Go CLI | Supplied-CSV diagnostics/replays, option-chain enrichment, explicit spread analysis, and descriptive risk reports | Inputs remain caller-supplied; reports do not establish source authenticity, an edge, or trading readiness |
+| Local options desk | Displays selected M29/M30/M31 reports, charts IV/Greeks and payoff, and shows coverage and unavailable reasons | Reads local files in the browser; it does not acquire quotes, select structures, recommend trades, or execute |
+| Backtest and risk packages | Deterministic offline replay and descriptive risk calculations | Synthetic or supplied results are not paper/live performance evidence |
+| Alpaca paper tier | Explicitly scoped paper-account and paper-order workflows | Exact HTTPS paper endpoint only; no live fallback; real-money/live endpoints remain locked |
+
+The M29 → M30 → M31 flow is deliberately explicit: enrich one supplied chain, analyze only the structures in the supplied file, and optionally append an immutable observation. M30 does not discover, rank, or select candidate trades. M31 records an observation; it does not create a fill or alter the trade journal.
+
+## Architecture
 
 ```mermaid
-graph TD
-    User["Developer Prompt / Strategy"] --> GeltCLI["cmd/gelt/main.go (v0.1.0)"]
-    GeltCLI --> RiskEngine["pkg/risk/risk.go (Position & Stop-Loss Limits)"]
-    GeltCLI --> Detector["pkg/regime/detector.go (Detect)"]
-    Detector --> RiskEngine
-
-    GeltCLI --> RobinhoodMCP["pkg/robinhood/mcp.go (Robinhood MCP Client)"]
-    
-    RobinhoodMCP --> RobinhoodApp["Official Robinhood Agentic Account"]
-    RiskEngine --> TradeValidation["Trade Execution Guardrails"]
+flowchart LR
+  subgraph Offline[Offline and synthetic analysis]
+    Data["Supplied CSV or JSON"] --> CLI["Go CLI · cmd/gelt"]
+    CLI --> Pricing["pkg/pricing"]
+    CLI --> Risk["pkg/risk"]
+    CLI --> Replay["pkg/backtest"]
+    Pricing --> Reports["M29/M30 JSON reports"]
+    Risk --> Reports
+    Replay --> Reports
+    Reports --> Journal["Optional M31 observation journal"]
+    Reports --> Desk["M32 local browser desk"]
+  end
+  Files["User-selected local report files"] --> Desk
+  subgraph Paper["Separate Tier 2 paper-only boundary"]
+    User["Explicit operator action"] --> Broker["pkg/broker paper clients"]
+    Broker --> PaperAPI["Exact Alpaca paper endpoint"]
+  end
+  Live["Real-money / live endpoints: locked"]
 ```
 
-## Features
+The offline report path and the paper brokerage path are separate. `options-chain --enrich`, `scan-spreads`, and `shadow-cycle --dry-run` read local files and do not load credentials or use a provider. A separately requested options-chain lookup and paper workflows are outside this offline quickstart.
 
-- **Robinhood Agentic Trading MCP Connector**: Configures and interacts with Robinhood's official MCP server URL.
-- **Risk Governance Engine**: Enforces position sizing caps, trade limits, and stop-loss rules locally before orders reach the market.
-- **Single-Subscription Local Execution**: Optimized for local operation with zero cloud API costs.
-- **Squire & Thneed Compliant**: Implements `version` command and structured Mermaid architecture indexing.
+## Build and run the offline quickstart
 
-## Developer Workflows
+### Requirements
 
-Start with the [offline developer onboarding guide](docs/ONBOARDING.md) for
-current toolchain and platform requirements. Standard Go build and test commands:
+- Linux is the supported development and delivery platform.
+- Go 1.25.0 or newer; CI uses Go 1.26.11.
+- Node.js 22 only if you want to run the V2 local web app.
+
+Clone and build the CLI:
 
 ```bash
-go build -o gelt.exe ./cmd/gelt
+git clone https://github.com/Zkrausman/Gelt.git
+cd Gelt
+go build -o ./gelt ./cmd/gelt
+./gelt help offline
+```
+
+Generate local reports from the synthetic example files. The as-of time, spot, and rate are explicit assumptions; nothing is fetched from a market-data service.
+
+```bash
+reports_dir="$(mktemp -d)"
+./gelt options-chain --enrich docs/examples/options-chain.synthetic.json \
+  --spot 100 --rate 0.03 --as-of 2026-12-07T15:00:00Z --max-quote-age 15m \
+  > "$reports_dir/m29-enriched.json"
+./gelt scan-spreads "$reports_dir/m29-enriched.json" \
+  docs/examples/options-spread.synthetic.json \
+  > "$reports_dir/m30-spreads.json"
+printf 'Reports are in %s\n' "$reports_dir"
+```
+
+To view them, install the locked V2 packages and start the web workspace:
+
+```bash
+npm --prefix v2 ci --no-audit --no-fund
+npm --prefix v2 run dev --workspace web
+```
+
+Open <http://127.0.0.1:3000/options-desk>, then choose the generated M29 and M30 files in the local file inputs. The desk runs in your browser and displays them as unverified supplied evidence. Stop the dev server with Ctrl+C. Remove the temporary report directory when you no longer need it.
+
+### Optional observation journal
+
+M31 accepts the M30 report plus an explicit status file:
+
+```bash
+./gelt shadow-cycle --dry-run "$reports_dir/m30-spreads.json" \
+  docs/examples/shadow-status.synthetic.json
+```
+
+Despite the command's `--dry-run` flag, this appends one immutable observation to `~/.gelt/journals/shadow_journal.json`. It does not write the trade journal, create a simulated fill, or make a risk decision. The example statuses are explicitly `unavailable`; they are not current system status.
+
+Command help describes the input limits and flags:
+
+```bash
+./gelt options-chain --help
+./gelt scan-spreads --help
+./gelt shadow-cycle --help
+```
+
+## Verification
+
+The standard Linux Go checks are:
+
+```bash
 go test ./...
-./gelt.exe help offline
+go test -race ./...
+go vet ./...
+go build ./...
+golangci-lint run
+govulncheck ./...
 ```
 
-These are introductory source and help checks, not integration or operating
-acceptance. The CLI integration test suite requires separate operational
-authorization; follow [repository instructions](AGENTS.md) for delivery checks.
-Delivery CI also runs the pinned `golangci-lint` and text-mode `govulncheck`
-checks documented in [AGENTS.md](AGENTS.md).
+V2 CI uses Node.js 22 and also runs its tests, production build, smoke check, and sandboxed browser acceptance. See [AGENTS.md](AGENTS.md) for pinned tool versions and the complete delivery gates. Passing tests do not establish broker interoperability, real-market data quality, profitability, or operating readiness.
 
-## Usage
+## Boundaries and status
 
-### Supplied-CSV offline analysis
+- **Tier 1 — offline/synthetic:** supplied inputs, deterministic replay, option pricing, descriptive reports, and dry-run observation journaling.
+- **Tier 2 — Alpaca paper-only:** explicitly authorized paper workflows. Paper clients must reject live or ambiguous endpoints.
+- **Tier 3 — real money:** locked. No live account activation or real-money order path is authorized.
 
-Start with `gelt help offline` to choose an existing diagnostic or strategy
-comparison, then `gelt help NAME` for exact syntax. Global `gelt help`, `--help`
-and `-h` list the supplied-CSV commands. Each also accepts a sole `--help`
-or `-h` operand without opening an input file or loading configuration.
+For M29 option enrichment, quote freshness and quality are checked before IV/Greeks are computed. Crossed, missing, illiquid, stale, or otherwise invalid quotes do not receive invented model values. M30 requires explicitly named hypothetical structures and reports incomplete coverage as unavailable. M31 records caller-supplied statuses without elevating them into current health or a decision. M32 computes no new market data; it presents selected report contents.
 
-`gelt backtest-causal-aligned-window-compare SYMBOL CSV START END CASH FIXED_FEE FEE_BPS BUY_BPS SELL_BPS`
-uses one admitted input for the fixed BreakoutVol, TrendConfluence and
-MeanReversion families over one exact scoring interval. It preserves native
-20/50/20 prior histories, validates each result and checks complete shared
-cash/passive paths before writing the three summaries. START needs at least
-50 prior rows. It adds no ranking or operating qualification; use its exact help
-for argument order and the retained native limits.
+## Project guides
 
-Use `gelt diagnose-causal-csv ./supplied-bars.csv` to locate a syntax or common
-bar-domain issue before choosing a replay. It reports a fixed reason and, when
-known, a one-based physical line and field, without changing the input or
-echoing its values. A valid one-row file may pass; symbol, costs, warmup,
-strategy and operating admission are not checked. For filenames literally
-`--help` or `-h`, supply `./--help` or `./-h`.
+- [Developer onboarding](docs/ONBOARDING.md)
+- [Go CLI reference](cmd/gelt/README.md)
+- [V2 workspace guide and provenance](v2/README.md)
+- [Dated project roadmap](docs/ROADMAP.md)
+- [Project wiki](https://github.com/Zkrausman/Gelt/wiki)
+- [M32 local options desk specification](docs/specs/M32-options-desk.md)
+- [M33 offline pipeline regression](docs/specs/M33.md)
+- [Agent and contributor guardrails](AGENTS.md)
 
-Use `gelt diagnose-causal-csv ./supplied-bars.csv --spacing` for observed row
-and interval counts and the minimum/maximum elapsed seconds between adjacent
-timestamps (`unavailable` extrema for one row). Uniform spacing does not prove
-expected cadence, the absence of missing bars or market-session coverage.
-The separate `--window START END` preflight reports scored rows and independent
-20- and 50-row warmup eligibility. A valid interval may still report
-`insufficient` for either warmup. Both forms validate all supplied rows,
-including rows outside a selected window.
+## License
 
-| Strategy | Whole input | Selected period |
-| --- | --- | --- |
-| BreakoutVol | `backtest-causal-compare` | `backtest-causal-window-compare` |
-| TrendConfluence | `backtest-causal-trend50-compare` | `backtest-causal-trend50-window-compare` |
-| MeanReversion | `backtest-causal-meanrev-compare` | Same command with trailing `--window START END` |
-
-These compare the strategy with flat cash and one passive lot. Separate
-BreakoutVol diagnostics are `backtest-causal` (reference replay),
-`backtest-causal-funded` (declared cash), `backtest-causal-fees` (filled-side
-fees), and `backtest-causal-execution` (adverse execution prices).
-
-BreakoutVol and MeanReversion use a fixed 20-close warmup, first evaluation at
-index 19 and first eligible next-open fill at index 20. TrendConfluence uses a
-fixed 50-close profile, evaluation at 49 and fill at 50. Indices are zero-based;
-these are existing profiles, with no strategy ranking or parameter tuning.
-
-Input is strict, supplied CSV with the exact header
-`Timestamp,Open,High,Low,Close,Volume`. Selected periods require exact supplied
-timestamps, a nonempty score interval and exactly 20/50 prior warmup rows; END
-may also be the complete source's last timestamp plus one second. All original
-rows are validated. Finite-prefix reseeding can differ from filtering a
-whole-history run, including RSI/EMA memory.
-
-See the [CLI input, cost and window guide](cmd/gelt/README.md#supplied-csv-offline-analysis)
-for bounds and argument order. Costs/defaults are uncalibrated; supplied-data
-authenticity, adequate/converged history, cadence/session eligibility, edge,
-profitability and operating admission remain unestablished. The legacy
-`backtest <Plan|Strategy> <Symbol> [DataFile.csv | Days]` is a separate CSV or
-generated-synthetic diagnostic.
-
-```bash
-./gelt.exe help offline
-./gelt.exe help backtest-causal-window-compare
-./gelt.exe backtest-causal-meanrev-compare --help
-```
-
-### Other CLI examples
-
-```bash
-# Check version
-./gelt.exe version
-
-# Inspect risk governance limits
-./gelt.exe risk
-
-# Configure Robinhood Agentic Trading MCP Server URL
-./gelt.exe config set-url "https://mcp.robinhood.com/v1/agentic/YOUR_ID"
-
-# Launch the dashboard / telemetry server
-./gelt.exe dashboard
-```
+See [V2 license](v2/LICENSE) and the notices in [`v2/`](v2/).

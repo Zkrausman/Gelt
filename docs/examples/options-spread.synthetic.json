@@ -1,0 +1,20 @@
+{
+  "structures": [
+    {
+      "id": "fictional-january-call-vertical",
+      "kind": "vertical_spread",
+      "legs": [
+        {
+          "symbol": "MOCK270115C00100000",
+          "quantity": 1,
+          "multiplier": 100
+        },
+        {
+          "symbol": "MOCK270115C00105000",
+          "quantity": -1,
+          "multiplier": 100
+        }
+      ]
+    }
+  ]
+}
