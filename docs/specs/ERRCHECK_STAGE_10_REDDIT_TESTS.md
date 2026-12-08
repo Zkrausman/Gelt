@@ -54,5 +54,8 @@ changes this stage's test-only scope.
   package and 40 required-module advisories that the scanner says are not
   called. The exact-master Go 1.26.11 CI run for base `51ea707` passed this
   gate: <https://github.com/Zkrausman/Gelt/actions/runs/48137122357>.
-- Independent and adversarial initial reviews report no blocker/high findings.
-  Exact-head and master CI evidence will be added after final review and merge.
+- Fresh independent and adversarial final reviews report no blocker/high
+  findings. The independent reviewer could not rerun commands from its own
+  checkout because it was at another SHA; the parent reruns the required suite
+  on the complete final source after review. Exact-head and master CI receipts
+  are tracked in the delivery PR.
