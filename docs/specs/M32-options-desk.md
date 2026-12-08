@@ -1,0 +1,52 @@
+---
+type: implementation-specification
+title: M32 Local Analytical Options Desk
+ticket: M32
+status: implemented-pending-exact-source-ci
+timestamp: 2026-12-08T00:00:00Z
+---
+
+# M32: Local Analytical Options Desk
+
+## Scope
+
+Add a responsive, dark-mode V2 workspace route that reads explicitly selected M29 enriched-chain, M30 hypothetical-spread, and M31 observation-journal JSON files in the browser. The view is local-first and descriptive. It does not contact a provider, request credentials, submit orders, select strategies, make trading decisions, or describe supplied journal status as current runtime health.
+
+## Behavior
+
+- Each report is read from a user-selected local file with a strict size limit, UTF-8 decoding, duplicate-key rejection, bounded JSON parsing, and schema/value validation.
+- RFC3339 timestamps require valid calendar dates; quote freshness compares nanosecond precision against the report’s supplied age bound.
+- M29 marks, flags, IV and Greeks remain as supplied. Missing values stay unavailable. Selectors filter the IV/Greek chart by measure, expiration, and option type.
+- M30 structure details show reported quote/model coverage, net model value, max loss, and descriptive risk coverage. The terminal payoff curve is recomputed only when quote and model coverage are complete, every leg has a supported OCC contract symbol with available model status, and the M29 quote is cross-checked against its preserved input snapshot (bid, ask, positive sizes, timestamp, flags, midpoint, and freshness age) as well as the M30 leg values.
+- M31 entries show recorded time, source kind, hash prefix, and caller-supplied risk/circuit-breaker statuses. The view does not validate cryptographic hashes or elevate them into present status.
+- Parsing and control-update durations are measured using `performance.now()` in the current browser session and disclosed as device/report-size dependent.
+- The interface is keyboard-focusable, tabular-numeric, and responsive at narrow widths; charts are local SVG with no third-party plotting dependency.
+
+## Limits
+
+- M29: 8 MiB and 2,000 contracts.
+- M30: 16 MiB, 50 structures, and 200 total legs.
+- M31: 8 MiB and 4,096 observations.
+- Values are presented in source quote units; this display does not add currency or underlying metadata absent from the reports.
+
+## Changed files
+
+- `v2/web/app/options-desk/page.tsx`
+- `v2/web/components/OptionsDesk.tsx`
+- `v2/web/components/OptionsDesk.module.css`
+- `v2/web/lib/options-desk.ts`
+- `v2/web/lib/options-desk.test.ts`
+- `v2/web/components/WorkspaceNavigation.tsx`
+- `v2/web/lib/workspace-navigation.test.ts`
+- `v2/IMPORT-MANIFEST.json`
+- `docs/specs/M32-options-desk.md`
+
+## Verification
+
+Local verification: focused V2 tests passed (18/18), TypeScript compile passed, and the V2 web production build passed. Pinned Playwright CLI 0.1.25 accepted Go-generated M29/M30/M31 files on desktop and 390×844 mobile; no external report requests occurred. Local browser measurements: M29 2,557 bytes parsed in 2.2 ms; M30 9,347 bytes parsed in 2.3 ms; M31 journal 11,136 bytes parsed in 2.8 ms. A metric-selection interaction measured 4.1 ms. These are one-session observations, not performance guarantees.
+
+The first exact-head CI attempt exposed V2 import-integrity accounting: the desk navigation and new files were missing current entries in `v2/IMPORT-MANIFEST.json`, and a homepage link changed a checksum-pinned file. The homepage link was removed; the route remains discoverable in shared workspace navigation. Manifest hashes and added-file entries now cover the M32 route, UI, tests, and navigation. `node scripts/verify-import.mjs` passes (82 upstream paths, 604 candidate files), as do the focused desk/navigation tests (18/18). The full local V2 suite was rerun under Node 24.21.0 and failed in unrelated local durable-storage setup (432 failures across 25 files); exact-head CI is being rerun after this correction.
+
+Root `go test ./...`, `go test -race ./...`, `go vet ./...`, `go build ./...`, and three 3-second parser/status fuzz runs passed. Local full V2 `npm test` did not pass (440 failures/26 files; durable ledger, observed evidence, and provisioning unavailable); the V2 smoke check likewise failed at observed snapshot receipt initialization. The host has Node 24.21.0 while repository CI uses Node 22, and no Node 22 installation was present. `npm run lint -w web` entered Next's interactive first-time ESLint setup and exited; no lint configuration was changed. Pinned golangci-lint v2.15.0 reported 141 existing findings across unchanged Go files. Pinned govulncheck v1.10.0 reported Go standard library issues because local Go is 1.26.8; repository CI uses Go 1.26.11. These repository-wide local toolchain/backlog results do not originate in M32 files; exact-head CI and review remain required before merge.
+
+Independent and adversarial reviews found and closed payoff coverage and source-quote validation blockers, with regression tests. Final reviews found no blocker/high findings. Lower-severity review notes remain: source quote and M29 analysis timestamps are compared via millisecond precision for equality, although freshness itself uses nanosecond precision and the preserved source timestamp; and nonempty M30 leg flags are not an independent payoff gate while M29 raw source flags are checked. Reviewers found the timestamp issue does not bypass stale-quote rejection. The M30 flag consistency suggestion was left for follow-up within the three delta-review-round limit. Exact-source CI remains the delivery gate.
