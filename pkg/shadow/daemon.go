@@ -307,11 +307,6 @@ func (d *Daemon) restoreOptionalFile(path string, data []byte, existed bool) err
 	return nil
 }
 
-func (d *Daemon) syncTelemetry(res EnsembleResult) error {
-	_, err := d.writeTelemetry(res)
-	return err
-}
-
 func telemetryPath() (string, error) {
 	brainDir := os.Getenv("GELT_BEADS_BRAIN_PATH")
 	if brainDir == "" {
