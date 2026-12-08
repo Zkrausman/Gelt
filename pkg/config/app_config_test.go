@@ -63,7 +63,9 @@ func TestLoadAppConfig_LegacyDefaults(t *testing.T) {
 	configPath := filepath.Join(geltDir, "config.json")
 
 	// Write empty config (legacy)
-	os.WriteFile(configPath, []byte(`{}`), 0644)
+	if err := os.WriteFile(configPath, []byte(`{}`), 0600); err != nil {
+		t.Fatalf("failed to write legacy config fixture: %v", err)
+	}
 
 	cfg, err := LoadAppConfig()
 	if err != nil {
@@ -88,7 +90,9 @@ func TestLoadAppConfig_EmptyMapFallback(t *testing.T) {
 	configPath := filepath.Join(geltDir, "config.json")
 
 	// Write config with explicit empty map
-	os.WriteFile(configPath, []byte(`{"synthetic_price_map": {}}`), 0644)
+	if err := os.WriteFile(configPath, []byte(`{"synthetic_price_map": {}}`), 0600); err != nil {
+		t.Fatalf("failed to write empty-map config fixture: %v", err)
+	}
 
 	cfg, err := LoadAppConfig()
 	if err != nil {
