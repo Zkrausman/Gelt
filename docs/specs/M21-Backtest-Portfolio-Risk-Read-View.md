@@ -113,12 +113,22 @@ Round 1 synthetic-output audit follow-up:
   integration tests; both affected files passed when rerun in isolation
   (95/95). The production build, smoke gate, and focused M20 parser tests passed.
 - The local M21 browser acceptance was not run because its pinned Playwright
-  test package is absent; the exact-source hosted browser gate remains required.
+  test package is absent. Its first hosted attempt exposed stale browser-test
+  selectors that still expected the former 1 MiB M20 label. After updating
+  both M20 selectors to 16 MiB, hosted V2 workflow run 164 passed the M21
+  responsive browser acceptance and retained its screenshots.
   Local `go build ./...` emitted four `error obtaining VCS status` failures
   (exit status 128). Both `go test ./...` and `go test -race ./...` had one
   failing `cmd/gelt/TestDegradedTelemetryPresentation` test; its nested CLI
   fixture build hit the same VCS error, while the other packages passed.
   `go vet ./...` passed. No Go or scientific calculation source changed.
+
+On code head `b1b1af2`, hosted Gelt CI run 356 and V2 offline foundation run
+164 passed. This included the Go build, race-enabled tests, bounded numerical
+fuzz targets and vet, Node 22 tests/build/smoke, scientific-reference checks,
+and the M21 responsive browser gate. The PR branch later merged the newly
+advanced M31 base with a normal merge commit; exact-head CI is being rerun on
+that merged source.
 
 Independent functional and adversarial reviews, exact-head hosted CI, and
 mergeability are PR delivery gates and will be recorded in the final delivery
