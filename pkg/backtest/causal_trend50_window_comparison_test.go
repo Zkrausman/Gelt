@@ -23,15 +23,15 @@ func TestTrend50WindowSelectionReseedAndExclusions(t *testing.T) {
 		b[i].Close = 1000
 	}
 	w := DeclaredComparisonWindow{b[100].Timestamp, b[100].Timestamp + 1}
-	r, err := RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", trend50Scenario())
+	r, err := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", trend50Scenario())
 	if err != nil {
 		t.Fatal(err)
 	}
-	direct, err := RunTrend50ComparisonCausal(nil, "TEST", b[50:], "100", trend50Scenario())
+	direct, err := RunTrend50ComparisonCausal(context.TODO(), "TEST", b[50:], "100", trend50Scenario())
 	if err != nil || !reflect.DeepEqual(r.Replay, direct) {
 		t.Fatalf("direct replay: %v", err)
 	}
-	full, err := RunTrend50ComparisonCausal(nil, "TEST", b, "100", trend50Scenario())
+	full, err := RunTrend50ComparisonCausal(context.TODO(), "TEST", b, "100", trend50Scenario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestTrend50WindowSelectionReseedAndExclusions(t *testing.T) {
 		b[i].Low = 100
 		b[i].Close = 100
 	}
-	r2, err := RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", trend50Scenario())
+	r2, err := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", trend50Scenario())
 	if err != nil || !reflect.DeepEqual(r, r2) {
 		t.Fatalf("excluded: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestTrend50WindowErrorsAndCosts(t *testing.T) {
 		b[i+3].Close = p
 	}
 	s := ExecutionScenario{"1", "1250", "2500", "5000"}
-	r, err := RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	r, err := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestTrend50WindowErrorsAndCosts(t *testing.T) {
 		index int
 	}{bad, w, "100", CausalInvalidInput, 0})
 	for _, tc := range cases {
-		got, e := RunTrend50WindowComparisonCausal(nil, "TEST", tc.b, tc.w, tc.cash, s)
+		got, e := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", tc.b, tc.w, tc.cash, s)
 		fe, ok := e.(*Trend50WindowComparisonError)
 		if !ok || fe.Code != tc.code || fe.BarIndex != tc.index || !reflect.DeepEqual(got, Trend50WindowComparisonResult{}) {
 			t.Fatalf("error %v result %+v", e, got)
@@ -112,7 +112,7 @@ func TestTrend50WindowPendingAndFutureExcluded(t *testing.T) {
 		b[i].Close = p
 	}
 	w := DeclaredComparisonWindow{b[50].Timestamp, b[51].Timestamp}
-	r, e := RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", trend50Scenario())
+	r, e := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", trend50Scenario())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -124,7 +124,7 @@ func TestTrend50WindowPendingAndFutureExcluded(t *testing.T) {
 	b[51].High = 999
 	b[51].Low = 999
 	b[51].Close = 999
-	again, e := RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", trend50Scenario())
+	again, e := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", trend50Scenario())
 	if e != nil || !reflect.DeepEqual(r, again) {
 		t.Fatal(e)
 	}
@@ -142,7 +142,7 @@ func TestTrend50WindowDrawdownTie(t *testing.T) {
 		}
 	}
 	w := DeclaredComparisonWindow{b[50].Timestamp, b[52].Timestamp + 1}
-	r, e := RunTrend50WindowComparisonCausal(nil, "TEST", b, w, "100", trend50Scenario())
+	r, e := RunTrend50WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", trend50Scenario())
 	if e != nil {
 		t.Fatal(e)
 	}

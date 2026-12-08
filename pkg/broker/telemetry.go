@@ -25,7 +25,7 @@ type Position struct {
 // GetAccountTelemetry queries the live Robinhood MCP wrapper methods for actual account data.
 func GetAccountTelemetry(cfg *robinhood.MCPConfig) (*AccountTelemetry, error) {
 	if cfg == nil || cfg.ServerURL == "" {
-		return nil, fmt.Errorf("Robinhood MCP Server URL is not configured")
+		return nil, fmt.Errorf("robinhood MCP server URL is not configured")
 	}
 
 	accountNumber := cfg.AccountID

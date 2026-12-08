@@ -16,7 +16,7 @@ func windowCLIResult(t *testing.T, mode string) (backtest.WindowComparisonResult
 	bars := feeScenarioCLIBars(27, 100)
 	window := backtest.DeclaredComparisonWindow{StartInclusiveUnix: 24, EndExclusiveUnix: 26}
 	engine, _ := feeScenarioCLIEngine(mode)
-	r, err := engine.RunWindowComparisonCausal(nil, "TEST", bars, window, "100", comparisonCLIScenario())
+	r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, window, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestWindowCLIActualCSVAndBoundedLabels(t *testing.T) {
 	for _, cash := range []string{"0", "9.99999999", "10", "100"} {
 		var stdout, stderr bytes.Buffer
 		args := []string{"BreakoutVol", "TEST", path, "24", "26", cash, "1", "0", "0", "0"}
-		if code := runBacktestCausalWindowComparison(nil, args, &stdout, &stderr); code != 0 {
+		if code := runBacktestCausalWindowComparison(context.TODO(), args, &stdout, &stderr); code != 0 {
 			t.Fatalf("%d %s", code, stderr.String())
 		}
 		for _, label := range []string{backtest.WindowComparisonModelIdentity, backtest.WindowComparisonSelectionPolicy, "Source bars: 27; warmup: 20; scored: 2; consumed: 22", "selection_history_unestablished", "Original OHLC reference events are checked conditional on normalized signals", "10.00000000", "Exposure, protection and turnover differ"} {
@@ -55,7 +55,7 @@ func TestWindowCLIActualCSVAndBoundedLabels(t *testing.T) {
 func TestWindowCLIIndependentProjectionForgeries(t *testing.T) {
 	for _, mode := range []string{"hold", "buy", "roundtrip"} {
 		good, bars, w := windowCLIResult(t, mode)
-		if !windowCLIResultValid(nil, good, bars, "TEST", w, "100", comparisonCLIScenario()) {
+		if !windowCLIResultValid(context.TODO(), good, bars, "TEST", w, "100", comparisonCLIScenario()) {
 			t.Fatal("valid denied", mode)
 		}
 		mutations := []func(*backtest.WindowComparisonResult){
@@ -66,14 +66,14 @@ func TestWindowCLIIndependentProjectionForgeries(t *testing.T) {
 		for i, mutate := range mutations {
 			r := cloneWindowCLI(t, good)
 			mutate(&r)
-			if windowCLIResultValid(nil, r, bars, "TEST", w, "100", comparisonCLIScenario()) {
+			if windowCLIResultValid(context.TODO(), r, bars, "TEST", w, "100", comparisonCLIScenario()) {
 				t.Fatalf("forgery%d %s", i, mode)
 			}
 		}
 		changed := append([]backtest.OHLCV(nil), bars...)
 		changed[23].Close = 101
 		changed[23].High = 101
-		if windowCLIResultValid(nil, good, changed, "TEST", w, "100", comparisonCLIScenario()) {
+		if windowCLIResultValid(context.TODO(), good, changed, "TEST", w, "100", comparisonCLIScenario()) {
 			t.Fatal("wrong original close")
 		}
 	}
@@ -85,15 +85,15 @@ func TestWindowCLIRejectsHistoricalAlternateOpen(t *testing.T) {
 	altered[20].Open = 99
 	altered[20].Low = 99
 	engine, _ := feeScenarioCLIEngine("buy")
-	r, err := engine.RunWindowComparisonCausal(nil, "TEST", altered, w, "100", comparisonCLIScenario())
+	r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", altered, w, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !windowCLIResultValid(nil, r, altered, "TEST", w, "100", comparisonCLIScenario()) {
+	if !windowCLIResultValid(context.TODO(), r, altered, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("altered producer must be valid")
 	}
 	originalEngine, _ := feeScenarioCLIEngine("buy")
-	originalResult, err := originalEngine.RunWindowComparisonCausal(nil, "TEST", original, w, "100", comparisonCLIScenario())
+	originalResult, err := originalEngine.RunWindowComparisonCausal(context.TODO(), "TEST", original, w, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestWindowCLIRejectsHistoricalAlternateOpen(t *testing.T) {
 		t.Fatal("normalized signals changed")
 	}
 	controlEngine, _ := feeScenarioCLIEngine("hold")
-	controls, err := controlEngine.RunComparisonCausal(nil, "TEST", original, "100", comparisonCLIScenario())
+	controls, err := controlEngine.RunComparisonCausal(context.TODO(), "TEST", original, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,10 +121,10 @@ func TestWindowCLIRejectsHistoricalAlternateOpen(t *testing.T) {
 	r.Passive.DrawdownSourceBarIndex = nil
 	r.Passive.DrawdownScoredBarIndex = nil
 	assertWindowPriorLayers(t, r, original, w)
-	if windowCLIResultValid(nil, r, original, "TEST", w, "100", comparisonCLIScenario()) {
+	if windowCLIResultValid(context.TODO(), r, original, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("coherent alternate open accepted")
 	}
-	if _, ok := backtestCausalWindowComparisonSummary(nil, r, original, "TEST", w, "100", comparisonCLIScenario()); ok {
+	if _, ok := backtestCausalWindowComparisonSummary(context.TODO(), r, original, "TEST", w, "100", comparisonCLIScenario()); ok {
 		t.Fatal("coherent alternate summary accepted")
 	}
 
@@ -136,7 +136,7 @@ func TestWindowCLINegativeInputCancellationAndOneWrite(t *testing.T) {
 		args := append([]string(nil), base...)
 		args[3] = bad
 		var o, e bytes.Buffer
-		if runBacktestCausalWindowComparison(nil, args, &o, &e) != 1 || o.Len() != 0 || e.String() != "backtest-causal-window-compare: invalid_window\n" {
+		if runBacktestCausalWindowComparison(context.TODO(), args, &o, &e) != 1 || o.Len() != 0 || e.String() != "backtest-causal-window-compare: invalid_window\n" {
 			t.Fatal("timestamp", bad, e.String())
 		}
 	}
@@ -145,14 +145,14 @@ func TestWindowCLINegativeInputCancellationAndOneWrite(t *testing.T) {
 		args[0] = "PRIVATE_TARGET"
 		args[2] = causalCLITestFile(t, content)
 		var o, e bytes.Buffer
-		if runBacktestCausalWindowComparison(nil, args, &o, &e) != 1 || o.Len() != 0 || strings.Contains(e.String(), "PRIVATE") {
+		if runBacktestCausalWindowComparison(context.TODO(), args, &o, &e) != 1 || o.Len() != 0 || strings.Contains(e.String(), "PRIVATE") {
 			t.Fatal("parse/sanitizer")
 		}
 	}
 	args := append([]string(nil), base...)
 	args[0] = "TrendConfluence"
 	var o, e bytes.Buffer
-	if runBacktestCausalWindowComparison(nil, args, &o, &e) != 1 || !strings.Contains(e.String(), "unsupported_target") {
+	if runBacktestCausalWindowComparison(context.TODO(), args, &o, &e) != 1 || !strings.Contains(e.String(), "unsupported_target") {
 		t.Fatal("subset")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -165,7 +165,7 @@ func TestWindowCLINegativeInputCancellationAndOneWrite(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		writer := &feeScenarioCLIWriter{short: !fail, fail: fail, prefix: 5}
 		e.Reset()
-		if runBacktestCausalWindowComparison(nil, base, writer, &e) != 1 || writer.calls != 1 || !strings.Contains(e.String(), "output_error") {
+		if runBacktestCausalWindowComparison(context.TODO(), base, writer, &e) != 1 || writer.calls != 1 || !strings.Contains(e.String(), "output_error") {
 			t.Fatal("write retry", writer.calls)
 		}
 	}
@@ -181,7 +181,7 @@ func TestWindowCLICancelDuringReplayAndLegacyCompatibility(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(27))
 	out.Reset()
 	stderr.Reset()
-	if runBacktestCausalComparison(nil, []string{"BreakoutVol", "TEST", path, "100", "0", "0", "0", "0"}, &out, &stderr) != 0 || !strings.Contains(out.String(), backtest.ComparisonCausalModelIdentity) || strings.Contains(out.String(), "declared-window") {
+	if runBacktestCausalComparison(context.TODO(), []string{"BreakoutVol", "TEST", path, "100", "0", "0", "0", "0"}, &out, &stderr) != 0 || !strings.Contains(out.String(), backtest.ComparisonCausalModelIdentity) || strings.Contains(out.String(), "declared-window") {
 		t.Fatal("old comparison changed")
 	}
 }
@@ -192,8 +192,8 @@ func TestWindowCLIFeeDrawdownAndMalformedExcludedDomain(t *testing.T) {
 	scenario := comparisonCLIScenario()
 	scenario.FixedFee = "1"
 	engine, _ := feeScenarioCLIEngine("hold")
-	r, err := engine.RunWindowComparisonCausal(nil, "TEST", bars, w, "100", scenario)
-	if err != nil || !windowCLIResultValid(nil, r, bars, "TEST", w, "100", scenario) {
+	r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, w, "100", scenario)
+	if err != nil || !windowCLIResultValid(context.TODO(), r, bars, "TEST", w, "100", scenario) {
 		t.Fatal("fee DD", err)
 	}
 	if r.Passive.DrawdownSourceBarIndex == nil || *r.Passive.DrawdownSourceBarIndex != 23 || *r.Passive.DrawdownScoredBarIndex != 0 {
@@ -202,14 +202,14 @@ func TestWindowCLIFeeDrawdownAndMalformedExcludedDomain(t *testing.T) {
 	for _, mutate := range []func(*backtest.WindowComparisonResult){func(r *backtest.WindowComparisonResult) { *r.Passive.DrawdownSourceBarIndex++ }, func(r *backtest.WindowComparisonResult) { *r.Passive.DrawdownScoredBarIndex++ }, func(r *backtest.WindowComparisonResult) { *r.Passive.MaxCloseMarkDrawdown.Percent = 50 }} {
 		bad := cloneWindowCLI(t, r)
 		mutate(&bad)
-		if windowCLIResultValid(nil, bad, bars, "TEST", w, "100", scenario) {
+		if windowCLIResultValid(context.TODO(), bad, bars, "TEST", w, "100", scenario) {
 			t.Fatal("forged DDmap")
 		}
 	}
 	full := causalCLITestPositiveCSV(27) + "\n28,100,100,100,100,1000000000001"
 	path := causalCLITestFile(t, full)
 	var out, stderr bytes.Buffer
-	if runBacktestCausalWindowComparison(nil, []string{"BreakoutVol", "TEST", path, "24", "26", "100", "0", "0", "0", "0"}, &out, &stderr) != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), "invalid_input") {
+	if runBacktestCausalWindowComparison(context.TODO(), []string{"BreakoutVol", "TEST", path, "24", "26", "100", "0", "0", "0", "0"}, &out, &stderr) != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), "invalid_input") {
 		t.Fatal("invalid excluded numeric tail")
 	}
 }

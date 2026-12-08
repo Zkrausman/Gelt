@@ -16,7 +16,7 @@ func comparisonCLIResult(t *testing.T, n int, mode, cash string, s backtest.Exec
 	t.Helper()
 	e, _ := feeScenarioCLIEngine(mode)
 	bars := feeScenarioCLIBars(n, 100)
-	r, err := e.RunComparisonCausal(nil, "TEST", bars, cash, s)
+	r, err := e.RunComparisonCausal(context.TODO(), "TEST", bars, cash, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestComparisonCLIActualCSV(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(25))
 	for _, cash := range []string{"0", "9.99999999", "10", "100"} {
 		var out, err bytes.Buffer
-		code := runBacktestCausalComparison(nil, []string{"BreakoutVol", "TEST", path, cash, "1", "1", "100", "200"}, &out, &err)
+		code := runBacktestCausalComparison(context.TODO(), []string{"BreakoutVol", "TEST", path, cash, "1", "1", "100", "200"}, &out, &err)
 		if code != 0 || err.Len() != 0 {
 			t.Fatalf("actual %d %s", code, err.String())
 		}
@@ -42,7 +42,7 @@ func TestComparisonCLIActualCSV(t *testing.T) {
 	}
 	for _, bad := range []string{"", "-1", "00", "1e2", "10000", "PRIVATE"} {
 		var out, err bytes.Buffer
-		if runBacktestCausalComparison(nil, []string{"BreakoutVol", "TEST", path, "100", "0", "0", bad, "0"}, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
+		if runBacktestCausalComparison(context.TODO(), []string{"BreakoutVol", "TEST", path, "100", "0", "0", bad, "0"}, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
 			t.Fatal("rate grammar/privacy")
 		}
 	}
@@ -126,14 +126,14 @@ func TestComparisonCLIWholeInputPrivacyAndSingleAttempt(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(21)+"PRIVATE_BAD_ROW\n")
 	for _, args := range [][]string{nil, {"BreakoutVol", "TEST", path, "100", "0", "0", "0", "0"}, {"PRIVATE", "TEST", path, "100", "0", "0", "0", "0"}, {"BreakoutVol", "PRIVATE!", "PRIVATE_PATH", "100", "0", "0", "0", "0"}} {
 		var out, err bytes.Buffer
-		if runBacktestCausalComparison(nil, args, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
+		if runBacktestCausalComparison(context.TODO(), args, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
 			t.Fatal("input/usage privacy")
 		}
 	}
 	for _, mode := range []string{"identity", "error", "prompt", "numeric"} {
 		e, _ := feeScenarioCLIEngine(mode)
 		var out, err bytes.Buffer
-		if runBacktestCausalComparisonEngine(nil, "TEST", feeScenarioCLIBars(22, 100), "100", comparisonCLIScenario(), e, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
+		if runBacktestCausalComparisonEngine(context.TODO(), "TEST", feeScenarioCLIBars(22, 100), "100", comparisonCLIScenario(), e, &out, &err) != 1 || out.Len() != 0 || strings.Contains(err.String(), "PRIVATE") {
 			t.Fatal("callback leak")
 		}
 	}
@@ -141,7 +141,7 @@ func TestComparisonCLIWholeInputPrivacyAndSingleAttempt(t *testing.T) {
 		e, s := feeScenarioCLIEngine("buy")
 		w := &feeScenarioCLIWriter{fail: fail, short: !fail, prefix: 17}
 		var err bytes.Buffer
-		if runBacktestCausalComparisonEngine(nil, "TEST", feeScenarioCLIBars(22, 100), "100", comparisonCLIScenario(), e, w, &err) != 1 || w.calls != 1 || w.Len() != 17 || s.calls != 3 || err.String() != "backtest-causal-compare: output_error\n" {
+		if runBacktestCausalComparisonEngine(context.TODO(), "TEST", feeScenarioCLIBars(22, 100), "100", comparisonCLIScenario(), e, w, &err) != 1 || w.calls != 1 || w.Len() != 17 || s.calls != 3 || err.String() != "backtest-causal-compare: output_error\n" {
 			t.Fatal("output retry/partial success", err.String())
 		}
 	}

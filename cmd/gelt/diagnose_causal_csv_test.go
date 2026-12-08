@@ -264,7 +264,7 @@ func TestDiagnoseCausalCSVSuccessAndDomainLocations(t *testing.T) {
 				}
 				path := causalCLITestFile(t, csv.String())
 				var out, diagnostic bytes.Buffer
-				code := runDiagnoseCausalCSV(nil, []string{path}, &out, &diagnostic)
+				code := runDiagnoseCausalCSV(context.TODO(), []string{path}, &out, &diagnostic)
 				want := fmt.Sprintf("Causal CSV syntax/domain check: passed\nData rows: %d\nScope: unqualified input only; symbol, costs, warmup, strategy and operating admission not checked.\n", n)
 				if code != 0 || out.String() != want || diagnostic.Len() != 0 {
 					t.Fatalf("success: code=%d stdout=%q stderr=%q", code, out.String(), diagnostic.String())
@@ -325,14 +325,14 @@ func TestDiagnoseCausalCSVArgumentsCancellationAndFiles(t *testing.T) {
 	for _, path := range []string{link, regular} {
 		out.Reset()
 		diagnostic.Reset()
-		if code := runDiagnoseCausalCSV(nil, []string{path}, &out, &diagnostic); code != 0 || diagnostic.Len() != 0 {
+		if code := runDiagnoseCausalCSV(context.TODO(), []string{path}, &out, &diagnostic); code != 0 || diagnostic.Len() != 0 {
 			t.Fatal("regular/symlink compatibility changed")
 		}
 	}
 	for _, path := range []string{broken, filepath.Join(t.TempDir(), "PRIVATE_MISSING"), t.TempDir()} {
 		out.Reset()
 		diagnostic.Reset()
-		if code := runDiagnoseCausalCSV(nil, []string{path}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "diagnose-causal-csv: input_file line=none field=none reason=open_failed\n" {
+		if code := runDiagnoseCausalCSV(context.TODO(), []string{path}, &out, &diagnostic); code != 1 || out.Len() != 0 || diagnostic.String() != "diagnose-causal-csv: input_file line=none field=none reason=open_failed\n" {
 			t.Fatal("file failure must be fixed and location-free")
 		}
 	}

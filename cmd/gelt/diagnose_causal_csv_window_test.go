@@ -37,7 +37,7 @@ func TestDiagnoseCausalCSVWindowWarmup(t *testing.T) {
 			input := &diagnosticReadCloser{reader: strings.NewReader(windowDiagnosticCSV(""))}
 			var stdout, stderr bytes.Buffer
 			opens := 0
-			code := runDiagnoseCausalCSVWithOpen(nil, []string{"PRIVATE_PATH", "--window", tc.start, tc.end}, &stdout, &stderr, func(path string) (io.ReadCloser, error) {
+			code := runDiagnoseCausalCSVWithOpen(context.TODO(), []string{"PRIVATE_PATH", "--window", tc.start, tc.end}, &stdout, &stderr, func(path string) (io.ReadCloser, error) {
 				opens++
 				if path != "PRIVATE_PATH" {
 					t.Fatalf("unexpected admitted operand %q", path)
@@ -77,7 +77,7 @@ func TestDiagnoseCausalCSVWindowCompatibility(t *testing.T) {
 		"diagnose-causal-csv: invalid_arguments line=none field=none reason=invalid_arguments\n"
 	for _, args := range [][]string{{"CSV", "--window", "1"}, {"CSV", "--WINDOW", "1", "2"}, {"CSV", "--window", "1", "2", "extra"}} {
 		var stdout, stderr bytes.Buffer
-		code := runDiagnoseCausalCSVWithOpen(nil, args, &stdout, &stderr, func(string) (io.ReadCloser, error) {
+		code := runDiagnoseCausalCSVWithOpen(context.TODO(), args, &stdout, &stderr, func(string) (io.ReadCloser, error) {
 			t.Fatal("wrong grammar opened input")
 			return nil, nil
 		})
@@ -86,7 +86,7 @@ func TestDiagnoseCausalCSVWindowCompatibility(t *testing.T) {
 		}
 	}
 	var stdout, stderr bytes.Buffer
-	code := runDiagnoseCausalCSVWithOpen(nil, []string{"--window"}, &stdout, &stderr, func(path string) (io.ReadCloser, error) {
+	code := runDiagnoseCausalCSVWithOpen(context.TODO(), []string{"--window"}, &stdout, &stderr, func(path string) (io.ReadCloser, error) {
 		if path != "--window" {
 			t.Fatalf("single operand changed: %q", path)
 		}

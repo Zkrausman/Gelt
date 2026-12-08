@@ -116,7 +116,8 @@ func TestPaperAccountReaderConfigurationFailsClosed(t *testing.T) {
 			}
 		}
 	}
-	if got, err := reader.ReadAccount(nil, syntheticPaperKey, syntheticPaperSecret); got != (PaperAccountSnapshot{}) || err != ErrPaperAccountConfig {
+	var nilContext context.Context
+	if got, err := reader.ReadAccount(nilContext, syntheticPaperKey, syntheticPaperSecret); got != (PaperAccountSnapshot{}) || err != ErrPaperAccountConfig {
 		t.Fatal("nil context did not fail closed")
 	}
 	if got, err := (*PaperAccountReader)(nil).ReadAccount(context.Background(), syntheticPaperKey, syntheticPaperSecret); got != (PaperAccountSnapshot{}) || err != ErrPaperAccountConfig {

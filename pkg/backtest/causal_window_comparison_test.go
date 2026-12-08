@@ -17,7 +17,7 @@ func windowFixture(t *testing.T, bars []OHLCV, s, e int, cash string, scenario E
 	if e < len(bars) {
 		end = bars[e].Timestamp
 	}
-	r, err := engine.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{bars[s].Timestamp, end}, cash, scenario)
+	r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{bars[s].Timestamp, end}, cash, scenario)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestWindowSelectionMappingAndExactOneReplay(t *testing.T) {
 		}
 	}
 	direct, _ := comparisonFixture()
-	d, err := direct.RunComparisonCausal(nil, "TEST", bars[3:25], "100", comparisonScenario())
+	d, err := direct.RunComparisonCausal(context.TODO(), "TEST", bars[3:25], "100", comparisonScenario())
 	if err != nil || !reflect.DeepEqual(d, r.Replay) {
 		t.Fatal("shipped replay changed", err)
 	}
@@ -119,7 +119,7 @@ func TestWindowPreflightPriorityAndZeroResult(t *testing.T) {
 				tc.mutate(b)
 			}
 			e, spy := comparisonFixture()
-			r, err := e.RunWindowComparisonCausal(nil, tc.symbol, b, tc.w, tc.cash, tc.scenario)
+			r, err := e.RunWindowComparisonCausal(context.TODO(), tc.symbol, b, tc.w, tc.cash, tc.scenario)
 			var x *WindowComparisonError
 			if !reflect.DeepEqual(r, WindowComparisonResult{}) || !errors.As(err, &x) || x.Code != tc.code || x.BarIndex != tc.index || len(spy.calls) != 0 {
 				t.Fatalf("got %#v %v calls%d", r, err, len(spy.calls))
@@ -130,7 +130,7 @@ func TestWindowPreflightPriorityAndZeroResult(t *testing.T) {
 	s.FixedFee = "9.99999999"
 	s.FeeBps = "10000"
 	e, spy := comparisonFixture()
-	r, err := e.RunWindowComparisonCausal(nil, "TEST", good, valid, "0", s)
+	r, err := e.RunWindowComparisonCausal(context.TODO(), "TEST", good, valid, "0", s)
 	var x *WindowComparisonError
 	if !errors.As(err, &x) || x.Code != CausalNumericRange || x.BarIndex != 23 || len(spy.calls) != 0 || !reflect.DeepEqual(r, WindowComparisonResult{}) {
 		t.Fatal("numeric beforefunding", err)
@@ -144,7 +144,7 @@ func TestWindowTerminalAndErrorSourceIndices(t *testing.T) {
 		sig.Signal = strategies.SignalBuy
 		return sig, nil
 	}
-	r, err := e.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{bars[23].Timestamp, bars[25].Timestamp}, "100", comparisonScenario())
+	r, err := e.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{bars[23].Timestamp, bars[25].Timestamp}, "100", comparisonScenario())
 	if err != nil || len(s.calls) != 3 || !r.Replay.Strategy.ReferenceReplay.PendingSignalUnfilled || r.Replay.Strategy.ReferenceReplay.TerminalPosition == nil || r.Replay.Strategy.ReferenceReplay.TerminalPosition.LastBarIndex != 21 {
 		t.Fatal("terminal", err)
 	}
@@ -152,7 +152,7 @@ func TestWindowTerminalAndErrorSourceIndices(t *testing.T) {
 	s.fn = func(context.Context, time.Time, string, []float64, []float64) (strategies.StrategySignal, error) {
 		return strategies.StrategySignal{}, errors.New("private callback text")
 	}
-	r, err = e.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{bars[23].Timestamp, bars[25].Timestamp}, "100", comparisonScenario())
+	r, err = e.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{bars[23].Timestamp, bars[25].Timestamp}, "100", comparisonScenario())
 	var x *WindowComparisonError
 	if !reflect.DeepEqual(r, WindowComparisonResult{}) || !errors.As(err, &x) || x.Code != CausalEvaluatorError || x.BarIndex != 22 || err.Error() == "private callback text" {
 		t.Fatal("sourceerror", err)
@@ -167,7 +167,7 @@ func TestWindowTerminalAndErrorSourceIndices(t *testing.T) {
 func TestWindowMaximumBoundsAndSentinel(t *testing.T) {
 	bars := causalBars(10000)
 	e, spy := comparisonFixture()
-	r, err := e.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{bars[20].Timestamp, bars[9999].Timestamp + 1}, "100", comparisonScenario())
+	r, err := e.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{bars[20].Timestamp, bars[9999].Timestamp + 1}, "100", comparisonScenario())
 	if err != nil || r.ScoredBars != 9980 || len(spy.calls) != 9981 {
 		t.Fatal("maximum", err, len(spy.calls))
 	}
@@ -210,7 +210,7 @@ func TestWindowErrorAndSourceBoundaries(t *testing.T) {
 	for _, n := range []int{0, 1, 19, 20, 10001} {
 		bars := causalBars(n)
 		engine, spy := comparisonFixture()
-		r, err := engine.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{1, 2}, "100", comparisonScenario())
+		r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{1, 2}, "100", comparisonScenario())
 		if err == nil || !reflect.DeepEqual(r, WindowComparisonResult{}) || len(spy.calls) != 0 {
 			t.Fatal("bad full source admitted", n)
 		}
@@ -220,7 +220,7 @@ func TestWindowErrorAndSourceBoundaries(t *testing.T) {
 	scenario := comparisonScenario()
 	scenario.FeeBps = "00"
 	bars[26].Open = 0
-	r, err := engine.RunWindowComparisonCausal(nil, "TEST", bars, DeclaredComparisonWindow{}, "100", scenario)
+	r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, DeclaredComparisonWindow{}, "100", scenario)
 	var x *WindowComparisonError
 	if !errors.As(err, &x) || x.Code != ExecutionScenarioInvalidScenario || x.BarIndex != -1 || len(spy.calls) != 0 || !reflect.DeepEqual(r, WindowComparisonResult{}) {
 		t.Fatal("config priority", err)

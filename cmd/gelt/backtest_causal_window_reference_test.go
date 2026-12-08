@@ -53,7 +53,7 @@ func (*windowProtectedFixture) Evaluate(_ context.Context, at time.Time, symbol 
 func protectedWindow(t *testing.T, bars []backtest.OHLCV, w backtest.DeclaredComparisonWindow, cash string, s backtest.ExecutionScenario) backtest.WindowComparisonResult {
 	t.Helper()
 	engine := backtest.NewStrategyEngine(&windowProtectedFixture{strategies.NewBreakoutVolStrategy()})
-	r, err := engine.RunWindowComparisonCausal(nil, "TEST", bars, w, cash, s)
+	r, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, w, cash, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +68,10 @@ func TestWindowReferenceOmittedEntryBalanced(t *testing.T) {
 	flat.Replay.Strategy.ReferenceReplay.Evaluations = append([]backtest.CausalEvaluation(nil), original.Replay.Strategy.ReferenceReplay.Evaluations...)
 	flat.Replay.Strategy.ReferenceReplay.PendingSignalUnfilled = original.Replay.Strategy.ReferenceReplay.PendingSignalUnfilled
 	assertWindowPriorLayers(t, flat, bars, w)
-	if windowCLIResultValid(nil, flat, bars, "TEST", w, "100", comparisonCLIScenario()) {
+	if windowCLIResultValid(context.TODO(), flat, bars, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("omitted entry accepted")
 	}
-	if _, ok := backtestCausalWindowComparisonSummary(nil, flat, bars, "TEST", w, "100", comparisonCLIScenario()); ok {
+	if _, ok := backtestCausalWindowComparisonSummary(context.TODO(), flat, bars, "TEST", w, "100", comparisonCLIScenario()); ok {
 		t.Fatal("omitted entry summary")
 	}
 }
@@ -90,14 +90,14 @@ func TestWindowReferenceLowOnlyBalanced(t *testing.T) {
 	if len(fills) != 2 || fills[1].Reason != backtest.CausalStopTouch || fills[1].Price != 95 || fills[1].BarIndex != 20 || alternate.Replay.Strategy.ReferenceReplay.TerminalPosition == nil {
 		t.Fatalf("fixture %+v", fills)
 	}
-	if !windowCLIResultValid(nil, original, bars, "TEST", w, "100", comparisonCLIScenario()) || !windowCLIResultValid(nil, alternate, altered, "TEST", w, "100", comparisonCLIScenario()) {
+	if !windowCLIResultValid(context.TODO(), original, bars, "TEST", w, "100", comparisonCLIScenario()) || !windowCLIResultValid(context.TODO(), alternate, altered, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("real results")
 	}
 	assertWindowPriorLayers(t, alternate, bars, w)
-	if windowCLIResultValid(nil, alternate, bars, "TEST", w, "100", comparisonCLIScenario()) {
+	if windowCLIResultValid(context.TODO(), alternate, bars, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("omitted low-touch exit accepted")
 	}
-	if _, ok := backtestCausalWindowComparisonSummary(nil, alternate, bars, "TEST", w, "100", comparisonCLIScenario()); ok {
+	if _, ok := backtestCausalWindowComparisonSummary(context.TODO(), alternate, bars, "TEST", w, "100", comparisonCLIScenario()); ok {
 		t.Fatal("low-only summary")
 	}
 }
@@ -170,7 +170,7 @@ func (s *windowScriptFixture) Evaluate(_ context.Context, at time.Time, symbol s
 func windowScriptResult(t *testing.T, bars []backtest.OHLCV, cash string, scenario backtest.ExecutionScenario, script func(int) (strategies.SignalType, float64, float64)) backtest.ExecutionScenarioCausalResult {
 	t.Helper()
 	engine := backtest.NewStrategyEngine(&windowScriptFixture{strategies.NewBreakoutVolStrategy(), script})
-	r, err := engine.RunExecutionScenarioCausal(nil, "TEST", bars, cash, scenario)
+	r, err := engine.RunExecutionScenarioCausal(context.TODO(), "TEST", bars, cash, scenario)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func windowCheckReference(t *testing.T, bars []backtest.OHLCV, r backtest.Execut
 	if !ok {
 		t.Fatal("sell")
 	}
-	return windowReferenceEvents(nil, bars, r, initial, fixed, bps, target, buy, sell)
+	return windowReferenceEvents(context.TODO(), bars, r, initial, fixed, bps, target, buy, sell)
 }
 func TestWindowReferenceEventOrderingAndFunding(t *testing.T) {
 	scenario := comparisonCLIScenario()
@@ -282,7 +282,7 @@ func TestWindowReferenceEventOrderingAndFunding(t *testing.T) {
 		t.Fatal("fee adverse")
 	}
 	engine := backtest.NewStrategyEngine(&windowProtectedFixture{strategies.NewBreakoutVolStrategy()})
-	_, err := engine.RunWindowComparisonCausal(nil, "TEST", feeScenarioCLIBars(21, 100), backtest.DeclaredComparisonWindow{StartInclusiveUnix: 21, EndExclusiveUnix: 22}, "0", backtest.ExecutionScenario{FixedFee: "9.99999999", FeeBps: "10000", BuyAdverseBps: "0", SellAdverseBps: "0"})
+	_, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", feeScenarioCLIBars(21, 100), backtest.DeclaredComparisonWindow{StartInclusiveUnix: 21, EndExclusiveUnix: 22}, "0", backtest.ExecutionScenario{FixedFee: "9.99999999", FeeBps: "10000", BuyAdverseBps: "0", SellAdverseBps: "0"})
 	if e, ok := err.(*backtest.WindowComparisonError); !ok || e.Code != backtest.CausalNumericRange {
 		t.Fatalf("zero target before funding: %v", err)
 	}
@@ -311,12 +311,12 @@ func TestWindowReferenceCooperativeCancelAndMalformed(t *testing.T) {
 	}
 	bad := cloneWindowCLI(t, r).Replay.Strategy
 	bad.ReferenceReplay.Fills = []backtest.CausalFill{{BarIndex: 99999}}
-	if windowReferenceEvents(nil, bars, bad, 10000000000, 0, 0, 1000000000, 0, 0) {
+	if windowReferenceEvents(context.TODO(), bars, bad, 10000000000, 0, 0, 1000000000, 0, 0) {
 		t.Fatal("bad fill index")
 	}
 	bad = cloneWindowCLI(t, r).Replay.Strategy
 	bad.RejectedEntries = []backtest.ExecutionScenarioCausalRejectedEntry{{BarIndex: -1}}
-	if windowReferenceEvents(nil, bars, bad, 10000000000, 0, 0, 1000000000, 0, 0) {
+	if windowReferenceEvents(context.TODO(), bars, bad, 10000000000, 0, 0, 1000000000, 0, 0) {
 		t.Fatal("bad nonfill index")
 	}
 }
@@ -346,7 +346,7 @@ func TestWindowReferenceTerminalProtectionAndSelection(t *testing.T) {
 	changed[0].Open = 99
 	changed[0].Low = 99
 	changed[26].High = 101
-	if !windowCLIResultValid(nil, original, changed, "TEST", w, "100", comparisonCLIScenario()) {
+	if !windowCLIResultValid(context.TODO(), original, changed, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("valid excluded values altered result")
 	}
 	end := feeScenarioCLIBars(21, 100)
@@ -355,8 +355,8 @@ func TestWindowReferenceTerminalProtectionAndSelection(t *testing.T) {
 	}
 	endWindow := backtest.DeclaredComparisonWindow{StartInclusiveUnix: end[20].Timestamp, EndExclusiveUnix: 253402300800}
 	engine, _ := feeScenarioCLIEngine("hold")
-	result, err := engine.RunWindowComparisonCausal(nil, "TEST", end, endWindow, "100", comparisonCLIScenario())
-	if err != nil || !windowCLIResultValid(nil, result, end, "TEST", endWindow, "100", comparisonCLIScenario()) {
+	result, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", end, endWindow, "100", comparisonCLIScenario())
+	if err != nil || !windowCLIResultValid(context.TODO(), result, end, "TEST", endWindow, "100", comparisonCLIScenario()) {
 		t.Fatalf("maximum sentinel: %v", err)
 	}
 }
@@ -366,7 +366,7 @@ func TestWindowReferenceEverySignalDomain(t *testing.T) {
 	s, e, _ := windowCLISelection(context.Background(), full, w)
 	bars := full[s-20 : e]
 	check := func(x backtest.ExecutionScenarioCausalResult) bool {
-		return windowReferenceEvents(nil, bars, x, 10000000000, 0, 0, 1000000000, 0, 0)
+		return windowReferenceEvents(context.TODO(), bars, x, 10000000000, 0, 0, 1000000000, 0, 0)
 	}
 	for _, v := range []float64{-1, 100.01, math.NaN(), math.Inf(1)} {
 		x := cloneWindowCLI(t, r).Replay.Strategy
@@ -384,7 +384,7 @@ func TestWindowReferenceEverySignalDomain(t *testing.T) {
 func TestWindowReferenceNilOutput(t *testing.T) {
 	path := causalCLITestFile(t, causalCLITestPositiveCSV(27))
 	var stderr bytes.Buffer
-	if runBacktestCausalWindowComparison(nil, []string{"BreakoutVol", "TEST", path, "24", "26", "100", "0", "0", "0", "0"}, nil, &stderr) != 1 || stderr.String() != "backtest-causal-window-compare: output_error\n" {
+	if runBacktestCausalWindowComparison(context.TODO(), []string{"BreakoutVol", "TEST", path, "24", "26", "100", "0", "0", "0", "0"}, nil, &stderr) != 1 || stderr.String() != "backtest-causal-window-compare: output_error\n" {
 		t.Fatal("nil output")
 	}
 }
@@ -393,7 +393,7 @@ func TestWindowReferenceAlternateOpenAtMappedSourceIndex(t *testing.T) {
 	bars := feeScenarioCLIBars(27, 100)
 	w := backtest.DeclaredComparisonWindow{StartInclusiveUnix: 24, EndExclusiveUnix: 26}
 	originalEngine, _ := feeScenarioCLIEngine("buy")
-	original, err := originalEngine.RunWindowComparisonCausal(nil, "TEST", bars, w, "100", comparisonCLIScenario())
+	original, err := originalEngine.RunWindowComparisonCausal(context.TODO(), "TEST", bars, w, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,14 +401,14 @@ func TestWindowReferenceAlternateOpenAtMappedSourceIndex(t *testing.T) {
 	altered[23].Open = 99
 	altered[23].Low = 99
 	engine, _ := feeScenarioCLIEngine("buy")
-	forged, err := engine.RunWindowComparisonCausal(nil, "TEST", altered, w, "100", comparisonCLIScenario())
+	forged, err := engine.RunWindowComparisonCausal(context.TODO(), "TEST", altered, w, "100", comparisonCLIScenario())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if forged.WarmupStartSourceIndex != 3 || forged.ScoreStartSourceIndex != 23 || forged.Replay.Strategy.ReferenceReplay.Fills[0].BarIndex != 20 || !reflect.DeepEqual(original.Replay.Strategy.ReferenceReplay.Evaluations, forged.Replay.Strategy.ReferenceReplay.Evaluations) {
 		t.Fatal("mapping fixture")
 	}
-	if !windowCLIResultValid(nil, forged, altered, "TEST", w, "100", comparisonCLIScenario()) {
+	if !windowCLIResultValid(context.TODO(), forged, altered, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("alternate input invalid")
 	}
 	forged.Replay.Cash = original.Replay.Cash
@@ -426,7 +426,7 @@ func TestWindowReferenceAlternateOpenAtMappedSourceIndex(t *testing.T) {
 	forged.Replay.StrategyMinusCashUnits = strconv.FormatInt(equity-10000000000, 10)
 	forged.Replay.StrategyMinusPassiveUnits = strconv.FormatInt(equity-passive, 10)
 	assertWindowPriorLayers(t, forged, bars, w)
-	if windowCLIResultValid(nil, forged, bars, "TEST", w, "100", comparisonCLIScenario()) {
+	if windowCLIResultValid(context.TODO(), forged, bars, "TEST", w, "100", comparisonCLIScenario()) {
 		t.Fatal("source23 open mismatch accepted")
 	}
 }
@@ -462,7 +462,7 @@ func TestWindowReferenceOmittedNonfillAndExitFeeFailure(t *testing.T) {
 	bars[21].Low = .01
 	bars[21].Close = .01
 	engine := backtest.NewStrategyEngine(&windowScriptFixture{strategies.NewBreakoutVolStrategy(), sell})
-	result, err := engine.RunExecutionScenarioCausal(nil, "TEST", bars, "10", backtest.ExecutionScenario{FixedFee: "1", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"})
+	result, err := engine.RunExecutionScenarioCausal(context.TODO(), "TEST", bars, "10", backtest.ExecutionScenario{FixedFee: "1", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"})
 	if e, ok := err.(*backtest.ExecutionScenarioCausalError); !ok || e.Code != backtest.ExecutionScenarioInsufficientExitFeeCash || !reflect.DeepEqual(result, backtest.ExecutionScenarioCausalResult{}) {
 		t.Fatalf("exit fee deficit: %v", err)
 	}

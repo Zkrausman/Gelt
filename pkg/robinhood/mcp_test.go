@@ -347,8 +347,7 @@ func TestExecuteMCPOrder_FallbackEntropyFailure(t *testing.T) {
 		reads int
 	}
 	cr := &controlledReader{}
-	var controlledFunc func(p []byte) (n int, err error)
-	controlledFunc = func(p []byte) (n int, err error) {
+	controlledFunc := func(p []byte) (n int, err error) {
 		cr.reads++
 		if cr.reads == 1 {
 			// First read is for ref_id

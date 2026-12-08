@@ -134,7 +134,7 @@ func TestAlignedWindowNativeSectionsOrderAndCopies(t *testing.T) {
 			},
 		}
 		out, diagnostic := &alignedTestWriter{}, &alignedTestWriter{}
-		if code := runAlignedWindowData(nil, "FIXTURE", bars, w, "100", tc.scenario, out, diagnostic, runners); code != 0 || string(out.attempt) != want || out.calls != 1 || diagnostic.calls != 0 || !reflect.DeepEqual(trace, []string{"Trend", "Breakout", "Mean"}) || bars[0].Close != 10 {
+		if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, w, "100", tc.scenario, out, diagnostic, runners); code != 0 || string(out.attempt) != want || out.calls != 1 || diagnostic.calls != 0 || !reflect.DeepEqual(trace, []string{"Trend", "Breakout", "Mean"}) || bars[0].Close != 10 {
 			t.Fatalf("native orchestration: code=%d trace=%v stderr=%q", code, trace, diagnostic.attempt)
 		}
 	}
@@ -434,7 +434,7 @@ func TestAlignedWindowNativeAdmissionAndWindowLimits(t *testing.T) {
 		r.Breakout = nil
 		r.Mean = nil
 		out, diagnostic := &alignedTestWriter{}, &alignedTestWriter{}
-		code := runAlignedWindowData(nil, tc.symbol, input, backtest.DeclaredComparisonWindow{StartInclusiveUnix: tc.start, EndExclusiveUnix: tc.end}, tc.cash, tc.scenario, out, diagnostic, r)
+		code := runAlignedWindowData(context.TODO(), tc.symbol, input, backtest.DeclaredComparisonWindow{StartInclusiveUnix: tc.start, EndExclusiveUnix: tc.end}, tc.cash, tc.scenario, out, diagnostic, r)
 		if code != 1 || calls != 1 || out.calls != 0 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: TrendConfluence: "+tc.want+"\n" {
 			t.Fatalf("native admission differs: code=%d stderr=%q", code, diagnostic.attempt)
 		}
@@ -443,7 +443,7 @@ func TestAlignedWindowNativeAdmissionAndWindowLimits(t *testing.T) {
 		args := alignedTestArgs("unused")
 		args[2] = token
 		var diagnostic bytes.Buffer
-		if code := runAlignedWindowInput(nil, args, nil, &diagnostic, func(string) (io.ReadCloser, error) {
+		if code := runAlignedWindowInput(context.TODO(), args, nil, &diagnostic, func(string) (io.ReadCloser, error) {
 			return io.NopCloser(strings.NewReader(causalCLITestCSV("1,1,1,1,1,0"))), nil
 		}, parseBacktestCausalCSV, alignedWindowRunners{}); code != 1 || diagnostic.String() != "backtest-causal-aligned-window-compare: input: invalid_window\n" {
 			t.Fatal("START token bypassed unchanged timestamp parser")
@@ -456,7 +456,7 @@ func TestAlignedWindowNativeAdmissionAndWindowLimits(t *testing.T) {
 	}
 	w := backtest.DeclaredComparisonWindow{StartInclusiveUnix: bars[50].Timestamp, EndExclusiveUnix: 253402300800}
 	var out, diagnostic bytes.Buffer
-	if code := runAlignedWindowData(nil, "FIXTURE", bars, w, "100", alignedTestScenario(), &out, &diagnostic, nativeAlignedWindowRunners()); code != 0 || diagnostic.Len() != 0 {
+	if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, w, "100", alignedTestScenario(), &out, &diagnostic, nativeAlignedWindowRunners()); code != 0 || diagnostic.Len() != 0 {
 		t.Fatalf("terminal upper timestamp boundary: %d %q", code, diagnostic.String())
 	}
 }
@@ -485,7 +485,7 @@ func TestAlignedWindowReportBoundsAndWriterFailures(t *testing.T) {
 		count := n
 		out := &alignedTestWriter{n: &count, err: errors.New("PRIVATE_WRITER")}
 		diagnostic := &alignedTestWriter{err: errors.New("PRIVATE_STDERR")}
-		if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), out, diagnostic, nativeAlignedWindowRunners()); code != 1 || out.calls != 1 || diagnostic.calls != 1 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: output: output_error\n" {
+		if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), out, diagnostic, nativeAlignedWindowRunners()); code != 1 || out.calls != 1 || diagnostic.calls != 1 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: output: output_error\n" {
 			t.Fatal("output attempt/retry contract changed")
 		}
 		if n == 5 && string(out.prefix) != string(out.attempt[:5]) {
@@ -495,12 +495,12 @@ func TestAlignedWindowReportBoundsAndWriterFailures(t *testing.T) {
 	short := 5
 	for _, output := range []*alignedTestWriter{{n: &short}, {err: errors.New("PRIVATE_FULL_COUNT_ERROR")}} {
 		diagnostic := &alignedTestWriter{}
-		if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), output, diagnostic, nativeAlignedWindowRunners()); code != 1 || output.calls != 1 || diagnostic.calls != 1 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: output: output_error\n" {
+		if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), output, diagnostic, nativeAlignedWindowRunners()); code != 1 || output.calls != 1 || diagnostic.calls != 1 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: output: output_error\n" {
 			t.Fatal("short-nil-error or full-count-error output accepted")
 		}
 	}
 	for _, stdout := range []io.Writer{nil, &alignedTestWriter{n: new(int)}} {
-		if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), stdout, nil, nativeAlignedWindowRunners()); code != 1 {
+		if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), stdout, nil, nativeAlignedWindowRunners()); code != 1 {
 			t.Fatal("nil/zero writer accepted")
 		}
 	}
@@ -641,7 +641,7 @@ func TestAlignedWindowForgedNativeResults(t *testing.T) {
 			return r, e
 		}
 		out, diagnostic := &alignedTestWriter{}, &alignedTestWriter{}
-		if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), out, diagnostic, runners); code != 1 || out.calls != 0 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: TrendConfluence: invalid_result\n" {
+		if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), out, diagnostic, runners); code != 1 || out.calls != 0 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: TrendConfluence: invalid_result\n" {
 			t.Fatal("forged native result escaped original-source validation")
 		}
 	}
@@ -651,7 +651,7 @@ func TestAlignedWindowBoundedReader(t *testing.T) {
 	reader := &causalCLICountReader{reader: strings.NewReader(strings.Repeat("PRIVATE", 200000))}
 	owned := &diagnosticReadCloser{reader: reader}
 	var diagnostic bytes.Buffer
-	code := runAlignedWindowInput(nil, alignedTestArgs("PRIVATE_PATH"), nil, &diagnostic, func(string) (io.ReadCloser, error) { return owned, nil }, parseBacktestCausalCSV, alignedWindowRunners{})
+	code := runAlignedWindowInput(context.TODO(), alignedTestArgs("PRIVATE_PATH"), nil, &diagnostic, func(string) (io.ReadCloser, error) { return owned, nil }, parseBacktestCausalCSV, alignedWindowRunners{})
 	if code != 1 || reader.read != 1048577 || owned.closes != 1 || diagnostic.String() != "backtest-causal-aligned-window-compare: input: resource_limit\n" {
 		t.Fatal("one bounded parse/close changed")
 	}
@@ -660,7 +660,7 @@ func TestAlignedWindowBoundedReader(t *testing.T) {
 	args[3] = "02"
 	_, csv := alignedTestFixture()
 	diagnostic.Reset()
-	if code := runAlignedWindowInput(nil, args, nil, &diagnostic, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(csv)), nil }, parseBacktestCausalCSV, alignedWindowRunners{}); code != 1 || diagnostic.String() != "backtest-causal-aligned-window-compare: input: invalid_window\n" {
+	if code := runAlignedWindowInput(context.TODO(), args, nil, &diagnostic, func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(csv)), nil }, parseBacktestCausalCSV, alignedWindowRunners{}); code != 1 || diagnostic.String() != "backtest-causal-aligned-window-compare: input: invalid_window\n" {
 		t.Fatal("END parse must precede any native call")
 	}
 }
@@ -784,11 +784,11 @@ func TestAlignedWindowValidationAndFinalOutputCancellation(t *testing.T) {
 func TestAlignedWindowExcludedFutureAndPriceBounds(t *testing.T) {
 	bars, _ := alignedTestFixture()
 	var original, mutated, diagnostic bytes.Buffer
-	if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), &original, &diagnostic, nativeAlignedWindowRunners()); code != 0 {
+	if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), &original, &diagnostic, nativeAlignedWindowRunners()); code != 0 {
 		t.Fatal("control fixture failed")
 	}
 	bars[52].Close, bars[52].High = 500, 501
-	if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), &mutated, &diagnostic, nativeAlignedWindowRunners()); code != 0 || mutated.String() != original.String() || diagnostic.Len() != 0 {
+	if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), &mutated, &diagnostic, nativeAlignedWindowRunners()); code != 0 || mutated.String() != original.String() || diagnostic.Len() != 0 {
 		t.Fatal("valid excluded future changed scored results")
 	}
 	for _, price := range []float64{.01, 1000000} {
@@ -796,7 +796,7 @@ func TestAlignedWindowExcludedFutureAndPriceBounds(t *testing.T) {
 			bars[i].Open, bars[i].High, bars[i].Low, bars[i].Close, bars[i].Volume = price, price, price, price, 1e12
 		}
 		var out, err bytes.Buffer
-		if code := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), &out, &err, nativeAlignedWindowRunners()); code != 0 || err.Len() != 0 {
+		if code := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "100", alignedTestScenario(), &out, &err, nativeAlignedWindowRunners()); code != 0 || err.Len() != 0 {
 			t.Fatalf("admitted numeric boundary: price=%g code=%d stderr=%q", price, code, err.String())
 		}
 	}
@@ -817,7 +817,7 @@ func TestAlignedWindowLowCashFeeAdmissionIsNative(t *testing.T) {
 		family, code = alignedWindowNativeError("MeanReversion", err)
 	}
 	out, diagnostic := &alignedTestWriter{}, &alignedTestWriter{}
-	status := runAlignedWindowData(nil, "FIXTURE", bars, alignedTestWindow(), "9", s, out, diagnostic, nativeAlignedWindowRunners())
+	status := runAlignedWindowData(context.TODO(), "FIXTURE", bars, alignedTestWindow(), "9", s, out, diagnostic, nativeAlignedWindowRunners())
 	if family != "" {
 		if status != 1 || out.calls != 0 || string(diagnostic.attempt) != "backtest-causal-aligned-window-compare: "+family+": "+code+"\n" {
 			t.Fatal("legitimate native low-cash fee failure was suppressed")

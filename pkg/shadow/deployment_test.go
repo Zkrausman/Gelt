@@ -168,7 +168,7 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	}
 
 	// Test 3: No arguments (missing SHA)
-	realHash = setupExecutableFixture()
+	setupExecutableFixture()
 	cmd = exec.Command("bash", scriptPath)
 	cmd.Dir = tmpDir
 	cmd.Env = scriptEnv
@@ -181,7 +181,7 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	}
 
 	// Test 4: Malformed SHA
-	realHash = setupExecutableFixture()
+	setupExecutableFixture()
 	cmd = exec.Command("bash", scriptPath, "invalid-sha")
 	cmd.Dir = tmpDir
 	cmd.Env = scriptEnv
@@ -194,7 +194,7 @@ func TestDeployment_SetupScript_Validation(t *testing.T) {
 	}
 
 	// Test 5: Mismatched SHA (valid hex but wrong hash)
-	realHash = setupExecutableFixture()
+	setupExecutableFixture()
 	cmd = exec.Command("bash", scriptPath, "0000000000000000000000000000000000000000000000000000000000000000")
 	cmd.Dir = tmpDir
 	cmd.Env = scriptEnv

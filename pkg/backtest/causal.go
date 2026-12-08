@@ -232,7 +232,7 @@ func causalSymbol(symbol string) bool {
 	}
 	for i := 1; i < len(symbol); i++ {
 		c := symbol[i]
-		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+		if (c < 'A' || c > 'Z') && (c < '0' || c > '9') && c != '.' && c != '-' {
 			return false
 		}
 	}

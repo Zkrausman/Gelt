@@ -26,7 +26,7 @@ func mean20CLITestBars() []backtest.OHLCV {
 func TestMean20CLIAndDisplay(t *testing.T) {
 	bars := mean20CLITestBars()
 	s := backtest.ExecutionScenario{FixedFee: "0", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
-	r, err := backtest.RunMean20ComparisonCausal(nil, "TEST", bars, "100", s)
+	r, err := backtest.RunMean20ComparisonCausal(context.TODO(), "TEST", bars, "100", s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,17 +55,17 @@ func TestMean20CLIAndDisplay(t *testing.T) {
 	}
 	args := []string{"MeanReversion", "TEST", path, "100", "0", "0", "0", "0"}
 	var out, errs bytes.Buffer
-	if code := runBacktestCausalMean20Comparison(nil, args, &out, &errs); code != 0 || !strings.Contains(out.String(), "99.86607143") || out.Len() > 8192 {
+	if code := runBacktestCausalMean20Comparison(context.TODO(), args, &out, &errs); code != 0 || !strings.Contains(out.String(), "99.86607143") || out.Len() > 8192 {
 		t.Fatalf("whole %d %s %s", code, out.String(), errs.String())
 	}
 	out.Reset()
 	errs.Reset()
-	if code := runBacktestCausalMean20Comparison(nil, append(args, "--window", "21", "22"), &out, &errs); code != 0 || !strings.Contains(out.String(), "99.86607143") {
+	if code := runBacktestCausalMean20Comparison(context.TODO(), append(args, "--window", "21", "22"), &out, &errs); code != 0 || !strings.Contains(out.String(), "99.86607143") {
 		t.Fatalf("window %d %s %s", code, out.String(), errs.String())
 	}
 	out.Reset()
 	errs.Reset()
-	if code := runBacktestCausalMean20Comparison(nil, append(args, "--bad", "21", "22"), &out, &errs); code != 1 || out.Len() != 0 || !strings.Contains(errs.String(), "invalid_arguments") {
+	if code := runBacktestCausalMean20Comparison(context.TODO(), append(args, "--bad", "21", "22"), &out, &errs); code != 1 || out.Len() != 0 || !strings.Contains(errs.String(), "invalid_arguments") {
 		t.Fatal("bad flag")
 	}
 }
@@ -77,7 +77,7 @@ func TestMean20DisplayRejectsMutations(t *testing.T) {
 	bars := mean20CLITestBars()
 	s := backtest.ExecutionScenario{FixedFee: "0", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
 	makeResult := func() backtest.Mean20ComparisonResult {
-		r, err := backtest.RunMean20ComparisonCausal(nil, "TEST", bars, "100", s)
+		r, err := backtest.RunMean20ComparisonCausal(context.TODO(), "TEST", bars, "100", s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestMean20DisplayRejectsMutations(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	short := &mean20ShortWriter{}
-	code := runBacktestCausalMean20Comparison(nil, []string{"MeanReversion", "TEST", p, "100", "0", "0", "0", "0"}, short, &stderr)
+	code := runBacktestCausalMean20Comparison(context.TODO(), []string{"MeanReversion", "TEST", p, "100", "0", "0", "0", "0"}, short, &stderr)
 	if code != 1 || short.calls != 1 || stderr.String() != "backtest-causal-meanrev-compare: output_error\n" {
 		t.Fatal("short writer")
 	}
@@ -126,7 +126,7 @@ func TestMean20DisplayRejectsCoherentAlternateOHLC(t *testing.T) {
 	} {
 		alternate := append([]backtest.OHLCV(nil), original...)
 		change(alternate)
-		r, err := backtest.RunMean20ComparisonCausal(nil, "TEST", alternate, "100", s)
+		r, err := backtest.RunMean20ComparisonCausal(context.TODO(), "TEST", alternate, "100", s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func TestMean20WindowDisplayRejectsDetachedProjection(t *testing.T) {
 	w := backtest.DeclaredComparisonWindow{StartInclusiveUnix: 21, EndExclusiveUnix: 22}
 	s := backtest.ExecutionScenario{FixedFee: "1", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
 	makeResult := func() backtest.Mean20WindowComparisonResult {
-		r, err := backtest.RunMean20WindowComparisonCausal(nil, "TEST", bars, w, "100", s)
+		r, err := backtest.RunMean20WindowComparisonCausal(context.TODO(), "TEST", bars, w, "100", s)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -208,7 +208,7 @@ func TestMean20CLIErrorOrderAndWriters(t *testing.T) {
 		value interface{ Write([]byte) (int, error) }
 	}{{"nil", nil}, {"failure", &mean20FailWriter{}}} {
 		var errs bytes.Buffer
-		if code := runBacktestCausalMean20Comparison(nil, args, writer.value, &errs); code != 1 || errs.String() != "backtest-causal-meanrev-compare: output_error\n" {
+		if code := runBacktestCausalMean20Comparison(context.TODO(), args, writer.value, &errs); code != 1 || errs.String() != "backtest-causal-meanrev-compare: output_error\n" {
 			t.Fatalf("%s: %d %s", writer.name, code, errs.String())
 		}
 		if w, ok := writer.value.(*mean20FailWriter); ok && w.calls != 1 {
@@ -228,7 +228,7 @@ func TestMean20CLIErrorOrderAndWriters(t *testing.T) {
 	bad[0] = "PRIVATE_TARGET"
 	out.Reset()
 	errs.Reset()
-	if code := runBacktestCausalMean20Comparison(nil, bad, &out, &errs); code != 1 || out.Len() != 0 || errs.String() != "backtest-causal-meanrev-compare: invalid_csv\n" {
+	if code := runBacktestCausalMean20Comparison(context.TODO(), bad, &out, &errs); code != 1 || out.Len() != 0 || errs.String() != "backtest-causal-meanrev-compare: invalid_csv\n" {
 		t.Fatal("parser precedence or unsanitized error")
 	}
 }

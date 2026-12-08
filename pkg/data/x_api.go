@@ -69,7 +69,7 @@ func (c *XClient) SearchRecent(ctx context.Context, query string, maxResults int
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("X api returned status: %d", resp.StatusCode)
+		return nil, fmt.Errorf("x api returned status: %d", resp.StatusCode)
 	}
 
 	var result struct {

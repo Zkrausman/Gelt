@@ -24,7 +24,7 @@ func TestDiagnoseCausalCSVSpacingSummary(t *testing.T) {
 			input := &diagnosticReadCloser{reader: strings.NewReader(causalCLITestCSV(tc.rows))}
 			var stdout, stderr bytes.Buffer
 			opens := 0
-			code := runDiagnoseCausalCSVWithOpen(nil, []string{"PRIVATE_PATH", "--spacing"}, &stdout, &stderr,
+			code := runDiagnoseCausalCSVWithOpen(context.TODO(), []string{"PRIVATE_PATH", "--spacing"}, &stdout, &stderr,
 				func(path string) (io.ReadCloser, error) {
 					opens++
 					if path != "PRIVATE_PATH" {
@@ -81,7 +81,7 @@ func TestDiagnoseCausalCSVSpacingWholeInputAndFailures(t *testing.T) {
 
 func TestDiagnoseCausalCSVSpacingCompatibility(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := runDiagnoseCausalCSVWithOpen(nil, []string{"--spacing"}, &stdout, &stderr, func(path string) (io.ReadCloser, error) {
+	code := runDiagnoseCausalCSVWithOpen(context.TODO(), []string{"--spacing"}, &stdout, &stderr, func(path string) (io.ReadCloser, error) {
 		if path != "--spacing" {
 			t.Fatalf("one operand must still be a literal path, got %q", path)
 		}
@@ -94,7 +94,7 @@ func TestDiagnoseCausalCSVSpacingCompatibility(t *testing.T) {
 	}
 	for _, args := range [][]string{{"CSV", "--Spacing"}, {"CSV", "--spacing", "extra"}} {
 		stdout.Reset()
-		code := runDiagnoseCausalCSVWithOpen(nil, args, &stdout, &stderr, func(string) (io.ReadCloser, error) {
+		code := runDiagnoseCausalCSVWithOpen(context.TODO(), args, &stdout, &stderr, func(string) (io.ReadCloser, error) {
 			t.Fatal("invalid grammar opened input")
 			return nil, nil
 		})

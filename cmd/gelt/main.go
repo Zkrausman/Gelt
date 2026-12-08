@@ -1045,13 +1045,14 @@ func main() {
 		}
 
 		basePrice := 450.0
-		if symbol == "GOOGL" {
+		switch symbol {
+		case "GOOGL":
 			basePrice = 182.67
-		} else if symbol == "TSLA" {
+		case "TSLA":
 			basePrice = 253.82
-		} else if symbol == "QQQ" {
+		case "QQQ":
 			basePrice = 449.86
-		} else if symbol == "SPY" {
+		case "SPY":
 			basePrice = 505.83
 		}
 
@@ -1143,9 +1144,10 @@ func main() {
 		}
 
 		basePrice := 450.0
-		if symbol == "QQQ" {
+		switch symbol {
+		case "QQQ":
 			basePrice = 449.86
-		} else if symbol == "SPY" {
+		case "SPY":
 			basePrice = 738.50
 		}
 

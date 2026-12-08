@@ -316,7 +316,7 @@ func TestFundedCashGrammar(t *testing.T) {
 	} {
 		t.Run(token, func(t *testing.T) {
 			s := causalNewStrategy()
-			result, err := NewStrategyEngine(s).RunFundedCausal(nil, "TEST", causalBars(21), token)
+			result, err := NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", causalBars(21), token)
 			fundedWantFailure(t, result, err, FundedInvalidModelCash, -1)
 			if len(s.calls) != 0 {
 				t.Fatal("invalid capital reached evaluator")
@@ -584,7 +584,7 @@ func TestFundedNumericFatalWholeResult(t *testing.T) {
 	bars := causalBars(21)
 	causalSetBar(bars, 20, 0.01, 1000.001, 0.01, 1000.001)
 	result, err := NewStrategyEngine(causalScript(causalBuyThenHold, 0, 0)).
-		RunFundedCausal(nil, "TEST", bars, "10")
+		RunFundedCausal(context.TODO(), "TEST", bars, "10")
 	fundedWantFailure(t, result, err, CausalNumericRange, 20)
 
 	// A bounded exit credit still cannot push cash beyond its own cap.
@@ -599,7 +599,7 @@ func TestFundedNumericFatalWholeResult(t *testing.T) {
 		}
 		return strategies.SignalHold
 	}, 0, 0)
-	result, err = NewStrategyEngine(s).RunFundedCausal(nil, "TEST", bars, "1000000")
+	result, err = NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", bars, "1000000")
 	fundedWantFailure(t, result, err, CausalNumericRange, 21)
 
 	// The retained A per-fill/gross bounds are still enforced as well.
@@ -612,7 +612,7 @@ func TestFundedNumericFatalWholeResult(t *testing.T) {
 		}
 		return strategies.SignalSell
 	}, 0, 0)
-	result, err = NewStrategyEngine(s).RunFundedCausal(nil, "TEST", bars, "10")
+	result, err = NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", bars, "10")
 	fundedWantFailure(t, result, err, CausalNumericRange, 21)
 }
 
@@ -670,19 +670,19 @@ func TestFundedInputResourceCancellationAndEvaluatorFailures(t *testing.T) {
 	invalid := causalBars(21)
 	invalid[20].Close = math.NaN()
 	s := causalNewStrategy()
-	result, err := NewStrategyEngine(s).RunFundedCausal(nil, "TEST", invalid, "10")
+	result, err := NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", invalid, "10")
 	fundedWantFailure(t, result, err, CausalInvalidInput, 20)
 	if len(s.calls) != 0 {
 		t.Fatal("whole-input preflight did not precede evaluation")
 	}
-	result, err = NewStrategyEngine(causalNewStrategy()).RunFundedCausal(nil, "TEST", nil, "10")
+	result, err = NewStrategyEngine(causalNewStrategy()).RunFundedCausal(context.TODO(), "TEST", nil, "10")
 	fundedWantFailure(t, result, err, CausalInvalidInput, -1)
-	result, err = NewStrategyEngine(causalNewStrategy()).RunFundedCausal(nil, "TEST", causalBars(10001), "10")
+	result, err = NewStrategyEngine(causalNewStrategy()).RunFundedCausal(context.TODO(), "TEST", causalBars(10001), "10")
 	fundedWantFailure(t, result, err, CausalResourceLimit, -1)
-	result, err = NewStrategyEngine(causalNewStrategy()).RunFundedCausal(nil, "secret", causalBars(21), "10")
+	result, err = NewStrategyEngine(causalNewStrategy()).RunFundedCausal(context.TODO(), "secret", causalBars(21), "10")
 	fundedWantFailure(t, result, err, CausalInvalidSymbol, -1)
 	var nilEngine *Engine
-	result, err = nilEngine.RunFundedCausal(nil, "TEST", causalBars(21), "10")
+	result, err = nilEngine.RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 	fundedWantFailure(t, result, err, CausalInvalidEvaluator, -1)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -704,7 +704,7 @@ func TestFundedInputResourceCancellationAndEvaluatorFailures(t *testing.T) {
 	s.fn = func(_ context.Context, _ time.Time, _ string, _, _ []float64) (strategies.StrategySignal, error) {
 		return strategies.StrategySignal{}, errors.New("SECRET callback detail")
 	}
-	result, err = NewStrategyEngine(s).RunFundedCausal(nil, "TEST", causalBars(21), "10")
+	result, err = NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 	fundedWantFailure(t, result, err, CausalEvaluatorError, 19)
 }
 
@@ -731,7 +731,7 @@ func TestFundedReturnedIdentityDomainAndPrivateText(t *testing.T) {
 				tc.edit(&out)
 				return out, nil
 			}
-			result, err := NewStrategyEngine(s).RunFundedCausal(nil, "TEST", causalBars(21), "0")
+			result, err := NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "0")
 			fundedWantFailure(t, result, err, tc.code, 19)
 		})
 	}
@@ -741,7 +741,7 @@ func TestFundedReturnedIdentityDomainAndPrivateText(t *testing.T) {
 		s.name = "SECRET changed identity"
 		return out, nil
 	}
-	result, err := NewStrategyEngine(s).RunFundedCausal(nil, "TEST", causalBars(21), "10")
+	result, err := NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 	fundedWantFailure(t, result, err, CausalEvaluatorIdentity, 19)
 
 	s = causalNewStrategy()
@@ -772,17 +772,17 @@ func TestFundedPlanMembershipAndComponentFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := causalNewPlan()
 			p.after = tc.edit
-			result, err := NewPlanEngine(p).RunFundedCausal(nil, "TEST", causalBars(21), "10")
+			result, err := NewPlanEngine(p).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 			fundedWantFailure(t, result, err, tc.code, 19)
 		})
 	}
 	p := causalNewPlan()
 	p.after = func(_ *plans.PlanEvaluation) { p.members[0].Weight = 0.5 }
-	result, err := NewPlanEngine(p).RunFundedCausal(nil, "TEST", causalBars(21), "10")
+	result, err := NewPlanEngine(p).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 	fundedWantFailure(t, result, err, CausalPlanMembership, 19)
 	p = causalNewPlan()
 	p.members = nil
-	result, err = NewPlanEngine(p).RunFundedCausal(nil, "TEST", causalBars(21), "10")
+	result, err = NewPlanEngine(p).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 	fundedWantFailure(t, result, err, CausalPlanMembership, -1)
 
 	// Independent fresh plans retain exactly the same declared consensus path.
@@ -816,7 +816,7 @@ func TestFundedEnabledProtectionZeroStillFatal(t *testing.T) {
 			}
 			return out, nil
 		}
-		result, err := NewStrategyEngine(s).RunFundedCausal(nil, "TEST", causalBars(21), "10")
+		result, err := NewStrategyEngine(s).RunFundedCausal(context.TODO(), "TEST", causalBars(21), "10")
 		fundedWantFailure(t, result, err, CausalUnsupported, 20)
 	}
 }

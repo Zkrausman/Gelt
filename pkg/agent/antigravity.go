@@ -34,7 +34,7 @@ func (c *client) Dispatch(ctx context.Context, payload InteractionPayload) (*Int
 
 	// We'll perform up to 5 turns to prevent infinite loops in the multi-turn session
 	maxTurns := 5
-	var currentPayload InteractionPayload = payload
+	currentPayload := payload
 	var finalResponse *InteractionResponse
 
 	for turn := 0; turn < maxTurns; turn++ {

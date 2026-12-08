@@ -10,6 +10,7 @@ import (
 
 	"gelt/pkg/thesis"
 )
+
 // ThneedBackend implements the TelemetryLogger interface by writing trade telemetry to a local directory.
 
 type ThneedBackend struct {
@@ -21,6 +22,7 @@ type ThneedBackend struct {
 	mu        sync.Mutex
 	closed    bool
 }
+
 // NewThneedBackend initializes a ThneedBackend instance. If enabled is false, it only logs to the fallback.
 
 func NewThneedBackend(brainPath string, enabled bool, fallback TelemetryLogger) TelemetryLogger {
@@ -56,9 +58,6 @@ func (t *ThneedBackend) worker() {
 func (t *ThneedBackend) writeToBrain(event thesis.TradeThesis) {
 	err := os.MkdirAll(t.brainPath, 0755)
 	if err != nil {
-		if t.fallback != nil {
-			// Note: We'd normally use the logger context, but worker runs asynchronously.
-		}
 		return
 	}
 

@@ -117,7 +117,7 @@ func (e *Engine) Run(ctx context.Context, symbol string, data []OHLCV) (Result, 
 	var activePos *Position
 
 	// Track cumulative PnL for drawdown calculation
-	var peakAccountValue float64 = 10000.0 // Starting dummy capital
+	peakAccountValue := 10000.0 // Starting dummy capital
 	accountValue := peakAccountValue
 
 	grossProfit := 0.0

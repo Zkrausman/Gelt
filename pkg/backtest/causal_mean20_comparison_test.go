@@ -73,12 +73,12 @@ func TestMean20ReseedAndErrors(t *testing.T) {
 	p[40] = 80
 	b := mean20Bars(p)
 	s := ExecutionScenario{FixedFee: "0", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
-	whole, err := RunMean20ComparisonCausal(nil, "TEST", b, "100", s)
+	whole, err := RunMean20ComparisonCausal(context.TODO(), "TEST", b, "100", s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := DeclaredComparisonWindow{StartInclusiveUnix: b[40].Timestamp, EndExclusiveUnix: b[40].Timestamp + 1}
-	r, err := RunMean20WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	r, err := RunMean20WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestMean20ReseedAndErrors(t *testing.T) {
 	}
 	bad := append([]OHLCV(nil), b...)
 	bad[0].Low = 0
-	zero, err := RunMean20WindowComparisonCausal(nil, "TEST", bad, w, "100", s)
+	zero, err := RunMean20WindowComparisonCausal(context.TODO(), "TEST", bad, w, "100", s)
 	x, ok := err.(*Mean20WindowComparisonError)
 	if !ok || x.BarIndex != 0 || !reflect.DeepEqual(zero, Mean20WindowComparisonResult{}) {
 		t.Fatalf("invalid source: %v", err)
@@ -104,7 +104,7 @@ func TestMean20WarmupSignalsAndFunding(t *testing.T) {
 	zero := ExecutionScenario{FixedFee: "0", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
 	for _, n := range []int{1, 19, 20, 21} {
 		b := mean20Fixture()[:n]
-		r, err := RunMean20ComparisonCausal(nil, "TEST", b, "100", zero)
+		r, err := RunMean20ComparisonCausal(context.TODO(), "TEST", b, "100", zero)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -123,7 +123,7 @@ func TestMean20WarmupSignalsAndFunding(t *testing.T) {
 	}{{120, strategies.SignalSell, 85}, {99, strategies.SignalHold, 50}, {100, strategies.SignalHold, 50}} {
 		b := mean20Fixture()[:20]
 		b[19] = OHLCV{Timestamp: b[19].Timestamp, Open: tc.p, High: tc.p, Low: tc.p, Close: tc.p, Volume: 1}
-		r, err := RunMean20ComparisonCausal(nil, "TEST", b, "100", zero)
+		r, err := RunMean20ComparisonCausal(context.TODO(), "TEST", b, "100", zero)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -136,18 +136,18 @@ func TestMean20WarmupSignalsAndFunding(t *testing.T) {
 		cash  string
 		fills int
 	}{{"10", 2}, {"9.99999999", 0}, {"0", 0}} {
-		r, err := RunMean20ComparisonCausal(nil, "TEST", mean20Fixture(), tc.cash, zero)
+		r, err := RunMean20ComparisonCausal(context.TODO(), "TEST", mean20Fixture(), tc.cash, zero)
 		if err != nil || len(r.Strategy.ReferenceReplay.Fills) != tc.fills {
 			t.Fatalf("funding %s %v", tc.cash, err)
 		}
 	}
 	stress := ExecutionScenario{FixedFee: "1", FeeBps: "10000", BuyAdverseBps: "2500", SellAdverseBps: "2500"}
-	r, err := RunMean20ComparisonCausal(nil, "TEST", mean20Fixture(), "10", stress)
+	r, err := RunMean20ComparisonCausal(context.TODO(), "TEST", mean20Fixture(), "10", stress)
 	x, ok := err.(*Mean20ComparisonError)
 	if !ok || x.Code != ExecutionScenarioInsufficientExitFeeCash || x.BarIndex != 20 || !reflect.DeepEqual(r, Mean20ComparisonResult{}) {
 		t.Fatalf("exit fee: %v", err)
 	}
-	r, err = RunMean20ComparisonCausal(nil, "TEST", mean20Fixture(), "11", stress)
+	r, err = RunMean20ComparisonCausal(context.TODO(), "TEST", mean20Fixture(), "11", stress)
 	if err != nil || r.Strategy.FinalEquityUnits != "0" {
 		t.Fatalf("zero equity: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestMean20WindowSelectionAndInvariance(t *testing.T) {
 	b := mean20Bars(p)
 	s := ExecutionScenario{FixedFee: "0", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
 	w := DeclaredComparisonWindow{b[23].Timestamp, b[24].Timestamp}
-	r, err := RunMean20WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	r, err := RunMean20WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,18 +172,18 @@ func TestMean20WindowSelectionAndInvariance(t *testing.T) {
 	b[24].High = 90
 	b[24].Open = 90
 	b[24].Low = 80
-	r2, err := RunMean20WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	r2, err := RunMean20WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	if err != nil || !reflect.DeepEqual(r, r2) {
 		t.Fatalf("excluded rows changed replay: %v", err)
 	}
 	w = DeclaredComparisonWindow{b[1].Timestamp, b[1].Timestamp}
-	_, err = RunMean20WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	_, err = RunMean20WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	x, ok := err.(*Mean20WindowComparisonError)
 	if !ok || x.Code != WindowInvalidWindow {
 		t.Fatalf("boundary precedence: %v", err)
 	}
 	w = DeclaredComparisonWindow{b[1].Timestamp, b[2].Timestamp}
-	_, err = RunMean20WindowComparisonCausal(nil, "TEST", b, w, "100", s)
+	_, err = RunMean20WindowComparisonCausal(context.TODO(), "TEST", b, w, "100", s)
 	x, ok = err.(*Mean20WindowComparisonError)
 	if !ok || x.Code != WindowInsufficientWarmup {
 		t.Fatalf("warmup: %v", err)
@@ -198,14 +198,14 @@ func TestMean20WindowErrorMappingAndFullValidation(t *testing.T) {
 	}
 	w := DeclaredComparisonWindow{StartInclusiveUnix: b[23].Timestamp, EndExclusiveUnix: b[23].Timestamp + 1}
 	stress := ExecutionScenario{FixedFee: "1", FeeBps: "10000", BuyAdverseBps: "2500", SellAdverseBps: "2500"}
-	r, err := RunMean20WindowComparisonCausal(nil, "TEST", b, w, "10", stress)
+	r, err := RunMean20WindowComparisonCausal(context.TODO(), "TEST", b, w, "10", stress)
 	x, ok := err.(*Mean20WindowComparisonError)
 	if !ok || x.Code != ExecutionScenarioInsufficientExitFeeCash || x.BarIndex != 23 || !reflect.DeepEqual(r, Mean20WindowComparisonResult{}) {
 		t.Fatalf("mapped failure: %v", err)
 	}
 	zero := ExecutionScenario{FixedFee: "0", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "0"}
 	future := append(append([]OHLCV(nil), b...), OHLCV{Timestamp: 25, Open: 80, High: 80, Low: 81, Close: 80, Volume: 1})
-	r, err = RunMean20WindowComparisonCausal(nil, "TEST", future, w, "100", zero)
+	r, err = RunMean20WindowComparisonCausal(context.TODO(), "TEST", future, w, "100", zero)
 	x, ok = err.(*Mean20WindowComparisonError)
 	if !ok || x.Code != CausalInvalidInput || x.BarIndex != 24 || !reflect.DeepEqual(r, Mean20WindowComparisonResult{}) {
 		t.Fatalf("invalid excluded future: %v", err)
@@ -232,7 +232,7 @@ func TestMean20ValidationOrderAndTerminalHolding(t *testing.T) {
 		{"100", nil, "", CausalInvalidInput},
 		{"100", mean20Fixture(), "", CausalInvalidSymbol},
 	} {
-		r, err := RunMean20ComparisonCausal(nil, tc.symbol, tc.bars, tc.cash, zero)
+		r, err := RunMean20ComparisonCausal(context.TODO(), tc.symbol, tc.bars, tc.cash, zero)
 		x, ok := err.(*Mean20ComparisonError)
 		if !ok || x.Code != tc.code || !reflect.DeepEqual(r, Mean20ComparisonResult{}) {
 			t.Fatalf("precedence %s: %v", tc.code, err)
@@ -241,7 +241,7 @@ func TestMean20ValidationOrderAndTerminalHolding(t *testing.T) {
 	bars := mean20Fixture()
 	bars[20].Low = 80
 	scenario := ExecutionScenario{FixedFee: "1", FeeBps: "0", BuyAdverseBps: "0", SellAdverseBps: "9999"}
-	r, err := RunMean20ComparisonCausal(nil, "TEST", bars, "100", scenario)
+	r, err := RunMean20ComparisonCausal(context.TODO(), "TEST", bars, "100", scenario)
 	if err != nil || r.Strategy.ReferenceReplay.TerminalPosition == nil || !r.Strategy.ReferenceReplay.PendingSignalUnfilled || r.Strategy.AggregateFeeUnits != "100000000" || r.Strategy.FinalEquityUnits != "9900000000" || len(r.Strategy.ReferenceReplay.Fills) != 1 {
 		t.Fatalf("terminal holding charged an exit: %v %+v", err, r.Strategy)
 	}
@@ -250,7 +250,7 @@ func TestMean20ValidationOrderAndTerminalHolding(t *testing.T) {
 		max[i].Timestamp = 253402300779 + int64(i)
 	}
 	w := DeclaredComparisonWindow{253402300799, 253402300800}
-	wr, err := RunMean20WindowComparisonCausal(nil, "TEST", max, w, "100", zero)
+	wr, err := RunMean20WindowComparisonCausal(context.TODO(), "TEST", max, w, "100", zero)
 	if err != nil || wr.ScoredBars != 1 || wr.ScoreEndExclusiveSourceIndex != 21 {
 		t.Fatalf("maximum end sentinel: %v", err)
 	}
