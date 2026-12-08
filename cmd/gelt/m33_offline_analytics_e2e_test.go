@@ -127,6 +127,10 @@ func TestM33MultiExpirySuppliedAnalyticsJournalRoundTrip(t *testing.T) {
 			result.ModelCoverage != (scanSpreadCoverage{Required: 2, Available: 2}) || result.ExpirationPayoff == nil || result.RiskCheck == nil {
 			t.Fatalf("M30 %s did not complete payoff/model/risk analysis: %+v", tc.id, result)
 		}
+		wantUnboundedProfit := tc.id == "same-day"
+		if result.ExpirationPayoff.MaxProfitPnl.Unbounded != wantUnboundedProfit || result.ExpirationPayoff.MaxLossPnl.Unbounded {
+			t.Fatalf("M30 %s payoff bounds do not preserve the expected finite/unbounded labels: %+v", tc.id, result.ExpirationPayoff)
+		}
 		for _, value := range []struct {
 			value float64
 			limit scanSpreadPayoffLimit
