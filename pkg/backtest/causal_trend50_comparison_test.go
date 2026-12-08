@@ -225,7 +225,9 @@ func TestTrend50ClosedAdmission(t *testing.T) {
 		t.Fatal("foreign evaluator admitted")
 	}
 	actual := strategies.NewTrendConfluenceStrategy()
-	actual.Init(nil)
+	if err := actual.Init(nil); err != nil {
+		t.Fatal(err)
+	}
 	ae := NewStrategyEngine(actual)
 	for _, states := range [][]*causalExecutionScenarioState{nil, {nil}, {st, st}} {
 		if _, err := ae.runCausalProfile(causalProfileTrend50, ctx, "TEST", bars, nil, nil, states...); err == nil {
@@ -267,7 +269,9 @@ func TestTrend50PostValidationRejectsDetachedFields(t *testing.T) {
 	bars := causalBars(51)
 	initial := int64(10000000000)
 	strategy := strategies.NewTrendConfluenceStrategy()
-	strategy.Init(nil)
+	if err := strategy.Init(nil); err != nil {
+		t.Fatal(err)
+	}
 	engine := NewStrategyEngine(strategy)
 	state := newCausalExecutionScenarioStateForProfile(causalProfileTrend50, initial, 0, 0, fundedEntryUnits, 0, 0)
 	replay, err := engine.runCausalProfile(causalProfileTrend50, context.Background(), "TEST", bars, nil, nil, state)
@@ -360,7 +364,9 @@ func TestTrend50AdmissionRejectsMixedStatesAndPlan(t *testing.T) {
 	bars := causalBars(50)
 	state := newCausalExecutionScenarioStateForProfile(causalProfileTrend50, 10000000000, 0, 0, fundedEntryUnits, 0, 0)
 	actual := strategies.NewTrendConfluenceStrategy()
-	actual.Init(nil)
+	if err := actual.Init(nil); err != nil {
+		t.Fatal(err)
+	}
 	engine := NewStrategyEngine(actual)
 	if _, err := engine.runCausalProfile(causalProfileTrend50, context.Background(), "TEST", bars, &causalFundedState{}, nil, state); err == nil {
 		t.Fatal("funded state admitted")
