@@ -12,7 +12,9 @@ func TestVWAPReboundStrategy_Evaluate(t *testing.T) {
 	strat := NewVWAPReboundStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("initialize VWAP rebound strategy: %v", err)
+	}
 
 	tests := []struct {
 		name       string
@@ -123,7 +125,9 @@ func TestVWAPReboundStrategy_Info(t *testing.T) {
 	strat := NewVWAPReboundStrategy()
 	registry := data.NewFeatureRegistry()
 	registry.Register("Test", &mockFeatureProvider{})
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("initialize VWAP rebound strategy: %v", err)
+	}
 	if strat.Name() != "VWAPRebound" {
 		t.Errorf("Name() = %v, want VWAPRebound", strat.Name())
 	}
@@ -135,7 +139,9 @@ func TestVWAPReboundStrategy_Info(t *testing.T) {
 func TestVWAPReboundStrategy_EMAFilterDowntrendRejection(t *testing.T) {
 	strat := NewVWAPReboundStrategy().WithTrendFilter(true)
 	registry := data.NewFeatureRegistry()
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("initialize VWAP rebound strategy: %v", err)
+	}
 
 	closes := make([]float64, 55)
 	volumes := make([]float64, 55)
@@ -157,7 +163,9 @@ func TestVWAPReboundStrategy_EMAFilterDowntrendRejection(t *testing.T) {
 func TestVWAPReboundStrategy_EMAFilterDisabled(t *testing.T) {
 	strat := NewVWAPReboundStrategy().WithTrendFilter(false)
 	registry := data.NewFeatureRegistry()
-	strat.Init(registry)
+	if err := strat.Init(registry); err != nil {
+		t.Fatalf("initialize VWAP rebound strategy: %v", err)
+	}
 
 	// Price near VWAP
 	closes := make([]float64, 55)
