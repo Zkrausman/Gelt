@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseM19BacktestResult, parseM20PortfolioRiskReport, readOfflineAnalyticsFile, type M20PortfolioRiskReport } from './backtest-risk';
+import {
+  M20_PORTFOLIO_REPORT_MAX_BYTES,
+  parseM19BacktestResult,
+  parseM20PortfolioRiskReport,
+  readOfflineAnalyticsFile,
+  type M20PortfolioRiskReport,
+} from './backtest-risk';
 
 const m19 = {
   TotalBars: 80,
@@ -70,7 +76,7 @@ describe('offline backtest and portfolio risk report parsing', () => {
     const oversized = new File([new Uint8Array((1 << 20) + 1)], 'large.json');
     await expect(readOfflineAnalyticsFile(oversized)).rejects.toThrow(/too_large/);
     await expect(readOfflineAnalyticsFile(oversized, 2 << 20)).resolves.toHaveLength((1 << 20) + 1);
-    await expect(readOfflineAnalyticsFile(good, (8 << 20) + 1)).rejects.toThrow(/too_large/);
+    await expect(readOfflineAnalyticsFile(good, (16 << 20) + 1)).rejects.toThrow(/too_large/);
   });
 
   it('accepts M20 coverage, unavailable Greeks, supplied units, drawdown and informational limit states', () => {
@@ -102,5 +108,39 @@ describe('offline backtest and portfolio risk report parsing', () => {
 
   it('rejects duplicate M20 keys before JSON.parse can apply last-key-wins behavior', () => {
     expect(() => parseM20PortfolioRiskReport('{"data_basis":"caller_supplied_unverified","data_basis":"caller_supplied_unverified"}')).toThrow();
+  });
+
+  it('accepts a valid M20 report above the previous generic 8 MiB ceiling', async () => {
+    const missing = Array.from({ length: 1000 }, (_, index) => `p${String(index).padStart(4, '0')}` + '<'.repeat(123));
+    const coverage = { required_count: 1000, available_count: 0, missing_items: missing };
+    const unavailable = { value: null, coverage };
+    const drawdown = {
+      value: null,
+      coverage: { required_count: 2, available_count: 0, missing_items: ['current_equity_usd', 'peak_equity_usd'] },
+    };
+    const report = {
+      data_basis: 'caller_supplied_unverified', position_count: 1000,
+      net_greeks: { delta: unavailable, gamma: unavailable, theta: unavailable, vega: unavailable },
+      exposure: {
+        gross_option_market_value_usd: unavailable, net_option_market_value_usd: unavailable,
+        gross_delta_adjusted_exposure_usd: unavailable, net_delta_adjusted_exposure_usd: unavailable,
+        absolute_net_delta_adjusted_exposure_usd: unavailable,
+      },
+      drawdown_pct: drawdown,
+      limit_evaluations: [
+        { metric: 'gross_option_market_value_usd', value: null, limit: null, status: 'not_configured', coverage },
+        { metric: 'gross_delta_adjusted_exposure_usd', value: null, limit: null, status: 'not_configured', coverage },
+        { metric: 'absolute_net_delta_adjusted_exposure_usd', value: null, limit: null, status: 'not_configured', coverage },
+        { metric: 'drawdown_pct', value: null, limit: null, status: 'not_configured', coverage: drawdown.coverage },
+      ],
+    } satisfies M20PortfolioRiskReport;
+    const source = JSON.stringify(report).replace(/</g, '\\u003c');
+    const byteLength = new TextEncoder().encode(source).byteLength;
+    expect(byteLength).toBeGreaterThan(8 << 20);
+    expect(byteLength).toBeLessThanOrEqual(M20_PORTFOLIO_REPORT_MAX_BYTES);
+    await expect(
+      readOfflineAnalyticsFile(new File([source], 'large-risk.json'), M20_PORTFOLIO_REPORT_MAX_BYTES),
+    ).resolves.toBe(source);
+    expect(parseM20PortfolioRiskReport(source).position_count).toBe(1000);
   });
 });

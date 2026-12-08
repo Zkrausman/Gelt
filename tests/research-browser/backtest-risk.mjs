@@ -89,7 +89,7 @@ try {
   assert.equal(await backtest.getByText('price × quantity units', { exact: true }).isVisible(), true);
   assert.equal(await backtest.getByText('M19 uses a fixed 10,000 price × quantity unit synthetic starting balance; currency is not recorded, and this is not M20 supplied-equity drawdown.', { exact: true }).isVisible(), true);
 
-  await page.getByLabel('Select M20 risk report JSON (up to 1 MiB)').setInputFiles({ name: 'm20-risk-report.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(riskReport)) });
+  await page.getByLabel('Select M20 risk report JSON (up to 16 MiB)').setInputFiles({ name: 'm20-risk-report.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(riskReport)) });
   await page.getByText('M20 data basis: caller_supplied_unverified. The supplied positions, chain values, and equity were not source-verified.', { exact: false }).waitFor();
   const portfolio = page.getByRole('region', { name: 'Portfolio Greeks & risk' });
   assert.equal(await portfolio.getByText('Unavailable', { exact: true }).count(), 3);
@@ -108,7 +108,7 @@ try {
 
   await page.setViewportSize({ width: 375, height: 812 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'mobile document must not overflow horizontally');
-  for (const label of ['Select M19 Result JSON (up to 1 MiB)', 'Select M20 risk report JSON (up to 1 MiB)']) {
+  for (const label of ['Select M19 Result JSON (up to 1 MiB)', 'Select M20 risk report JSON (up to 16 MiB)']) {
     assert.equal(await page.getByLabel(label).evaluate(element => element.getBoundingClientRect().width > 0), true);
   }
   assert.equal(await page.getByRole('button', { name: 'Clear backtest file' }).evaluate(element => element.getBoundingClientRect().width > 0), true);
