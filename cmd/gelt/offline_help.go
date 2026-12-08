@@ -130,6 +130,7 @@ func globalHelp(version string) string {
 }
 
 const otherCommandHelp = `  options-chain                        View offline option-chain fixtures or explicitly request read-only lookup
+  paper-order                          Dry-run or explicitly confirmed paper-only limit order
   paper-account                        Explicit read-only paper account diagnostic (network)
   version                              Show Gelt CLI version
   status / telemetry                   Show sample portfolio values (may contact a configured integration)
@@ -246,6 +247,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 			if args[1] == "options-chain" {
 				return true, writeOfflineHelp(optionsChainFixtureHelp, stdout, stderr)
 			}
+			if args[1] == "paper-order" {
+				return true, writeOfflineHelp(paperOrderHelp, stdout, stderr)
+			}
 			if args[1] == "paper-account" {
 				return true, writeOfflineHelp(paperAccountHelp, stdout, stderr)
 			}
@@ -272,6 +276,9 @@ func runOfflineHelp(args []string, stdout, stderr io.Writer) (handled bool, code
 		}
 		if args[0] == "options-chain" {
 			return true, writeOfflineHelp(optionsChainFixtureHelp, stdout, stderr)
+		}
+		if args[0] == "paper-order" {
+			return true, writeOfflineHelp(paperOrderHelp, stdout, stderr)
 		}
 		if args[0] == "paper-account" {
 			return true, writeOfflineHelp(paperAccountHelp, stdout, stderr)

@@ -148,6 +148,9 @@ func main() {
 	case "shadow-cycle":
 		os.Exit(runShadowCycle(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "paper-order":
+		os.Exit(runPaperOrder(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "paper-account":
 		os.Exit(runPaperAccount(os.Args[2:], os.Stdout, os.Stderr))
 
