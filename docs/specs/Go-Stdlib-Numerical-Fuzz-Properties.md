@@ -59,8 +59,8 @@ On Linux with Go 1.26.8, the following passed before final independent review:
   `go test -race ./...`.
 - `go build ./...` and `go vet ./...`.
 - Active fuzz runs for five seconds each with `-parallel=2`:
-- `FuzzCalculateGreeksInvariants`, `FuzzVerticalSpreadPayoffBounds`,
-  `FuzzIronCondorPayoffBounds`, and `FuzzPortfolioRiskDescriptiveLimits`.
+  - `FuzzCalculateGreeksInvariants`, `FuzzVerticalSpreadPayoffBounds`,
+    `FuzzIronCondorPayoffBounds`, and `FuzzPortfolioRiskDescriptiveLimits`.
 - The separate tail regression passed with both local Go 1.26.8 and CI Go
   1.26.11.
 - Pinned golangci-lint v2.15.0 reported zero new issues against the PR base.
