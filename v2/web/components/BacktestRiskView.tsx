@@ -2,6 +2,8 @@
 
 import React, { useRef, useState } from 'react';
 import {
+  M20_PORTFOLIO_REPORT_MAX_BYTES,
+  OFFLINE_ANALYTICS_MAX_BYTES,
   OfflineAnalyticsError,
   parseM19BacktestResult,
   parseM20PortfolioRiskReport,
@@ -18,8 +20,11 @@ type LoadState<T> =
 
 const EMPTY = { status: 'empty' } as const;
 
-function reportError(error: unknown): string {
-  if (error instanceof OfflineAnalyticsError && error.code === 'too_large') return 'Report exceeds the local 1 MiB limit.';
+function reportError(error: unknown, maximumBytes = OFFLINE_ANALYTICS_MAX_BYTES): string {
+  if (error instanceof OfflineAnalyticsError && error.code === 'too_large') {
+    const limitMiB = maximumBytes / (1 << 20);
+    return `Report exceeds the local ${limitMiB} MiB limit.`;
+  }
   if (error instanceof OfflineAnalyticsError && error.code === 'invalid_encoding') return 'File is not valid UTF-8 text.';
   return 'Report was not accepted. Check its schema and values, then select it again.';
 }
@@ -82,7 +87,7 @@ function M19Panel() {
       const report = parseM19BacktestResult(text);
       if (current === generation.current) setState({ status: 'loaded', name: localFileName(file.name), report });
     } catch (error) {
-      if (current === generation.current) setState({ status: 'error', message: reportError(error) });
+      if (current === generation.current) setState({ status: 'error', message: reportError(error, OFFLINE_ANALYTICS_MAX_BYTES) });
     }
   }
   function clear() {
@@ -143,11 +148,11 @@ function M20Panel() {
     const current = ++generation.current;
     setState({ status: 'loading' });
     try {
-      const text = await readOfflineAnalyticsFile(file);
+      const text = await readOfflineAnalyticsFile(file, M20_PORTFOLIO_REPORT_MAX_BYTES);
       const report = parseM20PortfolioRiskReport(text);
       if (current === generation.current) setState({ status: 'loaded', name: localFileName(file.name), report });
     } catch (error) {
-      if (current === generation.current) setState({ status: 'error', message: reportError(error) });
+      if (current === generation.current) setState({ status: 'error', message: reportError(error, M20_PORTFOLIO_REPORT_MAX_BYTES) });
     }
   }
   function clear() {
@@ -159,7 +164,7 @@ function M20Panel() {
     <div className="gelt-risk-card-heading"><p className="gelt-eyebrow">M20 · CALLER-SUPPLIED PORTFOLIO REPORT</p><h2 id="m20-heading">Portfolio Greeks &amp; risk</h2></div>
     <p className="gelt-risk-description">Load a <code>gelt risk-report</code> JSON output. This view displays its recorded aggregation and informational limit comparisons only.</p>
     <div className="gelt-risk-file-control">
-      <label htmlFor="m20-risk-file">Select M20 risk report JSON (up to 1 MiB)</label>
+      <label htmlFor="m20-risk-file">Select M20 risk report JSON (up to 16 MiB)</label>
       <input ref={input} id="m20-risk-file" type="file" accept="application/json,.json" onChange={selectFile} />
       <button type="button" onClick={clear} disabled={state.status === 'empty'}>Clear portfolio report</button>
     </div>
