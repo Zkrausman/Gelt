@@ -25,7 +25,9 @@ func TestConfiguredBreakoutATRReadinessOfflineModes(t *testing.T) {
 	for _, mode := range []string{"causal", "funded", "fee", "execution", "comparison", "window"} {
 		t.Run(mode, func(t *testing.T) {
 			s := &atrRecordingStrategy{BreakoutVolStrategy: strategies.NewBreakoutVolStrategy()}
-			s.Init(nil)
+			if err := s.Init(nil); err != nil {
+				t.Fatalf("initialize breakout-volatility strategy: %v", err)
+			}
 			s.SetParams(map[string]float64{"atr_period": 20})
 			engine := NewStrategyEngine(s)
 			n, index := 21, 19
