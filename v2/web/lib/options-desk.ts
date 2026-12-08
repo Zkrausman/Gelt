@@ -217,18 +217,36 @@ function validTimestamp(value: unknown): value is string {
   return new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date && Number.isFinite(Date.parse(value));
 }
 
-function parseQuoteAge(value: string): number | null {
+function timestampNanos(value: string): bigint | null {
+  const match = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|([+-])(\d\d):(\d\d))$/.exec(value);
+  if (!match || !validTimestamp(value)) return null;
+  const [, year, month, day, hour, minute, second, fraction = '', zone, sign, zoneHour, zoneMinute] = match;
+  const date = new Date(0);
+  date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  date.setUTCHours(Number(hour), Number(minute), Number(second), 0);
+  let milliseconds = date.getTime();
+  if (zone !== 'Z') {
+    const offset = (Number(zoneHour) * 60 + Number(zoneMinute)) * 60 * 1000;
+    milliseconds += sign === '+' ? -offset : offset;
+  }
+  return BigInt(milliseconds) * 1_000_000n + BigInt(fraction.padEnd(9, '0'));
+}
+
+function parseQuoteAge(value: string): bigint | null {
   const part = /([0-9]+(?:\.[0-9]+)?)(ns|us|µs|μs|ms|s|m|h)/gy;
-  const scales: Record<string, number> = { ns: 1e-6, us: 1e-3, 'µs': 1e-3, 'μs': 1e-3, ms: 1, s: 1e3, m: 60e3, h: 3600e3 };
-  let offset = 0, milliseconds = 0;
+  const scales: Record<string, bigint> = { ns: 1n, us: 1_000n, 'µs': 1_000n, 'μs': 1_000n, ms: 1_000_000n, s: 1_000_000_000n, m: 60_000_000_000n, h: 3_600_000_000_000n };
+  let offset = 0, nanoseconds = 0n;
   while (offset < value.length) {
     part.lastIndex = offset;
     const match = part.exec(value);
     if (!match) return null;
-    milliseconds += Number(match[1]) * scales[match[2]];
+    const [whole, fraction = ''] = match[1].split('.');
+    if (fraction.length > 9) return null;
+    nanoseconds += BigInt(whole) * scales[match[2]];
+    if (fraction) nanoseconds += BigInt(fraction.padEnd(9, '0')) * scales[match[2]] / 1_000_000_000n;
     offset = part.lastIndex;
   }
-  return offset > 0 && Number.isFinite(milliseconds) && milliseconds >= 0 && milliseconds <= 24 * 60 * 60 * 1000 ? milliseconds : null;
+  return offset > 0 && nanoseconds >= 0n && nanoseconds <= 86_400_000_000_000n ? nanoseconds : null;
 }
 
 function hasFreshChainQuote(option: ChainOption, report: M29DeskReport): boolean {
@@ -238,8 +256,8 @@ function hasFreshChainQuote(option: ChainOption, report: M29DeskReport): boolean
       option.implied_volatility === null || option.delta === null || option.gamma === null || option.vega === null || option.theta === null || !source ||
       source.bid !== option.bid || source.ask !== option.ask || source.bid_size <= 0 || source.ask_size <= 0 || Date.parse(source.quote_at) !== Date.parse(option.quote_at)) return false;
   const maxAge = parseQuoteAge(report.max_quote_age);
-  const quoteAt = Date.parse(source.quote_at), asOf = Date.parse(report.as_of);
-  return maxAge !== null && Number.isFinite(quoteAt) && Number.isFinite(asOf) && quoteAt <= asOf && asOf - quoteAt <= maxAge;
+  const quoteAt = timestampNanos(source.quote_at), asOf = timestampNanos(report.as_of);
+  return maxAge !== null && quoteAt !== null && asOf !== null && quoteAt <= asOf && asOf - quoteAt <= maxAge;
 }
 
 function parseChainOption(value: unknown): ChainOption {

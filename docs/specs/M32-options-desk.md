@@ -15,6 +15,7 @@ Add a responsive, dark-mode V2 workspace route that reads explicitly selected M2
 ## Behavior
 
 - Each report is read from a user-selected local file with a strict size limit, UTF-8 decoding, duplicate-key rejection, bounded JSON parsing, and schema/value validation.
+- RFC3339 timestamps require valid calendar dates; quote freshness compares nanosecond precision against the report’s supplied age bound.
 - M29 marks, flags, IV and Greeks remain as supplied. Missing values stay unavailable. Selectors filter the IV/Greek chart by measure, expiration, and option type.
 - M30 structure details show reported quote/model coverage, net model value, max loss, and descriptive risk coverage. The terminal payoff curve is recomputed only when quote and model coverage are complete, every leg has a supported OCC contract symbol with available model status, and the M29 quote is cross-checked against its preserved input snapshot (bid, ask, positive sizes, timestamp, flags, midpoint, and freshness age) as well as the M30 leg values.
 - M31 entries show recorded time, source kind, hash prefix, and caller-supplied risk/circuit-breaker statuses. The view does not validate cryptographic hashes or elevate them into present status.

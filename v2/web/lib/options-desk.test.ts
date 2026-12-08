@@ -40,6 +40,17 @@ describe('offline options desk report parsing and chart data', () => {
     expect(curve?.[0].pnl).toBeCloseTo(-210);
     expect(curve?.[1].pnl).toBeCloseTo(-210);
     expect(curve?.[2].pnl).toBeCloseTo(290);
+    parsed.chain.as_of = '2026-12-07T15:00:00.000000010Z';
+    parsed.chain.max_quote_age = '1ns';
+    parsed.chain.options[1].quote_at = '2026-12-07T15:00:00.000000008Z';
+    parsed.structures[0].legs[1].quote_at = '2026-12-07T15:00:00.000000008Z';
+    parsed.chain.source_quotes['MOCK270115C00105000']!.quote_at = '2026-12-07T15:00:00.000000008Z';
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.chain.as_of = '2026-12-07T15:00:00Z';
+    parsed.chain.max_quote_age = '15m0s';
+    parsed.chain.options[1].quote_at = '2026-12-07T14:59:00Z';
+    parsed.structures[0].legs[1].quote_at = '2026-12-07T14:59:00Z';
+    parsed.chain.source_quotes['MOCK270115C00105000']!.quote_at = '2026-12-07T14:59:00Z';
     parsed.structures[0].legs[1].model_status = 'unavailable';
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
     parsed.structures[0].legs[1].model_status = 'available';
