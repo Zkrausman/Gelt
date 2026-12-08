@@ -38,8 +38,22 @@ No production contract or strategy decision is superseded.
 
 ## Verification
 
-The focused `go test ./pkg/shadow` and `go test -race ./pkg/shadow` passed.
-The uncapped package errcheck scan no longer reports findings in
+On Go 1.26.8, `go test ./...`, `go test -race ./...`, `go build ./...`, and
+`go vet ./...` passed. All four bounded pricing/risk fuzz targets passed
+(3 seconds each). Pinned golangci-lint v2.15.0 patch-only lint reported 0
+issues. The uncapped `pkg/shadow` errcheck scan no longer reports findings in
 `promotion_engine_test.go`; six findings in other shadow files remain outside
-this slice. `git diff --check` passed. Full repository verification and
-independent delta reviews are pending before delivery.
+this slice. `git diff --check` passed, and `go.mod`/`go.sum` are unchanged.
+
+Pinned govulncheck v1.10.0 on local Go 1.26.8 exits 3 with 12 reachable
+standard-library advisories fixed in Go 1.26.11, plus 2 imported-package and
+40 module advisories it reports as not called. The exact-base CI run on
+Go 1.26.11 passed this gate: <https://github.com/Zkrausman/Gelt/actions/runs/48161693908>.
+Exact-head CI will be recorded in the delivery PR.
+
+Fresh independent and adversarial delta reviews of the initial candidate
+`86d0064` and the owner-only-permission remediation `7ce80c7` reported no
+blocker/high findings. The adversarial review recorded a pre-existing test
+isolation detail: alert tests use the package-global dispatcher and a fixed
+wait; this stage does not change that behavior. Final review of this closeout
+spec remains pending.
