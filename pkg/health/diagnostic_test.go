@@ -19,7 +19,11 @@ func TestRunPreMarketCheck_Success(t *testing.T) {
 
 		if r.Method == "POST" {
 			var req robinhood.MCPRequest
-			json.NewDecoder(r.Body).Decode(&req)
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode mock MCP request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 
 			if req.Method == "ping" {
 				w.WriteHeader(http.StatusOK)
@@ -30,17 +34,24 @@ func TestRunPreMarketCheck_Success(t *testing.T) {
 				if got := req.Params.Arguments["account_number"]; got != "acct-test-001" {
 					t.Errorf("account_number = %v, want configured synthetic test identifier", got)
 				}
-				w.WriteHeader(http.StatusOK)
 				resMap := map[string]interface{}{
 					"buying_power": 150.00,
 				}
-				resBytes, _ := json.Marshal(resMap)
+				resBytes, err := json.Marshal(resMap)
+				if err != nil {
+					t.Errorf("marshal mock buying-power result: %v", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
 				resp := robinhood.MCPResponse{
 					JSONRPC: "2.0",
 					ID:      req.ID,
 					Result:  resBytes,
 				}
-				json.NewEncoder(w).Encode(resp)
+				if err := json.NewEncoder(w).Encode(resp); err != nil {
+					t.Errorf("encode mock MCP response: %v", err)
+				}
 				return
 			}
 		}
@@ -76,19 +87,30 @@ func TestRunPreMarketCheck_LowBuyingPower(t *testing.T) {
 		}
 		if r.Method == "POST" {
 			var req robinhood.MCPRequest
-			json.NewDecoder(r.Body).Decode(&req)
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode mock MCP request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			if req.Method == "tools/call" && req.Params.Name == "get_account" {
-				w.WriteHeader(http.StatusOK)
 				resMap := map[string]interface{}{
 					"buying_power": 50.00,
 				}
-				resBytes, _ := json.Marshal(resMap)
+				resBytes, err := json.Marshal(resMap)
+				if err != nil {
+					t.Errorf("marshal mock buying-power result: %v", err)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
 				resp := robinhood.MCPResponse{
 					JSONRPC: "2.0",
 					ID:      req.ID,
 					Result:  resBytes,
 				}
-				json.NewEncoder(w).Encode(resp)
+				if err := json.NewEncoder(w).Encode(resp); err != nil {
+					t.Errorf("encode mock MCP response: %v", err)
+				}
 				return
 			}
 		}
