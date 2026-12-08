@@ -24,8 +24,8 @@ pinned patch-only errcheck policy in `AGENTS.md` and
 `Go-Static-Analysis-and-Vulnerability-Checks.md` (2026-12-07). The existing
 `TASK_017_UnitTest_Expansion.md` records this file's original VWAP cases and
 accepted signal bounds; this change preserves that intent while failing clearly
-if setup starts returning an error. No live data, providers, or orders are
-involved.
+if setup starts returning an error. No live data, external providers, or
+orders are involved; the tests use only local mock providers.
 
 ## Changed files
 
@@ -36,6 +36,20 @@ involved.
 
 ## Verification
 
-- Focused `go test ./pkg/strategies` passed on the candidate.
-- Full test, race, build, vet, bounded fuzz, lint, vulnerability, and exact-
-  source CI evidence will be recorded after final review.
+- `go test ./pkg/strategies`, `go test -race ./pkg/strategies`, `go test ./...`,
+  and `go test -race ./...` passed.
+- `go build ./...`, `go vet ./...`, and all four repository bounded fuzz
+  commands passed.
+- golangci-lint v2.15.0 with `--new-from-rev=origin/master` reports 0 new
+  findings. The uncapped full errcheck inventory is 128, down from 132; full
+  default lint remains at the existing capped 110 findings (50 errcheck, 35
+  gosec, 25 exhaustive).
+- Pinned govulncheck v1.10.0 on local Go 1.26.8 reports the known 12 reachable
+  standard-library advisories fixed in Go 1.26.11, plus 2 imported-package and
+  40 required-module advisories it says are not called. Exact-master Go
+  1.26.11 CI on base `6c72682` passed this gate:
+  <https://github.com/Zkrausman/Gelt/actions/runs/48145254264>.
+- `git diff --check` passed; `go.mod` and `go.sum` are unchanged.
+- Fresh initial independent and adversarial reviews found no blocker/high
+  findings. Final review and post-review verification remain required; exact-
+  head and master CI receipts will be recorded in the delivery PR.
