@@ -78,13 +78,17 @@ export default function OptionsDesk() {
     const start = performance.now(); const source = await readOptionsDeskFile(file, limit); const report = parser(source);
     setter({ name: file.name, report }); setLatency(previous => ({ ...previous, parse: performance.now() - start }));
   };
+  const loadSpreads = async (file: File) => {
+    await timedLoad(file, parseM30SpreadReport, setSpreads, M30_DESK_MAX_BYTES);
+    setStructure(0);
+  };
   const interact = (action: () => void) => { const start = performance.now(); action(); requestAnimationFrame(() => setLatency(previous => ({ ...previous, interaction: performance.now() - start }))); };
   return <main className={styles.desk}>
     <header className={styles.hero}><div><p className={styles.kicker}>GELT / LOCAL ANALYTICS</p><h1>Options desk</h1><p className={styles.lede}>Inspect supplied chain marks, hypothetical structure reports, and recorded observations in one offline workspace.</p></div><div className={styles.status}><span className={styles.statusDot} />Trading disabled<span className={styles.separator}>·</span>Local files only</div></header>
     <section className={styles.provenance} aria-label="Data provenance"><strong>Caller-supplied evidence · unverified</strong><span>Nothing here is a live quote, current system status, recommendation, or execution instruction.</span></section>
     <section className={styles.inputs} aria-label="Local report inputs">
       <FilePicker id="desk-chain-file" label="M29 · Enriched option chain" loaded={chain} maximum={M29_DESK_MAX_BYTES} onClear={() => setChain(null)} onLoad={file => timedLoad(file, parseM29OptionsReport, setChain, M29_DESK_MAX_BYTES)} />
-      <FilePicker id="desk-spreads-file" label="M30 · Spread analysis" loaded={spreads} maximum={M30_DESK_MAX_BYTES} onClear={() => setSpreads(null)} onLoad={file => timedLoad(file, parseM30SpreadReport, setSpreads, M30_DESK_MAX_BYTES)} />
+      <FilePicker id="desk-spreads-file" label="M30 · Spread analysis" loaded={spreads} maximum={M30_DESK_MAX_BYTES} onClear={() => { setSpreads(null); setStructure(0); }} onLoad={loadSpreads} />
       <FilePicker id="desk-journal-file" label="M31 · Observation journal" loaded={journal} maximum={M31_DESK_MAX_BYTES} onClear={() => setJournal(null)} onLoad={file => timedLoad(file, parseM31ObservationJournal, setJournal, M31_DESK_MAX_BYTES)} />
     </section>
     <section className={styles.section} aria-labelledby="chain-title"><div className={styles.sectionHead}><div><p className={styles.kicker}>01 / CHAIN</p><h2 id="chain-title">Greeks &amp; implied volatility</h2></div><p>{chain ? `${chain.report.options.length} supplied contracts · spot ${fmt(chain.report.spot, 3)}` : 'Select an M29 report to inspect its supplied values.'}</p></div>

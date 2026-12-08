@@ -254,10 +254,11 @@ function hasFreshChainQuote(option: ChainOption, report: M29DeskReport): boolean
   if (option.flags.length !== 0 || option.bid === null || option.ask === null || option.midpoint === null || option.quote_at === null ||
       option.bid <= 0 || option.ask <= option.bid || option.midpoint !== option.bid + (option.ask - option.bid) / 2 ||
       option.implied_volatility === null || option.delta === null || option.gamma === null || option.vega === null || option.theta === null || !source ||
-      source.bid !== option.bid || source.ask !== option.ask || source.bid_size <= 0 || source.ask_size <= 0 || Date.parse(source.quote_at) !== Date.parse(option.quote_at)) return false;
+      source.bid !== option.bid || source.ask !== option.ask || source.bid_size <= 0 || source.ask_size <= 0) return false;
   const maxAge = parseQuoteAge(report.max_quote_age);
   const quoteAt = timestampNanos(source.quote_at), asOf = timestampNanos(report.as_of);
-  return maxAge !== null && quoteAt !== null && asOf !== null && quoteAt <= asOf && asOf - quoteAt <= maxAge;
+  const optionQuoteAt = timestampNanos(option.quote_at);
+  return maxAge !== null && quoteAt !== null && optionQuoteAt !== null && quoteAt === optionQuoteAt && asOf !== null && quoteAt <= asOf && asOf - quoteAt <= maxAge;
 }
 
 function parseChainOption(value: unknown): ChainOption {
@@ -500,7 +501,7 @@ export function buildExpirationCurve(report: M30DeskReport, structureIndex: numb
   const legs = definition.legs.map((requested, index) => {
     const data = chain.get(requested.symbol), result = structure.legs[index], identity = occIdentity(requested.symbol);
     if (!data || !identity || identity.expiration !== data.expiration || identity.side !== data.type || identity.strike !== data.strike || !hasFreshChainQuote(data, report.chain) ||
-        result.liquidity_status !== 'fresh_quote_quality_pass' || result.model_status !== 'available' || result.midpoint === null ||
+        result.liquidity_status !== 'fresh_quote_quality_pass' || result.model_status !== 'available' || result.flags.length !== 0 || result.midpoint === null ||
         requested.quantity === 0 || requested.multiplier <= 0 || result.midpoint !== data.midpoint || result.bid !== data.bid || result.ask !== data.ask || result.quote_at !== data.quote_at) return null;
     return { identity, quantity: requested.quantity, multiplier: requested.multiplier, premium: result.midpoint };
   });
@@ -508,9 +509,16 @@ export function buildExpirationCurve(report: M30DeskReport, structureIndex: numb
   const validLegs = legs as Array<NonNullable<typeof legs[number]>>;
   const maxStrike = Math.max(...validLegs.map(item => item.identity.strike));
   const maxSpot = Math.max(report.chain.spot * 2, maxStrike * 1.5, 1);
-  const points: PayoffPoint[] = [];
+  const sampleSpots = new Set<number>();
+  const strikes = validLegs.map(leg => leg.identity.strike);
   for (let i = 0; i < samples; i++) {
-    const terminal = maxSpot * i / (samples - 1);
+    const sample = maxSpot * i / (samples - 1);
+    const coincidentStrike = strikes.find(strike => Math.abs(sample - strike) <= Number.EPSILON * Math.max(1, Math.abs(sample), Math.abs(strike)) * 4);
+    sampleSpots.add(coincidentStrike ?? sample);
+  }
+  for (const strike of strikes) sampleSpots.add(strike);
+  const points: PayoffPoint[] = [];
+  for (const terminal of [...sampleSpots].sort((left, right) => left - right)) {
     let pnl = 0;
     for (const leg of validLegs) {
       const intrinsic = leg.identity.side === 'call' ? Math.max(terminal - leg.identity.strike, 0) : Math.max(leg.identity.strike - terminal, 0);
