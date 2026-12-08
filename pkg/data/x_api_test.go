@@ -27,7 +27,9 @@ func TestXClient_SearchRecent(t *testing.T) {
 			t.Errorf("expected Authorization header 'Bearer test-token', got %s", auth)
 		}
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(mockResponse))
+		if _, err := w.Write([]byte(mockResponse)); err != nil {
+			t.Errorf("write mock response: %v", err)
+		}
 	}))
 	defer server.Close()
 
@@ -53,7 +55,9 @@ func TestXClient_SearchRecent(t *testing.T) {
 func TestXClient_SearchRecent_InvalidJSON(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("{invalid json}"))
+		if _, err := w.Write([]byte("{invalid json}")); err != nil {
+			t.Errorf("write invalid JSON mock response: %v", err)
+		}
 	}))
 	defer server.Close()
 
@@ -76,7 +80,9 @@ func TestXEngine_StartPolling(t *testing.T) {
 	}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(mockResponse))
+		if _, err := w.Write([]byte(mockResponse)); err != nil {
+			t.Errorf("write polling mock response: %v", err)
+		}
 	}))
 	defer server.Close()
 
