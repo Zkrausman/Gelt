@@ -274,7 +274,9 @@ func TestExecuteMCPOrder_Deterministic(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"success": true}`))
+		if _, err := w.Write([]byte(`{"success": true}`)); err != nil {
+			t.Errorf("failed to write mock response: %v", err)
+		}
 	}))
 	defer ts.Close()
 
@@ -302,7 +304,9 @@ func TestExecuteMCPOrder_EntropyFailure(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"success": true}`))
+		if _, err := w.Write([]byte(`{"success": true}`)); err != nil {
+			t.Errorf("failed to write mock response: %v", err)
+		}
 	}))
 	defer ts.Close()
 
@@ -326,7 +330,10 @@ func TestExecuteMCPOrder_FallbackEntropyFailure(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`invalid json`)) // Forces the JSON decoder to fail, hitting fallback block
+		// Forces the JSON decoder to fail, hitting the fallback block.
+		if _, err := w.Write([]byte(`invalid json`)); err != nil {
+			t.Errorf("failed to write mock response: %v", err)
+		}
 	}))
 	defer ts.Close()
 
@@ -377,7 +384,9 @@ func TestExecuteMCPOrder_ConcurrentSafe(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"success": true}`))
+		if _, err := w.Write([]byte(`{"success": true}`)); err != nil {
+			t.Errorf("failed to write mock response: %v", err)
+		}
 	}))
 	defer ts.Close()
 
