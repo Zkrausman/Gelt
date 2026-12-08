@@ -10,7 +10,8 @@ import (
 
 const optionsChainFixtureHelp = "Usage: gelt options-chain UNDERLYING EXPIRY FEED PAGE.json [PAGE2.json [PAGE3.json]]\n" +
 	"Usage: gelt options-chain --lookup UNDERLYING EXPIRY FEED [--strike-min PRICE] [--strike-max PRICE] [--type call|put] [--max-pages N] [--json]\n" +
-	"Without --lookup, the offline fixture viewer performs no network request.\n" +
+	"Usage: gelt options-chain --enrich INPUT.json --spot PRICE --rate RATE --as-of RFC3339 [--max-quote-age DURATION]\n" +
+	"Offline fixture viewing and --enrich perform no network request.\n" +
 	"Supply one to three local JSON response bodies in declared page order.\n" +
 	"EXPIRY is YYYY-MM-DD; FEED is indicative or opra (a declaration only).\n" +
 	"Offline fixture pages are limited to 256 KiB; explicit lookup pages are limited to 2 MiB.\n" +
