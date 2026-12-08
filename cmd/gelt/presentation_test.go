@@ -42,9 +42,13 @@ func TestDegradedTelemetryPresentation(t *testing.T) {
 		AuthToken: "mock-token",
 	}
 	geltDir := filepath.Join(tmpHome500, ".gelt")
-	os.MkdirAll(geltDir, 0755)
+	if err := os.MkdirAll(geltDir, 0700); err != nil {
+		t.Fatalf("create temporary Gelt config directory: %v", err)
+	}
 	cfgBytes, _ := json.Marshal(mcpCfg)
-	os.WriteFile(filepath.Join(geltDir, "mcp.json"), cfgBytes, 0644)
+	if err := os.WriteFile(filepath.Join(geltDir, "mcp.json"), cfgBytes, 0600); err != nil {
+		t.Fatalf("write temporary MCP config: %v", err)
+	}
 
 	tests := []struct {
 		name    string
