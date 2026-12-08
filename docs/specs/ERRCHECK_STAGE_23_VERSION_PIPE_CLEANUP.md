@@ -35,7 +35,7 @@ handling changes, and no earlier decision is superseded.
 
 ## Verification
 
-On implementation candidate based on master
+On implementation candidate `6933091` based on master
 `317fc94efb70dc5584d0e0d4a4489cbf4d3fe560`, with Go 1.26.8, focused
 `go test ./cmd/gelt -run TestVersionCommandMainBrokenPipes -count=1`,
 `go test ./...`, `go test -race ./...`, `go build ./...`, and `go vet ./...`
