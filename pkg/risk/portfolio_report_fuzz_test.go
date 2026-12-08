@@ -52,8 +52,11 @@ func FuzzPortfolioRiskDescriptiveLimits(f *testing.F) {
 			MaxAbsoluteNetDeltaAdjustedExposureUSD: riskReportFloat(riskFuzzUnit(limitRaw+0.37) * 1_000_000_000),
 			MaxDrawdownPct:                         riskReportFloat(riskFuzzUnit(limitRaw+0.71) * 100),
 		}
+		peakEquity := 1_000.0
+		drawdownPct := riskFuzzUnit(valueRaw) * 90
+		currentEquity := peakEquity * (1 - drawdownPct/100)
 		report, err := AnalyzePortfolioRisk(PortfolioRiskInput{
-			Positions: positions, CurrentEquityUSD: riskReportFloat(900), PeakEquityUSD: riskReportFloat(1000), Limits: limits,
+			Positions: positions, CurrentEquityUSD: riskReportFloat(currentEquity), PeakEquityUSD: riskReportFloat(peakEquity), Limits: limits,
 		})
 		if err != nil {
 			t.Fatalf("bounded supplied inputs rejected: %v", err)
@@ -96,8 +99,8 @@ func FuzzPortfolioRiskDescriptiveLimits(f *testing.F) {
 		checkCoverage("gross delta exposure", report.Exposure.GrossDeltaAdjustedExposureUSD, 1, 2)
 		checkCoverage("net delta exposure", report.Exposure.NetDeltaAdjustedExposureUSD, 1, 2)
 		checkCoverage("absolute net delta exposure", report.Exposure.AbsoluteNetDeltaAdjustedExposureUSD, 1, 2)
-		if report.DrawdownPct.Value == nil || *report.DrawdownPct.Value != 10 || report.DrawdownPct.Coverage.RequiredCount != 2 || report.DrawdownPct.Coverage.AvailableCount != 2 || len(report.DrawdownPct.Coverage.MissingItems) != 0 {
-			t.Fatalf("supplied equity drawdown should be complete at ten percent: %+v", report.DrawdownPct)
+		if report.DrawdownPct.Value == nil || math.Abs(*report.DrawdownPct.Value-drawdownPct) > 1e-10 || report.DrawdownPct.Coverage.RequiredCount != 2 || report.DrawdownPct.Coverage.AvailableCount != 2 || len(report.DrawdownPct.Coverage.MissingItems) != 0 {
+			t.Fatalf("supplied equity drawdown should be complete at %.12g percent: %+v", drawdownPct, report.DrawdownPct)
 		}
 
 		if gross, net := report.Exposure.GrossOptionMarketValueUSD.Value, report.Exposure.NetOptionMarketValueUSD.Value; gross != nil && net != nil && *gross+1e-9 < math.Abs(*net) {
