@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -127,6 +127,16 @@ try {
   assert.ok((await spreadSection.innerText()).includes('1/2'));
   assert.ok((await spreadSection.innerText()).includes('Unavailable'));
   assert.equal(await payoff.count(), 0, 'stale quote coverage suppresses the payoff chart');
+
+  const replacement = JSON.parse(readFileSync(fixturePaths.m30, 'utf8'));
+  replacement.input.structures = replacement.input.structures.slice(0, 1);
+  replacement.structures = replacement.structures.slice(0, 1);
+  const replacementPath = join(temp, 'm30-replacement.json');
+  writeFileSync(replacementPath, JSON.stringify(replacement));
+  await page.getByLabel('M30 · Spread analysis').setInputFiles(replacementPath);
+  await page.getByText('1 explicitly supplied structures', { exact: true }).waitFor();
+  assert.equal(await structure.inputValue(), '0', 'replacement report resets selection to its first structure');
+  assert.equal(await structure.locator('option').count(), 1);
 
   await page.getByLabel('M31 · Observation journal').setInputFiles(fixturePaths.m31);
   await page.getByText('1 entries · supplied status', { exact: true }).waitFor();

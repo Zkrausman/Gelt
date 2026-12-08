@@ -5066,7 +5066,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/OptionsDesk.tsx",
-      "sha256": "e3bd1ef434a860410a931273799dcac137e87a7dd96f3eca00b8664add000757",
+      "sha256": "c6c2eef55e3df2a4cdfdd3e5f71f301cdf51195fdaa99771205810080e0aa10b",
       "reason": "M32 responsive analytical options-desk interface for supplied reports."
     },
     {
@@ -5082,7 +5082,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.ts",
-      "sha256": "6f8b54eea01790fafbcbd6b6f8bdaae6778267d9a13db4bc3e2b66c10e6fd20c",
+      "sha256": "b343686fecea8839cd193f77263d18e67321b39f404b3074dabcd74a0e8ff662",
       "reason": "M32 bounded parsing, validation, and derived display model for supplied reports."
     },
     {
@@ -5090,7 +5090,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.test.ts",
-      "sha256": "abef3ad44a346e60795d4090d9d8ba18436f5fc9a38728ad77584945680e6118",
+      "sha256": "d346cc67f641c4cbaf7e6660a083122e03adba850cf463c269a554780ede8ddc",
       "reason": "M32 offline parsing and report-validation tests."
     }
   ],
