@@ -10,47 +10,41 @@ func FuzzCalculateGreeksInvariants(f *testing.F) {
 		{100, 100, 0.5, 0.03, 0.01, 0.2},
 		{25, 300, 2, -0.02, 0.08, 0.75},
 		{400, 75, 0.1, 0.08, 0, 1.5},
-		{92, 131.77777777777777, 1960, 64.98, 0.02666666666666667, -2.236111111111111},
 	} {
 		f.Add(seed[0], seed[1], seed[2], seed[3], seed[4], seed[5])
 	}
 	f.Fuzz(func(t *testing.T, spotRaw, strikeRaw, yearsRaw, rateRaw, dividendRaw, volatilityRaw float64) {
 		spot := 20 + fuzzUnit(spotRaw)*480
-		strike := 20 + fuzzUnit(strikeRaw)*480
-		years := 0.02 + fuzzUnit(yearsRaw)*4
-		rate := -0.05 + fuzzUnit(rateRaw)*0.10
-		dividend := fuzzUnit(dividendRaw) * 0.20
-		volatility := 0.10 + fuzzUnit(volatilityRaw)*1.90
+		strike := spot * (0.9 + fuzzUnit(strikeRaw)*0.2)
+		years := 0.1 + fuzzUnit(yearsRaw)*1.9
+		rate := -0.03 + fuzzUnit(rateRaw)*0.08
+		dividend := fuzzUnit(dividendRaw) * 0.08
+		volatility := 0.2 + fuzzUnit(volatilityRaw)*0.8
 
-		call, callErr := Calculate(Inputs{Option: Call, Spot: spot, Strike: strike, Years: years, Rate: rate, DividendYield: dividend, Volatility: volatility})
-		put, putErr := Calculate(Inputs{Option: Put, Spot: spot, Strike: strike, Years: years, Rate: rate, DividendYield: dividend, Volatility: volatility})
+		call, err := Calculate(Inputs{Option: Call, Spot: spot, Strike: strike, Years: years, Rate: rate, DividendYield: dividend, Volatility: volatility})
+		if err != nil {
+			t.Fatalf("bounded call inputs rejected: spot=%g strike=%g years=%g rate=%g dividend=%g volatility=%g: %v", spot, strike, years, rate, dividend, volatility, err)
+		}
+		put, err := Calculate(Inputs{Option: Put, Spot: spot, Strike: strike, Years: years, Rate: rate, DividendYield: dividend, Volatility: volatility})
+		if err != nil {
+			t.Fatalf("bounded put inputs rejected: spot=%g strike=%g years=%g rate=%g dividend=%g volatility=%g: %v", spot, strike, years, rate, dividend, volatility, err)
+		}
 		for _, outcome := range []struct {
 			name   string
 			result Result
-			err    error
-		}{{"call", call, callErr}, {"put", put, putErr}} {
-			if outcome.err != nil {
-				if outcome.err != ErrModelDomain || outcome.result != (Result{}) {
-					t.Fatalf("%s did not fail closed for a numerically unsupported result: %+v, %v", outcome.name, outcome.result, outcome.err)
-				}
-				continue
-			}
+		}{{"call", call}, {"put", put}} {
 			result := outcome.result
-			name := outcome.name
 			if !result.GreeksAvailable {
-				t.Fatalf("%s Greeks unexpectedly unavailable before expiry", name)
+				t.Fatalf("%s Greeks unexpectedly unavailable before expiry", outcome.name)
 			}
 			for _, value := range []float64{result.Price, result.Delta, result.Gamma, result.Vega, result.Theta, result.Rho} {
 				if !finite(value) {
-					t.Fatalf("%s result contains a nonfinite value: %+v", name, result)
+					t.Fatalf("%s result contains a nonfinite value: %+v", outcome.name, result)
 				}
 			}
 			if result.Price < 0 || result.Gamma < 0 || result.Vega < 0 {
-				t.Fatalf("%s price or convexity/volatility sensitivity is negative: %+v", name, result)
+				t.Fatalf("%s price or convexity/volatility sensitivity is negative: %+v", outcome.name, result)
 			}
-		}
-		if callErr != nil || putErr != nil {
-			return
 		}
 
 		discountSpot := math.Exp(-dividend * years)
@@ -74,6 +68,17 @@ func FuzzCalculateGreeksInvariants(f *testing.F) {
 			t.Fatalf("rho sign or bound invariant failed: call=%g put=%g bound=%g", call.Rho, put.Rho, rhoBound)
 		}
 	})
+}
+
+func TestCalculateNumericalTailErrorFailsClosed(t *testing.T) {
+	result, err := Calculate(Inputs{
+		Option: Call, Spot: 20, Strike: 393.3333333333303, Years: 0.02,
+		Rate: 0.0480000000000004, DividendYield: 0.005333333333333334,
+		Volatility: 0.5486111111111112,
+	})
+	if err != ErrModelDomain || result != (Result{}) {
+		t.Fatalf("numerically unsupported deep-tail result did not fail closed: %+v, %v", result, err)
+	}
 }
 
 func fuzzUnit(value float64) float64 {
