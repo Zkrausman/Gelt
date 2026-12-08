@@ -39,6 +39,8 @@ not edited. No `v2/` files changed.
 - `pkg/shadow/daemon.go`
 - `pkg/shadow/ensemble.go`
 - `pkg/shadow/get_initial_balance.go` (deleted)
+- `docs/specs/zar-54-daemon-background-service.md`
+- `docs/specs/ZAR-98.md`
 - `docs/specs/Offline-Dead-Code-Audit.md`
 
 # Verification

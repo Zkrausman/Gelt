@@ -37,8 +37,11 @@ This file acts as a lightweight communication layer between the background daemo
 - **`gelt shadow daemon [--interval=15m]`**: Parses the interval, instantiates the `Daemon`, and blocks on `RunBackground` until interrupted.
 - **`gelt shadow status`**: Reads the `gelt_daemon_status.json` file to report the running state, PID, cycle metrics, and total deployed capital to the console.
 
-## Telemetry Synchronization
-The `syncTelemetry` function exports the `EnsembleResult` structure on every cycle:
- - **Location**: Explicit `GELT_BEADS_BRAIN_PATH` configuration; no default destination is used.
-- **Filename**: `shadow_telemetry.json`.
-- **Purpose**: Provides cross-platform synchronization of real-time shadow trading metrics into the external Thneed Beads knowledge base.
+## Telemetry Persistence
+`Daemon.publishCycle` calls `writeTelemetry` before publishing the matching
+daemon status. The `syncTelemetry` wrapper documented in this historical spec
+has been removed; it had no callers. The active writer stores
+`EnsembleResult` JSON as `shadow_telemetry.json` in the directory selected by
+`telemetryPath`: `GELT_BEADS_BRAIN_PATH` when set, `$HOME/.gelt/telemetry`
+otherwise, with `.gelt/telemetry` as the home-directory fallback. The writer
+does not make a network request or call an external knowledge-base service.
