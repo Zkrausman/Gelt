@@ -30,7 +30,9 @@ func TestAntigravityAgentClient_Dispatch(t *testing.T) {
 		}
 
 		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(expectedResponse)
+		if err := json.NewEncoder(w).Encode(expectedResponse); err != nil {
+			t.Errorf("failed to encode mock response: %v", err)
+		}
 	}))
 	defer server.Close()
 
@@ -60,12 +62,8 @@ func TestAntigravityAgentClient_Dispatch(t *testing.T) {
 }
 
 func TestWriteRegimeMatrix(t *testing.T) {
-	// Create a temporary home directory for testing
-	tempHome, err := os.MkdirTemp("", "gelt-test-home-*")
-	if err != nil {
-		t.Fatalf("failed to create temp home dir: %v", err)
-	}
-	defer os.RemoveAll(tempHome)
+	// Create a test-owned temporary home directory.
+	tempHome := t.TempDir()
 
 	// Override the HOME and USERPROFILE environment variables for cross-platform test safety
 	t.Setenv("HOME", tempHome)
