@@ -72,6 +72,9 @@ try {
   await page.getByRole('heading', { name: 'Options desk' }).waitFor();
   assert.equal(await page.getByText('Caller-supplied evidence · unverified', { exact: true }).isVisible(), true);
   assert.equal(await page.getByText('Trading disabled', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('No chain loaded. Choose a local M29 JSON report above.', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('Select a local M30 report to inspect the explicitly supplied structures.', { exact: true }).isVisible(), true);
+  assert.equal(await page.getByText('Choose a local M31 JSON journal to inspect recorded observations.', { exact: true }).isVisible(), true);
 
   const timings = {};
   const parseTiming = async () => {
