@@ -52,6 +52,6 @@ external data are used.
   master CI on Go 1.26.11 passed this gate on base `7517744`:
   <https://github.com/Zkrausman/Gelt/actions/runs/48141463410>.
 - `git diff --check` passed; `go.mod` and `go.sum` are unchanged.
-- Fresh initial independent and adversarial reviews found no blocker/high
-  findings. Final reviews and post-review verification remain required; exact-
-  head and master CI receipts will be recorded in the delivery PR.
+- Fresh initial and final independent/adversarial reviews found no blocker/high
+  findings. The parent reran the required verification after final review.
+  Exact-head and master CI receipts will be recorded in the delivery PR.
