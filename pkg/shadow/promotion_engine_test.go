@@ -29,13 +29,8 @@ func TestPromotionEngine_AlertOnly(t *testing.T) {
 	notify.DefaultDispatcher.SetEndpoint(server.URL)
 
 	// Setup store with a winning strategy
-	tmpFile, err := os.CreateTemp("", "journal_*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.Remove(tmpFile.Name())
-
-	store := NewStore(tmpFile.Name(), tmpFile.Name()+"_cycles.json")
+	journalPath := filepath.Join(t.TempDir(), "journal.json")
+	store := NewStore(journalPath, journalPath+"_cycles.json")
 
 	// Create qualifying trades
 	trades := []ShadowTrade{
@@ -45,7 +40,9 @@ func TestPromotionEngine_AlertOnly(t *testing.T) {
 		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
 	}
 	b, _ := json.Marshal(trades)
-	os.WriteFile(tmpFile.Name(), b, 0644)
+	if err := os.WriteFile(journalPath, b, 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := &config.PromotionConfig{
 		AutoPromoEnabled: false,
@@ -127,10 +124,8 @@ func TestPromotionEngineSuppressesPromotionWhenCapitalStateLatches(t *testing.T)
 }
 
 func TestPromotionEngine_AutoPromoIsSuppressedWithoutDurableActivation(t *testing.T) {
-	tmpFile, _ := os.CreateTemp("", "journal_*.json")
-	defer os.Remove(tmpFile.Name())
-
-	store := NewStore(tmpFile.Name(), tmpFile.Name()+"_cycles.json")
+	journalPath := filepath.Join(t.TempDir(), "journal.json")
+	store := NewStore(journalPath, journalPath+"_cycles.json")
 
 	trades := []ShadowTrade{
 		{ID: "1", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
@@ -139,7 +134,9 @@ func TestPromotionEngine_AutoPromoIsSuppressedWithoutDurableActivation(t *testin
 		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
 	}
 	b, _ := json.Marshal(trades)
-	os.WriteFile(tmpFile.Name(), b, 0644)
+	if err := os.WriteFile(journalPath, b, 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	cfg := &config.PromotionConfig{
 		AutoPromoEnabled: true,
@@ -153,7 +150,9 @@ func TestPromotionEngine_AutoPromoIsSuppressedWithoutDurableActivation(t *testin
 
 	initialPlan, _ := pSuite.Get("IntradayAlphaPlan")
 	registry.Register(initialPlan)
-	registry.SetActive("IntradayAlphaPlan")
+	if err := registry.SetActive("IntradayAlphaPlan"); err != nil {
+		t.Fatal(err)
+	}
 
 	monitor := risk.NewIntradayDrawdownMonitor(registry, -1.5, "IntradayAlphaPlan")
 
