@@ -35,6 +35,9 @@ describe('offline options desk report parsing and chart data', () => {
     expect(curve?.[0].pnl).toBeCloseTo(-210);
     expect(curve?.[1].pnl).toBeCloseTo(-210);
     expect(curve?.[2].pnl).toBeCloseTo(290);
+    parsed.structures[0].legs[1].model_status = 'unavailable';
+    expect(buildExpirationCurve(parsed, 0)).toBeNull();
+    parsed.structures[0].legs[1].model_status = 'available';
     parsed.structures[0].model_coverage.available = 1;
     expect(buildExpirationCurve(parsed, 0)).toBeNull();
     parsed.structures[0].model_coverage.available = 2;
