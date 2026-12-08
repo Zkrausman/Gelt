@@ -1,4 +1,5 @@
 export const OFFLINE_ANALYTICS_MAX_BYTES = 1 << 20;
+export const M20_PORTFOLIO_REPORT_MAX_BYTES = 16 * OFFLINE_ANALYTICS_MAX_BYTES;
 
 export type M19BacktestResult = {
   TotalBars: number;
@@ -129,9 +130,9 @@ function assertNoDuplicateJSONKeys(source: string): void {
   if (index !== source.length) invalid();
 }
 
-function parseJSONText(source: string): unknown {
-  if (source.length > OFFLINE_ANALYTICS_MAX_BYTES) fail('too_large');
-  if (new TextEncoder().encode(source).byteLength > OFFLINE_ANALYTICS_MAX_BYTES) fail('too_large');
+function parseJSONText(source: string, maximumBytes = OFFLINE_ANALYTICS_MAX_BYTES): unknown {
+  if (source.length > maximumBytes) fail('too_large');
+  if (new TextEncoder().encode(source).byteLength > maximumBytes) fail('too_large');
   try {
     assertNoDuplicateJSONKeys(source);
     return JSON.parse(source) as unknown;
@@ -217,7 +218,7 @@ function sameCoverage(left: PortfolioMetric['coverage'], right: PortfolioMetric[
 }
 
 export function parseM20PortfolioRiskReport(source: string): M20PortfolioRiskReport {
-  const value = parseJSONText(source);
+  const value = parseJSONText(source, M20_PORTFOLIO_REPORT_MAX_BYTES);
   const rootKeys = ['data_basis', 'position_count', 'net_greeks', 'exposure', 'drawdown_pct', 'limit_evaluations'] as const;
   if (!isRecord(value) || !exactKeys(value, rootKeys) || value.data_basis !== 'caller_supplied_unverified' ||
       !nonnegativeInteger(value.position_count, 1_000) || !isRecord(value.net_greeks) ||
@@ -293,7 +294,7 @@ export function parseM20PortfolioRiskReport(source: string): M20PortfolioRiskRep
 }
 
 export async function readOfflineAnalyticsFile(file: File, maximumBytes = OFFLINE_ANALYTICS_MAX_BYTES): Promise<string> {
-  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 8 * OFFLINE_ANALYTICS_MAX_BYTES) fail('too_large');
+  if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 1 || maximumBytes > 16 * OFFLINE_ANALYTICS_MAX_BYTES) fail('too_large');
   if (file.size > maximumBytes) fail('too_large');
   let bytes: ArrayBuffer;
   try { bytes = await file.arrayBuffer(); }

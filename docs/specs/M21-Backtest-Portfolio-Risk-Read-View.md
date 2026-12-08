@@ -33,10 +33,13 @@ per-share convention and time units after quantity/multiplier scaling. Missing
 values remain unavailable and show their coverage. Limit labels are descriptive
 only and never enable or disable another action.
 
-Both reports are bounded to 1 MiB and validated for exact fields, duplicate JSON
-keys, finite values, metric consistency, coverage, and M20 limit-state
-consistency. Invalid files replace the previous display with a fixed error
-state; clearing a report removes it from the page state.
+M19 files remain bounded to 1 MiB. M20 reports are bounded to 16 MiB so a
+valid risk-report output for up to 1,000 positions with 128-byte IDs can retain
+repeated missing IDs in every coverage section, including JSON-escaped IDs.
+Both reports are validated for exact fields, duplicate JSON keys, finite
+values, metric consistency, coverage, and M20 limit-state consistency. Invalid
+files replace the previous display with a fixed error state; clearing a report
+removes it from the page state.
 
 ## Responsive behavior and non-goals
 
@@ -89,6 +92,33 @@ the targeted parser/navigation tests passed again (36/36), the import verifier
 passed, the production build passed, the M21 browser acceptance passed with an
 assertion for that caveat, and `git diff --check` passed. The clarification did
 not change Go or scientific sources.
+
+Round 1 synthetic-output audit follow-up:
+
+- The original 1 MiB M20 default rejected a larger report; an 8 MiB cap also
+  remained too small for the 8,953,958-byte regression report. After the 16 MiB
+  limit change, the focused parser suite passed (24/24). A synthetic
+  `gelt risk-report` CLI run with 1,000 positions emitted 9,087,125 bytes from
+  a 206,015-byte input; the existing M20 parser accepted those exact
+  Go-produced bytes after the change. Synthetic Go
+  `backtest.Result` (119 bytes), expiration payoff (166 bytes), structure
+  analysis (363 bytes), and stress report (10,343 bytes, 12 scenarios) outputs
+  were also accepted by their existing view parsers.
+- On Go 1.26.8 and Node 24.21.0, one full V2 test command completed server
+  tests (18/18), Vitest (113 files, 2,253 tests; one file and 28 tests skipped),
+  and Node script tests (59/59); its final import check found in-checkout Node
+  runtime caches and exited with an error. With Node's compile cache directed
+  to `/tmp`, the import verifier passed (82 upstream paths, 594 candidate
+  files). A repeated full Vitest run had two timeout failures in existing
+  integration tests; both affected files passed when rerun in isolation
+  (95/95). The production build, smoke gate, and focused M20 parser tests passed.
+- The local M21 browser acceptance was not run because its pinned Playwright
+  test package is absent; the exact-source hosted browser gate remains required.
+  Local `go build ./...` emitted four `error obtaining VCS status` failures
+  (exit status 128). Both `go test ./...` and `go test -race ./...` had one
+  failing `cmd/gelt/TestDegradedTelemetryPresentation` test; its nested CLI
+  fixture build hit the same VCS error, while the other packages passed.
+  `go vet ./...` passed. No Go or scientific calculation source changed.
 
 Independent functional and adversarial reviews, exact-head hosted CI, and
 mergeability are PR delivery gates and will be recorded in the final delivery

@@ -4962,24 +4962,24 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/BacktestRiskView.tsx",
-      "sha256": "cd9a00b221f7ae829482695228233ee0c61983991814e8308bca87cba2fbf5e1",
-      "reason": "M21 explicitly selected local M19/M20 report display, provenance, units, coverage, and unavailable states."
+      "sha256": "2b30f73b3b652dc20c5eb865dba85fe2120d3f1ee7f504d078e906013dad1935",
+      "reason": "M21 explicit local M19/M20 report display, provenance, units, coverage, unavailable states, and 1 MiB/16 MiB limits."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/backtest-risk.test.ts",
-      "sha256": "dacf508ab4758565f0e72e5fada69fb91f03439ec5b133cf9ec79318f06f0003",
-      "reason": "M21 parser regressions; malformed M20 fixture typed against report contract for strict V2 compilation."
+      "sha256": "02a53d54a4834b8a7e4f8072e5f08396d10c549293abdb703e1385d74179cac2",
+      "reason": "M21 parser regressions including valid 1,000-position M20 coverage output above the former 8 MiB cap."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/backtest-risk.ts",
-      "sha256": "392c8a43c2d7a49add14172dfb734ec712c43bade75c1c078b9ff1e114c67334",
-      "reason": "M21 bounded M19/M20 parsing with optional bounded file-read cap for M24 M23 stress reports."
+      "sha256": "2dcd7c6ad906c96697ebebdbdbb60a7e7ddecda89b7fdece92a810a79970c4dd",
+      "reason": "M21 bounded M19/M20 parsing with 1 MiB/16 MiB limits and shared file reads through 16 MiB; M24 keeps its 8 MiB M23 report cap."
     },
     {
       "upstreamPath": null,
