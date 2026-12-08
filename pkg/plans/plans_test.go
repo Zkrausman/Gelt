@@ -1,13 +1,13 @@
 package plans
 
 import (
+	"context"
+	"gelt/pkg/config"
+	"gelt/pkg/notify"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"gelt/pkg/config"
-	"net/http/httptest"
-	"net/http"
-	"gelt/pkg/notify"
-	"context"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +27,13 @@ func sampleData() ([]float64, []float64) {
 		volumes[i] = 10000.0 + float64(i)*100
 	}
 	return closes, volumes
+}
+
+func mustSaveAppConfig(t *testing.T, cfg *config.AppConfig) {
+	t.Helper()
+	if err := config.SaveAppConfig(cfg); err != nil {
+		t.Fatalf("save app config: %v", err)
+	}
 }
 
 func TestPlanRegistry(t *testing.T) {
@@ -209,8 +216,8 @@ func TestEvaluateActive_CircuitBreaker(t *testing.T) {
 type mockHighScoreStrategy struct{}
 
 func (m *mockHighScoreStrategy) Init(r *data.FeatureRegistry) error { return nil }
-func (m *mockHighScoreStrategy) Name() string                        { return "MockHighScore" }
-func (m *mockHighScoreStrategy) Description() string                 { return "Mock" }
+func (m *mockHighScoreStrategy) Name() string                       { return "MockHighScore" }
+func (m *mockHighScoreStrategy) Description() string                { return "Mock" }
 func (m *mockHighScoreStrategy) Evaluate(ctx context.Context, t time.Time, s string, c []float64, v []float64) (strategies.StrategySignal, error) {
 	return strategies.StrategySignal{
 		StrategyName: "MockHighScore",
@@ -252,22 +259,21 @@ func init() {
 }
 func (s *mockHighScoreStrategy) SetParams(params map[string]float64) {}
 
-
 type MockThresholdStrategy struct {
-	fixedScore float64
+	fixedScore     float64
 	capturedParams map[string]float64
 }
 
-func (s *MockThresholdStrategy) Name() string { return "MockThreshold" }
-func (s *MockThresholdStrategy) Description() string { return "Mock" }
+func (s *MockThresholdStrategy) Name() string                              { return "MockThreshold" }
+func (s *MockThresholdStrategy) Description() string                       { return "Mock" }
 func (s *MockThresholdStrategy) Init(registry *data.FeatureRegistry) error { return nil }
-func (s *MockThresholdStrategy) SetParams(params map[string]float64) { s.capturedParams = params }
-func (s *MockThresholdStrategy) CapitalRequirement() float64 { return 0.0 }
-func (s *MockThresholdStrategy) IsIntradayOnly() bool { return false }
+func (s *MockThresholdStrategy) SetParams(params map[string]float64)       { s.capturedParams = params }
+func (s *MockThresholdStrategy) CapitalRequirement() float64               { return 0.0 }
+func (s *MockThresholdStrategy) IsIntradayOnly() bool                      { return false }
 func (s *MockThresholdStrategy) Evaluate(ctx context.Context, evalTime time.Time, symbol string, closes []float64, volumes []float64) (strategies.StrategySignal, error) {
 	return strategies.StrategySignal{
 		AssetClass: strategies.AssetEquity,
-		Score: s.fixedScore,
+		Score:      s.fixedScore,
 	}, nil
 }
 
@@ -284,7 +290,7 @@ func TestBasePlan_EvaluateConsensusBoundaries(t *testing.T) {
 	}
 	cfg.BuyThreshold = 85.0
 	cfg.SellThreshold = 45.0
-	config.SaveAppConfig(cfg)
+	mustSaveAppConfig(t, cfg)
 
 	registry := data.NewFeatureRegistry()
 	mockStrat := &MockThresholdStrategy{fixedScore: 86.0} // Passes 85.0, fails 75.0 check if inverted
@@ -331,11 +337,11 @@ func TestPlan_OverrideHierarchy(t *testing.T) {
 	cfg.SellThreshold = 30.0
 	cfg.StrategyConfig = map[string]map[string]float64{
 		"MockThreshold": {
-			"buy_threshold": 90.0, // StrategyConfig level
+			"buy_threshold":  90.0, // StrategyConfig level
 			"sell_threshold": 20.0,
 		},
 	}
-	config.SaveAppConfig(cfg)
+	mustSaveAppConfig(t, cfg)
 
 	registry := data.NewFeatureRegistry()
 	mockStrat := &MockThresholdStrategy{fixedScore: 50.0}
@@ -409,11 +415,11 @@ func TestPlan_MixedAliasPrecedence(t *testing.T) {
 	// StrategyConfig has BuyThreshold (camelCase)
 	cfg.StrategyConfig = map[string]map[string]float64{
 		"MockThreshold": {
-			"BuyThreshold": 90.0,
+			"BuyThreshold":  90.0,
 			"SellThreshold": 20.0,
 		},
 	}
-	config.SaveAppConfig(cfg)
+	mustSaveAppConfig(t, cfg)
 
 	// ws.Params uses buy_threshold (snake_case)
 	weightedStrats := []WeightedStrategy{
@@ -435,12 +441,12 @@ func TestPlan_MixedAliasPrecedence(t *testing.T) {
 	// Test StrategyConfig conflicting aliases failure
 	cfg.StrategyConfig = map[string]map[string]float64{
 		"MockThreshold": {
-			"BuyThreshold": 90.0,
+			"BuyThreshold":  90.0,
 			"buy_threshold": 80.0,
 			"SellThreshold": 20.0,
 		},
 	}
-	config.SaveAppConfig(cfg)
+	mustSaveAppConfig(t, cfg)
 
 	plan2 := NewBasePlan("TestPlan2", "desc", []WeightedStrategy{{Strategy: mockStrat, Weight: 1.0}})
 	if err := plan2.Init(registry); err == nil {
@@ -449,7 +455,7 @@ func TestPlan_MixedAliasPrecedence(t *testing.T) {
 
 	// Test ws.Params conflicting aliases failure
 	cfg.StrategyConfig = nil
-	config.SaveAppConfig(cfg)
+	mustSaveAppConfig(t, cfg)
 	plan3 := NewBasePlan("TestPlan3", "desc", []WeightedStrategy{{Strategy: mockStrat, Weight: 1.0, Params: map[string]float64{"BuyThreshold": 95.0, "buy_threshold": 85.0}}})
 	if err := plan3.Init(registry); err == nil {
 		t.Fatal("Expected error from Init due to conflicting ws.Params aliases")
@@ -471,16 +477,16 @@ strategies:
       BuyThreshold: 50.0
       sell_threshold: 30.0
 `
-	tmpFile, err := os.CreateTemp("", "test_plan_*.yaml")
+	tmpFile, err := os.CreateTemp(t.TempDir(), "test_plan_*.yaml")
 	if err != nil {
 		t.Fatalf("Failed to create temp file: %v", err)
 	}
-	defer os.Remove(tmpFile.Name())
-
 	if _, err := tmpFile.Write([]byte(yamlContent)); err != nil {
 		t.Fatalf("Failed to write temp file: %v", err)
 	}
-	tmpFile.Close()
+	if err := tmpFile.Close(); err != nil {
+		t.Fatalf("Failed to close temp file: %v", err)
+	}
 
 	_, err = LoadPlanFromYAML(tmpFile.Name())
 	if err == nil {
@@ -505,7 +511,7 @@ func TestBasePlan_Init_InvalidATR(t *testing.T) {
 			"atr_stop_multiplier": -1.0, // Invalid
 		},
 	}
-	config.SaveAppConfig(cfg)
+	mustSaveAppConfig(t, cfg)
 
 	registry := data.NewFeatureRegistry()
 	err := plan.Init(registry)
@@ -524,9 +530,13 @@ func TestBasePlan_Init_MalformedConfig(t *testing.T) {
 
 	// Write a malformed config.json to $HOME/.gelt/config.json
 	geltDir := filepath.Join(tempDir, ".gelt")
-	os.MkdirAll(geltDir, 0755)
+	if err := os.MkdirAll(geltDir, 0700); err != nil {
+		t.Fatalf("create test config directory: %v", err)
+	}
 	configPath := filepath.Join(geltDir, "config.json")
-	os.WriteFile(configPath, []byte("{ malformed json"), 0644)
+	if err := os.WriteFile(configPath, []byte("{ malformed json"), 0600); err != nil {
+		t.Fatalf("write malformed test config: %v", err)
+	}
 
 	mockStrat := &MockThresholdStrategy{}
 	plan := NewBasePlan("TestPlan", "desc", []WeightedStrategy{
