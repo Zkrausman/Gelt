@@ -16,7 +16,11 @@ func TestRebalancer_ConcurrentUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	defer func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close in-memory store: %v", err)
+		}
+	}()
 
 	// Initialize Rebalancer and PortfolioManager
 	rebalancer := NewRebalancer(s.DB())
