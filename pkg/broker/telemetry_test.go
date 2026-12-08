@@ -31,7 +31,9 @@ func TestGetAccountTelemetry(t *testing.T) {
 				]
 			}`),
 		}
-		json.NewEncoder(w).Encode(resp)
+		if err := json.NewEncoder(w).Encode(resp); err != nil {
+			t.Errorf("encode mock telemetry response: %v", err)
+		}
 	}))
 	defer mockServer.Close()
 
