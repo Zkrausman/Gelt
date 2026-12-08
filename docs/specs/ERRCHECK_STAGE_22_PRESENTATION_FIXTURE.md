@@ -39,12 +39,22 @@ changed.
 
 ## Verification
 
-Focused `go test ./cmd/gelt` passed. Pinned golangci-lint v2.15.0 patch-only
-lint reports 0 issues. The uncapped errcheck inventory
+On candidate `63396b5` with Go 1.26.8, focused `go test ./cmd/gelt`,
+`go test ./...`, `go test -race ./...`, `go build ./...`, and `go vet ./...`
+passed. The four bounded pricing/risk fuzz targets
+(`FuzzCalculateGreeksInvariants`, `FuzzVerticalSpreadPayoffBounds`,
+`FuzzIronCondorPayoffBounds`, and `FuzzPortfolioRiskDescriptiveLimits`) each
+passed with a 3-second bound. Pinned golangci-lint v2.15.0 patch-only lint
+reports 0 issues. The uncapped errcheck inventory
 (`--max-issues-per-linter=0 --max-same-issues=0`) drops from 92 findings on the
-exact base to 90 on the candidate. Full verification, fresh reviews, and
-exact-head/master CI remain delivery gates. No dependencies, hooks, or lint
-configuration change.
+exact base to 90 on the candidate. `git diff --check` passes.
+
+Pinned govulncheck v1.10.0 on Go 1.26.8 exits 3 with 12 reachable standard
+library advisories fixed in Go 1.26.11, plus 2 imported-package and 40 module
+advisories reported as not called. CI uses Go 1.26.11 and remains authoritative
+for the exact source. No dependencies, hooks, lint configuration, `go.mod`,
+or `go.sum` change. Exact-source CI and fresh final reviews remain delivery
+gates.
 
 ## Evidence gaps
 
