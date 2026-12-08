@@ -11,7 +11,11 @@ func TestNewStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store after TestNewStore: %v", err)
+		}
+	})
 
 	// Verify table exists by attempting a query
 	var count int
@@ -29,7 +33,11 @@ func TestInsertTrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store after TestInsertTrade: %v", err)
+		}
+	})
 
 	record := TradeRecord{
 		Timestamp:      time.Now(),
@@ -73,7 +81,11 @@ func TestInsertTradeConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store after TestInsertTradeConcurrency: %v", err)
+		}
+	})
 
 	numTrades := 100
 	var wg sync.WaitGroup
@@ -114,7 +126,11 @@ func TestInsertDynamicStrategy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store after TestInsertDynamicStrategy: %v", err)
+		}
+	})
 
 	id := "test-strat-1"
 	definition := []byte(`{"name":"My Strat", "signal":"BUY"}`)
@@ -139,10 +155,18 @@ func TestGetDynamicStrategies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store after TestGetDynamicStrategies: %v", err)
+		}
+	})
 
-	s.InsertDynamicStrategy("id1", []byte(`{"name":"Strat1"}`))
-	s.InsertDynamicStrategy("id2", []byte(`{"name":"Strat2"}`))
+	if err := s.InsertDynamicStrategy("id1", []byte(`{"name":"Strat1"}`)); err != nil {
+		t.Fatalf("insert first dynamic strategy: %v", err)
+	}
+	if err := s.InsertDynamicStrategy("id2", []byte(`{"name":"Strat2"}`)); err != nil {
+		t.Fatalf("insert second dynamic strategy: %v", err)
+	}
 
 	strats, err := s.GetDynamicStrategies()
 	if err != nil {
@@ -163,17 +187,28 @@ func TestDeleteDynamicStrategy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create store: %v", err)
 	}
-	defer s.Close()
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close store after TestDeleteDynamicStrategy: %v", err)
+		}
+	})
 
-	s.InsertDynamicStrategy("id1", []byte(`{"name":"Strat1"}`))
-	s.InsertDynamicStrategy("id2", []byte(`{"name":"Strat2"}`))
+	if err := s.InsertDynamicStrategy("id1", []byte(`{"name":"Strat1"}`)); err != nil {
+		t.Fatalf("insert first dynamic strategy: %v", err)
+	}
+	if err := s.InsertDynamicStrategy("id2", []byte(`{"name":"Strat2"}`)); err != nil {
+		t.Fatalf("insert second dynamic strategy: %v", err)
+	}
 
 	err = s.DeleteDynamicStrategy("id1")
 	if err != nil {
 		t.Fatalf("failed to delete strategy: %v", err)
 	}
 
-	strats, _ := s.GetDynamicStrategies()
+	strats, err := s.GetDynamicStrategies()
+	if err != nil {
+		t.Fatalf("get dynamic strategies after deletion: %v", err)
+	}
 	if len(strats) != 1 {
 		t.Fatalf("expected 1 strategy after deletion, got %d", len(strats))
 	}
