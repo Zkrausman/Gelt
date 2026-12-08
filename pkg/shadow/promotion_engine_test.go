@@ -40,7 +40,7 @@ func TestPromotionEngine_AlertOnly(t *testing.T) {
 		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
 	}
 	b, _ := json.Marshal(trades)
-	if err := os.WriteFile(journalPath, b, 0644); err != nil {
+	if err := os.WriteFile(journalPath, b, 0600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +134,7 @@ func TestPromotionEngine_AutoPromoIsSuppressedWithoutDurableActivation(t *testin
 		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
 	}
 	b, _ := json.Marshal(trades)
-	if err := os.WriteFile(journalPath, b, 0644); err != nil {
+	if err := os.WriteFile(journalPath, b, 0600); err != nil {
 		t.Fatal(err)
 	}
 

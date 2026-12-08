@@ -11,7 +11,8 @@ execution_enabled: false
 ## Behavior
 
 The two promotion-engine tests use `testing.T.TempDir` for journal fixtures,
-check journal writes, and fail immediately if initial plan activation fails.
+write them with owner-only permissions, check journal writes, and fail
+immediately if initial plan activation fails.
 They continue to exercise the existing alert-only and durable-activation
 suppression behavior with synthetic trades and a local `httptest` webhook.
 No production promotion, risk, broker, or notification behavior changes.
@@ -30,7 +31,8 @@ No production contract or strategy decision is superseded.
 ## Changed files
 
 - `pkg/shadow/promotion_engine_test.go`: replace unmanaged temp-file cleanup
-  with `t.TempDir`; check both journal writes and the active-plan setup result.
+  with `t.TempDir`; write journal fixtures with mode `0600`; check both
+  journal writes and the active-plan setup result.
 - `docs/specs/ERRCHECK_STAGE_17_PROMOTION_TESTS.md`: this scope and delivery
   evidence.
 
