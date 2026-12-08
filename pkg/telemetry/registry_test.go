@@ -1,14 +1,18 @@
 package telemetry
 
 import (
-	"os"
 	"testing"
 )
 
 func TestRegistry_InitFromEnv(t *testing.T) {
+	// Restore the exact process-wide logger after t.Setenv restores the
+	// caller's environment. Register this first so its cleanup runs last.
+	previousLogger := GetLogger()
+	t.Cleanup(func() { SetLogger(previousLogger) })
+
 	// Test Default (Slog)
-	os.Setenv("GELT_TELEMETRY_BACKEND", "")
-	os.Setenv("GELT_TELEMETRY_THNEED", "")
+	t.Setenv("GELT_TELEMETRY_BACKEND", "")
+	t.Setenv("GELT_TELEMETRY_THNEED", "")
 	InitFromEnv()
 	logger := GetLogger()
 
@@ -17,8 +21,8 @@ func TestRegistry_InitFromEnv(t *testing.T) {
 	}
 
 	// Test Thneed Backend via GELT_TELEMETRY_BACKEND
-	os.Setenv("GELT_TELEMETRY_BACKEND", "thneed")
-	os.Setenv("GELT_THNEED_BRAIN_PATH", "/tmp/dummy_brain")
+	t.Setenv("GELT_TELEMETRY_BACKEND", "thneed")
+	t.Setenv("GELT_THNEED_BRAIN_PATH", "/tmp/dummy_brain")
 
 	InitFromEnv()
 	logger = GetLogger()
@@ -33,9 +37,9 @@ func TestRegistry_InitFromEnv(t *testing.T) {
 	}
 
 	// Test Thneed Backend via GELT_TELEMETRY_THNEED
-	os.Setenv("GELT_TELEMETRY_BACKEND", "")
-	os.Setenv("GELT_TELEMETRY_THNEED", "true")
-	os.Setenv("GELT_THNEED_BRAIN_PATH", "/tmp/dummy_brain_2")
+	t.Setenv("GELT_TELEMETRY_BACKEND", "")
+	t.Setenv("GELT_TELEMETRY_THNEED", "true")
+	t.Setenv("GELT_THNEED_BRAIN_PATH", "/tmp/dummy_brain_2")
 
 	InitFromEnv()
 	logger = GetLogger()
@@ -49,9 +53,4 @@ func TestRegistry_InitFromEnv(t *testing.T) {
 		t.Errorf("Expected brainPath to be /tmp/dummy_brain_2, got %s", tb.brainPath)
 	}
 
-	// Clean up
-	os.Setenv("GELT_TELEMETRY_BACKEND", "")
-	os.Setenv("GELT_TELEMETRY_THNEED", "")
-	os.Setenv("GELT_THNEED_BRAIN_PATH", "")
-	InitFromEnv()
 }
