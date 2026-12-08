@@ -35,9 +35,20 @@ credential, production client, or runtime behavior is introduced or changed.
 
 ## Verification
 
-Focused `go test ./pkg/agent` and `go test -race ./pkg/agent` passed. The
-uncapped package errcheck scan no longer reports findings in
+`go test ./...`, `go test -race ./...`, `go build ./...`, and `go vet ./...`
+passed on Go 1.26.8. All four repository bounded pricing/risk fuzz targets
+passed (3 seconds each). Pinned golangci-lint v2.15.0 patch-only lint reported
+0 issues. The uncapped `pkg/agent` errcheck scan no longer reports findings in
 `antigravity_test.go`; it reports only two existing production
 `antigravity.go` findings outside this test-only scope. `git diff --check`
-passed. Full repository verification and independent delta reviews remain
-pending before delivery.
+passed, and `go.mod`/`go.sum` are unchanged.
+
+Pinned govulncheck v1.10.0 on local Go 1.26.8 exits 3 with 12 reachable
+standard-library advisories fixed in Go 1.26.11, plus 2 imported-package and
+40 module advisories it reports as not called. Exact-base CI on Go 1.26.11
+passed after a bounded-fuzz timeout retry on the same commit:
+<https://github.com/Zkrausman/Gelt/actions/runs/48168099722>.
+Exact-head CI remains a delivery gate.
+
+Fresh independent and adversarial initial reviews reported no blocker/high
+findings. Final review of this closeout spec remains pending.
