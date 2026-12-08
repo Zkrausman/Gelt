@@ -482,6 +482,9 @@ strategies:
 		t.Fatalf("Failed to create temp file: %v", err)
 	}
 	if _, err := tmpFile.Write([]byte(yamlContent)); err != nil {
+		if closeErr := tmpFile.Close(); closeErr != nil {
+			t.Fatalf("Failed to write temp file: %v; failed to close it: %v", err, closeErr)
+		}
 		t.Fatalf("Failed to write temp file: %v", err)
 	}
 	if err := tmpFile.Close(); err != nil {
