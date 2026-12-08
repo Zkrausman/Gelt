@@ -36,5 +36,20 @@ superseded.
 
 ## Verification
 
-- Pending focused and full required verification after final review.
+- Focused `go test ./pkg/robinhood` and `go test -race ./pkg/robinhood`, full
+  `go test ./...` and `go test -race ./...`, `go build ./...`, and
+  `go vet ./...` passed before final review.
+- Pinned golangci-lint v2.15.0 patch-only `--new-from-rev=origin/master`
+  reports 0 new findings. The package errcheck scan no longer reports findings
+  in `sandbox_test.go`; existing findings remain in `mcp.go`.
+- All four repository bounded fuzz commands passed (3s each).
+- Pinned govulncheck v1.10.0 on local Go 1.26.8 reports 12 reachable standard
+  library advisories fixed in Go 1.26.11, plus 2 imported-package and 40
+  required-module advisories it says are not called. Exact-master CI on base
+  `d99fdcb` passed this gate on Go 1.26.11:
+  <https://github.com/Zkrausman/Gelt/actions/runs/48155502405>.
+- `git diff --check` passed; `go.mod` and `go.sum` are unchanged.
+- Initial fresh independent and adversarial reviews of candidate `8ef6339`
+  reported no blocker/high findings. Final fresh reviews of this updated
+  candidate and the required post-review verification remain pending.
 - Exact-head and exact-master CI receipts will be recorded in the delivery PR.
