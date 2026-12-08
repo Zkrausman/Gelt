@@ -32,13 +32,24 @@ credentials, external provider, or telemetry production path is introduced.
 
 ## Verification
 
-Focused `go test ./pkg/broker` passed. Pinned golangci-lint v2.15.0 patch-only
-lint reports 0 issues, and `git diff --check` passes. A full uncapped errcheck
-scan (`--max-issues-per-linter=0 --max-same-issues=0`) reports 94 findings on
-the exact base and 93 on the candidate, removing the finding in
-`telemetry_test.go`. No dependencies, lint configuration, hooks, or
-credentials are changed. Full verification, fresh final reviews, and hosted
-exact-head/master CI remain delivery gates.
+On candidate `ac6b1f10431c31130a25d2e2e7024cf42259b49a`, focused
+`go test ./pkg/broker`, `go test ./...`, `go test -race ./...`, `go build ./...`,
+and `go vet ./...` passed on Go 1.26.8. The four bounded pricing/risk fuzz
+targets (`FuzzCalculateGreeksInvariants`, `FuzzVerticalSpreadPayoffBounds`,
+`FuzzIronCondorPayoffBounds`, and `FuzzPortfolioRiskDescriptiveLimits`) each
+passed with a 3-second bound. Pinned golangci-lint v2.15.0 patch-only lint
+reports 0 issues, and `git diff --check` passes. A full uncapped errcheck scan
+(`--max-issues-per-linter=0 --max-same-issues=0`) reports 94 findings on the
+exact base and 93 on the candidate, removing the finding in
+`telemetry_test.go`.
+
+Pinned govulncheck v1.10.0 on Go 1.26.8 exits 3 with 12 reachable standard
+library advisories fixed in Go 1.26.11, plus 2 imported-package and 40 module
+advisories reported as not called. CI uses Go 1.26.11 and remains authoritative
+for the exact source. Independent and adversarial reviews of the implementation
+and closeout report found no blocker/high findings. Exact-head and
+exact-master CI remain delivery gates. `go.mod` and `go.sum` are unchanged; no
+lint configuration, hooks, or credentials changed.
 
 ## Evidence gaps
 
