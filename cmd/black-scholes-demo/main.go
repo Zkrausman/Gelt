@@ -14,6 +14,12 @@ import (
 const help = "Usage: black-scholes-demo [--help]\n" +
 	"Fixed fictional European model examples only; no numerical operands or data sources.\n"
 
+// writeDiagnostic is best-effort because callers already return a failure
+// status; a second output error cannot change that status.
+func writeDiagnostic(w io.Writer, message string) {
+	_, _ = io.WriteString(w, message)
+}
+
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		if n, err := io.WriteString(stdout, help); err != nil || n != len(help) {
@@ -22,7 +28,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	if len(args) != 0 {
-		fmt.Fprint(stderr, help)
+		writeDiagnostic(stderr, help)
 		return 1
 	}
 	var b strings.Builder
@@ -41,7 +47,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		in := sample.in
 		result, err := pricing.Calculate(in)
 		if err != nil {
-			fmt.Fprintln(stderr, "demonstration unavailable")
+			writeDiagnostic(stderr, "demonstration unavailable\n")
 			return 1
 		}
 		fmt.Fprintf(&b, "%s: kind=%s S=%g K=%g T=%g r=%g q=%g sigma=%g\n", sample.name, in.Option, in.Spot, in.Strike, in.Years, in.Rate, in.DividendYield, in.Volatility)
@@ -52,7 +58,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		iv, err := pricing.ImpliedVolatility(in, sample.target)
 		if err != nil {
-			fmt.Fprintln(stderr, "demonstration unavailable")
+			writeDiagnostic(stderr, "demonstration unavailable\n")
 			return 1
 		}
 		fmt.Fprintf(&b, "  delta=%.9f gamma=%.9f vega=%.9f theta=%.9f rho=%.9f\n", result.Delta, result.Gamma, result.Vega, result.Theta, result.Rho)
@@ -60,7 +66,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintln(&b, "Model inversion is not a volatility forecast. Discrete dividends, American exercise, settlement, fees and actual prices are outside scope.")
 	if n, err := io.WriteString(stdout, b.String()); err != nil || n != b.Len() {
-		fmt.Fprintln(stderr, "output unavailable")
+		writeDiagnostic(stderr, "output unavailable\n")
 		return 1
 	}
 	return 0

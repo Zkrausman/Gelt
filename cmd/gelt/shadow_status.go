@@ -15,12 +15,12 @@ import (
 func runShadowStatus(args []string, stdout, stderr io.Writer) int {
 	jsonOutput := len(args) == 1 && args[0] == "--json"
 	if len(args) != 0 && !jsonOutput {
-		fmt.Fprintln(stderr, "Usage: gelt shadow-status [--json]")
+		writeDiagnostic(stderr, "Usage: gelt shadow-status [--json]\n")
 		return 1
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
-		fmt.Fprintln(stderr, "shadow-status: home directory unavailable")
+		writeDiagnostic(stderr, "shadow-status: home directory unavailable\n")
 		return 1
 	}
 	store := shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), "")
@@ -50,11 +50,11 @@ type shadowStatusJSON struct {
 
 func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
 	fail := func() int {
-		fmt.Fprintln(stderr, "shadow-status: journal replay unavailable")
+		writeDiagnostic(stderr, "shadow-status: journal replay unavailable\n")
 		return 1
 	}
 	if stdout == nil {
-		fmt.Fprintln(stderr, "shadow-status: output unavailable")
+		writeDiagnostic(stderr, "shadow-status: output unavailable\n")
 		return 1
 	}
 	entries, err := store.LoadRecordedStatusForReport()
@@ -104,7 +104,7 @@ func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
 	}
 	body = append(body, '\n')
 	if n, err := stdout.Write(body); err != nil || n != len(body) {
-		fmt.Fprintln(stderr, "shadow-status: output unavailable")
+		writeDiagnostic(stderr, "shadow-status: output unavailable\n")
 		return 1
 	}
 	return 0
@@ -113,12 +113,12 @@ func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
 func writeShadowStatus(store *shadow.Store, stdout, stderr io.Writer) int {
 	entries, err := store.LoadRecordedStatus()
 	if err != nil {
-		fmt.Fprintln(stderr, "shadow-status: journal replay unavailable")
+		writeDiagnostic(stderr, "shadow-status: journal replay unavailable\n")
 		return 1
 	}
 	observations, err := store.LoadShadowObservations()
 	if err != nil {
-		_, _ = fmt.Fprintln(stderr, "shadow-status: journal replay unavailable")
+		writeDiagnostic(stderr, "shadow-status: journal replay unavailable\n")
 		return 1
 	}
 	observationSummary := shadow.SummarizeShadowObservations(observations)
@@ -151,7 +151,7 @@ func writeShadowStatus(store *shadow.Store, stdout, stderr io.Writer) int {
 	fmt.Fprintf(&out, "Recorded open simulated P&L (USD): %s (%d/%d known)\n", formatRecordedTotal(openPnL, openKnown, open), openKnown, open)
 	fmt.Fprintf(&out, "Recorded closed simulated P&L (USD): %s (%d/%d known)\n", formatRecordedTotal(closedPnL, closedKnown, closed), closedKnown, closed)
 	if n, err := io.WriteString(stdout, out.String()); err != nil || n != out.Len() {
-		fmt.Fprintln(stderr, "shadow-status: output unavailable")
+		writeDiagnostic(stderr, "shadow-status: output unavailable\n")
 		return 1
 	}
 	return 0
