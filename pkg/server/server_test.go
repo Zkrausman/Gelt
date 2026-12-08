@@ -3,13 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"gelt/pkg/config"
 	"gelt/pkg/data"
 	"gelt/pkg/plans"
 	"net/http"
 	"net/http/httptest"
-	"testing"
 	"path/filepath"
-	"gelt/pkg/config"
+	"testing"
 	"time"
 )
 
@@ -21,7 +21,11 @@ func TestTelemetryServer(t *testing.T) {
 	plansReg := plans.DefaultPlanSuite()
 	featureReg := data.NewFeatureRegistry()
 	s := NewTelemetryServer("127.0.0.1:8085", plansReg, featureReg)
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close telemetry server: %v", err)
+		}
+	})
 
 	tests := []struct {
 		name     string
@@ -90,10 +94,17 @@ func TestFeaturesEndpoint(t *testing.T) {
 	featureReg.Register("Test.Mock", mock)
 
 	s := NewTelemetryServer("127.0.0.1:8085", plansReg, featureReg)
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close telemetry server: %v", err)
+		}
+	})
 
 	// Test 1: List prefixes
-	req, _ := http.NewRequest("GET", "/api/v1/features", nil)
+	req, err := http.NewRequest("GET", "/api/v1/features", nil)
+	if err != nil {
+		t.Fatalf("create list-features request: %v", err)
+	}
 	rr := httptest.NewRecorder()
 	s.mux.ServeHTTP(rr, req)
 
@@ -102,14 +113,19 @@ func TestFeaturesEndpoint(t *testing.T) {
 	}
 
 	var listResp map[string]interface{}
-	json.Unmarshal(rr.Body.Bytes(), &listResp)
+	if err := json.Unmarshal(rr.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode list-features response: %v", err)
+	}
 	prefixes, ok := listResp["available_prefixes"].([]interface{})
 	if !ok || len(prefixes) != 1 || prefixes[0].(string) != "Test.Mock" {
 		t.Errorf("Expected Test.Mock in available prefixes, got: %v", listResp)
 	}
 
 	// Test 2: Fetch feature
-	req2, _ := http.NewRequest("GET", "/api/v1/features?key=Test.Mock", nil)
+	req2, err := http.NewRequest("GET", "/api/v1/features?key=Test.Mock", nil)
+	if err != nil {
+		t.Fatalf("create fetch-feature request: %v", err)
+	}
 	rr2 := httptest.NewRecorder()
 	s.mux.ServeHTTP(rr2, req2)
 
@@ -118,7 +134,9 @@ func TestFeaturesEndpoint(t *testing.T) {
 	}
 
 	var fetchResp map[string]interface{}
-	json.Unmarshal(rr2.Body.Bytes(), &fetchResp)
+	if err := json.Unmarshal(rr2.Body.Bytes(), &fetchResp); err != nil {
+		t.Fatalf("decode fetch-feature response: %v", err)
+	}
 	points, ok := fetchResp["points"].([]interface{})
 	if !ok || len(points) != 1 {
 		t.Errorf("Expected 1 point in fetch response, got: %v", fetchResp)
@@ -136,7 +154,11 @@ func TestNewTelemetryServer_MetricSymbol(t *testing.T) {
 
 	// 1. Unconfigured config -> falls back to ""
 	s := NewTelemetryServer("127.0.0.1:8086", plansReg, featureReg)
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close telemetry server without watch symbols: %v", err)
+		}
+	})
 	if s.metricSymbol != "" {
 		t.Errorf("expected fallback metricSymbol to be empty, got %s", s.metricSymbol)
 	}
@@ -154,7 +176,11 @@ func TestNewTelemetryServer_MetricSymbol(t *testing.T) {
 	}
 
 	s2 := NewTelemetryServer("127.0.0.1:8087", plansReg, featureReg)
-	t.Cleanup(func() { s2.Close() })
+	t.Cleanup(func() {
+		if err := s2.Close(); err != nil {
+			t.Errorf("close telemetry server with watch symbols: %v", err)
+		}
+	})
 	if s2.metricSymbol != "BTC" {
 		t.Errorf("expected metricSymbol to be BTC, got %s", s2.metricSymbol)
 	}
@@ -166,7 +192,11 @@ func TestNewTelemetryServer_MetricSymbol(t *testing.T) {
 	}
 
 	s3 := NewTelemetryServer("127.0.0.1:8088", plansReg, featureReg)
-	t.Cleanup(func() { s3.Close() })
+	t.Cleanup(func() {
+		if err := s3.Close(); err != nil {
+			t.Errorf("close telemetry server after clearing watch symbols: %v", err)
+		}
+	})
 	if s3.metricSymbol != "" {
 		t.Errorf("expected empty WatchSymbols to fallback to empty string, got %s", s3.metricSymbol)
 	}
@@ -190,10 +220,17 @@ func TestFeatureQueryExplicitAndDegraded(t *testing.T) {
 
 	// Unconfigured server (WatchSymbols is empty) -> metricSymbol is ""
 	s := NewTelemetryServer("127.0.0.1:8089", plansReg, featureReg)
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close feature-query telemetry server: %v", err)
+		}
+	})
 
 	// Test 1: Explicit key supplied should work
-	req1, _ := http.NewRequest("GET", "/api/v1/features/query?key=Test.Mock", nil)
+	req1, err := http.NewRequest("GET", "/api/v1/features/query?key=Test.Mock", nil)
+	if err != nil {
+		t.Fatalf("create explicit feature-query request: %v", err)
+	}
 	rr1 := httptest.NewRecorder()
 	s.mux.ServeHTTP(rr1, req1)
 	if rr1.Code != http.StatusOK {
@@ -201,27 +238,37 @@ func TestFeatureQueryExplicitAndDegraded(t *testing.T) {
 	}
 
 	// Test 2: Omitted key should return degraded status
-	req2, _ := http.NewRequest("GET", "/api/v1/features/query", nil)
+	req2, err := http.NewRequest("GET", "/api/v1/features/query", nil)
+	if err != nil {
+		t.Fatalf("create degraded feature-query request: %v", err)
+	}
 	rr2 := httptest.NewRecorder()
 	s.mux.ServeHTTP(rr2, req2)
 	if rr2.Code != http.StatusBadRequest {
 		t.Errorf("Omitted key with empty metricSymbol returned %d, want %d", rr2.Code, http.StatusBadRequest)
 	}
 	var resp map[string]interface{}
-	json.Unmarshal(rr2.Body.Bytes(), &resp)
+	if err := json.Unmarshal(rr2.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode degraded feature-query response: %v", err)
+	}
 	if resp["status"] != "CONFIG_INVALID" {
 		t.Errorf("Expected CONFIG_INVALID status, got %v", resp["status"])
 	}
 
 	// Test 3: Metrics endpoint with empty metricSymbol should return degraded status
-	req3, _ := http.NewRequest("GET", "/api/v1/metrics", nil)
+	req3, err := http.NewRequest("GET", "/api/v1/metrics", nil)
+	if err != nil {
+		t.Fatalf("create degraded metrics request: %v", err)
+	}
 	rr3 := httptest.NewRecorder()
 	s.mux.ServeHTTP(rr3, req3)
 	if rr3.Code != http.StatusBadRequest {
 		t.Errorf("Metrics with empty metricSymbol returned %d, want %d", rr3.Code, http.StatusBadRequest)
 	}
 	var resp2 map[string]interface{}
-	json.Unmarshal(rr3.Body.Bytes(), &resp2)
+	if err := json.Unmarshal(rr3.Body.Bytes(), &resp2); err != nil {
+		t.Fatalf("decode degraded metrics response: %v", err)
+	}
 	if resp2["status"] != "CONFIG_INVALID" {
 		t.Errorf("Expected CONFIG_INVALID status, got %v", resp2["status"])
 	}
