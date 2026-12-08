@@ -12,7 +12,11 @@ func TestExecuteSandboxOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to create memory store: %v", err)
 	}
-	defer journal.Close()
+	defer func() {
+		if err := journal.Close(); err != nil {
+			t.Errorf("failed to close memory store: %v", err)
+		}
+	}()
 
 	cfg := &MCPConfig{
 		ServerURL: "https://agent.robinhood.com/mcp/trading",
@@ -40,7 +44,11 @@ func TestExecuteSandboxOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to query trades: %v", err)
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			t.Errorf("failed to close trade rows: %v", err)
+		}
+	}()
 
 	var count int
 	for rows.Next() {
