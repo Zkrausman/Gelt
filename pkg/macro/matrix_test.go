@@ -33,7 +33,9 @@ func TestMacroMatrix(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(resp))
+		if _, err := w.Write([]byte(resp)); err != nil {
+			t.Errorf("write macro mock response for %s: %v", seriesID, err)
+		}
 	}))
 	defer server.Close()
 
@@ -79,7 +81,9 @@ func TestMacroMatrixErrors(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Mock an invalid JSON response
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`invalid json`))
+		if _, err := w.Write([]byte(`invalid json`)); err != nil {
+			t.Errorf("write invalid JSON mock response: %v", err)
+		}
 	}))
 	defer server.Close()
 
