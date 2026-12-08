@@ -142,6 +142,9 @@ func main() {
 	case "options-chain":
 		os.Exit(runOptionsChain(os.Args[2:], os.Stdout, os.Stderr))
 
+	case "scan-spreads":
+		os.Exit(runScanSpreads(os.Args[2:], os.Stdout, os.Stderr))
+
 	case "paper-account":
 		os.Exit(runPaperAccount(os.Args[2:], os.Stdout, os.Stderr))
 

@@ -149,6 +149,7 @@ const otherCommandHelp = `  options-chain                        View offline op
   shadow-metrics                       View supplied retrospective shadow journal metrics offline
   risk-report                          Aggregate explicitly supplied portfolio Greeks and exposure offline
   stress-test                          Evaluate supplied option positions on a descriptive offline shock grid
+  scan-spreads                         Analyze explicitly supplied hypothetical option structures offline
   shadow-status                        Show recorded simulated shadow entries and P&L (not live)
   report-directory                     Read bounded local saved reports without following symlinks
   shadow                               Display live vs shadow trading plan performance leaderboard
@@ -168,6 +169,8 @@ func offlineDetailHelp(topic string) (string, bool) {
 	switch topic {
 	case "stress-test":
 		return optionStressCLIHelp, true
+	case "scan-spreads":
+		return scanSpreadsHelp, true
 	case "backtest-causal-aligned-window-compare":
 		return alignedWindowCLIHelp, true
 	case "diagnose-causal-csv":
