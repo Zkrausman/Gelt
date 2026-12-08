@@ -56,10 +56,10 @@ On Linux with Go 1.26.8, the following passed before independent review:
 - `go test ./...` and `go test -race ./...`.
 - `go build ./...` and `go vet ./...`.
 - Active fuzz runs for five seconds each with `-parallel=2`:
-  `FuzzCalculateGreeksInvariants` (355,156 executions),
-  `FuzzVerticalSpreadPayoffBounds` (187,014),
-  `FuzzIronCondorPayoffBounds` (225,183), and
-  `FuzzPortfolioRiskDescriptiveLimits` (82,685).
+  `FuzzCalculateGreeksInvariants` (352,510 executions),
+  `FuzzVerticalSpreadPayoffBounds` (215,485),
+  `FuzzIronCondorPayoffBounds` (196,152), and
+  `FuzzPortfolioRiskDescriptiveLimits` (85,857).
 - Focused pricing/risk tests, CI YAML parsing, and `git diff --check`.
 
 The required hosted review and exact-head CI results are recorded in the PR.
