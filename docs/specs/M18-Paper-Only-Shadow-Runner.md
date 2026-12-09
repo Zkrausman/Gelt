@@ -123,11 +123,14 @@ risk/quote freshness that could expire before POST. Each was reproduced or
 covered by a regression before remediation. M18 now blocks all new entries
 when broker positions or open orders exist, durably latches risk lockout,
 drains full kill-switch and breaker cancellation pages with a 100-page bound,
-uses process-released per-order journal locks, reports the persisted breaker,
-serializes Gelt paper lifecycle commands through the runner lock, and rechecks
-account/position/order snapshots plus risk, quote, and control freshness
-immediately before submission. The standalone paper-order cancel command also
-fails unless it observes a terminal order status.
+continues evaluating daily-loss/drawdown breakers when the order page is full,
+and attempts every cancellation in a page before reporting accumulated
+cancellation or observation errors. It uses process-released per-order journal
+locks, reports the persisted breaker, serializes Gelt paper lifecycle commands
+through the runner lock, and rechecks account/position/order snapshots plus
+risk, quote, and control freshness immediately before submission. The
+standalone paper-order cancel command also fails unless it observes a terminal
+order status.
 
 # Verification evidence
 

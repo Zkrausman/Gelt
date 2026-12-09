@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -460,6 +461,9 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			if len(open) != 0 {
 				reasons = appendReason(reasons, "existing_open_orders_unpriced")
 			}
+			if len(open) >= 50 {
+				reasons = appendReason(reasons, "open_order_page_incomplete")
+			}
 			if result.ID == selection.structureID {
 				selectedFound = true
 				request, requestedRisk, err = buildPaperOrderRequest(result, selection.quantity, selection.limitPrice, reportRaw)
@@ -773,7 +777,7 @@ func paperRunnerControlFresh(control shadow.PaperRunnerControlState, accountID s
 }
 
 func paperOpenOrderCount(open []broker.PaperOrderReceipt) (int, error) {
-	if len(open) >= 50 {
+	if len(open) > 50 {
 		return 0, fmt.Errorf("open order page incomplete")
 	}
 	return len(open), nil
@@ -781,9 +785,12 @@ func paperOpenOrderCount(open []broker.PaperOrderReceipt) (int, error) {
 
 func cancelOpenPaperOrders(ctx context.Context, client shadowRunnerPaperClient, open []broker.PaperOrderReceipt, store *shadow.Store) ([]broker.PaperOrderReceipt, error) {
 	results := make([]broker.PaperOrderReceipt, 0, len(open))
+	var failures []error
 	for _, order := range open {
 		if order.Observation == nil || store == nil {
-			return nil, broker.ErrPaperOrderResponse
+			failures = append(failures, broker.ErrPaperOrderResponse)
+			results = append(results, order)
+			continue
 		}
 		result := order
 		if !paperOrderStatusOpen(order.Observation.Status) {
@@ -792,23 +799,33 @@ func cancelOpenPaperOrders(ctx context.Context, client shadowRunnerPaperClient, 
 		}
 		path, err := paperOrderJournalPathForStore(order.Observation.ClientOrderID, store)
 		if err != nil {
-			return results, err
+			failures = append(failures, err)
+			results = append(results, order)
+			continue
 		}
 		if _, statErr := os.Lstat(path); os.IsNotExist(statErr) {
 			if err := broker.SavePaperOrderReceipt(path, order); err != nil {
-				return results, err
+				failures = append(failures, err)
+				results = append(results, order)
+				continue
 			}
 		} else if statErr != nil {
-			return results, broker.ErrPaperOrderJournal
+			failures = append(failures, broker.ErrPaperOrderJournal)
+			results = append(results, order)
+			continue
 		} else {
 			prior, err := broker.LoadPaperOrderReceipt(path)
 			if err != nil || prior.Observation == nil || prior.Observation.OrderID != order.Observation.OrderID || prior.Observation.ClientOrderID != order.Observation.ClientOrderID {
-				return results, broker.ErrPaperOrderJournal
+				failures = append(failures, broker.ErrPaperOrderJournal)
+				results = append(results, order)
+				continue
 			}
 		}
 		result, err = client.CancelJournaled(ctx, path)
 		if err != nil {
-			return results, err
+			failures = append(failures, err)
+			results = append(results, order)
+			continue
 		}
 		for range 3 {
 			if result.Observation == nil || !paperOrderStatusOpen(result.Observation.Status) {
@@ -816,7 +833,8 @@ func cancelOpenPaperOrders(ctx context.Context, client shadowRunnerPaperClient, 
 			}
 			observed, err := client.ObserveJournaled(ctx, path)
 			if err != nil || observed.Observation == nil {
-				return results, broker.ErrPaperOrderUnavailable
+				failures = append(failures, broker.ErrPaperOrderUnavailable)
+				break
 			}
 			result = observed
 			if !paperOrderStatusOpen(observed.Observation.Status) {
@@ -825,7 +843,7 @@ func cancelOpenPaperOrders(ctx context.Context, client shadowRunnerPaperClient, 
 		}
 		results = append(results, result)
 	}
-	return results, nil
+	return results, errors.Join(failures...)
 }
 
 const paperRunnerMaxKillSwitchPages = 100

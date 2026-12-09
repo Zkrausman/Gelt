@@ -233,11 +233,13 @@ func runnerOpenOrderReceipt(status string, filled int64) broker.PaperOrderReceip
 
 type runnerPagePaperClient struct {
 	*runnerFakePaperClient
-	mu            sync.Mutex
-	page          []broker.PaperOrderReceipt
-	canceled      map[string]bool
-	pageCancels   atomic.Int32
-	pageStatusGet atomic.Int32
+	mu                  sync.Mutex
+	page                []broker.PaperOrderReceipt
+	canceled            map[string]bool
+	cancelFailClientIDs map[string]bool
+	statusFailClientIDs map[string]bool
+	pageCancels         atomic.Int32
+	pageStatusGet       atomic.Int32
 }
 
 func (f *runnerPagePaperClient) ListOpen(context.Context) ([]broker.PaperOrderReceipt, error) {
@@ -258,6 +260,9 @@ func (f *runnerPagePaperClient) CancelJournaled(_ context.Context, path string) 
 	if err != nil || prior.Observation == nil {
 		return broker.PaperOrderReceipt{}, broker.ErrPaperOrderJournal
 	}
+	if f.cancelFailClientIDs[prior.Observation.ClientOrderID] {
+		return broker.PaperOrderReceipt{}, broker.ErrPaperOrderUnavailable
+	}
 	observation := *prior.Observation
 	observation.Status = "pending_cancel"
 	ack := runnerExternalOrderReceipt(observation, true)
@@ -272,6 +277,9 @@ func (f *runnerPagePaperClient) ObserveJournaled(_ context.Context, path string)
 	prior, err := broker.LoadPaperOrderReceipt(path)
 	if err != nil || prior.Observation == nil {
 		return broker.PaperOrderReceipt{}, broker.ErrPaperOrderJournal
+	}
+	if f.statusFailClientIDs[prior.Observation.ClientOrderID] {
+		return broker.PaperOrderReceipt{}, broker.ErrPaperOrderUnavailable
 	}
 	observation := *prior.Observation
 	observation.Status = "canceled"
@@ -590,6 +598,64 @@ func TestShadowRunnerPaperKillSwitchDrainsFullOpenOrderPage(t *testing.T) {
 		client.pageCancels.Load() != 50 || client.pageStatusGet.Load() != 50 {
 		t.Fatalf("full page did not drain: code=%d stderr=%q remaining=%d cancels=%d status=%d err=%v receipt=%+v",
 			code, diagnostic, len(remaining), client.pageCancels.Load(), client.pageStatusGet.Load(), err, receipt)
+	}
+}
+
+func TestShadowRunnerPaperBreakerDrainsFullOpenOrderPage(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	state := validShadowRunnerState(now)
+	state.EquityUSD = 9700
+	args := paperRunnerCommandFixture(t, now, state, home)
+	store := runnerControlStore(t, home, now, nil)
+	client := &runnerPagePaperClient{runnerFakePaperClient: newRunnerFakePaperClient(), canceled: make(map[string]bool)}
+	client.account.Equity = "9700"
+	client.page = make([]broker.PaperOrderReceipt, 0, 50)
+	for i := range 50 {
+		request := broker.PaperOrderRequest{ClientOrderID: fmt.Sprintf("breaker-page-%02d", i), Quantity: 1, LimitPrice: 1,
+			Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
+		observation := runnerObservationReceipt(request, "new", 0).Observation
+		observation.OrderID = fmt.Sprintf("bbbbbbbb-cccc-4ddd-8eee-%012x", i+1)
+		observation.ClientOrderID = request.ClientOrderID
+		client.page = append(client.page, runnerExternalOrderReceipt(*observation, false))
+	}
+	code, receipt, diagnostic := runPaperRunnerFixture(t, args, now, home, client, "https://paper-api.alpaca.markets")
+	control, err := store.LoadPaperRunnerControl()
+	if code != 0 || diagnostic != "" || receipt.OrderSubmitted || receipt.BreakerStatus != "halted" ||
+		client.pageCancels.Load() != 50 || client.pageStatusGet.Load() != 50 || err != nil ||
+		!control.BreakerTripped || !control.LockoutLatched || control.LockoutReason != "breaker_tripped" {
+		t.Fatalf("full page bypassed breaker drain: code=%d stderr=%q receipt=%+v cancels=%d polls=%d control=%+v err=%v",
+			code, diagnostic, receipt, client.pageCancels.Load(), client.pageStatusGet.Load(), control, err)
+	}
+}
+
+func TestCancelOpenPaperOrdersAttemptsRemainingPageAfterErrors(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	store := shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), "")
+	client := &runnerPagePaperClient{
+		runnerFakePaperClient: newRunnerFakePaperClient(),
+		canceled:              make(map[string]bool),
+		cancelFailClientIDs:   map[string]bool{"cancel-fails": true},
+		statusFailClientIDs:   map[string]bool{"status-fails": true},
+	}
+	open := make([]broker.PaperOrderReceipt, 0, 3)
+	for i, clientOrderID := range []string{"cancel-fails", "status-fails", "succeeds"} {
+		request := broker.PaperOrderRequest{ClientOrderID: clientOrderID, Quantity: 1, LimitPrice: 1,
+			Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
+		observation := runnerObservationReceipt(request, "new", 0).Observation
+		observation.OrderID = fmt.Sprintf("cccccccc-dddd-4eee-8fff-%012x", i+1)
+		observation.ClientOrderID = clientOrderID
+		open = append(open, runnerExternalOrderReceipt(*observation, false))
+	}
+	results, err := cancelOpenPaperOrders(context.Background(), client, open, store)
+	if err == nil || len(results) != len(open) || client.pageCancels.Load() != int32(len(open)) || client.pageStatusGet.Load() != 2 {
+		t.Fatalf("cancellation did not continue across the page: results=%d err=%v cancels=%d polls=%d",
+			len(results), err, client.pageCancels.Load(), client.pageStatusGet.Load())
+	}
+	if results[0].Observation == nil || results[0].Observation.Status != "new" ||
+		results[1].Observation == nil || results[1].Observation.Status != "pending_cancel" ||
+		results[2].Observation == nil || results[2].Observation.Status != "canceled" {
+		t.Fatalf("mixed cancellation results lost their observed states: %+v", results)
 	}
 }
 
