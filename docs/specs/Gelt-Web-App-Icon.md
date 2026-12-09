@@ -34,4 +34,4 @@ Give the Gelt web app an original analytical mark: a prominent delta triangle ov
 - Python standard-library XML parsing and geometry, palette, transparency, and maskable-background assertions passed for all SVGs.
 - `node v2/scripts/verify-import.mjs`: passed (82 upstream paths and 608 candidate files).
 - `git diff --check`: passed.
-- Hosted CI on the exact reviewed commit: pending.
+- Hosted Go CI run 477 and V2 offline foundation run 175 passed on implementation commit `ffdd066ab0ae9f1176c4615ed3914ecf4f687b7e`; all reported jobs succeeded, including V2 import tests, build, smoke, and browser acceptance.
