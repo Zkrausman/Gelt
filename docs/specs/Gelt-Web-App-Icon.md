@@ -30,4 +30,4 @@ Use the exact owner-approved logo artwork as the Gelt browser and app icon. The 
 - Source and installed JPEG SHA-256 equality: passed; both are `f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a`.
 - `node v2/scripts/verify-import.mjs`: passed (82 upstream paths and 606 candidate files).
 - `git diff --check`: passed.
-- Focused hosted CI on the exact revised head: pending.
+- Hosted Go CI run 480 and V2 offline foundation run 178 passed on implementation commit `077c1a86a13951c6673f15bfc11dc818e43c91fe`; both workflows completed successfully, including V2 import tests, build, smoke, and browser acceptance.
