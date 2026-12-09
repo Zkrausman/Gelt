@@ -1,7 +1,7 @@
 ---
 type: specification
 title: Gelt Web App Icon
-description: Original geometric Gelt icon for the Next.js web app and browser tab.
+description: Transparent delta and precision-dial mark for the Gelt web app.
 status: implemented
 timestamp: 2026-12-09T00:00:00Z
 ---
@@ -10,25 +10,28 @@ timestamp: 2026-12-09T00:00:00Z
 
 ## Purpose
 
-Provide an original, distinctive mark for the Gelt web app using a strong
-geometric silhouette and the app's deep-green, mint, and amber palette. The
-open circular path forms a G and ends at an amber relay point, joining the
-brand initial with a concise finance and analytics signal.
+Give the Gelt web app an original analytical mark: a prominent delta triangle over a calibrated circular precision dial. The design uses Relay amber `#FFD05B` with Carbon `#201F21` as a supporting outline and maskable background. The primary artwork has no background, so it remains usable on light and dark surfaces.
 
 ## Delivery
 
-- `v2/web/app/icon.svg` is the SVG master and uses the Next.js app icon route,
-  which also serves the browser icon.
-- The mark uses no external images, fonts, scripts, or new dependencies.
-- The icon does not change application behavior or trading capabilities.
+- `v2/web/public/gelt-delta-master.svg` is the transparent detailed master with fine radial graduations, major ticks, inner and outer rings, and the heavier delta triangle.
+- `v2/web/app/icon.svg` is the simplified, larger-stroke browser and app icon without fine ticks.
+- `v2/web/public/gelt-delta-maskable.svg` supplies a Carbon-backed mark sized within the maskable safe area.
+- `v2/web/app/manifest.ts` declares the browser-independent app manifest and normal/maskable icons.
+- No external images, fonts, scripts, or new dependencies are used. The change does not alter application or trading behavior.
 
 ## Changed files
 
 - `v2/web/app/icon.svg`
+- `v2/web/app/manifest.ts`
+- `v2/web/public/gelt-delta-master.svg`
+- `v2/web/public/gelt-delta-maskable.svg`
+- `v2/IMPORT-MANIFEST.json`
 - `docs/specs/Gelt-Web-App-Icon.md`
 
 ## Verification evidence
 
-- Python's standard-library XML parser accepted `v2/web/app/icon.svg`.
-- `git diff --check` passed.
+- Python standard-library XML parsing and geometry, palette, transparency, and maskable-background assertions passed for all SVGs.
+- `node v2/scripts/verify-import.mjs`: passed (82 upstream paths and 608 candidate files).
+- `git diff --check`: passed.
 - Hosted CI on the exact reviewed commit: pending.
