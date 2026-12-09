@@ -2,7 +2,7 @@
 type: Specification
 title: Errcheck burn-down stage 37 SQL resource cleanup
 timestamp: 2026-12-09T00:00:00Z
-status: implemented-pending-review
+status: implemented-pending-final-gates
 execution_enabled: false
 ---
 
@@ -31,7 +31,11 @@ Passed focused checks:
 - `golangci-lint run --enable-only errcheck ./pkg/store ./pkg/portfolio` (0 issues)
 - `git diff --check`
 
-Exact-head hosted CI and independent review are required before merge.
+Initial exact-head hosted CI passed for `fc43e6bdff6b399961ce7cb8a67794f6262534e1`
+(run 460, Actions run `48373277541`). The independent functional and
+adversarial reviews of that head reported no blocker/high findings. This
+closeout update changes the head, so fresh final review and hosted CI remain
+required before merge.
 
 ## Changed files
 
