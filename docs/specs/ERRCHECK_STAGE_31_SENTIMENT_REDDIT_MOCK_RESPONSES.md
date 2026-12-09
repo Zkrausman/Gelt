@@ -2,7 +2,7 @@
 type: Specification
 title: Errcheck burn-down stage 31 sentiment Reddit mock responses
 timestamp: 2026-12-08T00:00:00Z
-status: implemented-pending-review
+status: implemented-pending-final-review
 execution_enabled: false
 ---
 
@@ -50,8 +50,15 @@ temporary 4 GiB memory/512 MiB swap cgroup reached its swap limit and sustained
 memory pressure rose. This is incomplete local evidence, not a passing full
 race result. Local `govulncheck ./...` exited 3 on Go 1.26.8 with reachable
 standard-library advisories fixed in Go 1.26.11; repository CI uses Go
-1.26.11. Exact-head hosted CI remains required. The earlier uncapped errcheck
-inventory contained 77 findings on master `178a263b2a1c54798bbeeca48b1df0abf36a1813`.
+1.26.11. The earlier uncapped errcheck inventory contained 77 findings on
+master `178a263b2a1c54798bbeeca48b1df0abf36a1813`.
+
+Hosted CI passed on code head
+`f0a90bda386a7cdc52e6b616db10ff66256c56fe` (run 48360988733): lint,
+vulnerability check, build, tests, bounded numerical fuzz targets, and vet.
+Independent functional and adversarial reviews of that code head reported no
+blocker/high findings. This closeout update requires final exact-head review
+and verification before merge.
 
 ## Changed files
 
