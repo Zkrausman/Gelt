@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -46,7 +47,9 @@ func NewStore(dsn string) (*Store, error) {
 	store := &Store{db: db}
 
 	if err := store.migrate(); err != nil {
-		store.Close()
+		if closeErr := store.Close(); closeErr != nil {
+			return nil, fmt.Errorf("failed to run migrations: %w", errors.Join(err, fmt.Errorf("failed to close database: %w", closeErr)))
+		}
 		return nil, fmt.Errorf("failed to run migrations: %w", err)
 	}
 
@@ -144,28 +147,32 @@ func (s *Store) InsertDynamicStrategy(id string, definition []byte) error {
 }
 
 // GetDynamicStrategies retrieves all dynamic strategies.
-func (s *Store) GetDynamicStrategies() (map[string][]byte, error) {
+func (s *Store) GetDynamicStrategies() (results map[string][]byte, retErr error) {
 	query := `SELECT id, definition FROM dynamic_strategies`
 	rows, err := s.db.Query(query)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			retErr = errors.Join(retErr, fmt.Errorf("failed to close dynamic strategy rows: %w", err))
+		}
+	}()
 
-	strategies := make(map[string][]byte)
+	results = make(map[string][]byte)
 	for rows.Next() {
 		var id, definition string
 		if err := rows.Scan(&id, &definition); err != nil {
 			return nil, err
 		}
-		strategies[id] = []byte(definition)
+		results[id] = []byte(definition)
 	}
 
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 
-	return strategies, nil
+	return results, nil
 }
 
 // DeleteDynamicStrategy removes a dynamic strategy by ID.

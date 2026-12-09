@@ -2,7 +2,7 @@ package portfolio
 
 import (
 	"database/sql"
-	"log"
+	"log/slog"
 	"sync"
 )
 
@@ -36,10 +36,14 @@ func (r *Rebalancer) UpdateWeights() {
 
 	rows, err := r.db.Query(query)
 	if err != nil {
-		log.Printf("Rebalancer failed to query trades: %v", err)
+		slog.Warn("failed to query trades for portfolio rebalancer", "error", err)
 		return
 	}
-	defer rows.Close()
+	defer func() {
+		if err := rows.Close(); err != nil {
+			slog.Warn("failed to close portfolio rebalancer rows", "error", err)
+		}
+	}()
 
 	newWeights := make(map[string]float64)
 
@@ -47,7 +51,7 @@ func (r *Rebalancer) UpdateWeights() {
 		var plan string
 		var pnl float64
 		if err := rows.Scan(&plan, &pnl); err != nil {
-			log.Printf("Rebalancer failed to scan row: %v", err)
+			slog.Warn("failed to scan portfolio rebalancer row", "error", err)
 			continue
 		}
 
@@ -60,7 +64,7 @@ func (r *Rebalancer) UpdateWeights() {
 	}
 
 	if err := rows.Err(); err != nil {
-		log.Printf("Rebalancer rows error: %v", err)
+		slog.Warn("portfolio rebalancer rows failed", "error", err)
 		return
 	}
 
