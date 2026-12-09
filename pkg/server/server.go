@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"net/http"
 	"os"
@@ -118,7 +119,9 @@ func (s *TelemetryServer) handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(status)
+	if err := json.NewEncoder(w).Encode(status); err != nil {
+		slog.Warn("failed to encode health response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handleRegime(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +143,9 @@ func (s *TelemetryServer) handleRegime(w http.ResponseWriter, r *http.Request) {
 		"available_plans":    planNames,
 	}
 
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode regime response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handleRisk(w http.ResponseWriter, r *http.Request) {
@@ -176,7 +181,9 @@ func (s *TelemetryServer) handleRisk(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode risk response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
@@ -200,7 +207,9 @@ func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	json.NewEncoder(w).Encode(perf)
+	if err := json.NewEncoder(w).Encode(perf); err != nil {
+		slog.Warn("failed to encode shadow response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handleFeatures(w http.ResponseWriter, r *http.Request) {
