@@ -1422,7 +1422,10 @@ func main() {
 		fmt.Printf("Starting Gelt Quant Dashboard on http://%s\n", addr)
 		srv.StartAsync()
 		time.Sleep(500 * time.Millisecond)
-		openBrowser("http://" + addr)
+		if err := openBrowser("http://" + addr); err != nil {
+			logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+			logger.Warn("failed to open dashboard browser", "error", err)
+		}
 		select {}
 
 	default:

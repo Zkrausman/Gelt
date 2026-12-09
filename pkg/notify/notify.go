@@ -190,7 +190,11 @@ func (d *WebhookDispatcher) send(payload WebhookPayload) {
 		log.Printf("[NOTIFY ERROR] Webhook dispatch failed: %v", err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			log.Printf("[NOTIFY ERROR] Failed to close webhook response body: %v", err)
+		}
+	}()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		log.Printf("[NOTIFY ERROR] Webhook responded with status: %d", resp.StatusCode)

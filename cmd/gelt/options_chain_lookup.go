@@ -27,12 +27,17 @@ func readOptionsPaperEnv() (optionsPaperConfig, error) {
 	return loadOptionsPaperEnv(".env")
 }
 
-func loadOptionsPaperEnv(path string) (optionsPaperConfig, error) {
+func loadOptionsPaperEnv(path string) (credentials optionsPaperConfig, retErr error) {
 	f, err := openOfflineCSV(path)
 	if err != nil {
 		return optionsPaperConfig{}, errOptionsPaperEnv
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			credentials = optionsPaperConfig{}
+			retErr = errOptionsPaperEnv
+		}
+	}()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return optionsPaperConfig{}, errOptionsPaperEnv
