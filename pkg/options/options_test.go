@@ -92,6 +92,7 @@ func TestValidateOptionTradeRejectsInvalidNumericLimits(t *testing.T) {
 		{name: "infinite IV limit", mutate: func(l *OptionsRiskLimits) { l.MaxImpliedVolPct = math.Inf(1) }},
 		{name: "negative DTE limit", mutate: func(l *OptionsRiskLimits) { l.MinDTE = -1 }},
 		{name: "zero contract limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractsPerTrade = 0 }},
+		{name: "negative contract limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractsPerTrade = -1 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			limits := DefaultOptionsRiskLimits()
