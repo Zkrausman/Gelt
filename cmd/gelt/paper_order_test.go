@@ -6,9 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"gelt/pkg/broker"
+	"gelt/pkg/shadow"
 )
 
 func TestPaperOrderCLIGate(t *testing.T) {
@@ -162,5 +165,44 @@ func TestPaperOrderCLICancelFailsWhileOrderRemainsOpen(t *testing.T) {
 		}, nil, func(string, string, string) (paperOrderLifecycle, error) { return lifecycle, nil })
 	if code == 0 || lifecycle.status != 3 || out.Len() != 0 || diagnostic.Len() == 0 {
 		t.Fatalf("pending cancellation reported success: code=%d polls=%d stdout=%q stderr=%q", code, lifecycle.status, out.String(), diagnostic.String())
+	}
+}
+
+func TestPaperOrderPaperLifecycleSharesRunnerLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "journals", "shadow_journal.json")
+	store := shadow.NewStore(path, "")
+	locked := make(chan struct{})
+	release := make(chan struct{})
+	lockResult := make(chan error, 1)
+	go func() {
+		lockResult <- store.WithPaperRunnerLock(func() error {
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	<-locked
+	var wait sync.WaitGroup
+	wait.Add(1)
+	completed := make(chan int, 1)
+	go func() {
+		defer wait.Done()
+		completed <- runPaperOrderWithStateLock([]string{"--submit-paper", "--confirm-paper"}, func() (*shadow.Store, error) {
+			return shadow.NewStore(path, ""), nil
+		}, nil, func() int { return 0 })
+	}()
+	select {
+	case <-completed:
+		close(release)
+		t.Fatal("paper-order lifecycle bypassed the shared runner lock")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	if code := <-completed; code != 0 {
+		t.Fatalf("locked lifecycle returned %d", code)
+	}
+	wait.Wait()
+	if err := <-lockResult; err != nil {
+		t.Fatal(err)
 	}
 }

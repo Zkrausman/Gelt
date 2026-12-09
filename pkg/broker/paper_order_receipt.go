@@ -208,20 +208,19 @@ func LoadPaperOrderReceipt(path string) (PaperOrderReceipt, error) {
 
 // UpdatePaperOrderReceipt performs a bounded compare-and-replace. It rejects
 // a stale writer, changed identity, or decreasing cumulative fill quantity.
-func UpdatePaperOrderReceipt(path string, expected, next PaperOrderReceipt) error {
+func UpdatePaperOrderReceipt(path string, expected, next PaperOrderReceipt) (result error) {
 	if path == "" || validatePaperReceipt(expected) != nil || validatePaperReceipt(next) != nil || !validPaperReceiptProgress(expected, next) {
 		return ErrPaperOrderJournal
 	}
-	lock, err := os.OpenFile(path+".update-lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) // #nosec G304 -- derived exclusively from the caller-selected journal path; exclusive creation fails closed.
+	unlock, err := lockPaperOrderReceipt(path)
 	if err != nil {
 		return ErrPaperOrderJournal
 	}
-	lockName := lock.Name()
-	if err := lock.Close(); err != nil {
-		_ = os.Remove(lockName)
-		return ErrPaperOrderJournal
-	}
-	defer func() { _ = os.Remove(lockName) }()
+	defer func() {
+		if unlockErr := unlock(); result == nil && unlockErr != nil {
+			result = ErrPaperOrderJournal
+		}
+	}()
 	current, err := LoadPaperOrderReceipt(path)
 	if err != nil || !reflect.DeepEqual(current, expected) {
 		return ErrPaperOrderJournal

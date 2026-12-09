@@ -325,6 +325,30 @@ func TestPaperOrderJournalUpdateIsCompareAndReplace(t *testing.T) {
 	}
 }
 
+func TestPaperOrderJournalRecoversFromAbandonedUpdateLockFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "order.json")
+	request := paperTestRequest()
+	intent := newPaperReceipt(&request, nil)
+	if err := SavePaperOrderReceipt(path, intent); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".update-lock", nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	observation, err := decodePaperOrder([]byte(paperOrderExample))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := newPaperReceipt(&request, &observation)
+	if err := UpdatePaperOrderReceipt(path, intent, next); err != nil {
+		t.Fatalf("stale lock marker stranded the journal: %v", err)
+	}
+	got, err := LoadPaperOrderReceipt(path)
+	if err != nil || got.Observation == nil || got.Observation.OrderID != paperTestID {
+		t.Fatalf("receipt did not recover: got=%+v err=%v", got, err)
+	}
+}
+
 func TestPaperOrderMultilegAndReject(t *testing.T) {
 	r := paperTestRequest()
 	r.LimitPrice = -1.25

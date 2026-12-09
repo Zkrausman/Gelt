@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"gelt/pkg/broker"
+	"gelt/pkg/shadow"
 )
 
 const paperOrderHelp = `Usage: gelt paper-order [--dry-run] REQUEST.json
@@ -67,7 +68,49 @@ func submitPaperOrder(ctx context.Context, base, key, secret, path string, r bro
 }
 
 func runPaperOrder(args []string, out, diagnostic io.Writer) int {
-	return runPaperOrderCommandWithLifecycle(context.Background(), args, out, diagnostic, os.Getenv, submitPaperOrder, newPaperOrderLifecycle)
+	return runPaperOrderWithStateLock(args, defaultPaperRunnerStore, diagnostic, func() int {
+		return runPaperOrderCommandWithLifecycle(context.Background(), args, out, diagnostic, os.Getenv, submitPaperOrder, newPaperOrderLifecycle)
+	})
+}
+
+func paperOrderNeedsRunnerLock(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "--submit-paper", "--status-paper", "--reconcile-paper", "--cancel-paper":
+		return true
+	default:
+		return false
+	}
+}
+
+func runPaperOrderWithStateLock(args []string, storeFactory func() (*shadow.Store, error), diagnostic io.Writer, run func() int) int {
+	if run == nil {
+		return 1
+	}
+	if !paperOrderNeedsRunnerLock(args) {
+		return run()
+	}
+	store, err := paperRunnerStoreFromFactory(storeFactory)
+	if err != nil {
+		if diagnostic != nil {
+			_, _ = io.WriteString(diagnostic, "paper-order: paper_state_unavailable\n")
+		}
+		return 1
+	}
+	code := 1
+	err = store.WithPaperRunnerLock(func() error {
+		code = run()
+		return nil
+	})
+	if err != nil {
+		if diagnostic != nil {
+			_, _ = io.WriteString(diagnostic, "paper-order: paper_state_unavailable\n")
+		}
+		return 1
+	}
+	return code
 }
 
 func runPaperOrderCommand(ctx context.Context, args []string, out, diagnostic io.Writer, getenv func(string) string, submit paperOrderSubmit) int {

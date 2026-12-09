@@ -256,8 +256,10 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 		if err != nil {
 			return err
 		}
-		if _, err = paperOpenOrderCount(open); err != nil {
-			return err
+		if !selection.killSwitch {
+			if _, err = paperOpenOrderCount(open); err != nil {
+				return err
+			}
 		}
 		if controlErr == nil && control.Initialized && control.AccountID != account.ID {
 			return shadow.ErrPaperRunnerControl
@@ -302,17 +304,12 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 		}
 		if selection.killSwitch || selection.clearKillSwitch || selection.resetPaperBreaker {
 			if selection.killSwitch {
-				_, err := cancelOpenPaperOrders(ctx, client, open, store)
-				if err != nil {
+				if err := cancelAllOpenPaperOrders(ctx, client, open, store); err != nil {
 					return err
-				}
-				left, err := client.ListOpen(ctx)
-				if err != nil || len(left) != 0 {
-					return shadow.ErrPaperRunnerControl
 				}
 				receipt = shadowRunnerReceipt{Mode: "paper", DataBasis: "alpaca_paper_account", EvaluatedAt: nowUTC,
 					OrderSubmitted: false, Interpretation: "kill_switch_latched_and_open_orders_cancelled", RiskStatus: "limit_exceeded",
-					BreakerStatus: "clear", LockoutStatus: "halted", PaperEndpointVerified: true}
+					BreakerStatus: statusWord(control.BreakerTripped), LockoutStatus: "halted", PaperEndpointVerified: true}
 				return nil
 			}
 			if selection.resetPaperBreaker {
@@ -353,7 +350,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 	return emitShadowRunnerReceipt(stdout, stderr, receipt)
 }
 
-func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunnerRiskStateInput, riskRaw []byte, limits shadow.PaperRunnerRiskLimits, report scanSpreadReport, reportRaw []byte, at time.Time, getenv func(string) string, clientFactory shadowRunnerPaperClientFactory, storeFactory func() (*shadow.Store, error), stdout, stderr interface {
+func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunnerRiskStateInput, riskRaw []byte, limits shadow.PaperRunnerRiskLimits, report scanSpreadReport, reportRaw []byte, at time.Time, now func() time.Time, getenv func(string) string, clientFactory shadowRunnerPaperClientFactory, storeFactory func() (*shadow.Store, error), stdout, stderr interface {
 	Write([]byte) (int, error)
 }) int {
 	client, err := paperRunnerClientFromEnvironment(getenv, clientFactory)
@@ -422,7 +419,14 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if err != nil {
 			return err
 		}
-		session, err := paperSessionDate(at)
+		evaluationAt := at
+		if now != nil {
+			evaluationAt = now().UTC()
+		}
+		if evaluationAt.IsZero() {
+			return shadow.ErrPaperRunnerControl
+		}
+		session, err := paperSessionDate(evaluationAt)
 		if err != nil {
 			return err
 		}
@@ -432,7 +436,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if equity > control.HighWaterEquityUSD {
 			control.HighWaterEquityUSD = equity
 		}
-		control.UpdatedAt = at.UTC()
+		control.UpdatedAt = evaluationAt
 		if err := store.SavePaperRunnerControl(control); err != nil {
 			return err
 		}
@@ -453,6 +457,9 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			if len(positions) != 0 {
 				reasons = appendReason(reasons, "existing_positions_unpriced")
 			}
+			if len(open) != 0 {
+				reasons = appendReason(reasons, "existing_open_orders_unpriced")
+			}
 			if result.ID == selection.structureID {
 				selectedFound = true
 				request, requestedRisk, err = buildPaperOrderRequest(result, selection.quantity, selection.limitPrice, reportRaw)
@@ -463,7 +470,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 					reasons = appendReason(reasons, "paper_order_request_invalid")
 				}
 			}
-			gate := shadow.EvaluatePaperRunnerGate(at, gateState, limits, candidate)
+			gate := shadow.EvaluatePaperRunnerGate(evaluationAt, gateState, limits, candidate)
 			if len(reasons) != 0 {
 				gate.Allowed = false
 				gate.RiskStatus = "limit_exceeded"
@@ -483,7 +490,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if !selectedFound {
 			return shadow.ErrPaperRunnerControl
 		}
-		if !quoteSnapshotCurrent(report.Chain.AsOf, at, limits.MaxQuoteAge) {
+		if !quoteSnapshotCurrent(report.Chain.AsOf, evaluationAt, limits.MaxQuoteAge) {
 			selectedAllowed = false
 			selectedGate.Allowed = false
 			selectedGate.RiskStatus = "limit_exceeded"
@@ -498,7 +505,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if breakerTripped {
 			control.BreakerTripped = true
 			control.LockoutLatched, control.LockoutReason = true, "breaker_tripped"
-			control.UpdatedAt = at.UTC()
+			control.UpdatedAt = evaluationAt
 			if err := store.SavePaperRunnerControl(control); err != nil {
 				return err
 			}
@@ -513,12 +520,12 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if err != nil {
 			return err
 		}
-		observation, err := appendShadowRunnerObservationWithStore(store, reportRaw, idempotency, selectedGate.RiskStatus, selectedGate.CircuitBreakerStatus, at)
+		observation, err := appendShadowRunnerObservationWithStore(store, reportRaw, idempotency, selectedGate.RiskStatus, selectedGate.CircuitBreakerStatus, evaluationAt)
 		if err != nil {
 			return err
 		}
 		receipt = shadowRunnerReceipt{
-			DataBasis: "alpaca_paper_account_and_caller_supplied_market_inputs", Mode: "paper", EvaluatedAt: at,
+			DataBasis: "alpaca_paper_account_and_caller_supplied_market_inputs", Mode: "paper", EvaluatedAt: evaluationAt,
 			OrderSubmitted: false, Interpretation: "paper_order_lifecycle; bounded risk gates apply",
 			RiskStatus: selectedGate.RiskStatus, BreakerStatus: selectedGate.CircuitBreakerStatus,
 			LockoutStatus: selectedGate.LockoutStatus, Candidates: gateReceipts,
@@ -526,18 +533,11 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			PaperEndpointVerified: true, OrderSubmissionState: "blocked_by_pretrade_gate",
 		}
 		if breakerTripped {
-			if _, err := cancelOpenPaperOrders(ctx, client, open, store); err != nil {
+			if err := cancelAllOpenPaperOrders(ctx, client, open, store); err != nil {
 				return err
-			}
-			left, err := client.ListOpen(ctx)
-			if err != nil || len(left) != 0 {
-				return shadow.ErrPaperRunnerControl
 			}
 		}
 		if !selectedAllowed || control.LockoutLatched || control.BreakerTripped {
-			return nil
-		}
-		if riskInput.ObservedAt.After(at) || at.Sub(riskInput.ObservedAt) > limits.MaxStateAge || !riskInput.Healthy {
 			return nil
 		}
 		orderPath, err := paperOrderJournalPathForStore(request.ClientOrderID, store)
@@ -564,10 +564,72 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		} else if !os.IsNotExist(statErr) {
 			return broker.ErrPaperOrderJournal
 		}
+		finalAccount, err := client.ReadAccount(ctx)
+		if err != nil {
+			return err
+		}
+		accountReadAt := paperRunnerClockNow(now, evaluationAt)
+		finalEquity, err := paperAccountEquity(finalAccount)
+		if err != nil {
+			return err
+		}
+		finalPositions, err := client.ReadPositions(ctx)
+		if err != nil {
+			return err
+		}
+		positionsReadAt := paperRunnerClockNow(now, evaluationAt)
+		finalOpen, err := client.ListOpen(ctx)
+		if err != nil {
+			return err
+		}
+		openOrdersReadAt := paperRunnerClockNow(now, evaluationAt)
+		finalAt := paperRunnerClockNow(now, evaluationAt)
+		finalReasons := make([]string, 0, 4)
+		if finalAccount.ID != control.AccountID || !paperEquityMatches(equity, finalEquity) {
+			finalReasons = appendReason(finalReasons, "final_preflight_account_changed")
+		}
+		if len(finalPositions) != 0 {
+			finalReasons = appendReason(finalReasons, "final_preflight_positions_present")
+		}
+		if len(finalOpen) != 0 {
+			finalReasons = appendReason(finalReasons, "final_preflight_open_orders")
+		}
+		if !riskInput.Healthy || riskInput.ObservedAt.After(finalAt) || finalAt.Sub(riskInput.ObservedAt) > limits.MaxStateAge ||
+			!quoteSnapshotCurrent(report.Chain.AsOf, finalAt, limits.MaxQuoteAge) ||
+			!paperRunnerControlFresh(control, control.AccountID, finalAt, limits.MaxStateAge) ||
+			!paperSnapshotReadFresh(accountReadAt, finalAt, limits.MaxStateAge) ||
+			!paperSnapshotReadFresh(positionsReadAt, finalAt, limits.MaxStateAge) ||
+			!paperSnapshotReadFresh(openOrdersReadAt, finalAt, limits.MaxStateAge) {
+			finalReasons = appendReason(finalReasons, "risk_state_stale_before_submit")
+		}
+		if len(finalReasons) != 0 {
+			if err := blockPaperRunnerAtFinalPreflight(store, reportRaw, riskRaw, selection.structureID, gateReceipts, &selectedGate, &receipt, finalReasons, finalAt); err != nil {
+				return err
+			}
+			return nil
+		}
 		control.ReconciliationPending, control.PendingClientOrderID = true, request.ClientOrderID
-		control.UpdatedAt = at.UTC()
+		control.UpdatedAt = finalAt
 		if err := store.SavePaperRunnerControl(control); err != nil {
 			return err
+		}
+		submitAt := paperRunnerClockNow(now, finalAt)
+		if riskInput.ObservedAt.After(submitAt) || submitAt.Sub(riskInput.ObservedAt) > limits.MaxStateAge ||
+			!quoteSnapshotCurrent(report.Chain.AsOf, submitAt, limits.MaxQuoteAge) ||
+			!paperRunnerControlFresh(control, control.AccountID, submitAt, limits.MaxStateAge) ||
+			!paperSnapshotReadFresh(accountReadAt, submitAt, limits.MaxStateAge) ||
+			!paperSnapshotReadFresh(positionsReadAt, submitAt, limits.MaxStateAge) ||
+			!paperSnapshotReadFresh(openOrdersReadAt, submitAt, limits.MaxStateAge) {
+			control.ReconciliationPending, control.PendingClientOrderID = false, ""
+			control.UpdatedAt = submitAt
+			if err := store.SavePaperRunnerControl(control); err != nil {
+				return err
+			}
+			if err := blockPaperRunnerAtFinalPreflight(store, reportRaw, riskRaw, selection.structureID, gateReceipts, &selectedGate, &receipt,
+				[]string{"risk_state_stale_before_submit"}, submitAt); err != nil {
+				return err
+			}
+			return nil
 		}
 		order, submitErr := client.SubmitJournaled(ctx, orderPath, request)
 		if submitErr != nil {
@@ -575,7 +637,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			// send another POST from this path.
 			order, err = client.ReconcileJournaled(ctx, orderPath, request.ClientOrderID)
 			if err != nil {
-				_ = store.LatchPaperRunnerLockout(at, "reconciliation_unhealthy")
+				_ = store.LatchPaperRunnerLockout(submitAt, "reconciliation_unhealthy")
 				return submitErr
 			}
 			receipt.OrderSubmissionState = "reconciled_after_ambiguous_submit"
@@ -587,14 +649,14 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if observeErr == nil {
 			receipt.PaperOrder = &observed
 			control.ReconciliationPending, control.PendingClientOrderID = false, ""
-			control.UpdatedAt = at.UTC()
+			control.UpdatedAt = submitAt
 			if err := store.SavePaperRunnerControl(control); err != nil {
 				return err
 			}
 			receipt.OrderSubmissionState = "status_observed"
 		} else {
 			receipt.OrderSubmissionState = "status_unavailable_reconciliation_pending"
-			_ = store.LatchPaperRunnerLockout(at, "reconciliation_unhealthy")
+			_ = store.LatchPaperRunnerLockout(submitAt, "reconciliation_unhealthy")
 		}
 		return nil
 	})
@@ -613,6 +675,71 @@ func runnerPaperRiskSnapshotHealthy(state shadowRunnerRiskStateInput, paperEquit
 	}
 	tolerance := math.Max(0.01, paperEquity*1e-6)
 	return math.Abs(state.EquityUSD-paperEquity) <= tolerance
+}
+
+func paperRunnerClockNow(now func() time.Time, fallback time.Time) time.Time {
+	if now == nil {
+		return fallback.UTC()
+	}
+	return now().UTC()
+}
+
+func paperSnapshotReadFresh(observedAt, now time.Time, maxAge time.Duration) bool {
+	return !observedAt.IsZero() && !observedAt.After(now) && now.Sub(observedAt) <= maxAge
+}
+
+func paperEquityMatches(before, after float64) bool {
+	if !finiteScanSpreadValue(before) || !finiteScanSpreadValue(after) {
+		return false
+	}
+	return math.Abs(before-after) <= math.Max(0.01, before*1e-6)
+}
+
+func blockPaperRunnerAtFinalPreflight(store *shadow.Store, reportRaw, riskRaw []byte, structureID string,
+	candidates []shadowRunnerCandidateReceipt, selectedGate *shadow.PaperRunnerGate, receipt *shadowRunnerReceipt,
+	reasons []string, at time.Time) error {
+	if selectedGate == nil || receipt == nil || len(reasons) == 0 {
+		return shadow.ErrPaperRunnerControl
+	}
+	status := "limit_exceeded"
+	for _, reason := range reasons {
+		if reason == "risk_state_stale_before_submit" {
+			status = "unavailable"
+			selectedGate.CircuitBreakerStatus = "unavailable"
+			break
+		}
+	}
+	selectedGate.Allowed = false
+	selectedGate.RiskStatus = status
+	for _, reason := range reasons {
+		selectedGate.Reasons = appendReason(selectedGate.Reasons, reason)
+	}
+	for i := range candidates {
+		if candidates[i].ID == structureID {
+			candidates[i].ChecksPassed = false
+			candidates[i].RiskStatus = status
+			candidates[i].CircuitBreakerStatus = selectedGate.CircuitBreakerStatus
+			candidates[i].Reasons = append([]string(nil), selectedGate.Reasons...)
+		}
+	}
+	*receipt = shadowRunnerReceipt{
+		DataBasis: receipt.DataBasis, Mode: receipt.Mode, EvaluatedAt: at,
+		OrderSubmitted: false, Interpretation: receipt.Interpretation,
+		RiskStatus: status, BreakerStatus: selectedGate.CircuitBreakerStatus,
+		LockoutStatus: selectedGate.LockoutStatus, Candidates: candidates,
+		RoundTripVerified: true, PaperEndpointVerified: receipt.PaperEndpointVerified,
+		OrderSubmissionState: "blocked_final_preflight",
+	}
+	idempotency, err := shadowRunnerIdempotencyKey(reportRaw, riskRaw, candidates)
+	if err != nil {
+		return err
+	}
+	observation, err := appendShadowRunnerObservationWithStore(store, reportRaw, idempotency, status, selectedGate.CircuitBreakerStatus, at)
+	if err != nil {
+		return err
+	}
+	receipt.ObservationID, receipt.AlreadyPresent, receipt.RoundTripVerified = observation.ID, observation.AlreadyPresent, true
+	return nil
 }
 
 func statusWord(halted bool) string {
@@ -699,4 +826,36 @@ func cancelOpenPaperOrders(ctx context.Context, client shadowRunnerPaperClient, 
 		results = append(results, result)
 	}
 	return results, nil
+}
+
+const paperRunnerMaxKillSwitchPages = 100
+
+// cancelAllOpenPaperOrders drains one bounded provider page at a time. Unlike
+// new-order preflight, a full page is work to cancel, not a reason to stop.
+func cancelAllOpenPaperOrders(ctx context.Context, client shadowRunnerPaperClient, open []broker.PaperOrderReceipt, store *shadow.Store) error {
+	for page := 0; page < paperRunnerMaxKillSwitchPages; page++ {
+		if len(open) == 0 {
+			return nil
+		}
+		if len(open) > 50 {
+			return shadow.ErrPaperRunnerControl
+		}
+		canceled, err := cancelOpenPaperOrders(ctx, client, open, store)
+		if err != nil {
+			return err
+		}
+		for _, order := range canceled {
+			if order.Observation == nil || paperOrderStatusOpen(order.Observation.Status) {
+				return shadow.ErrPaperRunnerControl
+			}
+		}
+		open, err = client.ListOpen(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	return shadow.ErrPaperRunnerControl
 }

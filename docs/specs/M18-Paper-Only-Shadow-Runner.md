@@ -59,9 +59,11 @@ lookup or subsequent status observation is unavailable, the runner preserves
 the pending ID and latches a reconciliation lockout.
 
 `--kill-switch` latches the durable halt before listing, canceling, and
-reconciling all listed open option orders. Cancellation is recorded in each
-per-order journal and confirmed by status polling plus a final empty open-order
-list. `--clear-kill-switch` requires no open orders and no pending
+reconciling all open option orders. A full 50-order page is drained a page at
+a time, up to 100 pages; cancellation is recorded in each per-order journal
+and confirmed by status polling plus a final empty open-order list. Breaker
+trips use the same bounded cancellation drain. `--clear-kill-switch` requires
+no open orders and no pending
 reconciliation. A daily/drawdown breaker remains latched until explicit
 `--reset-paper-breaker` on a later New York session with no open orders or
 pending reconciliation; the new session baseline uses the current paper
@@ -75,7 +77,12 @@ state. The adapter bounds provider bodies and open-order pages, rejects
 malformed or unsupported order evidence, and never retries a POST. A full
 50-order page is treated as incomplete and blocks a new submission. Paper
 receipts retain M13's sanitized request/observation grammar; no synthetic fill,
-shadow trade, P&L, or real-account claim is produced.
+shadow trade, P&L, or real-account claim is produced. Gelt's explicit paper
+order lifecycle commands share the runner's local process lock. The runner
+also rereads the account, positions, and open orders before submission and
+rechecks the age of all safety inputs immediately before the POST. Activity
+created directly at Alpaca after that last snapshot remains outside the local
+lock and can race the request; detected changes block the order.
 
 # Changed files
 
@@ -87,6 +94,8 @@ shadow trade, P&L, or real-account claim is produced.
 - `pkg/shadow/observation_journal.go`: shared append-and-round-trip observation
   persistence used by M18 and the existing shadow cycle.
 - `pkg/broker/paper_order_receipt.go`,
+  `pkg/broker/paper_order_receipt_lock_unix.go`,
+  `pkg/broker/paper_order_receipt_lock_windows.go`,
   `pkg/broker/alpaca_paper_positions.go`,
   `pkg/broker/alpaca_paper_order_test.go`,
   `pkg/broker/alpaca_paper_positions_test.go`: bounded journal loading,
@@ -98,11 +107,27 @@ shadow trade, P&L, or real-account claim is produced.
   CLI parsing, M29/M30 composition, paper preflight, order lifecycle, durable
   state transitions, and mocked runner coverage.
 - `cmd/gelt/paper_order.go`, `cmd/gelt/paper_order_test.go`: explicit
-  status/reconcile/cancel CLI lifecycle wiring; cancellation exits
-  unsuccessfully while the last observed status remains nonterminal.
+  status/reconcile/cancel CLI lifecycle wiring, shared process lock, and
+  cancellation terminal-status requirement.
 - `cmd/gelt/main.go`, `cmd/gelt/offline_help.go`: command dispatch and help.
 - `cmd/gelt/shadow_cycle.go`: shared observation persistence.
 - This specification.
+
+# Review remediation dispositions
+
+The first independent review passes identified stale account exposure, missing
+durable caller lockout, omitted unfilled-order exposure, incomplete kill-switch
+handling for a full provider page, a crash-stranded receipt update lock, a
+breaker receipt that could report clear, a CLI/runner submission race, and
+risk/quote freshness that could expire before POST. Each was reproduced or
+covered by a regression before remediation. M18 now blocks all new entries
+when broker positions or open orders exist, durably latches risk lockout,
+drains full kill-switch and breaker cancellation pages with a 100-page bound,
+uses process-released per-order journal locks, reports the persisted breaker,
+serializes Gelt paper lifecycle commands through the runner lock, and rechecks
+account/position/order snapshots plus risk, quote, and control freshness
+immediately before submission. The standalone paper-order cancel command also
+fails unless it observes a terminal order status.
 
 # Verification evidence
 

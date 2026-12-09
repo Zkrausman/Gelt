@@ -34,9 +34,12 @@ observation. Default mode is dry-run and never reads credentials or submits an
 order. Explicit paper mode requires both --paper and --confirm-paper, selects
 one structure and a caller-supplied day-limit price. It submits a broker order
 only after all gates pass and requires an initialized fresh paper-runner
-control state and an empty Alpaca paper positions list. Existing account
-positions block new orders because M18 does not estimate their combined
-exposure. Initialization reads the paper account and writes the initial
+control state, no open paper orders, and an empty Alpaca paper positions list.
+Existing orders and account positions block new orders because M18 does not
+estimate their combined exposure. The runner rereads account, positions, and
+open orders immediately before submission and rechecks quote, risk, and
+control-state age. Gelt paper-order lifecycle commands share the same local
+paper-runner lock. Initialization reads the paper account and writes the initial
 baseline without submitting an order. Paper mode requires the exact Alpaca
 paper URL and private APCA credentials in the process environment. Risk state
 must be fresh and healthy; stale/crossed quotes, breached limits, a breaker,
@@ -392,7 +395,7 @@ func runShadowRunnerAtWithDependencies(args []string, stdout, stderr io.Writer, 
 		return fail("clock_unavailable")
 	}
 	if selection.mode == "paper" {
-		return runShadowRunnerPaper(selection, state, stateRaw, limits, spreadReport, reportRaw, evaluatedAt, getenv, clientFactory, storeFactory, stdout, stderr)
+		return runShadowRunnerPaper(selection, state, stateRaw, limits, spreadReport, reportRaw, evaluatedAt, now, getenv, clientFactory, storeFactory, stdout, stderr)
 	}
 	receipt := shadowRunnerReceipt{
 		DataBasis: "caller_supplied_unverified", Mode: "dry-run", EvaluatedAt: evaluatedAt, OrderSubmitted: false,

@@ -36,6 +36,7 @@ type runnerFakePaperClient struct {
 	listCalls      atomic.Int32
 	positionReads  atomic.Int32
 	positions      []broker.PaperPosition
+	afterList      func(int32)
 	lastError      string
 }
 
@@ -53,10 +54,15 @@ func (f *runnerFakePaperClient) ReadAccount(context.Context) (broker.PaperAccoun
 }
 
 func (f *runnerFakePaperClient) ListOpen(context.Context) ([]broker.PaperOrderReceipt, error) {
-	f.listCalls.Add(1)
+	call := f.listCalls.Add(1)
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]broker.PaperOrderReceipt(nil), f.open...), nil
+	open := append([]broker.PaperOrderReceipt(nil), f.open...)
+	hook := f.afterList
+	f.mu.Unlock()
+	if hook != nil {
+		hook(call)
+	}
+	return open, nil
 }
 
 func (f *runnerFakePaperClient) ReadPositions(context.Context) ([]broker.PaperPosition, error) {
@@ -225,6 +231,75 @@ func runnerOpenOrderReceipt(status string, filled int64) broker.PaperOrderReceip
 	return receipt
 }
 
+type runnerPagePaperClient struct {
+	*runnerFakePaperClient
+	mu            sync.Mutex
+	page          []broker.PaperOrderReceipt
+	canceled      map[string]bool
+	pageCancels   atomic.Int32
+	pageStatusGet atomic.Int32
+}
+
+func (f *runnerPagePaperClient) ListOpen(context.Context) ([]broker.PaperOrderReceipt, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	open := make([]broker.PaperOrderReceipt, 0, len(f.page))
+	for _, order := range f.page {
+		if !f.canceled[order.Observation.OrderID] {
+			open = append(open, order)
+		}
+	}
+	return open, nil
+}
+
+func (f *runnerPagePaperClient) CancelJournaled(_ context.Context, path string) (broker.PaperOrderReceipt, error) {
+	f.pageCancels.Add(1)
+	prior, err := broker.LoadPaperOrderReceipt(path)
+	if err != nil || prior.Observation == nil {
+		return broker.PaperOrderReceipt{}, broker.ErrPaperOrderJournal
+	}
+	observation := *prior.Observation
+	observation.Status = "pending_cancel"
+	ack := runnerExternalOrderReceipt(observation, true)
+	if err := broker.UpdatePaperOrderReceipt(path, prior, ack); err != nil {
+		return broker.PaperOrderReceipt{}, err
+	}
+	return ack, nil
+}
+
+func (f *runnerPagePaperClient) ObserveJournaled(_ context.Context, path string) (broker.PaperOrderReceipt, error) {
+	f.pageStatusGet.Add(1)
+	prior, err := broker.LoadPaperOrderReceipt(path)
+	if err != nil || prior.Observation == nil {
+		return broker.PaperOrderReceipt{}, broker.ErrPaperOrderJournal
+	}
+	observation := *prior.Observation
+	observation.Status = "canceled"
+	next := runnerExternalOrderReceipt(observation, prior.CancelRequestAcknowledged)
+	if err := broker.UpdatePaperOrderReceipt(path, prior, next); err != nil {
+		return broker.PaperOrderReceipt{}, err
+	}
+	f.mu.Lock()
+	f.canceled[observation.OrderID] = true
+	f.mu.Unlock()
+	return next, nil
+}
+
+func runnerExternalOrderReceipt(observation broker.PaperOrderObservation, cancelAcknowledged bool) broker.PaperOrderReceipt {
+	receipt := broker.PaperOrderReceipt{
+		Source: "ALPACA-PAPER-OBSERVATION", State: "ACKNOWLEDGMENT_RECORDED",
+		RequestedQuantity: observation.Quantity, AcknowledgmentRecorded: true,
+		RecordedFillQuantity: observation.FilledQuantity, Observation: &observation,
+		CancelRequestAcknowledged: cancelAcknowledged,
+	}
+	if observation.FilledQuantity > 0 && observation.FilledQuantity < observation.Quantity {
+		receipt.State = "PARTIAL_FILL_RECORDED"
+	} else if observation.FilledQuantity == observation.Quantity {
+		receipt.State = "FULL_FILL_RECORDED"
+	}
+	return receipt
+}
+
 func paperRunnerCommandFixture(t *testing.T, now time.Time, state shadowRunnerRiskStateInput, home string) []string {
 	t.Helper()
 	if err := os.MkdirAll(home, 0700); err != nil {
@@ -258,7 +333,11 @@ func runnerControlStore(t *testing.T, home string, at time.Time, mutate func(*sh
 	return store
 }
 
-func runPaperRunnerFixture(t *testing.T, args []string, now time.Time, home string, client *runnerFakePaperClient, base string) (int, shadowRunnerReceipt, string) {
+func runPaperRunnerFixture(t *testing.T, args []string, now time.Time, home string, client shadowRunnerPaperClient, base string) (int, shadowRunnerReceipt, string) {
+	return runPaperRunnerFixtureWithClock(t, args, func() time.Time { return now }, home, client, base)
+}
+
+func runPaperRunnerFixtureWithClock(t *testing.T, args []string, now func() time.Time, home string, client shadowRunnerPaperClient, base string) (int, shadowRunnerReceipt, string) {
 	t.Helper()
 	var out, diagnostic bytes.Buffer
 	factoryCalls := 0
@@ -284,7 +363,7 @@ func runPaperRunnerFixture(t *testing.T, args []string, now time.Time, home stri
 	storeFactory := func() (*shadow.Store, error) {
 		return shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), ""), nil
 	}
-	code := runShadowRunnerAtWithDependencies(args, &out, &diagnostic, func() time.Time { return now }, getenv, factory, storeFactory)
+	code := runShadowRunnerAtWithDependencies(args, &out, &diagnostic, now, getenv, factory, storeFactory)
 	var receipt shadowRunnerReceipt
 	if out.Len() != 0 {
 		if err := json.Unmarshal(out.Bytes(), &receipt); err != nil {
@@ -483,12 +562,34 @@ func TestShadowRunnerPaperKillSwitchPreservesBreakerAndCancels(t *testing.T) {
 		control.LockoutReason = "breaker_tripped"
 	})
 	code, receipt, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--kill-switch"}, now, home, client, "https://paper-api.alpaca.markets")
-	if code != 0 || diagnostic != "" || receipt.LockoutStatus != "halted" || client.cancelCalls.Load() != 1 {
+	if code != 0 || diagnostic != "" || receipt.LockoutStatus != "halted" || receipt.BreakerStatus != "halted" || client.cancelCalls.Load() != 1 {
 		t.Fatalf("kill switch failed with a latched breaker: code=%d stderr=%q receipt=%+v cancels=%d", code, diagnostic, receipt, client.cancelCalls.Load())
 	}
 	state, err := store.LoadPaperRunnerControl()
 	if err != nil || !state.BreakerTripped || !state.LockoutLatched || state.LockoutReason != "breaker_tripped" {
 		t.Fatalf("kill switch lost breaker state: %+v err=%v", state, err)
+	}
+}
+
+func TestShadowRunnerPaperKillSwitchDrainsFullOpenOrderPage(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	client := &runnerPagePaperClient{runnerFakePaperClient: newRunnerFakePaperClient(), canceled: make(map[string]bool)}
+	client.page = make([]broker.PaperOrderReceipt, 0, 50)
+	for i := range 50 {
+		request := broker.PaperOrderRequest{ClientOrderID: fmt.Sprintf("existing-page-%02d", i), Quantity: 1, LimitPrice: 1,
+			Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
+		observation := runnerObservationReceipt(request, "new", 0).Observation
+		observation.OrderID = fmt.Sprintf("aaaaaaaa-bbbb-4ccc-8ddd-%012x", i+1)
+		observation.ClientOrderID = request.ClientOrderID
+		client.page = append(client.page, runnerExternalOrderReceipt(*observation, false))
+	}
+	code, receipt, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--kill-switch"}, now, home, client, "https://paper-api.alpaca.markets")
+	remaining, err := client.ListOpen(context.Background())
+	if code != 0 || diagnostic != "" || receipt.LockoutStatus != "halted" || len(remaining) != 0 ||
+		client.pageCancels.Load() != 50 || client.pageStatusGet.Load() != 50 {
+		t.Fatalf("full page did not drain: code=%d stderr=%q remaining=%d cancels=%d status=%d err=%v receipt=%+v",
+			code, diagnostic, len(remaining), client.pageCancels.Load(), client.pageStatusGet.Load(), err, receipt)
 	}
 }
 
@@ -504,6 +605,66 @@ func TestShadowRunnerPaperReadsBrokerPositionsBeforeApplyingPositionCap(t *testi
 	code, receipt, diagnostic := runPaperRunnerFixture(t, args, now, home, client, "https://paper-api.alpaca.markets")
 	if client.positionReads.Load() == 0 || code != 0 || diagnostic != "" || receipt.OrderSubmitted || client.submitCalls.Load() != 0 {
 		t.Fatalf("position cap trusted caller understatement: reads=%d code=%d stderr=%q receipt=%+v submits=%d", client.positionReads.Load(), code, diagnostic, receipt, client.submitCalls.Load())
+	}
+}
+
+func TestShadowRunnerPaperBlocksAdditionalOrderWithUnpricedOpenOrderExposure(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	state := validShadowRunnerState(now)
+	state.Limits.MaxOpenOrders = 10
+	state.ExistingPositionRiskUSD = 0
+	args := paperRunnerCommandFixture(t, now, state, home)
+	runnerControlStore(t, home, now, nil)
+	client := newRunnerFakePaperClient()
+	client.open = []broker.PaperOrderReceipt{runnerOpenOrderReceipt("new", 0)}
+	code, receipt, diagnostic := runPaperRunnerFixture(t, args, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || receipt.OrderSubmitted || client.submitCalls.Load() != 0 ||
+		len(receipt.Candidates) == 0 || !containsRunnerReason(receipt.Candidates[0].Reasons, "existing_open_orders_unpriced") {
+		t.Fatalf("new order ignored existing open-order exposure: code=%d stderr=%q receipt=%+v submits=%d", code, diagnostic, receipt, client.submitCalls.Load())
+	}
+}
+
+func TestShadowRunnerPaperRechecksOpenOrdersImmediatelyBeforeSubmit(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	state := validShadowRunnerState(now)
+	args := paperRunnerCommandFixture(t, now, state, home)
+	runnerControlStore(t, home, now, nil)
+	client := newRunnerFakePaperClient()
+	client.afterList = func(call int32) {
+		if call == 1 {
+			client.mu.Lock()
+			client.open = []broker.PaperOrderReceipt{runnerOpenOrderReceipt("new", 0)}
+			client.mu.Unlock()
+		}
+	}
+	code, receipt, diagnostic := runPaperRunnerFixture(t, args, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || receipt.OrderSubmitted || client.submitCalls.Load() != 0 ||
+		len(receipt.Candidates) == 0 || !containsRunnerReason(receipt.Candidates[0].Reasons, "final_preflight_open_orders") {
+		t.Fatalf("new open order raced the preflight: code=%d stderr=%q receipt=%+v submits=%d", code, diagnostic, receipt, client.submitCalls.Load())
+	}
+}
+
+func TestShadowRunnerPaperRechecksRiskAndQuoteAgeBeforeSubmit(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	state := validShadowRunnerState(now)
+	args := paperRunnerCommandFixture(t, now, state, home)
+	runnerControlStore(t, home, now, nil)
+	client := newRunnerFakePaperClient()
+	var calls atomic.Int32
+	clock := func() time.Time {
+		if calls.Add(1) <= 2 {
+			return now
+		}
+		return now.Add(time.Hour)
+	}
+	code, receipt, diagnostic := runPaperRunnerFixtureWithClock(t, args, clock, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || receipt.OrderSubmitted || client.submitCalls.Load() != 0 ||
+		len(receipt.Candidates) == 0 || !containsRunnerReason(receipt.Candidates[0].Reasons, "risk_state_stale_before_submit") {
+		t.Fatalf("paper inputs expired before submit without a recheck: code=%d stderr=%q receipt=%+v submits=%d clockCalls=%d",
+			code, diagnostic, receipt, client.submitCalls.Load(), calls.Load())
 	}
 }
 
