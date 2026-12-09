@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ import (
 // LoadDirectory returns a bounded JSON bundle containing only recognized
 // direct-child regular files. Every path component and report file is opened
 // without following symbolic links.
-func LoadDirectory(path string) ([]byte, error) {
+func LoadDirectory(path string) (bundleBytes []byte, retErr error) {
 	directoryFD, err := openDirectoryNoSymlinks(path)
 	if err != nil {
 		return nil, ErrInvalidDirectory
@@ -30,7 +31,12 @@ func LoadDirectory(path string) ([]byte, error) {
 		_ = syscall.Close(directoryFD)
 		return nil, ErrInvalidDirectory
 	}
-	defer directory.Close()
+	defer func() {
+		if err := directory.Close(); err != nil {
+			bundleBytes = nil
+			retErr = errors.Join(retErr, fmt.Errorf("close selected report directory: %w", err))
+		}
+	}()
 
 	entries, err := directory.ReadDir(MaxDirectoryEntries + 1)
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -105,7 +111,7 @@ func openDirectoryNoSymlinks(path string) (int, error) {
 	return current, nil
 }
 
-func readRegularFileAt(directoryFD int, name string, maximum int64) ([]byte, error) {
+func readRegularFileAt(directoryFD int, name string, maximum int64) (contents []byte, retErr error) {
 	fileFD, err := syscall.Openat(directoryFD, name, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, ErrUnsafeEntry
@@ -115,7 +121,12 @@ func readRegularFileAt(directoryFD int, name string, maximum int64) ([]byte, err
 		_ = syscall.Close(fileFD)
 		return nil, ErrUnsafeEntry
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			contents = nil
+			retErr = errors.Join(retErr, fmt.Errorf("close report file %q: %w", name, err))
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 {
 		return nil, ErrUnsafeEntry
@@ -123,7 +134,7 @@ func readRegularFileAt(directoryFD int, name string, maximum int64) ([]byte, err
 	if info.Size() > maximum {
 		return nil, ErrTooLarge
 	}
-	contents, err := io.ReadAll(io.LimitReader(file, maximum+1))
+	contents, err = io.ReadAll(io.LimitReader(file, maximum+1))
 	if err != nil {
 		return nil, ErrUnsafeEntry
 	}
