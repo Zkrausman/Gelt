@@ -66,7 +66,11 @@ func (c *XClient) SearchRecent(ctx context.Context, query string, maxResults int
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			slog.Warn("failed to close X search response", "error", err)
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("x api returned status: %d", resp.StatusCode)
