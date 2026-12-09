@@ -90,3 +90,41 @@ func TestRebalancer_ConcurrentUpdates(t *testing.T) {
 		t.Errorf("Expected Strat2 weight to be 1.0, got %f", weight2)
 	}
 }
+
+func TestRebalancerUpdateWeightsUsesRealizedPnLAndFloor(t *testing.T) {
+	s, err := store.NewStore(":memory:")
+	if err != nil {
+		t.Fatalf("create in-memory store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close in-memory store: %v", err)
+		}
+	})
+
+	for _, row := range []struct {
+		plan string
+		pnl  float64
+	}{
+		{plan: "Profitable", pnl: 500},
+		{plan: "LossFloor", pnl: -2000},
+	} {
+		if _, err := s.DB().Exec(`INSERT INTO trades (
+			timestamp, symbol, side, quantity, execution_price, realized_pnl, active_plan, macro_regime
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, time.Date(2026, time.January, 2, 15, 0, 0, 0, time.UTC), "AAPL", "SELL", 1.0, 150.0, row.pnl, row.plan, "BULL"); err != nil {
+			t.Fatalf("insert %s trade: %v", row.plan, err)
+		}
+	}
+
+	rebalancer := NewRebalancer(s.DB())
+	rebalancer.UpdateWeights()
+	if got := rebalancer.GetWeight("Profitable"); got != 1.5 {
+		t.Errorf("profitable plan weight = %v, want 1.5", got)
+	}
+	if got := rebalancer.GetWeight("LossFloor"); got != 0.1 {
+		t.Errorf("loss plan weight = %v, want floor 0.1", got)
+	}
+	if got := rebalancer.GetWeight("NoTrades"); got != 1.0 {
+		t.Errorf("plan without trades weight = %v, want default 1.0", got)
+	}
+}
