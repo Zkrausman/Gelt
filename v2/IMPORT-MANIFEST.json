@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "20d9146ab6756e4542082b6731d52c81b56eaff0524d53c478890bdad2bc2d54",
+      "sha256": "3b64b54c990d9748a197da5fb87f768d18ecbd0a3ee166a6f6793541e658f6ea",
       "reason": "Focused evidence workspace styles; M24 payoff, diagnostics, and horizontally scrollable stress tables."
     },
     {
@@ -4770,7 +4770,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/WorkspaceNavigation.tsx",
-      "sha256": "56f32a5a8b75f072a5aef8e15bd6704deb72b13fddd67ddb87eb7a7d4f4b5797",
+      "sha256": "d915545faa9286ac7803d2d672ba92fd8bf6e4bc47aabc310c940cd555ad6826",
       "reason": "Shared current-page navigation with the M24 payoff/stress and M32 offline options-desk routes; trading-disabled notice retained."
     },
     {
@@ -4778,7 +4778,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "cd789607e132b3edb3aeac9f3d74e167479fd0ad521105cfd1443b620521d6c1",
+      "sha256": "76aa4774811ed732f67c9cceaae430fa5cb3d17ba2b6937754c864d970cf227a",
       "reason": "Offline shared-navigation labels and current-route assertions, including M24 and M32."
     },
     {
@@ -5092,6 +5092,22 @@
       "path": "web/lib/options-desk.test.ts",
       "sha256": "d346cc67f641c4cbaf7e6660a083122e03adba850cf463c269a554780ede8ddc",
       "reason": "M32 offline parsing and report-validation tests."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/manifest.ts",
+      "sha256": "2899b9973693e91af7e548da80cea525f06491fc8c7ca7f27ace18b315fd220e",
+      "reason": "Declares Gelt standalone web app metadata and the supplied JPEG app icon."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/icon.jpg",
+      "sha256": "f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a",
+      "reason": "Byte-for-byte owner-approved source artwork; source SHA-256 f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a."
     }
   ],
   "retiredLocalEntries": []
