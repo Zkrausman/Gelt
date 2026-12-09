@@ -648,7 +648,7 @@ func TestCancelOpenPaperOrdersAttemptsRemainingPageAfterErrors(t *testing.T) {
 		open = append(open, runnerExternalOrderReceipt(*observation, false))
 	}
 	results, err := cancelOpenPaperOrders(context.Background(), client, open, store)
-	if err == nil || len(results) != len(open) || client.pageCancels.Load() != int32(len(open)) || client.pageStatusGet.Load() != 2 {
+	if err == nil || len(results) != len(open) || client.pageCancels.Load() != 3 || client.pageStatusGet.Load() != 2 {
 		t.Fatalf("cancellation did not continue across the page: results=%d err=%v cancels=%d polls=%d",
 			len(results), err, client.pageCancels.Load(), client.pageStatusGet.Load())
 	}
