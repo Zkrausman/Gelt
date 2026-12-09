@@ -3,6 +3,7 @@ package options
 
 import (
 	"fmt"
+	"math"
 )
 
 // OptionType defines Call or Put options.
@@ -57,6 +58,11 @@ func TestAccountOptionsRiskLimits() OptionsRiskLimits {
 
 // ValidateOptionTrade checks an option contract against risk governance rules.
 func (o OptionsRiskLimits) ValidateOptionTrade(contract OptionContract, quantity int) error {
+	if o.MaxContractPremiumUsd <= 0 || !finiteOptionValue(o.MaxContractPremiumUsd) ||
+		o.MinDTE < 0 || o.MaxContractsPerTrade <= 0 ||
+		o.MaxImpliedVolPct < 0 || !finiteOptionValue(o.MaxImpliedVolPct) {
+		return fmt.Errorf("invalid options risk limits")
+	}
 	if quantity <= 0 {
 		return fmt.Errorf("contract quantity must be positive, got %d", quantity)
 	}
@@ -65,7 +71,15 @@ func (o OptionsRiskLimits) ValidateOptionTrade(contract OptionContract, quantity
 		return fmt.Errorf("requested quantity %d contracts exceeds max allowed of %d", quantity, o.MaxContractsPerTrade)
 	}
 
+	if contract.Premium <= 0 || !finiteOptionValue(contract.Premium) ||
+		contract.ImpliedVolPct < 0 || !finiteOptionValue(contract.ImpliedVolPct) {
+		return fmt.Errorf("invalid option premium or implied volatility")
+	}
+
 	totalCost := contract.Premium * 100.0 * float64(quantity)
+	if !finiteOptionValue(totalCost) {
+		return fmt.Errorf("invalid computed option contract cost")
+	}
 	if totalCost > o.MaxContractPremiumUsd {
 		return fmt.Errorf("total contract cost $%.2f exceeds maximum limit of $%.2f", totalCost, o.MaxContractPremiumUsd)
 	}
@@ -79,4 +93,8 @@ func (o OptionsRiskLimits) ValidateOptionTrade(contract OptionContract, quantity
 	}
 
 	return nil
+}
+
+func finiteOptionValue(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
