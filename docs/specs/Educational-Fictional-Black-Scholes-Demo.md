@@ -177,5 +177,9 @@ code is unchanged.
 
 Focused verification passed:
 `go test -p 1 ./pkg/pricing -run 'TestBoundedPutCallParityAndFiniteGreeks|TestBoundedVerticalAndCondorPayoffsMatchKnotExtrema' -count=1`.
-`git diff --check` passed. Full race, repository verification and hosted CI are
-delivery gates for the associated PR.
+`git diff --check` passed. Hosted CI passed on code head
+`d438361ee18da1c4afbd2b9530a19854c641336c` (run 48362664317): lint,
+vulnerability check, build, tests, bounded numerical fuzz targets, and vet.
+Fresh functional and adversarial reviews of that code head reported no
+blocker/high findings. This closeout update requires final exact-head review and
+verification before merge.
