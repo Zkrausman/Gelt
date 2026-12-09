@@ -134,8 +134,20 @@ fails unless it observes a terminal order status.
 Base revision: `42c35ad5041f0a02d01eaddad633470df276a38a` (freshly fetched
 `origin/master` before implementation).
 
-Verification commands and exact reviewed head/base, independent review
-dispositions, and hosted CI evidence are recorded here after the final review
-cycle. Implementation checks are exclusively offline/mocked; no `.env` file,
-paper credentials, provider URL, account read, or order submission is used by
-tests or CI.
+Implementation code head `2c3663954a2074923989e6014a36f63af8d48398` passed
+the following local checks against the base above:
+
+- `go test -p 2 -race ./...`
+- `go vet -p 2 ./...`
+- `go build -p 2 ./...`
+- `golangci-lint run --new-from-rev=origin/master --concurrency 2` (0 issues)
+- `GOTOOLCHAIN=go1.26.11 GOPROXY=off govulncheck ./...` (0 reachable
+  vulnerabilities; 1 imported-package and 43 module advisories were not
+  reachable from this code)
+- `git diff origin/master...HEAD --check`
+
+Paper API tests use local HTTPS `httptest` fixtures; runner tests use injected
+paper-client doubles. No `.env` file or real credentials are loaded, and no
+Alpaca endpoint, account, or order is contacted by tests or CI. Exact final
+review-head and hosted CI receipts are maintained in the pull request and its
+delivery summary after independent final reviews complete.
