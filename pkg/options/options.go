@@ -77,7 +77,10 @@ func (o OptionsRiskLimits) ValidateOptionTrade(contract OptionContract, quantity
 	}
 
 	totalCost := contract.Premium * 100.0 * float64(quantity)
-	if !finiteOptionValue(totalCost) || totalCost > o.MaxContractPremiumUsd {
+	if !finiteOptionValue(totalCost) {
+		return fmt.Errorf("invalid computed option contract cost")
+	}
+	if totalCost > o.MaxContractPremiumUsd {
 		return fmt.Errorf("total contract cost $%.2f exceeds maximum limit of $%.2f", totalCost, o.MaxContractPremiumUsd)
 	}
 

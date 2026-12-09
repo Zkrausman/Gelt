@@ -26,8 +26,10 @@ also pass those checks.
 
 Validate the numerical domains before calculating total contract cost or
 applying the existing quantity, premium, DTE, and volatility bounds. The
-computed total cost must also remain finite. Deterministic regressions cover
-negative, NaN, and infinite inputs, overflow, and invalid configured limits.
+computed total cost must also remain finite; overflow returns a distinct
+diagnostic from an ordinary premium-cap violation. Deterministic regressions
+cover negative, NaN, and infinite inputs, overflow, and invalid configured
+limits.
 
 ## Changed files
 

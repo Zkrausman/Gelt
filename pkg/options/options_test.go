@@ -68,8 +68,12 @@ func TestValidateOptionTradeRejectsInvalidPremiumAndVolatility(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			contract := valid
 			tc.mutate(&contract)
-			if err := limits.ValidateOptionTrade(contract, 1); err == nil {
+			err := limits.ValidateOptionTrade(contract, 1)
+			if err == nil {
 				t.Fatalf("ValidateOptionTrade accepted invalid premium/IV: premium=%v IV=%v", contract.Premium, contract.ImpliedVolPct)
+			}
+			if tc.name == "finite premium whose total cost overflows" && err.Error() != "invalid computed option contract cost" {
+				t.Fatalf("overflow error = %q, want invalid computed option contract cost", err)
 			}
 		})
 	}
