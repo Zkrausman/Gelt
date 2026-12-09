@@ -4,6 +4,7 @@ package macro
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"gelt/pkg/robinhood"
 	"io"
@@ -78,7 +79,7 @@ func (c *Client) FetchSeriesAsync(seriesID string) <-chan *MacroData {
 }
 
 // FetchSeries synchronously fetches a series from FRED or cache.
-func (c *Client) FetchSeries(seriesID string) (*MacroData, error) {
+func (c *Client) FetchSeries(seriesID string) (data *MacroData, retErr error) {
 	if c.apiKey == "" {
 		return nil, fmt.Errorf("FRED API key not configured")
 	}
@@ -94,7 +95,17 @@ func (c *Client) FetchSeries(seriesID string) (*MacroData, error) {
 	if err != nil {
 		return nil, fmt.Errorf("FRED request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			data = nil
+			retErr = errors.Join(retErr, fmt.Errorf("close FRED response body: %w", err))
+		}
+		if retErr == nil && data != nil {
+			c.mu.Lock()
+			c.cache[seriesID] = data
+			c.mu.Unlock()
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("FRED API returned HTTP status %d", resp.StatusCode)
@@ -125,18 +136,14 @@ func (c *Client) FetchSeries(seriesID string) (*MacroData, error) {
 	var val float64
 	_, _ = fmt.Sscanf(obs.Value, "%f", &val)
 
-	data := &MacroData{
+	result := &MacroData{
 		SeriesID:  seriesID,
 		Value:     val,
 		Date:      obs.Date,
 		Timestamp: time.Now(),
 	}
 
-	c.mu.Lock()
-	c.cache[seriesID] = data
-	c.mu.Unlock()
-
-	return data, nil
+	return result, nil
 }
 
 // GetCached returns cached series data if available.

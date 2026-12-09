@@ -109,18 +109,10 @@ func TestRegisterProvider(t *testing.T) {
 	registry := data.NewFeatureRegistry()
 	RegisterProvider(registry, "test-key")
 
-	req := data.FeatureRequest{
-		FeatureKey: "Macro.FRED.DFF",
-	}
-
-	// It should route to our FredProvider correctly
-	// Just passing here validates the mapping exists because it will fail with "API Key not configured" or invalid URL if it actually calls our provider.
-	// We just ensure we don't get the "no feature provider registered" error.
-	_, err := registry.Query(context.Background(), req)
-	if err != nil {
-		// "FRED request failed" is expected as we haven't mocked the endpoint for the registry call, but it proves the routing works.
-		if err.Error() == "no feature provider registered for feature key: Macro.FRED.DFF" {
-			t.Fatalf("RegisterProvider failed to register in FeatureRegistry")
+	for _, prefix := range registry.ListRegisteredPrefixes() {
+		if prefix == "Macro.FRED" {
+			return
 		}
 	}
+	t.Fatal("RegisterProvider did not register the Macro.FRED prefix")
 }

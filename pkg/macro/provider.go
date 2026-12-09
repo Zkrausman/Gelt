@@ -3,6 +3,7 @@ package macro
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -31,7 +32,7 @@ func RegisterProvider(registry *data.FeatureRegistry, apiKey string) {
 }
 
 // Fetch fulfills the data.FeatureProvider interface.
-func (p *FredProvider) Fetch(ctx context.Context, req data.FeatureRequest) ([]data.DataPoint, error) {
+func (p *FredProvider) Fetch(ctx context.Context, req data.FeatureRequest) (points []data.DataPoint, retErr error) {
 	if p.client.apiKey == "" {
 		return nil, fmt.Errorf("FRED API key not configured")
 	}
@@ -62,7 +63,12 @@ func (p *FredProvider) Fetch(ctx context.Context, req data.FeatureRequest) ([]da
 	if err != nil {
 		return nil, fmt.Errorf("FRED request failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			points = nil
+			retErr = errors.Join(retErr, fmt.Errorf("close FRED provider response body: %w", err))
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("FRED API returned HTTP status %d", resp.StatusCode)
@@ -98,7 +104,6 @@ func (p *FredProvider) Fetch(ctx context.Context, req data.FeatureRequest) ([]da
 	}
 
 	// Generate a continuous daily sequence, forward-filling missing days
-	var points []data.DataPoint
 	lastVal := math.NaN()
 
 	curr := req.Start
