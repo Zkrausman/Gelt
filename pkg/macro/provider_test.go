@@ -35,7 +35,9 @@ func TestFredProvider_Fetch(t *testing.T) {
 		if r.URL.Query().Get("observation_end") != "2026-07-05" {
 			t.Errorf("Expected observation_end 2026-07-05, got %s", r.URL.Query().Get("observation_end"))
 		}
-		fmt.Fprintln(w, mockResponse)
+		if _, err := fmt.Fprintln(w, mockResponse); err != nil {
+			t.Errorf("write FRED mock response: %v", err)
+		}
 	}))
 	defer server.Close()
 
