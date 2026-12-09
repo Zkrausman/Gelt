@@ -2,6 +2,8 @@ package risk
 
 import (
 	"log/slog"
+	"math"
+	"reflect"
 	"sync"
 )
 
@@ -25,11 +27,16 @@ type IntradayDrawdownMonitor struct {
 
 // NewIntradayDrawdownMonitor initializes a new IntradayDrawdownMonitor.
 func NewIntradayDrawdownMonitor(registry PlanRegistryDemoter, maxDrawdownPct float64, fallbackPlan string) *IntradayDrawdownMonitor {
-	return &IntradayDrawdownMonitor{
+	monitor := &IntradayDrawdownMonitor{
 		registry:     registry,
 		drawdownPct:  maxDrawdownPct,
 		fallbackPlan: fallbackPlan,
 	}
+	if !finiteDrawdownValue(maxDrawdownPct) {
+		monitor.tripped = true
+		monitor.killSwitchNoLock()
+	}
+	return monitor
 }
 
 // UpdateEquity evaluates the current equity against the peak observed equity.
@@ -40,6 +47,12 @@ func (m *IntradayDrawdownMonitor) UpdateEquity(currentEquity float64) {
 
 	if m.tripped {
 		return // Already demoted
+	}
+
+	if !finiteDrawdownValue(currentEquity) || !finiteDrawdownValue(m.peakEquity) || !finiteDrawdownValue(m.drawdownPct) || currentEquity < 0 {
+		m.tripped = true
+		m.killSwitchNoLock()
+		return
 	}
 
 	if currentEquity > m.peakEquity {
@@ -70,6 +83,10 @@ func (m *IntradayDrawdownMonitor) killSwitchNoLock() {
 		"fallback_plan", m.fallbackPlan,
 	)
 
+	if nilPlanRegistryDemoter(m.registry) {
+		slog.Error("Failed to demote plan via kill switch", "error", "plan registry is unavailable")
+		return
+	}
 	err := m.registry.DemotePlan(m.fallbackPlan)
 	if err != nil {
 		slog.Error("Failed to demote plan via kill switch", "error", err)
@@ -93,7 +110,27 @@ func (m *IntradayDrawdownMonitor) Reset(initialEquity float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.peakEquity = initialEquity
-	m.tripped = false
+	m.tripped = !finiteDrawdownValue(initialEquity) || initialEquity < 0 || !finiteDrawdownValue(m.drawdownPct)
+	if m.tripped {
+		m.killSwitchNoLock()
+	}
+}
+
+func finiteDrawdownValue(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+func nilPlanRegistryDemoter(registry PlanRegistryDemoter) bool {
+	if registry == nil {
+		return true
+	}
+	value := reflect.ValueOf(registry)
+	switch value.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return value.IsNil()
+	default:
+		return false
+	}
 }
 
 // IsTripped returns true if the kill switch has been activated during the current session.

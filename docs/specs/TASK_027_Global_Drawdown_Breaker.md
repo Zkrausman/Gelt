@@ -62,3 +62,19 @@ VCS status probe runs from `/home/zack`; source compilation and repository tests
 still ran on this checkout. Independent functional and adversarial reviews of
 the code remediation delta reported no blocker or high findings. Final review
 covers this specification update and the complete changed-file diff.
+
+## Offline source-audit follow-up
+
+`IntradayDrawdownMonitor` now trips before drawdown arithmetic when current or
+peak equity or the configured threshold is non-finite, and also trips for
+negative equity (including a negative balance from a zero high-water mark).
+Invalid reset equity cannot clear the guard. A nil or typed-nil plan demoter is
+logged without panicking; the monitor remains tripped.
+
+Changed files: `pkg/risk/drawdown_breaker.go` and
+`pkg/risk/drawdown_breaker_test.go`.
+
+Regression coverage reproduced the non-finite fail-open and nil-demoter panic
+before the fix. Post-fix verification: `go test -p 1 ./pkg/risk -count=1`
+passed, and `git diff --check` passed. Race, full-repository and hosted checks
+remain unrun in this bounded pass.

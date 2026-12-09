@@ -1,11 +1,12 @@
 package risk
 
 import (
-	"net/http/httptest"
-	"net/http"
-	"gelt/pkg/notify"
-	"testing"
 	"gelt/pkg/config"
+	"gelt/pkg/notify"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"testing"
 	"time"
 
 	"gelt/pkg/options"
@@ -109,6 +110,36 @@ func TestOptionsRiskProfileNominalExposure(t *testing.T) {
 	if errLoss == nil {
 		t.Fatalf("expected options order violating percentage loss limit to be rejected, got nil error")
 	}
+}
+
+func TestRiskValidatorsRejectNonFiniteFinancialInputs(t *testing.T) {
+	t.Run("equity amount", func(t *testing.T) {
+		if err := DefaultEquityRiskProfile().ValidateEquityTrade("AAPL", math.NaN(), 50); err == nil {
+			t.Fatal("NaN equity amount must be rejected")
+		}
+	})
+
+	t.Run("trade amount", func(t *testing.T) {
+		if err := DefaultRiskLimits(nil).ValidateTrade("AAPL", math.NaN(), 50); err == nil {
+			t.Fatal("NaN trade amount must be rejected")
+		}
+	})
+
+	t.Run("option premium", func(t *testing.T) {
+		profile := DefaultOptionsRiskProfile()
+		contract := options.OptionContract{Premium: math.NaN(), DaysToExpiry: 30, ImpliedVolPct: 30}
+		if exposure, err := profile.ValidateOptionsTrade(contract, 1, 1); err == nil {
+			t.Fatalf("NaN option premium accepted: exposure=%v", exposure)
+		}
+	})
+
+	t.Run("projected loss", func(t *testing.T) {
+		profile := DefaultOptionsRiskProfile()
+		contract := options.OptionContract{Premium: 1.5, DaysToExpiry: 30, ImpliedVolPct: 30}
+		if _, err := profile.ValidateOptionsTrade(contract, 1, math.NaN()); err == nil {
+			t.Fatal("NaN projected loss must be rejected")
+		}
+	})
 }
 
 func BenchmarkIsPreCloseWindow(b *testing.B) {
