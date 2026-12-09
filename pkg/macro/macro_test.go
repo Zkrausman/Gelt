@@ -1,9 +1,40 @@
 package macro
 
 import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
+
+	"gelt/pkg/data"
 )
+
+type macroRoundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f macroRoundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type macroCloseErrorBody struct {
+	io.Reader
+	err error
+}
+
+func (b *macroCloseErrorBody) Close() error { return b.err }
+
+func closeErrorHTTPClient(response string, closeErr error) *http.Client {
+	return &http.Client{Transport: macroRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       &macroCloseErrorBody{Reader: strings.NewReader(response), err: closeErr},
+			Request:    req,
+		}, nil
+	})}
+}
 
 func TestAsyncFREDNoBlocking(t *testing.T) {
 	client := NewClient("") // Empty API key forces offline fallback path
@@ -61,5 +92,35 @@ func TestCachedMacroData(t *testing.T) {
 		}
 	case <-time.After(1 * time.Second):
 		t.Fatalf("timed out waiting for cached async channel response")
+	}
+}
+
+func TestFetchSeriesCloseErrorIsReturnedAndNotCached(t *testing.T) {
+	closeErr := errors.New("synthetic response close failure")
+	client := NewClient("test-key")
+	client.httpClient = closeErrorHTTPClient(`{"observations":[{"date":"2026-07-01","value":"5.25"}]}`, closeErr)
+
+	got, err := client.FetchSeries("EFFR")
+	if got != nil || !errors.Is(err, closeErr) {
+		t.Fatalf("FetchSeries = (%v, %v), want nil result and wrapped close error", got, err)
+	}
+	if cached := client.GetCached("EFFR"); cached != nil {
+		t.Fatalf("cached data after response close failure: %#v", cached)
+	}
+}
+
+func TestFredProviderCloseErrorIsReturned(t *testing.T) {
+	closeErr := errors.New("synthetic provider response close failure")
+	provider := NewFredProvider("test-key")
+	provider.client.httpClient = closeErrorHTTPClient(`{"observations":[{"date":"2026-07-01","value":"5.25"}]}`, closeErr)
+	start := time.Date(2026, time.July, 1, 0, 0, 0, 0, time.UTC)
+
+	points, err := provider.Fetch(context.Background(), data.FeatureRequest{
+		FeatureKey: "Macro.FRED.DFF",
+		Start:      start,
+		End:        start,
+	})
+	if points != nil || !errors.Is(err, closeErr) {
+		t.Fatalf("Fetch = (%v, %v), want nil points and wrapped close error", points, err)
 	}
 }

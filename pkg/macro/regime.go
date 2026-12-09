@@ -2,6 +2,8 @@ package macro
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -15,7 +17,7 @@ var (
 )
 
 // ReadRegimeMatrix reads the RegimeMatrix from the specified path with thread-safe read-locking.
-func ReadRegimeMatrix(path string) (*RegimeMatrix, error) {
+func ReadRegimeMatrix(path string) (matrix *RegimeMatrix, retErr error) {
 	MatrixMutex.RLock()
 	defer MatrixMutex.RUnlock()
 
@@ -32,17 +34,22 @@ func ReadRegimeMatrix(path string) (*RegimeMatrix, error) {
 		}
 		return nil, err
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			matrix = nil
+			retErr = errors.Join(retErr, fmt.Errorf("close regime matrix file: %w", err))
+		}
+	}()
 
 	data, err := io.ReadAll(file)
 	if err != nil {
 		return nil, err
 	}
 
-	var matrix RegimeMatrix
-	if err := json.Unmarshal(data, &matrix); err != nil {
+	var decoded RegimeMatrix
+	if err := json.Unmarshal(data, &decoded); err != nil {
 		return nil, err
 	}
 
-	return &matrix, nil
+	return &decoded, nil
 }

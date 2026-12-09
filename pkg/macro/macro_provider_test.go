@@ -17,7 +17,9 @@ func TestMCPMacroProvider_Caching(t *testing.T) {
 		atomic.AddInt32(&callCount, 1)
 		w.Header().Set("Content-Type", "application/json")
 		// Simulate Robinhood MCP quote response
-		w.Write([]byte(`{"result": {"symbol": "VIX", "last_trade_price": "16.50"}}`))
+		if _, err := w.Write([]byte(`{"result": {"symbol": "VIX", "last_trade_price": "16.50"}}`)); err != nil {
+			t.Errorf("write synthetic MCP response: %v", err)
+		}
 	}))
 	defer server.Close()
 
