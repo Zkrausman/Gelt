@@ -19,7 +19,9 @@ func TestHandleGetDynamicStrategies(t *testing.T) {
 	s.store, _ = store.NewStore(":memory:")
 
 	// Pre-insert a strategy
-	s.store.InsertDynamicStrategy("test-id-1", []byte(`{"name":"Strat1", "signal":"BUY"}`))
+	if err := s.store.InsertDynamicStrategy("test-id-1", []byte(`{"name":"Strat1", "signal":"BUY"}`)); err != nil {
+		t.Fatalf("insert test strategy: %v", err)
+	}
 
 	req, _ := http.NewRequest("GET", "/api/v1/strategies/dynamic", nil)
 	rr := httptest.NewRecorder()
@@ -68,7 +70,9 @@ func TestHandlePostDynamicStrategy(t *testing.T) {
 	}
 
 	var resp map[string]interface{}
-	json.Unmarshal(rr.Body.Bytes(), &resp)
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode created strategy response: %v", err)
+	}
 	if resp["id"] == "" {
 		t.Errorf("Expected ID to be returned, got empty")
 	}
@@ -101,7 +105,9 @@ func TestHandleDeleteDynamicStrategy(t *testing.T) {
 	s := NewTelemetryServer("127.0.0.1:8085", plansReg, featureReg)
 	s.store, _ = store.NewStore(":memory:")
 
-	s.store.InsertDynamicStrategy("test-id-delete", []byte(`{"name":"StratToDelete"}`))
+	if err := s.store.InsertDynamicStrategy("test-id-delete", []byte(`{"name":"StratToDelete"}`)); err != nil {
+		t.Fatalf("insert strategy for delete test: %v", err)
+	}
 
 	// Delete via path
 	req, _ := http.NewRequest("DELETE", "/api/v1/strategies/dynamic/test-id-delete", nil)

@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -52,7 +53,9 @@ func (s *TelemetryServer) handleGetDynamicStrategies(w http.ResponseWriter, r *h
 	if results == nil {
 		results = []map[string]interface{}{}
 	}
-	json.NewEncoder(w).Encode(results)
+	if err := json.NewEncoder(w).Encode(results); err != nil {
+		slog.Warn("failed to encode dynamic strategies response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handlePostDynamicStrategy(w http.ResponseWriter, r *http.Request) {
@@ -81,7 +84,9 @@ func (s *TelemetryServer) handlePostDynamicStrategy(w http.ResponseWriter, r *ht
 
 	w.WriteHeader(http.StatusCreated)
 	resp := map[string]string{"id": id, "status": "created"}
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode created dynamic strategy response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handleDeleteDynamicStrategy(w http.ResponseWriter, r *http.Request) {
@@ -107,5 +112,7 @@ func (s *TelemetryServer) handleDeleteDynamicStrategy(w http.ResponseWriter, r *
 
 	w.WriteHeader(http.StatusOK)
 	resp := map[string]string{"id": id, "status": "deleted"}
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode deleted dynamic strategy response", "error", err)
+	}
 }
