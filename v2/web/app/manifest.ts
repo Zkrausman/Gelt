@@ -10,8 +10,7 @@ export default function manifest(): MetadataRoute.Manifest {
     background_color: '#201F21',
     theme_color: '#201F21',
     icons: [
-      { src: '/icon', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
-      { src: '/gelt-delta-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' },
+      { src: '/icon', sizes: '2048x2048', type: 'image/jpeg', purpose: 'any' },
     ],
   };
 }

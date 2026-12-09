@@ -5097,33 +5097,17 @@
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
-      "path": "web/app/icon.svg",
-      "sha256": "86bc902583da6be338e4b2dfff0bda3585e68819d4c4b715b67dcf4b1cc31e90",
-      "reason": "Approved Gelt delta precision-dial browser/app icon; simplified larger-stroke variant."
-    },
-    {
-      "upstreamPath": null,
-      "upstreamSha256": null,
-      "status": "added",
       "path": "web/app/manifest.ts",
-      "sha256": "d7c13adf7026e8cb6ea7fcca417c3cbe59b47f9aa14fc50805372c4a1313f445",
-      "reason": "Declares Gelt standalone web app metadata and normal/maskable app icons."
+      "sha256": "43ff712c97a3febb43f6667fa915aa33b07116a9007d1e78558d374916877526",
+      "reason": "Declares Gelt standalone web app metadata and the supplied JPEG app icon."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
-      "path": "web/public/gelt-delta-maskable.svg",
-      "sha256": "1149577bf17b67a78f8084abc1e288ae65ba706a4cff4433c70a218a207d799a",
-      "reason": "Carbon-backed maskable app icon using the approved Gelt delta precision-dial mark."
-    },
-    {
-      "upstreamPath": null,
-      "upstreamSha256": null,
-      "status": "added",
-      "path": "web/public/gelt-delta-master.svg",
-      "sha256": "b5c9b26c7ed455d42c48f5f37c1a8fd27a25c6136893b6c3059abc2a34631323",
-      "reason": "Transparent detailed master for the approved Gelt delta precision-dial mark."
+      "path": "web/app/icon.jpg",
+      "sha256": "f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a",
+      "reason": "Byte-for-byte owner-approved source artwork; source SHA-256 f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a."
     }
   ],
   "retiredLocalEntries": []
