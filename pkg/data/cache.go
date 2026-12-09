@@ -4,8 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 )
 
@@ -46,7 +47,11 @@ func (c *CachingProvider) Fetch(ctx context.Context, req FeatureRequest) ([]Data
 		if err != nil {
 			return nil, fmt.Errorf("failed to query feature_cache: %w", err)
 		}
-		defer rows.Close()
+		defer func() {
+			if err := rows.Close(); err != nil {
+				slog.Warn("failed to close cached feature rows", "feature_key", req.FeatureKey, "error", err)
+			}
+		}()
 
 		var points []DataPoint
 		for rows.Next() {
@@ -85,7 +90,7 @@ func (c *CachingProvider) Fetch(ctx context.Context, req FeatureRequest) ([]Data
 	// Update cache
 	if err := c.updateCache(ctx, req, points); err != nil {
 		// Log the error but don't fail the request
-		log.Printf("failed to update cache for feature %s: %v", req.FeatureKey, err)
+		slog.Warn("failed to update cache", "feature_key", req.FeatureKey, "error", err)
 	}
 
 	return points, nil
@@ -96,13 +101,21 @@ func (c *CachingProvider) updateCache(ctx context.Context, req FeatureRequest, p
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			slog.Warn("failed to roll back feature cache update", "feature_key", req.FeatureKey, "error", err)
+		}
+	}()
 
 	stmt, err := tx.PrepareContext(ctx, "INSERT OR IGNORE INTO feature_cache (feature_key, timestamp, value, meta) VALUES (?, ?, ?, ?)")
 	if err != nil {
 		return err
 	}
-	defer stmt.Close()
+	defer func() {
+		if err := stmt.Close(); err != nil {
+			slog.Warn("failed to close feature cache insert statement", "feature_key", req.FeatureKey, "error", err)
+		}
+	}()
 
 	for _, pt := range points {
 		var metaStr *string
