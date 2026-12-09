@@ -153,3 +153,40 @@ func TestCheckAccountHealthRequiresConfiguredAccountID(t *testing.T) {
 		t.Fatalf("made %d HTTP requests without an account identifier", requests)
 	}
 }
+
+func TestCheckAccountHealthRejectsInvalidBuyingPower(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		value   interface{}
+		message string
+	}{
+		{name: "malformed string", value: "not-a-number", message: "Invalid buying power value"},
+		{name: "NaN string", value: "NaN", message: "Invalid buying power value"},
+		{name: "infinite string", value: "Inf", message: "Invalid buying power value"},
+		{name: "wrong type", value: true, message: "Invalid buying power type"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := json.Marshal(map[string]interface{}{"buying_power": tc.value})
+			if err != nil {
+				t.Fatalf("marshal synthetic buying power: %v", err)
+			}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewEncoder(w).Encode(robinhood.MCPResponse{
+					JSONRPC: "2.0",
+					Result:  result,
+				}); err != nil {
+					t.Errorf("encode synthetic account response: %v", err)
+				}
+			}))
+			defer server.Close()
+
+			ok, message := checkAccountHealth(&robinhood.MCPConfig{
+				ServerURL: server.URL,
+				AccountID: "acct-test-invalid-bp",
+			})
+			if ok || message != tc.message {
+				t.Fatalf("checkAccountHealth = (%v, %q), want (false, %q)", ok, message, tc.message)
+			}
+		})
+	}
+}
