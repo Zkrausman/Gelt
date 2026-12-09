@@ -58,7 +58,8 @@ describe('offline shared navigation current-page indication', () => {
     expect(css).toContain('.gelt-header { display: flex; flex-wrap: wrap;');
     expect(css).toContain('.gelt-header nav { display: flex; flex-wrap: wrap;');
     expect(css).toContain('.gelt-brand-logo { display: block; width: 46px; height: 46px; object-fit: contain; }');
-    expect(css).toMatch(/@media\(max-width: 600px\)\s*\{[^}]*\.gelt-brand-logo \{ width: 40px; height: 40px; \}/);
+    const mobileStyles = css.split('@media(max-width: 600px) {')[1]?.split('\n}')[0] ?? '';
+    expect(mobileStyles).toContain('.gelt-brand-logo { width: 40px; height: 40px; }');
   });
   it('N12 renders the supplied full-frame logo with preserved aspect ratio and no optimizer transformation', () => {
     const html = render('/');
