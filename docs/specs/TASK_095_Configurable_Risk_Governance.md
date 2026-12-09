@@ -24,3 +24,17 @@ Risk sizing mathematically evaluates position impact to enforce the following li
 - Replaced static defaults with overrides derived from `config.json`.
 - `gelt risk` command parses and outputs current dynamic variables.
 - System passes `go test -race ./...` after replacing Windows syscalls for PID validation to fix cross-platform compilation issues.
+
+## Offline source-audit follow-up
+
+The equity and options risk validators now reject non-finite trade inputs,
+portfolio values, and risk limits before applying comparisons. Options checks
+also reject non-finite or non-positive premiums, invalid implied volatility,
+negative expiry days or projected loss, and non-finite computed exposure or
+loss caps. This prevents NaN comparisons from bypassing risk thresholds.
+
+Changed files: `pkg/risk/risk.go` and `pkg/risk/risk_test.go`.
+
+The new NaN regression cases failed before the fix. Post-fix verification:
+`go test -p 1 ./pkg/risk -count=1` passed, and `git diff --check` passed.
+Race, full-repository and hosted checks remain unrun in this bounded pass.

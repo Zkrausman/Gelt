@@ -3,12 +3,13 @@ package risk
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
+	"gelt/pkg/config"
 	"gelt/pkg/notify"
 	"gelt/pkg/options"
-	"gelt/pkg/config"
 )
 
 var (
@@ -46,10 +47,13 @@ func DefaultEquityRiskProfile() EquityRiskProfile {
 
 // ValidateEquityTrade evaluates a proposed equity order against EquityRiskProfile constraints.
 func (e EquityRiskProfile) ValidateEquityTrade(symbol string, amountUsd float64, portfolioTotalUsd float64) error {
-	if amountUsd <= 0 {
+	if !finiteRiskValue(amountUsd) || amountUsd <= 0 {
 		errMsg := fmt.Sprintf("trade amount must be positive, got $%.2f", amountUsd)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return fmt.Errorf("%s", errMsg)
+	}
+	if !finiteRiskValue(e.MaxTradeUsd) || e.MaxTradeUsd <= 0 || !finiteRiskValue(e.MaxPositionPct) || e.MaxPositionPct < 0 || !finiteRiskValue(portfolioTotalUsd) || portfolioTotalUsd < 0 {
+		return fmt.Errorf("invalid equity risk profile or portfolio value")
 	}
 
 	if amountUsd > e.MaxTradeUsd {
@@ -91,10 +95,16 @@ func DefaultOptionsRiskProfile() OptionsRiskProfile {
 // ValidateOptionsTrade evaluates an options order against OptionsRiskProfile.
 // It computes dynamic nominal exposure (Premium * 100 * Quantity) and enforces percentage drawdown caps.
 func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract, quantity int, projectedLossUsd float64) (float64, error) {
+	if o.MaxContractsPerTrade <= 0 || o.MinDTE < 0 || !finiteRiskValue(o.MaxDailyLossPct) || o.MaxDailyLossPct < 0 || !finiteRiskValue(o.MaxImpliedVolPct) || o.MaxImpliedVolPct < 0 {
+		return 0.0, fmt.Errorf("invalid options risk profile")
+	}
 	if quantity <= 0 {
 		errMsg := fmt.Sprintf("contract quantity must be positive, got %d", quantity)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
+	}
+	if !finiteRiskValue(contract.Premium) || contract.Premium <= 0 || !finiteRiskValue(contract.ImpliedVolPct) || contract.ImpliedVolPct < 0 || contract.DaysToExpiry < 0 || !finiteRiskValue(projectedLossUsd) || projectedLossUsd < 0 {
+		return 0.0, fmt.Errorf("invalid option contract or projected loss value")
 	}
 
 	if quantity > o.MaxContractsPerTrade {
@@ -104,7 +114,7 @@ func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract
 	}
 
 	nominalExposure := contract.Premium * 100.0 * float64(quantity)
-	if nominalExposure <= 0 {
+	if !finiteRiskValue(nominalExposure) || nominalExposure <= 0 {
 		errMsg := fmt.Sprintf("invalid option contract premium $%.2f", contract.Premium)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
@@ -124,7 +134,7 @@ func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract
 
 	// Percentage-based daily loss cap on total contract premium cost
 	maxAllowedLoss := nominalExposure * (o.MaxDailyLossPct / 100.0)
-	if projectedLossUsd > maxAllowedLoss {
+	if !finiteRiskValue(maxAllowedLoss) || projectedLossUsd > maxAllowedLoss {
 		errMsg := fmt.Sprintf("projected options loss $%.2f exceeds maximum allowed percentage loss cap of $%.2f (%.1f%% of premium)", projectedLossUsd, maxAllowedLoss, o.MaxDailyLossPct)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
@@ -191,10 +201,13 @@ func TestAccountRiskLimits(cfg *config.AppConfig) RiskLimits {
 
 // ValidateTrade evaluates a proposed trade against configured risk governance rules.
 func (r RiskLimits) ValidateTrade(symbol string, amountUsd float64, portfolioTotalUsd float64) error {
-	if amountUsd <= 0 {
+	if !finiteRiskValue(amountUsd) || amountUsd <= 0 {
 		errMsg := fmt.Sprintf("trade amount must be positive, got $%.2f", amountUsd)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return fmt.Errorf("%s", errMsg)
+	}
+	if !finiteRiskValue(r.MaxTradeUsd) || r.MaxTradeUsd <= 0 || !finiteRiskValue(r.MaxPositionPct) || r.MaxPositionPct < 0 || !finiteRiskValue(portfolioTotalUsd) || portfolioTotalUsd < 0 {
+		return fmt.Errorf("invalid risk limits or portfolio value")
 	}
 
 	if amountUsd > r.MaxTradeUsd {
@@ -213,6 +226,10 @@ func (r RiskLimits) ValidateTrade(symbol string, amountUsd float64, portfolioTot
 	}
 
 	return nil
+}
+
+func finiteRiskValue(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }
 
 // IsPreCloseWindow returns true if the current time falls within the 3:50 PM - 3:59 PM ET pre-close exit window.
