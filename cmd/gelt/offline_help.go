@@ -130,6 +130,7 @@ func globalHelp(version string) string {
 }
 
 const otherCommandHelp = `  options-chain                        View offline option-chain fixtures or explicitly request read-only lookup
+  shadow-runner                        Dry-run M29/M30 evaluation, risk gates and observation journaling
   paper-order                          Dry-run or explicitly confirmed paper-only limit order
   paper-account                        Explicit read-only paper account diagnostic (network)
   version                              Show Gelt CLI version
@@ -175,6 +176,8 @@ func offlineDetailHelp(topic string) (string, bool) {
 		return scanSpreadsHelp, true
 	case "shadow-cycle":
 		return shadowCycleHelp, true
+	case "shadow-runner":
+		return shadowRunnerHelp, true
 	case "backtest-causal-aligned-window-compare":
 		return alignedWindowCLIHelp, true
 	case "diagnose-causal-csv":

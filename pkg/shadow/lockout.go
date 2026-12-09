@@ -40,3 +40,52 @@ func IsPromotionWindowOpen(evalTime time.Time) bool {
 
 	return true
 }
+
+// LatchPaperRunnerLockout persists the paper runner kill switch. It creates an
+// uninitialized locked state when invoked before baseline initialization.
+func (s *Store) LatchPaperRunnerLockout(at time.Time, reason string) error {
+	if at.IsZero() || !at.After(time.Time{}) {
+		return ErrPaperRunnerControl
+	}
+	state, err := s.LoadPaperRunnerControl()
+	if err != nil && err != ErrPaperRunnerControlMissing {
+		return err
+	}
+	if err == ErrPaperRunnerControlMissing {
+		state = PaperRunnerControlState{SchemaVersion: PaperRunnerControlSchemaVersion}
+	}
+	switch reason {
+	case "operator_kill_switch", "breaker_tripped", "reconciliation_unhealthy", "risk_state_lockout":
+	default:
+		return ErrPaperRunnerControl
+	}
+	state.LockoutLatched = true
+	if state.BreakerTripped {
+		// The breaker reason is part of the durable breaker invariant. An
+		// operator kill-switch request must not overwrite it and make the state
+		// invalid before open orders can be canceled.
+		state.LockoutReason = "breaker_tripped"
+	} else {
+		state.LockoutReason = reason
+	}
+	state.UpdatedAt = at.UTC()
+	return s.SavePaperRunnerControl(state)
+}
+
+// ClearPaperRunnerLockout requires an explicit caller acknowledgement that no
+// paper order remains open. Breakers and unresolved reconciliation cannot be
+// cleared through the operator kill-switch command.
+func (s *Store) ClearPaperRunnerLockout(at time.Time, noOpenOrders bool) error {
+	if at.IsZero() || !noOpenOrders {
+		return ErrPaperRunnerControl
+	}
+	state, err := s.LoadPaperRunnerControl()
+	if err != nil || state.UpdatedAt.After(at) || !state.Initialized || state.BreakerTripped || state.ReconciliationPending ||
+		state.LockoutReason == "breaker_tripped" {
+		return ErrPaperRunnerControl
+	}
+	state.LockoutLatched = false
+	state.LockoutReason = ""
+	state.UpdatedAt = at.UTC()
+	return s.SavePaperRunnerControl(state)
+}
