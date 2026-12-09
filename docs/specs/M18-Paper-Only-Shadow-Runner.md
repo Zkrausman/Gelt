@@ -130,14 +130,16 @@ locks, reports the persisted breaker, serializes Gelt paper lifecycle commands
 through the runner lock, and rechecks account/position/order snapshots plus
 risk, quote, and control freshness immediately before submission. The
 standalone paper-order cancel command also fails unless it observes a terminal
-order status.
+order status. New regressions reproduce a full-page automatic breaker drain
+and best-effort cancellation when cancel or status polling fails on individual
+orders.
 
 # Verification evidence
 
 Base revision: `42c35ad5041f0a02d01eaddad633470df276a38a` (freshly fetched
 `origin/master` before implementation).
 
-Implementation code head `2c3663954a2074923989e6014a36f63af8d48398` passed
+Implementation code head `21291c281a9dc4e9de990f42eed7ad3a49110bb1` passed
 the following local checks against the base above:
 
 - `go test -p 2 -race ./...`
