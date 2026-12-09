@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"time"
 
 	"gelt/pkg/robinhood"
@@ -88,7 +90,7 @@ func RunPreMarketCheck(cfg *robinhood.MCPConfig) HealthReport {
 	return report
 }
 
-func checkMCPReachable(cfg *robinhood.MCPConfig) (bool, string) {
+func checkMCPReachable(cfg *robinhood.MCPConfig) (reachable bool, message string) {
 	if cfg == nil || cfg.ServerURL == "" {
 		return false, "Config missing or empty ServerURL"
 	}
@@ -116,7 +118,16 @@ func checkMCPReachable(cfg *robinhood.MCPConfig) (bool, string) {
 	if err != nil {
 		return false, fmt.Sprintf("Connection failed: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			reachable = false
+			closeMessage := fmt.Sprintf("Failed to close MCP response body: %v", err)
+			if message != "" {
+				closeMessage += fmt.Sprintf("; prior diagnostic: %s", message)
+			}
+			message = closeMessage
+		}
+	}()
 
 	if resp.StatusCode == http.StatusNotFound {
 		// If it's a 404, the server is there but the route is wrong.
@@ -144,7 +155,7 @@ func checkOAuthState(cfg *robinhood.MCPConfig) (bool, string) {
 	return true, "Token Active and Valid"
 }
 
-func checkAccountHealth(cfg *robinhood.MCPConfig) (bool, string) {
+func checkAccountHealth(cfg *robinhood.MCPConfig) (healthy bool, message string) {
 	if cfg == nil {
 		return false, "Config missing"
 	}
@@ -190,7 +201,16 @@ func checkAccountHealth(cfg *robinhood.MCPConfig) (bool, string) {
 		// Mock handling for tests, etc.
 		return false, fmt.Sprintf("Network error: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			healthy = false
+			closeMessage := fmt.Sprintf("Failed to close account response body: %v", err)
+			if message != "" {
+				closeMessage += fmt.Sprintf("; prior diagnostic: %s", message)
+			}
+			message = closeMessage
+		}
+	}()
 
 	if resp.StatusCode != http.StatusOK {
 		return false, fmt.Sprintf("Failed to fetch account, HTTP %d", resp.StatusCode)
@@ -226,7 +246,16 @@ func checkAccountHealth(cfg *robinhood.MCPConfig) (bool, string) {
 	case float64:
 		buyingPower = v
 	case string:
-		fmt.Sscanf(v, "%f", &buyingPower)
+		parsed, err := strconv.ParseFloat(v, 64)
+		if err != nil {
+			return false, "Invalid buying power value"
+		}
+		buyingPower = parsed
+	default:
+		return false, "Invalid buying power type"
+	}
+	if math.IsNaN(buyingPower) || math.IsInf(buyingPower, 0) {
+		return false, "Invalid buying power value"
 	}
 
 	if buyingPower >= 100.0 {
