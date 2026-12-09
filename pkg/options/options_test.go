@@ -82,9 +82,12 @@ func TestValidateOptionTradeRejectsInvalidNumericLimits(t *testing.T) {
 		mutate func(*OptionsRiskLimits)
 	}{
 		{name: "NaN premium limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractPremiumUsd = math.NaN() }},
+		{name: "zero premium limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractPremiumUsd = 0 }},
 		{name: "negative premium limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractPremiumUsd = -1 }},
 		{name: "infinite premium limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractPremiumUsd = math.Inf(1) }},
+		{name: "negative infinite premium limit", mutate: func(l *OptionsRiskLimits) { l.MaxContractPremiumUsd = math.Inf(-1) }},
 		{name: "NaN IV limit", mutate: func(l *OptionsRiskLimits) { l.MaxImpliedVolPct = math.NaN() }},
+		{name: "negative infinite IV limit", mutate: func(l *OptionsRiskLimits) { l.MaxImpliedVolPct = math.Inf(-1) }},
 		{name: "negative IV limit", mutate: func(l *OptionsRiskLimits) { l.MaxImpliedVolPct = -1 }},
 		{name: "infinite IV limit", mutate: func(l *OptionsRiskLimits) { l.MaxImpliedVolPct = math.Inf(1) }},
 		{name: "negative DTE limit", mutate: func(l *OptionsRiskLimits) { l.MinDTE = -1 }},
