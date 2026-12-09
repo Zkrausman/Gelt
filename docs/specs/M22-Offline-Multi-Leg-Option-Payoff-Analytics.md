@@ -169,6 +169,25 @@ merge; their evidence will be available on the associated pull request.
 These checks do not establish financial model adequacy or external input
 authenticity.
 
+## Deterministic bounded-payoff property follow-up
+
+`pkg/pricing/bounded_properties_test.go` adds deterministic coverage for 160
+vertical spreads and 80 iron condors across strikes, premiums, quantities,
+multipliers, option types and orientations. It compares reported finite profit
+and loss limits to independently summed payoffs at the strike knots and flat
+tails, and checks production payoffs against the direct per-leg calculation
+using contribution-scaled tolerances. No payoff implementation defect was
+reproduced in this slice, so production analytics code is unchanged.
+
+Focused verification passed:
+`go test -p 1 ./pkg/pricing -run 'TestBoundedPutCallParityAndFiniteGreeks|TestBoundedVerticalAndCondorPayoffsMatchKnotExtrema' -count=1`.
+`git diff --check` passed. Hosted CI passed on code head
+`d438361ee18da1c4afbd2b9530a19854c641336c` (run 48362664317): lint,
+vulnerability check, build, tests, bounded numerical fuzz targets, and vet.
+Fresh functional and adversarial reviews of that code head reported no
+blocker/high findings. This closeout update requires final exact-head review and
+verification before merge.
+
 ## Delivery record
 
 Implementation candidate; pull request, final review, exact-head CI, merge SHA

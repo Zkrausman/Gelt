@@ -164,3 +164,22 @@ Verification evidence for the follow-up:
   complete suite pass with build VCS stamping disabled; no `cmd/gelt` files
   changed.
 - `git diff --check` passed. Exact-head CI is pending the PR.
+
+## Deterministic bounded-property coverage follow-up
+
+`pkg/pricing/bounded_properties_test.go` adds a deterministic grid over 8,640
+positive-time combinations from the documented bounds. It asserts finite call
+and put prices and Greeks, operand-scaled continuous-yield put-call price
+parity, and call/put delta, gamma, vega, theta and rho parity. The tolerance
+scales with the gross terms so cancellation does not become a false failure.
+No pricing formula defect was reproduced in this slice, so production pricing
+code is unchanged.
+
+Focused verification passed:
+`go test -p 1 ./pkg/pricing -run 'TestBoundedPutCallParityAndFiniteGreeks|TestBoundedVerticalAndCondorPayoffsMatchKnotExtrema' -count=1`.
+`git diff --check` passed. Hosted CI passed on code head
+`d438361ee18da1c4afbd2b9530a19854c641336c` (run 48362664317): lint,
+vulnerability check, build, tests, bounded numerical fuzz targets, and vet.
+Fresh functional and adversarial reviews of that code head reported no
+blocker/high findings. This closeout update requires final exact-head review and
+verification before merge.
