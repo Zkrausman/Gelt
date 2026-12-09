@@ -37,6 +37,17 @@ func ShadowObservationID(sourceHash string, at time.Time, riskStatus, breakerSta
 	return hex.EncodeToString(digest[:])
 }
 
+// ShadowObservationRunID derives a stable retry identity from the source and
+// canonical evaluation inputs. ObservedAt remains event metadata and does not
+// change the identity when an identical evaluation is retried later.
+func ShadowObservationRunID(sourceHash, idempotencyKey, riskStatus, breakerStatus string) string {
+	canonical := strings.Join([]string{
+		"gelt-shadow-observation-run-v1", sourceHash, idempotencyKey, riskStatus, breakerStatus,
+	}, "\x00")
+	digest := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(digest[:])
+}
+
 // ShadowObservation is an immutable caller-supplied analytical snapshot. The
 // report and status values are provenance-bearing descriptions, not trade or
 // account records.
@@ -46,6 +57,7 @@ type ShadowObservation struct {
 	ObservedAt           time.Time       `json:"observed_at"`
 	SourceKind           string          `json:"source_kind"`
 	SourceSHA256         string          `json:"source_sha256"`
+	IdempotencyKey       string          `json:"idempotency_key,omitempty"`
 	SourceReport         json.RawMessage `json:"source_report"`
 	RiskStatus           string          `json:"risk_status"`
 	CircuitBreakerStatus string          `json:"circuit_breaker_status"`
@@ -97,7 +109,7 @@ func (s *Store) AppendShadowObservation(observation ShadowObservation) (bool, er
 			if prior.ID != observation.ID {
 				continue
 			}
-			if sameShadowObservation(prior, observation) {
+			if sameShadowObservation(prior, observation) || sameShadowObservationRetry(prior, observation) {
 				return nil
 			}
 			return ErrShadowObservationConflict
@@ -123,6 +135,28 @@ func (s *Store) AppendShadowObservation(observation ShadowObservation) (bool, er
 		return nil
 	})
 	return created, err
+}
+
+// AppendShadowObservationRoundTrip appends or finds an immutable observation
+// and verifies the persisted journal contains the same canonical record.
+func (s *Store) AppendShadowObservationRoundTrip(observation ShadowObservation) (bool, error) {
+	created, err := s.AppendShadowObservation(observation)
+	if err != nil {
+		return false, err
+	}
+	entries, err := s.LoadShadowObservations()
+	if err != nil {
+		return false, err
+	}
+	for _, persisted := range entries {
+		if persisted.ID == observation.ID {
+			if sameShadowObservation(persisted, observation) || sameShadowObservationRetry(persisted, observation) {
+				return created, nil
+			}
+			return false, ErrShadowObservationConflict
+		}
+	}
+	return false, ErrShadowObservationJournal
 }
 
 func loadShadowObservationFile(path string) ([]ShadowObservation, error) {
@@ -215,7 +249,14 @@ func validateShadowObservation(entry ShadowObservation) error {
 	if entry.CircuitBreakerStatus != "clear" && entry.CircuitBreakerStatus != "halted" && entry.CircuitBreakerStatus != "unavailable" {
 		return ErrShadowObservationJournal
 	}
-	if ShadowObservationID(entry.SourceSHA256, entry.ObservedAt, entry.RiskStatus, entry.CircuitBreakerStatus) != entry.ID {
+	wantID := ShadowObservationID(entry.SourceSHA256, entry.ObservedAt, entry.RiskStatus, entry.CircuitBreakerStatus)
+	if entry.IdempotencyKey != "" {
+		if !isSHA256(entry.IdempotencyKey) {
+			return ErrShadowObservationJournal
+		}
+		wantID = ShadowObservationRunID(entry.SourceSHA256, entry.IdempotencyKey, entry.RiskStatus, entry.CircuitBreakerStatus)
+	}
+	if wantID != entry.ID {
 		return ErrShadowObservationJournal
 	}
 	hash := sha256.Sum256(canonicalJSON(entry.SourceReport))
@@ -254,6 +295,14 @@ func sameShadowObservation(left, right ShadowObservation) bool {
 	leftReport, rightReport := canonicalJSON(left.SourceReport), canonicalJSON(right.SourceReport)
 	left.SourceReport, right.SourceReport = nil, nil
 	return reflect.DeepEqual(left, right) && bytes.Equal(leftReport, rightReport)
+}
+
+func sameShadowObservationRetry(left, right ShadowObservation) bool {
+	if left.IdempotencyKey == "" || left.IdempotencyKey != right.IdempotencyKey {
+		return false
+	}
+	left.ObservedAt, right.ObservedAt = time.Time{}, time.Time{}
+	return sameShadowObservation(left, right)
 }
 
 func validUniqueJSONKeys(data []byte) bool {

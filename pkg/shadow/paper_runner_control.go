@@ -1,0 +1,207 @@
+package shadow
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	PaperRunnerControlSchemaVersion = 1
+	PaperRunnerControlMaxBytes      = 16 << 10
+)
+
+var (
+	ErrPaperRunnerControl         = errors.New("invalid paper runner control state")
+	ErrPaperRunnerControlMissing  = errors.New("paper runner control state is not initialized")
+	ErrPaperRunnerControlConflict = errors.New("paper runner control state changed concurrently")
+	paperRunnerClientID           = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
+	paperRunnerAccountID          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+)
+
+// PaperRunnerControlState is durable safety state for explicit paper runs.
+// It contains no credentials or account balances.
+type PaperRunnerControlState struct {
+	SchemaVersion         int       `json:"schema_version"`
+	Initialized           bool      `json:"initialized"`
+	AccountID             string    `json:"account_id,omitempty"`
+	UpdatedAt             time.Time `json:"updated_at"`
+	SessionDate           string    `json:"session_date,omitempty"`
+	DayStartEquityUSD     float64   `json:"day_start_equity_usd,omitempty"`
+	HighWaterEquityUSD    float64   `json:"high_water_equity_usd,omitempty"`
+	BreakerTripped        bool      `json:"breaker_tripped"`
+	LockoutLatched        bool      `json:"lockout_latched"`
+	LockoutReason         string    `json:"lockout_reason,omitempty"`
+	ReconciliationPending bool      `json:"reconciliation_pending"`
+	PendingClientOrderID  string    `json:"pending_client_order_id,omitempty"`
+}
+
+func paperRunnerControlPath(tradeJournalPath string) string {
+	return tradeJournalPath + ".paper-runner-control.json"
+}
+
+func paperRunnerLockPath(tradeJournalPath string) string {
+	return tradeJournalPath + ".paper-runner.lock"
+}
+
+// PaperOrderJournalPath returns the runner-owned per-order receipt location.
+// The caller must create and verify the private directory before use.
+func (s *Store) PaperOrderJournalPath(clientOrderID string) (string, error) {
+	if s == nil || !filepath.IsAbs(s.filePath) || !paperRunnerClientID.MatchString(clientOrderID) {
+		return "", ErrPaperRunnerControl
+	}
+	return filepath.Join(filepath.Dir(s.filePath), "paper_orders", clientOrderID+".json"), nil
+}
+
+// LoadPaperRunnerControl reads the bounded, strict, durable paper safety state.
+func (s *Store) LoadPaperRunnerControl() (PaperRunnerControlState, error) {
+	var zero PaperRunnerControlState
+	if s == nil || s.filePath == "" {
+		return zero, ErrPaperRunnerControl
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	data, err := readPaperRunnerControl(paperRunnerControlPath(s.filePath))
+	if os.IsNotExist(err) {
+		return zero, ErrPaperRunnerControlMissing
+	}
+	if err != nil {
+		return zero, err
+	}
+	return decodePaperRunnerControl(data)
+}
+
+// SavePaperRunnerControl atomically replaces valid state. Corrupt history is
+// never repaired or overwritten by an ordinary runner operation.
+func (s *Store) SavePaperRunnerControl(state PaperRunnerControlState) error {
+	if s == nil || s.filePath == "" || !validPaperRunnerControl(state) {
+		return ErrPaperRunnerControl
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
+	if err != nil || len(data) > PaperRunnerControlMaxBytes {
+		return ErrPaperRunnerControl
+	}
+	path := paperRunnerControlPath(s.filePath)
+	return s.withMutation(path, func() error {
+		if existing, err := readPaperRunnerControl(path); err == nil {
+			if _, decodeErr := decodePaperRunnerControl(existing); decodeErr != nil {
+				return decodeErr
+			}
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		return s.replace(path, data)
+	})
+}
+
+// WithPaperRunnerLock serializes paper-run preflight, submit, cancellation, and
+// control-state transitions across Store instances and OS processes.
+func (s *Store) WithPaperRunnerLock(fn func() error) (err error) {
+	if s == nil || s.filePath == "" || fn == nil {
+		return ErrPaperRunnerControl
+	}
+	path := paperRunnerLockPath(s.filePath)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return ErrPaperRunnerControl
+	}
+	unlock, err := lockJournal(path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if unlockErr := unlock(); err == nil && unlockErr != nil {
+			err = unlockErr
+		}
+	}()
+	return fn()
+}
+
+func readPaperRunnerControl(path string) ([]byte, error) {
+	file, err := openRecordedStatusJournal(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || info.Size() > PaperRunnerControlMaxBytes {
+		_ = file.Close()
+		return nil, ErrPaperRunnerControl
+	}
+	data, err := io.ReadAll(io.LimitReader(file, PaperRunnerControlMaxBytes+1))
+	closeErr := file.Close()
+	if err != nil || closeErr != nil || len(data) == 0 || len(data) > PaperRunnerControlMaxBytes {
+		return nil, ErrPaperRunnerControl
+	}
+	return data, nil
+}
+
+func decodePaperRunnerControl(data []byte) (PaperRunnerControlState, error) {
+	var state PaperRunnerControlState
+	if len(data) == 0 || len(data) > PaperRunnerControlMaxBytes || !validUniqueJSONKeys(data) {
+		return state, ErrPaperRunnerControl
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, &fields) != nil {
+		return state, ErrPaperRunnerControl
+	}
+	for _, name := range []string{"schema_version", "initialized", "updated_at", "breaker_tripped", "lockout_latched", "reconciliation_pending"} {
+		if _, ok := fields[name]; !ok {
+			return state, ErrPaperRunnerControl
+		}
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&state) != nil || decoder.Decode(new(any)) != io.EOF || !validPaperRunnerControl(state) {
+		return PaperRunnerControlState{}, ErrPaperRunnerControl
+	}
+	return state, nil
+}
+
+func validPaperRunnerControl(state PaperRunnerControlState) bool {
+	if state.SchemaVersion != PaperRunnerControlSchemaVersion || state.UpdatedAt.IsZero() || state.UpdatedAt.Location() != time.UTC {
+		return false
+	}
+	if state.Initialized && state.AccountID == "" {
+		return false
+	}
+	if !state.Initialized && state.AccountID != "" {
+		return false
+	}
+	if state.Initialized {
+		parsedDate, dateErr := time.Parse("2006-01-02", state.SessionDate)
+		if !paperRunnerAccountID.MatchString(state.AccountID) || dateErr != nil || parsedDate.Format("2006-01-02") != state.SessionDate ||
+			!finiteRunnerValue(state.DayStartEquityUSD) || state.DayStartEquityUSD <= 0 ||
+			!finiteRunnerValue(state.HighWaterEquityUSD) || state.HighWaterEquityUSD < state.DayStartEquityUSD ||
+			strings.TrimSpace(state.AccountID) != state.AccountID {
+			return false
+		}
+	} else if state.SessionDate != "" || state.DayStartEquityUSD != 0 || state.HighWaterEquityUSD != 0 {
+		return false
+	}
+	if state.ReconciliationPending != (state.PendingClientOrderID != "") {
+		return false
+	}
+	if state.ReconciliationPending && !state.Initialized {
+		return false
+	}
+	if state.BreakerTripped && (!state.LockoutLatched || state.LockoutReason != "breaker_tripped") {
+		return false
+	}
+	if state.PendingClientOrderID != "" && !paperRunnerClientID.MatchString(state.PendingClientOrderID) {
+		return false
+	}
+	if state.LockoutLatched != (state.LockoutReason != "") {
+		return false
+	}
+	switch state.LockoutReason {
+	case "", "operator_kill_switch", "breaker_tripped", "reconciliation_unhealthy":
+		return true
+	default:
+		return false
+	}
+}

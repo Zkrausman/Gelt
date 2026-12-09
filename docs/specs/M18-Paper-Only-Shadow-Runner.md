@@ -1,0 +1,109 @@
+---
+type: Specification
+title: M18 paper-only shadow runner
+timestamp: 2026-12-09T00:00:00Z
+status: implementation
+execution_enabled: explicit-paper-only
+---
+
+# Authority and scope
+
+M18 wires the existing M29 enrichment, M30 structure checks, risk gates, and
+M13 Part 2 Alpaca paper-order adapter into a bounded command runner. PR #177
+(M13 Part 2) is merged on `master`; owner direction authorizes this Tier 2
+implementation. Tier 3 live trading remains locked. Verification uses only
+synthetic inputs, injected test doubles, and local `httptest` fixtures. No
+paper order is placed during implementation, tests, CI, or review. The first
+bounded paper roundtrip is explicitly deferred until after this change merges.
+
+# Command behavior
+
+`gelt shadow-runner` defaults to `--dry-run`; `--dry-run` is an equivalent
+explicit spelling. It reads bounded caller-supplied option-chain, structure,
+and risk-state files, runs M29 enrichment and M30 structure analysis, checks
+quote freshness/quality, risk limits, drawdown and daily-loss breakers, and
+appends a round-trip-verified observation. Dry-run never reads credentials,
+contacts a provider, or submits an order. Supplied market and risk inputs are
+labeled unverified.
+
+`--paper --confirm-paper` is required for every paper lifecycle operation. An
+order run selects exactly one analyzed structure and caller-supplied quantity
+and day-limit price. Before submission it reads a validated ACTIVE USD paper
+account, verifies the option entitlement and trading status, lists current
+open option orders, checks the fresh risk-state snapshot and persistent runner
+control state, and applies maximum-open-order, daily-loss, drawdown,
+position-risk, stale/crossed-quote, and lockout gates. Position risk is the
+fresh caller-supplied existing-position-risk amount plus the selected order's
+defined maximum loss adjusted for limit-price slippage. A selected structure
+that fails any gate is journaled and blocked.
+
+The paper client accepts only the exact HTTPS Alpaca paper origin
+`https://paper-api.alpaca.markets`, optionally with `/v2` and a trailing slash.
+The same normalized endpoint is used for account and order requests. Redirects
+and ambiguous URLs fail closed. Credentials are read only from the three
+`APCA_*` environment variables during explicit paper commands; `.env` files
+are not loaded and credentials are not included in output or error text.
+
+The runner creates an initial durable equity/session baseline using
+`--initialize-paper-state`. The private control journal records account
+identity, day-start and high-water equity, breaker/lockout state, and any
+unresolved client-order-ID reconciliation. A persistent process lock spans
+preflight through result journaling. Paper order journals persist the request
+before the one allowed POST. Deterministic client IDs make a retry observe or
+reconcile its original intent instead of submitting a second order. An
+ambiguous submit is reconciled only through `GetByClientOrderID`; if that
+lookup or subsequent status observation is unavailable, the runner preserves
+the pending ID and latches a reconciliation lockout.
+
+`--kill-switch` latches the durable halt before listing, canceling, and
+reconciling all listed open option orders. Cancellation is recorded in each
+per-order journal and confirmed by status polling plus a final empty open-order
+list. `--clear-kill-switch` requires no open orders and no pending
+reconciliation. A daily/drawdown breaker remains latched until explicit
+`--reset-paper-breaker` on a later New York session with no open orders or
+pending reconciliation; the new session baseline uses the current paper
+account equity. `gelt paper-order` also exposes explicit journaled status,
+client-ID reconciliation, and cancellation operations.
+
+# Data and safety limits
+
+Inputs are bounded to 4 MiB chain JSON, 1 MiB structure JSON, and 16 KiB risk
+state. The adapter bounds provider bodies and open-order pages, rejects
+malformed or unsupported order evidence, and never retries a POST. A full
+50-order page is treated as incomplete and blocks a new submission. Paper
+receipts retain M13's sanitized request/observation grammar; no synthetic fill,
+shadow trade, P&L, or real-account claim is produced.
+
+# Changed files
+
+- `pkg/shadow/paper_runner.go`, `pkg/shadow/paper_runner_test.go`: deterministic
+  fail-closed candidate gates for limits, quotes, drawdown, and lockout.
+- `pkg/shadow/paper_runner_control.go`, `pkg/shadow/paper_runner_control_test.go`,
+  `pkg/shadow/lockout.go`: durable control baseline, cross-process runner lock,
+  persistent lockout, and safe recovery transitions.
+- `pkg/shadow/observation_journal.go`: shared append-and-round-trip observation
+  persistence used by M18 and the existing shadow cycle.
+- `pkg/broker/paper_order_receipt.go`,
+  `pkg/broker/alpaca_paper_order_test.go`: bounded journal loading, compare and
+  replace lifecycle updates, `GetByClientOrderID` reconciliation, status
+  observation, and journaled cancel evidence, tested with local HTTPS fixtures.
+- `cmd/gelt/shadow_runner.go`, `cmd/gelt/shadow_runner_paper.go`,
+  `cmd/gelt/shadow_runner_test.go`, `cmd/gelt/shadow_runner_paper_test.go`:
+  CLI parsing, M29/M30 composition, paper preflight, order lifecycle, durable
+  state transitions, and mocked runner coverage.
+- `cmd/gelt/paper_order.go`, `cmd/gelt/paper_order_test.go`: explicit
+  status/reconcile/cancel CLI lifecycle wiring.
+- `cmd/gelt/main.go`, `cmd/gelt/offline_help.go`: command dispatch and help.
+- `cmd/gelt/shadow_cycle.go`: shared observation persistence.
+- This specification.
+
+# Verification evidence
+
+Base revision: pending final exact-head verification against freshly fetched
+`origin/master`.
+
+Verification commands and exact reviewed head/base, independent review
+dispositions, and hosted CI evidence are recorded here after the final review
+cycle. Implementation checks are exclusively offline/mocked; no `.env` file,
+paper credentials, provider URL, account read, or order submission is used by
+tests or CI.

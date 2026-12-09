@@ -52,3 +52,82 @@ func TestPaperOrderCLIGate(t *testing.T) {
 		}
 	}
 }
+
+type paperOrderLifecycleTestDouble struct {
+	status, reconcile, cancel int
+	receipt                   broker.PaperOrderReceipt
+}
+
+func (p *paperOrderLifecycleTestDouble) SubmitJournaled(context.Context, string, broker.PaperOrderRequest) (broker.PaperOrderReceipt, error) {
+	return p.receipt, nil
+}
+func (p *paperOrderLifecycleTestDouble) ObserveJournaled(context.Context, string) (broker.PaperOrderReceipt, error) {
+	p.status++
+	return p.receipt, nil
+}
+func (p *paperOrderLifecycleTestDouble) ReconcileJournaled(context.Context, string, string) (broker.PaperOrderReceipt, error) {
+	p.reconcile++
+	return p.receipt, nil
+}
+func (p *paperOrderLifecycleTestDouble) CancelJournaled(context.Context, string) (broker.PaperOrderReceipt, error) {
+	p.cancel++
+	return p.receipt, nil
+}
+
+func TestPaperOrderCLILifecycleCommandsUseExistingJournal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "order.json")
+	request := broker.PaperOrderRequest{ClientOrderID: "lifecycle-id", Quantity: 1, LimitPrice: 1,
+		Legs: []broker.PaperOrderLeg{{Symbol: "DEMO270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
+	intent := broker.PaperOrderReceipt{Source: "ALPACA-PAPER-OBSERVATION", State: "REQUEST_RECORDED", RequestedQuantity: 1, Request: &request}
+	if err := broker.SavePaperOrderReceipt(path, intent); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		operation string
+		want      string
+	}{
+		{"--status-paper", "status"},
+		{"--reconcile-paper", "reconcile"},
+		{"--cancel-paper", "cancel"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			lifecycle := &paperOrderLifecycleTestDouble{receipt: intent}
+			reads := 0
+			var out, diagnostic bytes.Buffer
+			code := runPaperOrderCommandWithLifecycle(context.Background(), []string{tc.operation, "--confirm-paper", path}, &out, &diagnostic,
+				func(name string) string {
+					reads++
+					switch name {
+					case "APCA_API_BASE_URL":
+						return "https://paper-api.alpaca.markets"
+					case "APCA_API_KEY_ID":
+						return "synthetic-key"
+					default:
+						return "synthetic-secret"
+					}
+				}, nil, func(base, key, secret string) (paperOrderLifecycle, error) {
+					if base != "https://paper-api.alpaca.markets" || key != "synthetic-key" || secret != "synthetic-secret" {
+						t.Fatal("wrong environment values passed to lifecycle factory")
+					}
+					return lifecycle, nil
+				})
+			if code != 0 || diagnostic.Len() != 0 || reads != 3 || out.Len() == 0 {
+				t.Fatalf("code=%d stderr=%q reads=%d stdout=%q", code, diagnostic.String(), reads, out.String())
+			}
+			switch tc.want {
+			case "status":
+				if lifecycle.status != 1 || lifecycle.reconcile != 0 || lifecycle.cancel != 0 {
+					t.Fatalf("wrong status dispatch: %+v", lifecycle)
+				}
+			case "reconcile":
+				if lifecycle.status != 0 || lifecycle.reconcile != 1 || lifecycle.cancel != 0 {
+					t.Fatalf("wrong reconcile dispatch: %+v", lifecycle)
+				}
+			case "cancel":
+				if lifecycle.status != 0 || lifecycle.reconcile != 0 || lifecycle.cancel != 1 {
+					t.Fatalf("wrong cancel dispatch: %+v", lifecycle)
+				}
+			}
+		})
+	}
+}

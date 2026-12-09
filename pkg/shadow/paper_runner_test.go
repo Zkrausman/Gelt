@@ -1,0 +1,106 @@
+package shadow
+
+import (
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestEvaluatePaperRunnerGate(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	state := PaperRunnerRiskState{
+		ObservedAt: now.Add(-time.Minute), Healthy: true,
+		EquityUSD: 1000, DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000,
+		OpenOptionOrders: 1, ExistingPositionRiskUSD: 100,
+	}
+	limits := PaperRunnerRiskLimits{
+		MaxOpenOrders: 5, MaxDailyLossUSD: 50, MaxDrawdownPercent: 10,
+		MaxPositionRiskUSD: 1000, MaxQuoteAge: 15 * time.Minute, MaxStateAge: 5 * time.Minute,
+	}
+	candidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now.Add(-time.Minute), MaximumLossUSD: 200}
+
+	if got := EvaluatePaperRunnerGate(now, state, limits, candidate); !got.Allowed || got.RiskStatus != "within_limits" || got.CircuitBreakerStatus != "clear" || got.LockoutStatus != "clear" {
+		t.Fatalf("valid candidate blocked: %+v", got)
+	}
+
+	tests := []struct {
+		name       string
+		mutate     func(*PaperRunnerRiskState, *PaperRunnerRiskLimits, *PaperRunnerCandidate)
+		wantRisk   string
+		wantBreak  string
+		wantLock   string
+		wantReason string
+	}{
+		{"unhealthy", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { s.Healthy = false }, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
+		{"stale state", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.ObservedAt = now.Add(-6 * time.Minute)
+		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
+		{"future state", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.ObservedAt = now.Add(time.Second)
+		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
+		{"high water below current equity", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.HighWaterEquityUSD = s.EquityUSD - 1
+		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
+		{"high water below day start", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.HighWaterEquityUSD = s.DayStartEquityUSD - 1
+		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
+		{"lockout", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { s.LockedOut = true }, "limit_exceeded", "halted", "halted", "lockout_halted"},
+		{"stale quote", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) {
+			c.QuoteAt = now.Add(-16 * time.Minute)
+		}, "limit_exceeded", "clear", "clear", "quote_stale_or_unavailable"},
+		{"crossed quote", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) {
+			c.QuoteCrossed = true
+		}, "limit_exceeded", "clear", "clear", "quote_crossed"},
+		{"invalid structure", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) {
+			c.StructureValid = false
+		}, "limit_exceeded", "clear", "clear", "structure_invalid_or_unavailable"},
+		{"open order cap", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.OpenOptionOrders = 5
+		}, "limit_exceeded", "clear", "clear", "max_open_orders_reached"},
+		{"position cap", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.ExistingPositionRiskUSD = 900
+		}, "limit_exceeded", "clear", "clear", "position_risk_cap_exceeded"},
+		{"daily loss", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { s.EquityUSD = 900 }, "limit_exceeded", "halted", "clear", "daily_loss_breaker_tripped"},
+		{"drawdown", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.EquityUSD = 890
+			s.DayStartEquityUSD = 1000
+		}, "limit_exceeded", "halted", "clear", "drawdown_breaker_tripped"},
+		{"invalid limit", func(_ *PaperRunnerRiskState, l *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { l.MaxOpenOrders = 0 }, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
+		{"invalid candidate loss", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) { c.MaximumLossUSD = 0 }, "limit_exceeded", "clear", "clear", "candidate_risk_unavailable"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stateCopy, limitsCopy, candidateCopy := state, limits, candidate
+			test.mutate(&stateCopy, &limitsCopy, &candidateCopy)
+			got := EvaluatePaperRunnerGate(now, stateCopy, limitsCopy, candidateCopy)
+			if got.Allowed || got.RiskStatus != test.wantRisk || got.CircuitBreakerStatus != test.wantBreak || got.LockoutStatus != test.wantLock {
+				t.Fatalf("unexpected gate: %+v", got)
+			}
+			for _, reason := range got.Reasons {
+				if reason == test.wantReason {
+					return
+				}
+			}
+			t.Fatalf("reason %q missing: %+v", test.wantReason, got.Reasons)
+		})
+	}
+}
+
+func TestEvaluatePaperRunnerGateConcurrent(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
+	state := PaperRunnerRiskState{ObservedAt: now, Healthy: true, EquityUSD: 1000, DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000}
+	limits := PaperRunnerRiskLimits{MaxOpenOrders: 5, MaxDailyLossUSD: 50, MaxDrawdownPercent: 10, MaxPositionRiskUSD: 1000, MaxQuoteAge: time.Minute, MaxStateAge: time.Minute}
+	candidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: 100}
+	const workers = 32
+	var wait sync.WaitGroup
+	wait.Add(workers)
+	for range workers {
+		go func() {
+			defer wait.Done()
+			if got := EvaluatePaperRunnerGate(now, state, limits, candidate); !got.Allowed {
+				t.Errorf("concurrent valid candidate blocked: %+v", got)
+			}
+		}()
+	}
+	wait.Wait()
+}

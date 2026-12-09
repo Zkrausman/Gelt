@@ -69,7 +69,7 @@ func validatePaperReceipt(p PaperOrderReceipt) error {
 	}
 	expected := newPaperReceipt(p.Request, p.Observation)
 	if p.CancelRequestAcknowledged {
-		if p.Request != nil || p.Observation == nil || !paperOpenStatus(p.Observation.Status) {
+		if p.Observation == nil {
 			return ErrPaperOrderJournal
 		}
 		expected.CancelRequestAcknowledged = true
@@ -182,6 +182,85 @@ func SavePaperOrderReceipt(path string, p PaperOrderReceipt) error {
 	return writePaperOrderReceipt(path, p, false)
 }
 
+// LoadPaperOrderReceipt reads one bounded canonical receipt without exposing
+// filesystem or provider details to the caller.
+func LoadPaperOrderReceipt(path string) (PaperOrderReceipt, error) {
+	if path == "" {
+		return PaperOrderReceipt{}, ErrPaperOrderJournal
+	}
+	file, err := os.Open(path) // #nosec G304 -- caller selects one local journal; regular/private mode, size, and canonical receipt are validated below.
+	if err != nil {
+		return PaperOrderReceipt{}, ErrPaperOrderJournal
+	}
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() < 0 || info.Size() > 64*1024 {
+		_ = file.Close()
+		return PaperOrderReceipt{}, ErrPaperOrderJournal
+	}
+	data, err := io.ReadAll(io.LimitReader(file, 64*1024+1))
+	closeErr := file.Close()
+	if err != nil || closeErr != nil || len(data) > 64*1024 {
+		return PaperOrderReceipt{}, ErrPaperOrderJournal
+	}
+	_, receipt, err := RoundTripPaperOrderJournal(data)
+	return receipt, err
+}
+
+// UpdatePaperOrderReceipt performs a bounded compare-and-replace. It rejects
+// a stale writer, changed identity, or decreasing cumulative fill quantity.
+func UpdatePaperOrderReceipt(path string, expected, next PaperOrderReceipt) error {
+	if path == "" || validatePaperReceipt(expected) != nil || validatePaperReceipt(next) != nil || !validPaperReceiptProgress(expected, next) {
+		return ErrPaperOrderJournal
+	}
+	lock, err := os.OpenFile(path+".update-lock", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600) // #nosec G304 -- derived exclusively from the caller-selected journal path; exclusive creation fails closed.
+	if err != nil {
+		return ErrPaperOrderJournal
+	}
+	lockName := lock.Name()
+	if err := lock.Close(); err != nil {
+		_ = os.Remove(lockName)
+		return ErrPaperOrderJournal
+	}
+	defer func() { _ = os.Remove(lockName) }()
+	current, err := LoadPaperOrderReceipt(path)
+	if err != nil || !reflect.DeepEqual(current, expected) {
+		return ErrPaperOrderJournal
+	}
+	return writePaperOrderReceipt(path, next, true)
+}
+
+func validPaperReceiptProgress(old, next PaperOrderReceipt) bool {
+	if old.CancelRequestAcknowledged && !next.CancelRequestAcknowledged {
+		return false
+	}
+	if old.Request == nil {
+		if next.Request != nil || old.Observation == nil || next.Observation == nil {
+			return false
+		}
+		return old.Observation.OrderID == next.Observation.OrderID &&
+			old.Observation.ClientOrderID == next.Observation.ClientOrderID &&
+			old.Observation.Quantity == next.Observation.Quantity &&
+			old.Observation.LimitPrice == next.Observation.LimitPrice &&
+			equalPaperOrderLegs(old.Observation.Legs, next.Observation.Legs) &&
+			next.Observation.FilledQuantity >= old.Observation.FilledQuantity &&
+			(!paperTerminalOrderStatus(old.Observation.Status) || next.Observation.Status == old.Observation.Status)
+	}
+	if next.Request == nil || !reflect.DeepEqual(old.Request, next.Request) {
+		return false
+	}
+	if old.Observation == nil {
+		return next.Observation == nil || next.Observation.ClientOrderID == old.Request.ClientOrderID
+	}
+	return next.Observation != nil && next.Observation.OrderID == old.Observation.OrderID &&
+		next.Observation.ClientOrderID == old.Observation.ClientOrderID &&
+		next.Observation.FilledQuantity >= old.Observation.FilledQuantity &&
+		(!paperTerminalOrderStatus(old.Observation.Status) || next.Observation.Status == old.Observation.Status)
+}
+
+func paperTerminalOrderStatus(status string) bool {
+	return status == "filled" || status == "canceled" || status == "expired" || status == "rejected" || status == "replaced"
+}
+
 func writePaperOrderReceipt(path string, p PaperOrderReceipt, replace bool) error {
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -243,8 +322,85 @@ func (a *PaperOrderAdapter) SubmitJournaled(ctx context.Context, path string, r 
 	if err != nil {
 		return PaperOrderReceipt{}, err
 	}
-	if err := writePaperOrderReceipt(path, p, true); err != nil {
+	if err := UpdatePaperOrderReceipt(path, newPaperReceipt(&r, nil), p); err != nil {
 		return p, err
 	}
 	return p, nil
+}
+
+// ReconcileJournaled performs only the client-order-ID lookup and updates the
+// existing intent receipt. It never submits or creates a replacement ID.
+func (a *PaperOrderAdapter) ReconcileJournaled(ctx context.Context, path, clientOrderID string) (PaperOrderReceipt, error) {
+	prior, err := LoadPaperOrderReceipt(path)
+	if err != nil || prior.Request == nil || prior.Request.ClientOrderID != clientOrderID {
+		return PaperOrderReceipt{}, ErrPaperOrderJournal
+	}
+	observed, err := a.GetByClientOrderID(ctx, clientOrderID)
+	if err != nil {
+		return PaperOrderReceipt{}, err
+	}
+	if observed.Observation == nil {
+		return PaperOrderReceipt{}, ErrPaperOrderResponse
+	}
+	next := newPaperReceipt(prior.Request, observed.Observation)
+	next.CancelRequestAcknowledged = prior.CancelRequestAcknowledged
+	if prior.Observation != nil && prior.Observation.OrderID != next.Observation.OrderID {
+		return PaperOrderReceipt{}, ErrPaperOrderResponse
+	}
+	if err := UpdatePaperOrderReceipt(path, prior, next); err != nil {
+		return PaperOrderReceipt{}, err
+	}
+	return next, nil
+}
+
+// ObserveJournaled uses client-ID reconciliation for a request-only intent and
+// GetStatus for an acknowledged order, then persists validated newer evidence.
+func (a *PaperOrderAdapter) ObserveJournaled(ctx context.Context, path string) (PaperOrderReceipt, error) {
+	prior, err := LoadPaperOrderReceipt(path)
+	if err != nil || (prior.Request == nil && prior.Observation == nil) {
+		return PaperOrderReceipt{}, ErrPaperOrderJournal
+	}
+	if prior.Request != nil && prior.Observation == nil {
+		return a.ReconcileJournaled(ctx, path, prior.Request.ClientOrderID)
+	}
+	observed, err := a.GetStatus(ctx, prior.Observation.OrderID)
+	if err != nil {
+		return PaperOrderReceipt{}, err
+	}
+	if observed.Observation == nil {
+		return PaperOrderReceipt{}, ErrPaperOrderResponse
+	}
+	next := newPaperReceipt(prior.Request, observed.Observation)
+	next.CancelRequestAcknowledged = prior.CancelRequestAcknowledged
+	if err := UpdatePaperOrderReceipt(path, prior, next); err != nil {
+		return PaperOrderReceipt{}, err
+	}
+	return next, nil
+}
+
+// CancelJournaled cancels a previously journaled open order and records the
+// cancel acknowledgement. A later ObserveJournaled call confirms terminal status.
+func (a *PaperOrderAdapter) CancelJournaled(ctx context.Context, path string) (PaperOrderReceipt, error) {
+	current, err := a.ObserveJournaled(ctx, path)
+	if err != nil || current.Observation == nil {
+		return PaperOrderReceipt{}, err
+	}
+	if !paperOpenStatus(current.Observation.Status) {
+		return current, nil
+	}
+	if current.CancelRequestAcknowledged {
+		return current, nil
+	}
+	ack, err := a.Cancel(ctx, current.Observation.OrderID)
+	if err != nil {
+		return PaperOrderReceipt{}, err
+	}
+	if ack.Observation == nil {
+		return PaperOrderReceipt{}, ErrPaperOrderResponse
+	}
+	ack.Request = current.Request
+	if err := UpdatePaperOrderReceipt(path, current, ack); err != nil {
+		return PaperOrderReceipt{}, err
+	}
+	return ack, nil
 }

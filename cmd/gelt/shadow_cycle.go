@@ -126,34 +126,18 @@ func runShadowCycle(args []string, stdout, stderr io.Writer) int {
 	}
 	tradeJournal := filepath.Join(home, ".gelt", "journals", "shadow_journal.json")
 	store := shadow.NewStore(tradeJournal, "")
-	created, err := store.AppendShadowObservation(observation)
-	if err != nil {
-		return fail("journal_unavailable")
-	}
-	entries, err := store.LoadShadowObservations()
+	created, err := store.AppendShadowObservationRoundTrip(observation)
 	if err != nil {
 		return fail("journal_roundtrip_unavailable")
-	}
-	var persisted *shadow.ShadowObservation
-	for i := range entries {
-		if entries[i].ID == id {
-			persisted = &entries[i]
-			break
-		}
-	}
-	if persisted == nil || persisted.SourceSHA256 != reportHash || persisted.SourceKind != sourceKind ||
-		!persisted.ObservedAt.Equal(statusTime) || persisted.RiskStatus != status.RiskStatus ||
-		persisted.CircuitBreakerStatus != status.CircuitBreakerStatus || !jsonEquivalent(persisted.SourceReport, reportRaw) {
-		return fail("journal_roundtrip_mismatch")
 	}
 	receipt := shadowCycleReceipt{
 		DataBasis:         "caller_supplied_unverified",
 		Interpretation:    "immutable_offline_observation; no trade, fill, recommendation, or decision",
 		RoundTripVerified: true,
 		Observation: shadowCycleReceiptRecord{
-			ID: persisted.ID, ObservedAt: persisted.ObservedAt,
-			SourceKind: persisted.SourceKind, SourceSHA256: persisted.SourceSHA256,
-			RiskStatus: persisted.RiskStatus, CircuitBreakerStatus: persisted.CircuitBreakerStatus,
+			ID: observation.ID, ObservedAt: observation.ObservedAt,
+			SourceKind: observation.SourceKind, SourceSHA256: observation.SourceSHA256,
+			RiskStatus: observation.RiskStatus, CircuitBreakerStatus: observation.CircuitBreakerStatus,
 			AlreadyPresent: !created,
 		},
 	}
@@ -267,10 +251,6 @@ func validateM30ObservationReport(report scanSpreadReport) bool {
 	}
 	expected, err := analyzeScanSpreads(chain, report.ChainReport, definitions, report.Input)
 	return err == nil && reflect.DeepEqual(expected, report)
-}
-
-func jsonEquivalent(left, right []byte) bool {
-	return bytes.Equal(canonicalShadowCycleJSON(left), canonicalShadowCycleJSON(right))
 }
 
 func canonicalShadowCycleJSON(raw []byte) []byte {

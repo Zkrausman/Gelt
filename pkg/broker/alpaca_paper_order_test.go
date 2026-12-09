@@ -151,6 +151,180 @@ func TestPaperOrderLifecycle(t *testing.T) {
 	}
 }
 
+func TestPaperOrderJournalReconcileObserveAndCancel(t *testing.T) {
+	var statusCalls atomic.Int32
+	a, calls := paperOrderFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/orders:by_client_order_id":
+			if r.URL.Query().Get("client_order_id") != "test-one" {
+				t.Error("reconcile used wrong client order ID")
+			}
+			paperAccountJSON(w, paperOrderExample)
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/orders/"+paperTestID:
+			switch statusCalls.Add(1) {
+			case 1, 2:
+				paperAccountJSON(w, paperOrderExample)
+			default:
+				paperAccountJSON(w, paperExampleStatus("canceled", "0", "null"))
+			}
+		case r.Method == http.MethodDelete && r.URL.Path == "/v2/orders/"+paperTestID:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected journal lifecycle route: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	path := filepath.Join(t.TempDir(), "order.json")
+	request := paperTestRequest()
+	if err := SavePaperOrderReceipt(path, newPaperReceipt(&request, nil)); err != nil {
+		t.Fatal(err)
+	}
+	reconciled, err := a.ReconcileJournaled(context.Background(), path, request.ClientOrderID)
+	if err != nil || reconciled.Request == nil || reconciled.Observation == nil || reconciled.Observation.OrderID != paperTestID {
+		t.Fatalf("reconcile: receipt=%+v err=%v", reconciled, err)
+	}
+	canceled, err := a.CancelJournaled(context.Background(), path)
+	if err != nil || !canceled.CancelRequestAcknowledged || canceled.Observation.Status != "new" {
+		t.Fatalf("cancel acknowledgment: receipt=%+v err=%v", canceled, err)
+	}
+	observed, err := a.ObserveJournaled(context.Background(), path)
+	if err != nil || !observed.CancelRequestAcknowledged || observed.Observation.Status != "canceled" {
+		t.Fatalf("canceled status: receipt=%+v err=%v", observed, err)
+	}
+	persisted, err := LoadPaperOrderReceipt(path)
+	if err != nil || persisted.Observation.Status != "canceled" || !persisted.CancelRequestAcknowledged {
+		t.Fatalf("journal did not retain cancel lifecycle: receipt=%+v err=%v", persisted, err)
+	}
+	if calls.Load() != 5 {
+		t.Fatalf("unexpected journal lifecycle transport count: %d", calls.Load())
+	}
+}
+
+func TestPaperOrderNetworkTimeoutReconcilesByClientIDWithoutResubmit(t *testing.T) {
+	var serverAccepted atomic.Bool
+	var postCalls, lookupCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v2/orders:by_client_order_id" {
+			lookupCalls.Add(1)
+			if !serverAccepted.Load() || r.URL.Query().Get("client_order_id") != "test-one" {
+				t.Error("ambiguous order was not reconciled by its original client ID")
+			}
+			paperAccountJSON(w, paperOrderExample)
+			return
+		}
+		t.Errorf("unexpected server request: %s %s", r.Method, r.URL.Path)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewPaperOrderAdapter(examplePaperOrigin, syntheticPaperKey, syntheticPaperSecret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := server.Client().Transport.(*http.Transport)
+	a.client.Transport = paperFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method == http.MethodPost && req.URL.Path == "/v2/orders" {
+			postCalls.Add(1)
+			serverAccepted.Store(true)
+			return nil, errors.New("simulated response timeout after provider acceptance")
+		}
+		local := req.Clone(req.Context())
+		local.URL.Scheme, local.URL.Host = target.Scheme, target.Host
+		local.Host = req.URL.Host
+		return transport.RoundTrip(local)
+	})
+	path := filepath.Join(t.TempDir(), "timed-out-order.json")
+	if _, err := a.SubmitJournaled(context.Background(), path, paperTestRequest()); !errors.Is(err, ErrPaperOrderUnavailable) {
+		t.Fatalf("ambiguous submission error=%v", err)
+	}
+	reconciled, err := a.ReconcileJournaled(context.Background(), path, "test-one")
+	if err != nil || reconciled.Observation == nil || reconciled.Observation.OrderID != paperTestID {
+		t.Fatalf("client ID reconciliation: receipt=%+v err=%v", reconciled, err)
+	}
+	if postCalls.Load() != 1 || lookupCalls.Load() != 1 {
+		t.Fatalf("ambiguous submit was retried or not reconciled: posts=%d lookups=%d", postCalls.Load(), lookupCalls.Load())
+	}
+}
+
+func TestPaperOrderListOnlyReceiptCanBeJournaledCancelledAndReconciled(t *testing.T) {
+	var statusCalls atomic.Int32
+	a, _ := paperOrderFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/orders":
+			paperAccountJSON(w, "["+paperOrderExample+"]")
+		case r.Method == http.MethodGet && r.URL.Path == "/v2/orders/"+paperTestID:
+			if statusCalls.Add(1) < 3 {
+				paperAccountJSON(w, paperOrderExample)
+			} else {
+				paperAccountJSON(w, paperExampleStatus("canceled", "0", "null"))
+			}
+		case r.Method == http.MethodDelete && r.URL.Path == "/v2/orders/"+paperTestID:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Errorf("unexpected list-only lifecycle route: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	open, err := a.ListOpen(context.Background())
+	if err != nil || len(open) != 1 || open[0].Request != nil {
+		t.Fatalf("open orders: %+v err=%v", open, err)
+	}
+	path := filepath.Join(t.TempDir(), "order.json")
+	if err := SavePaperOrderReceipt(path, open[0]); err != nil {
+		t.Fatal(err)
+	}
+	canceled, err := a.CancelJournaled(context.Background(), path)
+	if err != nil || !canceled.CancelRequestAcknowledged || canceled.Observation.Status != "new" {
+		t.Fatalf("cancel request was not journaled: %+v err=%v", canceled, err)
+	}
+	observed, err := a.ObserveJournaled(context.Background(), path)
+	if err != nil || !observed.CancelRequestAcknowledged || observed.Observation.Status != "canceled" {
+		t.Fatalf("terminal cancellation was not journaled: %+v err=%v", observed, err)
+	}
+	persisted, err := LoadPaperOrderReceipt(path)
+	if err != nil || persisted.Observation.Status != "canceled" || !persisted.CancelRequestAcknowledged || persisted.Request != nil {
+		t.Fatalf("persisted list-only lifecycle changed identity: %+v err=%v", persisted, err)
+	}
+}
+
+func TestPaperOrderJournalUpdateIsCompareAndReplace(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "order.json")
+	request := paperTestRequest()
+	intent := newPaperReceipt(&request, nil)
+	if err := SavePaperOrderReceipt(path, intent); err != nil {
+		t.Fatal(err)
+	}
+	observed := newPaperReceipt(&request, &PaperOrderObservation{
+		OrderID: paperTestID, ClientOrderID: request.ClientOrderID, Status: "new",
+		Quantity: request.Quantity, LimitPrice: request.LimitPrice, Legs: request.Legs,
+	})
+	if err := UpdatePaperOrderReceipt(path, intent, observed); err != nil {
+		t.Fatal(err)
+	}
+	average := 1.2
+	changed := newPaperReceipt(&request, &PaperOrderObservation{
+		OrderID: paperTestID, ClientOrderID: request.ClientOrderID, Status: "partially_filled",
+		Quantity: request.Quantity, FilledQuantity: 1, LimitPrice: request.LimitPrice,
+		FilledAveragePrice: &average, Legs: request.Legs,
+	})
+	if err := UpdatePaperOrderReceipt(path, observed, changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdatePaperOrderReceipt(path, observed, changed); !errors.Is(err, ErrPaperOrderJournal) {
+		t.Fatalf("stale receipt overwrote newer state: %v", err)
+	}
+	decreased := newPaperReceipt(&request, &PaperOrderObservation{
+		OrderID: paperTestID, ClientOrderID: request.ClientOrderID, Status: "new",
+		Quantity: request.Quantity, LimitPrice: request.LimitPrice, Legs: request.Legs,
+	})
+	if err := UpdatePaperOrderReceipt(path, changed, decreased); !errors.Is(err, ErrPaperOrderJournal) {
+		t.Fatalf("decreasing fill was accepted: %v", err)
+	}
+}
+
 func TestPaperOrderMultilegAndReject(t *testing.T) {
 	r := paperTestRequest()
 	r.LimitPrice = -1.25
