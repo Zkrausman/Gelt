@@ -19,6 +19,7 @@ import (
 
 type shadowRunnerPaperClient interface {
 	ReadAccount(context.Context) (broker.PaperAccountSnapshot, error)
+	ReadPositions(context.Context) ([]broker.PaperPosition, error)
 	ListOpen(context.Context) ([]broker.PaperOrderReceipt, error)
 	SubmitJournaled(context.Context, string, broker.PaperOrderRequest) (broker.PaperOrderReceipt, error)
 	ReconcileJournaled(context.Context, string, string) (broker.PaperOrderReceipt, error)
@@ -29,10 +30,11 @@ type shadowRunnerPaperClient interface {
 type shadowRunnerPaperClientFactory func(string, string, string) (shadowRunnerPaperClient, error)
 
 type m13ShadowRunnerPaperClient struct {
-	account *broker.PaperAccountReader
-	orders  *broker.PaperOrderAdapter
-	key     string
-	secret  string
+	account   *broker.PaperAccountReader
+	positions *broker.PaperPositionReader
+	orders    *broker.PaperOrderAdapter
+	key       string
+	secret    string
 }
 
 func newM13ShadowRunnerPaperClient(rawBase, key, secret string) (shadowRunnerPaperClient, error) {
@@ -44,15 +46,23 @@ func newM13ShadowRunnerPaperClient(rawBase, key, secret string) (shadowRunnerPap
 	if err != nil {
 		return nil, broker.ErrPaperOrderConfig
 	}
+	positions, err := broker.NewPaperPositionReader(base)
+	if err != nil {
+		return nil, broker.ErrPaperOrderConfig
+	}
 	orders, err := broker.NewPaperOrderAdapter(base, key, secret)
 	if err != nil {
 		return nil, broker.ErrPaperOrderConfig
 	}
-	return &m13ShadowRunnerPaperClient{account: account, orders: orders, key: key, secret: secret}, nil
+	return &m13ShadowRunnerPaperClient{account: account, positions: positions, orders: orders, key: key, secret: secret}, nil
 }
 
 func (c *m13ShadowRunnerPaperClient) ReadAccount(ctx context.Context) (broker.PaperAccountSnapshot, error) {
 	return c.account.ReadAccount(ctx, c.key, c.secret)
+}
+
+func (c *m13ShadowRunnerPaperClient) ReadPositions(ctx context.Context) ([]broker.PaperPosition, error) {
+	return c.positions.ListPositions(ctx, c.key, c.secret)
 }
 
 func (c *m13ShadowRunnerPaperClient) ListOpen(ctx context.Context) ([]broker.PaperOrderReceipt, error) {
@@ -276,6 +286,15 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 			if err := store.SavePaperRunnerControl(control); err != nil {
 				return err
 			}
+			if riskInput.LockedOut {
+				if err := store.LatchPaperRunnerLockout(nowUTC, "risk_state_lockout"); err != nil {
+					return err
+				}
+				control.LockoutLatched = true
+				if !control.BreakerTripped {
+					control.LockoutReason = "risk_state_lockout"
+				}
+			}
 			receipt = shadowRunnerReceipt{Mode: "paper", DataBasis: "alpaca_paper_account_and_supplied_market_inputs", EvaluatedAt: nowUTC,
 				OrderSubmitted: false, Interpretation: "paper_account_baseline_initialized; no_order_submitted", RiskStatus: "within_limits",
 				BreakerStatus: statusWord(control.BreakerTripped), LockoutStatus: statusWord(control.LockoutLatched), PaperEndpointVerified: true}
@@ -360,6 +379,15 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			_ = store.LatchPaperRunnerLockout(at, "reconciliation_unhealthy")
 			return shadow.ErrPaperRunnerControl
 		}
+		if riskInput.LockedOut && !control.LockoutLatched {
+			if err := store.LatchPaperRunnerLockout(at, "risk_state_lockout"); err != nil {
+				return err
+			}
+			control.LockoutLatched = true
+			if !control.BreakerTripped {
+				control.LockoutReason = "risk_state_lockout"
+			}
+		}
 		if control.ReconciliationPending {
 			path, err := paperOrderJournalPathForStore(control.PendingClientOrderID, store)
 			if err != nil {
@@ -387,6 +415,10 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			return err
 		}
 		openCount, err := paperOpenOrderCount(open)
+		if err != nil {
+			return err
+		}
+		positions, err := client.ReadPositions(ctx)
 		if err != nil {
 			return err
 		}
@@ -418,6 +450,9 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		var selectedGate shadow.PaperRunnerGate
 		for _, result := range report.Structures {
 			candidate, reasons := shadowRunnerCandidateFrom(result)
+			if len(positions) != 0 {
+				reasons = appendReason(reasons, "existing_positions_unpriced")
+			}
 			if result.ID == selection.structureID {
 				selectedFound = true
 				request, requestedRisk, err = buildPaperOrderRequest(result, selection.quantity, selection.limitPrice, reportRaw)

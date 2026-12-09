@@ -199,7 +199,7 @@ func validPaperRunnerControl(state PaperRunnerControlState) bool {
 		return false
 	}
 	switch state.LockoutReason {
-	case "", "operator_kill_switch", "breaker_tripped", "reconciliation_unhealthy":
+	case "", "operator_kill_switch", "breaker_tripped", "reconciliation_unhealthy", "risk_state_lockout":
 		return true
 	default:
 		return false

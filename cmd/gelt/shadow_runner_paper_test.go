@@ -34,6 +34,8 @@ type runnerFakePaperClient struct {
 	cancelCalls    atomic.Int32
 	statusCalls    atomic.Int32
 	listCalls      atomic.Int32
+	positionReads  atomic.Int32
+	positions      []broker.PaperPosition
 	lastError      string
 }
 
@@ -55,6 +57,11 @@ func (f *runnerFakePaperClient) ListOpen(context.Context) ([]broker.PaperOrderRe
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]broker.PaperOrderReceipt(nil), f.open...), nil
+}
+
+func (f *runnerFakePaperClient) ReadPositions(context.Context) ([]broker.PaperPosition, error) {
+	f.positionReads.Add(1)
+	return append([]broker.PaperPosition(nil), f.positions...), nil
 }
 
 func (f *runnerFakePaperClient) SubmitJournaled(_ context.Context, path string, request broker.PaperOrderRequest) (broker.PaperOrderReceipt, error) {
@@ -462,6 +469,94 @@ func TestShadowRunnerPaperKillSwitchCancelsOpenOrdersBeforeReturning(t *testing.
 	control, err := store.LoadPaperRunnerControl()
 	if err != nil || !control.LockoutLatched || control.LockoutReason != "operator_kill_switch" {
 		t.Fatalf("kill switch not durably latched: %+v err=%v", control, err)
+	}
+}
+
+func TestShadowRunnerPaperKillSwitchPreservesBreakerAndCancels(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	client := newRunnerFakePaperClient()
+	client.open = []broker.PaperOrderReceipt{runnerOpenOrderReceipt("new", 0)}
+	store := runnerControlStore(t, home, now, func(control *shadow.PaperRunnerControlState) {
+		control.BreakerTripped = true
+		control.LockoutLatched = true
+		control.LockoutReason = "breaker_tripped"
+	})
+	code, receipt, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--kill-switch"}, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || receipt.LockoutStatus != "halted" || client.cancelCalls.Load() != 1 {
+		t.Fatalf("kill switch failed with a latched breaker: code=%d stderr=%q receipt=%+v cancels=%d", code, diagnostic, receipt, client.cancelCalls.Load())
+	}
+	state, err := store.LoadPaperRunnerControl()
+	if err != nil || !state.BreakerTripped || !state.LockoutLatched || state.LockoutReason != "breaker_tripped" {
+		t.Fatalf("kill switch lost breaker state: %+v err=%v", state, err)
+	}
+}
+
+func TestShadowRunnerPaperReadsBrokerPositionsBeforeApplyingPositionCap(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	state := validShadowRunnerState(now)
+	state.ExistingPositionRiskUSD = 0 // The caller snapshot understates the account.
+	args := paperRunnerCommandFixture(t, now, state, home)
+	runnerControlStore(t, home, now, nil)
+	client := newRunnerFakePaperClient()
+	client.positions = []broker.PaperPosition{{Symbol: "MOCK270115C00100000", AssetClass: "us_option", Quantity: -1, Side: "short"}}
+	code, receipt, diagnostic := runPaperRunnerFixture(t, args, now, home, client, "https://paper-api.alpaca.markets")
+	if client.positionReads.Load() == 0 || code != 0 || diagnostic != "" || receipt.OrderSubmitted || client.submitCalls.Load() != 0 {
+		t.Fatalf("position cap trusted caller understatement: reads=%d code=%d stderr=%q receipt=%+v submits=%d", client.positionReads.Load(), code, diagnostic, receipt, client.submitCalls.Load())
+	}
+}
+
+func TestShadowRunnerPaperRiskLockoutPersistsAcrossInputChanges(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	client := newRunnerFakePaperClient()
+	locked := validShadowRunnerState(now)
+	locked.LockedOut = true
+	firstArgs := paperRunnerCommandFixture(t, now, locked, home)
+	store := runnerControlStore(t, home, now, nil)
+	code, first, diagnostic := runPaperRunnerFixture(t, firstArgs, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || first.OrderSubmitted || client.submitCalls.Load() != 0 {
+		t.Fatalf("locked input did not halt: code=%d stderr=%q receipt=%+v submits=%d", code, diagnostic, first, client.submitCalls.Load())
+	}
+	control, err := store.LoadPaperRunnerControl()
+	if err != nil || !control.LockoutLatched {
+		t.Fatalf("risk lockout was not durably latched: %+v err=%v", control, err)
+	}
+	unlocked := validShadowRunnerState(now)
+	secondArgs := paperRunnerCommandFixture(t, now, unlocked, home)
+	code, second, diagnostic := runPaperRunnerFixture(t, secondArgs, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || second.OrderSubmitted || client.submitCalls.Load() != 0 {
+		t.Fatalf("cleared caller flag bypassed durable risk lockout: code=%d stderr=%q receipt=%+v submits=%d", code, diagnostic, second, client.submitCalls.Load())
+	}
+}
+
+func TestShadowRunnerPaperInitializePersistsRiskLockout(t *testing.T) {
+	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
+	home := filepath.Join(t.TempDir(), "home")
+	locked := validShadowRunnerState(now)
+	locked.LockedOut = true
+	initArgs := paperRunnerCommandFixture(t, now, locked, home)
+	parsed, err := parseShadowRunnerArgs(initArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	riskPath := parsed.paths[2]
+	client := newRunnerFakePaperClient()
+	code, receipt, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--initialize-paper-state", riskPath}, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || receipt.OrderSubmitted || client.submitCalls.Load() != 0 {
+		t.Fatalf("initialization unexpectedly submitted an order: code=%d stderr=%q receipt=%+v", code, diagnostic, receipt)
+	}
+	store := shadow.NewStore(filepath.Join(home, ".gelt", "journals", "shadow_journal.json"), "")
+	control, err := store.LoadPaperRunnerControl()
+	if err != nil || !control.LockoutLatched || control.LockoutReason != "risk_state_lockout" {
+		t.Fatalf("initialization did not persist risk lockout: %+v err=%v", control, err)
+	}
+	clearInput := validShadowRunnerState(now)
+	clearArgs := paperRunnerCommandFixture(t, now, clearInput, home)
+	code, cleared, diagnostic := runPaperRunnerFixture(t, clearArgs, now, home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || cleared.OrderSubmitted || client.submitCalls.Load() != 0 {
+		t.Fatalf("later unlocked input bypassed initialization lockout: code=%d stderr=%q receipt=%+v", code, diagnostic, cleared)
 	}
 }
 

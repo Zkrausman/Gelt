@@ -30,17 +30,20 @@ labeled unverified.
 order run selects exactly one analyzed structure and caller-supplied quantity
 and day-limit price. Before submission it reads a validated ACTIVE USD paper
 account, verifies the option entitlement and trading status, lists current
-open option orders, checks the fresh risk-state snapshot and persistent runner
-control state, and applies maximum-open-order, daily-loss, drawdown,
-position-risk, stale/crossed-quote, and lockout gates. Position risk is the
-fresh caller-supplied existing-position-risk amount plus the selected order's
-defined maximum loss adjusted for limit-price slippage. A selected structure
-that fails any gate is journaled and blocked.
+open option orders and reads the complete paper account positions list. It
+requires the account to be flat because M18 does not estimate combined risk
+from existing holdings. It checks the fresh risk-state snapshot and persistent
+runner control state, and applies maximum-open-order, daily-loss, drawdown,
+position-risk, stale/crossed-quote, and lockout gates. With a flat account,
+position risk is the supplied risk-state amount plus the selected order's
+defined maximum loss adjusted for limit-price slippage. Existing positions or
+a malformed/unavailable positions snapshot block submission. A selected
+structure that fails any gate is journaled and blocked.
 
 The paper client accepts only the exact HTTPS Alpaca paper origin
 `https://paper-api.alpaca.markets`, optionally with `/v2` and a trailing slash.
-The same normalized endpoint is used for account and order requests. Redirects
-and ambiguous URLs fail closed. Credentials are read only from the three
+The same normalized endpoint is used for account, positions, and order
+requests. Redirects and ambiguous URLs fail closed. Credentials are read only from the three
 `APCA_*` environment variables during explicit paper commands; `.env` files
 are not loaded and credentials are not included in output or error text.
 
@@ -84,23 +87,27 @@ shadow trade, P&L, or real-account claim is produced.
 - `pkg/shadow/observation_journal.go`: shared append-and-round-trip observation
   persistence used by M18 and the existing shadow cycle.
 - `pkg/broker/paper_order_receipt.go`,
-  `pkg/broker/alpaca_paper_order_test.go`: bounded journal loading, compare and
-  replace lifecycle updates, `GetByClientOrderID` reconciliation, status
-  observation, and journaled cancel evidence, tested with local HTTPS fixtures.
+  `pkg/broker/alpaca_paper_positions.go`,
+  `pkg/broker/alpaca_paper_order_test.go`,
+  `pkg/broker/alpaca_paper_positions_test.go`: bounded journal loading,
+  compare and replace lifecycle updates, paper account position reads,
+  `GetByClientOrderID` reconciliation, status observation, and journaled cancel
+  evidence, tested with local HTTPS fixtures.
 - `cmd/gelt/shadow_runner.go`, `cmd/gelt/shadow_runner_paper.go`,
   `cmd/gelt/shadow_runner_test.go`, `cmd/gelt/shadow_runner_paper_test.go`:
   CLI parsing, M29/M30 composition, paper preflight, order lifecycle, durable
   state transitions, and mocked runner coverage.
 - `cmd/gelt/paper_order.go`, `cmd/gelt/paper_order_test.go`: explicit
-  status/reconcile/cancel CLI lifecycle wiring.
+  status/reconcile/cancel CLI lifecycle wiring; cancellation exits
+  unsuccessfully while the last observed status remains nonterminal.
 - `cmd/gelt/main.go`, `cmd/gelt/offline_help.go`: command dispatch and help.
 - `cmd/gelt/shadow_cycle.go`: shared observation persistence.
 - This specification.
 
 # Verification evidence
 
-Base revision: pending final exact-head verification against freshly fetched
-`origin/master`.
+Base revision: `42c35ad5041f0a02d01eaddad633470df276a38a` (freshly fetched
+`origin/master` before implementation).
 
 Verification commands and exact reviewed head/base, independent review
 dispositions, and hosted CI evidence are recorded here after the final review

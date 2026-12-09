@@ -34,13 +34,15 @@ observation. Default mode is dry-run and never reads credentials or submits an
 order. Explicit paper mode requires both --paper and --confirm-paper, selects
 one structure and a caller-supplied day-limit price. It submits a broker order
 only after all gates pass and requires an initialized fresh paper-runner
-control state. Initialization reads the paper
-account and writes the initial baseline without submitting an order. Paper
-mode requires the exact Alpaca paper URL and private APCA credentials in the
-process environment. Risk state must be fresh and healthy; stale/crossed
-quotes, breached limits, a breaker, lockout, or unresolved reconciliation
-blocks order submission. Kill switch first latches a durable halt, then cancels
-and reconciles all listed open option orders. Input limits: 4 MiB chain, 1 MiB
+control state and an empty Alpaca paper positions list. Existing account
+positions block new orders because M18 does not estimate their combined
+exposure. Initialization reads the paper account and writes the initial
+baseline without submitting an order. Paper mode requires the exact Alpaca
+paper URL and private APCA credentials in the process environment. Risk state
+must be fresh and healthy; stale/crossed quotes, breached limits, a breaker,
+lockout, existing positions, or unresolved reconciliation blocks order
+submission. Kill switch first latches a durable halt, then cancels and
+reconciles all listed open option orders. Input limits: 4 MiB chain, 1 MiB
 structures, 16 KiB risk state. gelt paper-order provides explicit reconcile,
 status, and cancel operations.
 --help and -h show this text.

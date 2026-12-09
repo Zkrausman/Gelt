@@ -92,6 +92,11 @@ func TestPaperOrderCLILifecycleCommandsUseExistingJournal(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			lifecycle := &paperOrderLifecycleTestDouble{receipt: intent}
+			if tc.want == "cancel" {
+				canceled := runnerObservationReceipt(request, "canceled", 0)
+				canceled.CancelRequestAcknowledged = true
+				lifecycle.receipt = canceled
+			}
 			reads := 0
 			var out, diagnostic bytes.Buffer
 			code := runPaperOrderCommandWithLifecycle(context.Background(), []string{tc.operation, "--confirm-paper", path}, &out, &diagnostic,
@@ -129,5 +134,33 @@ func TestPaperOrderCLILifecycleCommandsUseExistingJournal(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPaperOrderCLICancelFailsWhileOrderRemainsOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "order.json")
+	request := broker.PaperOrderRequest{ClientOrderID: "cancel-pending-id", Quantity: 1, LimitPrice: 1,
+		Legs: []broker.PaperOrderLeg{{Symbol: "DEMO270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
+	intent := broker.PaperOrderReceipt{Source: "ALPACA-PAPER-OBSERVATION", State: "REQUEST_RECORDED", RequestedQuantity: 1, Request: &request}
+	if err := broker.SavePaperOrderReceipt(path, intent); err != nil {
+		t.Fatal(err)
+	}
+	pending := runnerObservationReceipt(request, "pending_cancel", 0)
+	pending.CancelRequestAcknowledged = true
+	lifecycle := &paperOrderLifecycleTestDouble{receipt: pending}
+	var out, diagnostic bytes.Buffer
+	code := runPaperOrderCommandWithLifecycle(context.Background(), []string{"--cancel-paper", "--confirm-paper", path}, &out, &diagnostic,
+		func(name string) string {
+			switch name {
+			case "APCA_API_BASE_URL":
+				return "https://paper-api.alpaca.markets"
+			case "APCA_API_KEY_ID":
+				return "synthetic-key"
+			default:
+				return "synthetic-secret"
+			}
+		}, nil, func(string, string, string) (paperOrderLifecycle, error) { return lifecycle, nil })
+	if code == 0 || lifecycle.status != 3 || out.Len() != 0 || diagnostic.Len() == 0 {
+		t.Fatalf("pending cancellation reported success: code=%d polls=%d stdout=%q stderr=%q", code, lifecycle.status, out.String(), diagnostic.String())
 	}
 }

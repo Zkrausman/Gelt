@@ -49,6 +49,15 @@ func paperOrderStatusOpen(status string) bool {
 	}
 }
 
+func paperOrderStatusTerminal(status string) bool {
+	switch status {
+	case "filled", "canceled", "expired", "rejected", "replaced":
+		return true
+	default:
+		return false
+	}
+}
+
 func submitPaperOrder(ctx context.Context, base, key, secret, path string, r broker.PaperOrderRequest) (broker.PaperOrderReceipt, error) {
 	a, err := broker.NewPaperOrderAdapter(base, key, secret)
 	if err != nil {
@@ -117,6 +126,9 @@ func runPaperOrderCommandWithLifecycle(ctx context.Context, args []string, out, 
 					break
 				}
 				p, err = lifecycle.ObserveJournaled(ctx, journal)
+			}
+			if err == nil && (p.Observation == nil || !paperOrderStatusTerminal(p.Observation.Status)) {
+				return fail("cancel_unconfirmed")
 			}
 		}
 		if err != nil {
