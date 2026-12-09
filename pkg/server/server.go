@@ -232,7 +232,9 @@ func (s *TelemetryServer) handleFeatures(w http.ResponseWriter, r *http.Request)
 		"streams":            streams,
 	}
 
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode feature-list response", "error", err)
+	}
 }
 
 func (s *TelemetryServer) handleFeatureQuery(w http.ResponseWriter, r *http.Request) {
@@ -245,10 +247,12 @@ func (s *TelemetryServer) handleFeatureQuery(w http.ResponseWriter, r *http.Requ
 	if key == "" {
 		if s.metricSymbol == "" {
 			w.WriteHeader(http.StatusBadRequest)
-			json.NewEncoder(w).Encode(map[string]string{
+			if err := json.NewEncoder(w).Encode(map[string]string{
 				"status":  "CONFIG_INVALID",
 				"message": "No feature key provided and no default watch symbols configured",
-			})
+			}); err != nil {
+				slog.Warn("failed to encode invalid feature-query response", "error", err)
+			}
 			return
 		}
 		key = "Equity." + s.metricSymbol
@@ -296,7 +300,9 @@ func (s *TelemetryServer) handleFeatureQuery(w http.ResponseWriter, r *http.Requ
 		"points": pts,
 	}
 
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode feature-query response", "error", err)
+	}
 }
 
 // Close terminates the telemetry server connections and closes the underlying store.
