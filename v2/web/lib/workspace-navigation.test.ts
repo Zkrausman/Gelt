@@ -16,7 +16,7 @@ const destinations = [
   ['/connect', 'Owner session'],
 ] as const;
 const render = (pathname: string | null) => renderToStaticMarkup(createElement(NavigationHeader, { pathname }));
-const links = (markup: string) => [...markup.matchAll(/<a\b[^>]*>[^<]*<\/a>/g)].map(match => match[0]);
+const links = (markup: string) => [...markup.matchAll(/<a\b[^>]*>.*?<\/a>/g)].map(match => match[0]);
 const current = (markup: string) => links(markup).filter(link => link.includes('aria-current="page"'));
 
 describe('offline shared navigation current-page indication', () => {
@@ -32,7 +32,7 @@ describe('offline shared navigation current-page indication', () => {
   it('N09 preserves labels, destinations, navigation landmark, and disabled notice', () => {
     const html = render('/history');
     for (const [path, label] of destinations) {
-      expect(links(html).some(link => link.includes(`href="${path}"`) && link.endsWith(`>${label}</a>`))).toBe(true);
+      expect(links(html).some(link => link.includes(`href="${path}"`) && (path === '/' ? link.includes('alt="Gelt"') : link.endsWith(`>${label}</a>`)))).toBe(true);
     }
     expect(html).toContain('<nav aria-label="Gelt navigation">');
     expect(html).toContain('<span class="gelt-disabled">Trading disabled</span>');
@@ -57,6 +57,16 @@ describe('offline shared navigation current-page indication', () => {
     expect(css).toContain(':focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }');
     expect(css).toContain('.gelt-header { display: flex; flex-wrap: wrap;');
     expect(css).toContain('.gelt-header nav { display: flex; flex-wrap: wrap;');
-    expect(css).toContain('@media(max-width: 600px) { .gelt-disabled { margin-left: 0; } .gelt-header { gap: .5rem; } .gelt-header nav { font-size: .9rem; } }');
+    expect(css).toContain('.gelt-brand-logo { display: block; width: 46px; height: 46px; object-fit: contain; }');
+    expect(css).toMatch(/@media\(max-width: 600px\)\s*\{[^}]*\.gelt-brand-logo \{ width: 40px; height: 40px; \}/);
+  });
+  it('N12 renders the supplied full-frame logo with preserved aspect ratio and no optimizer transformation', () => {
+    const html = render('/');
+    const brand = links(html).find(link => link.includes('href="/"'));
+    expect(brand).toContain('src="/icon"');
+    expect(brand).toContain('alt="Gelt"');
+    expect(brand).toContain('width="46"');
+    expect(brand).toContain('height="46"');
+    expect(brand).not.toContain('/_next/image');
   });
 });

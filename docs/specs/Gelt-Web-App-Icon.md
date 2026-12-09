@@ -1,7 +1,7 @@
 ---
 type: specification
 title: Gelt Web App Icon
-description: Owner-approved supplied JPEG used unchanged as the Gelt web app icon.
+description: Owner-approved supplied JPEG used unchanged as the Gelt web app and header logo.
 status: implemented
 timestamp: 2026-12-09T00:00:00Z
 ---
@@ -10,18 +10,23 @@ timestamp: 2026-12-09T00:00:00Z
 
 ## Purpose
 
-Use the exact owner-approved logo artwork as the Gelt browser and app icon. The artwork is copied byte-for-byte from the supplied JPEG; it is not redrawn, recolored, cropped, masked, or overlaid.
+Use the exact owner-approved logo artwork as the Gelt browser, app, and header logo. The JPEG is copied byte-for-byte from the supplied source. The header renders the full square image without cropping or optimization.
 
 ## Delivery
 
 - `v2/web/app/icon.jpg` is the original JPEG in the Next.js app icon route. Its SHA-256 is `f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a`, matching the owner-supplied source.
 - `v2/web/app/manifest.ts` declares the same normal JPEG icon.
+- `v2/web/components/WorkspaceNavigation.tsx` uses the app icon as the accessible home link image.
+- `v2/web/app/globals.css` renders the image at 46×46 px on desktop and 40×40 px below 600 px, with `object-fit: contain` and wrapping header navigation.
 - No new dependencies or trading behavior changes.
 
 ## Changed files
 
 - `v2/web/app/icon.jpg`
 - `v2/web/app/manifest.ts`
+- `v2/web/components/WorkspaceNavigation.tsx`
+- `v2/web/app/globals.css`
+- `v2/web/lib/workspace-navigation.test.ts`
 - `v2/IMPORT-MANIFEST.json`
 - `docs/specs/Gelt-Web-App-Icon.md`
 
@@ -30,4 +35,5 @@ Use the exact owner-approved logo artwork as the Gelt browser and app icon. The 
 - Source and installed JPEG SHA-256 equality: passed; both are `f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a`.
 - `node v2/scripts/verify-import.mjs`: passed (82 upstream paths and 606 candidate files).
 - `git diff --check`: passed.
-- Hosted Go CI run 480 and V2 offline foundation run 178 passed on implementation commit `077c1a86a13951c6673f15bfc11dc818e43c91fe`; both workflows completed successfully, including V2 import tests, build, smoke, and browser acceptance.
+- Static image/source, sizing, contain, and nav-wrapping assertions passed. The focused Vitest and hosted CI on the exact updated head are pending; this checkout has no local pinned Vitest installation.
+- Responsive local browser screenshot check: pending final UI verification slot.
