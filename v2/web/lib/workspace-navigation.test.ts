@@ -64,10 +64,15 @@ describe('offline shared navigation current-page indication', () => {
   it('N12 renders the supplied full-frame logo with preserved aspect ratio and no optimizer transformation', () => {
     const html = render('/');
     const brand = links(html).find(link => link.includes('href="/"'));
-    expect(brand).toContain('src="/icon"');
+    expect(brand).toContain('aria-label="Gelt home"');
+    expect(brand).toContain('src="/icon.jpg"');
     expect(brand).toContain('alt="Gelt"');
     expect(brand).toContain('width="46"');
     expect(brand).toContain('height="46"');
     expect(brand).not.toContain('/_next/image');
+  });
+  it('N13 points the standalone app manifest at the served JPEG route', () => {
+    const manifest = readFileSync(new URL('../app/manifest.ts', import.meta.url), 'utf8');
+    expect(manifest).toContain("src: '/icon.jpg'");
   });
 });
