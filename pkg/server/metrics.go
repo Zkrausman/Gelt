@@ -2,10 +2,10 @@ package server
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"runtime"
 	"time"
-
 )
 
 func (s *TelemetryServer) handleMetrics(w http.ResponseWriter, r *http.Request) {
@@ -13,10 +13,12 @@ func (s *TelemetryServer) handleMetrics(w http.ResponseWriter, r *http.Request) 
 
 	if s.metricSymbol == "" {
 		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{
+		if err := json.NewEncoder(w).Encode(map[string]string{
 			"status":  "CONFIG_INVALID",
 			"message": "No watch symbols configured",
-		})
+		}); err != nil {
+			slog.Warn("failed to encode invalid metrics response", "error", err)
+		}
 		return
 	}
 
@@ -37,5 +39,7 @@ func (s *TelemetryServer) handleMetrics(w http.ResponseWriter, r *http.Request) 
 		"confidence_score": score,
 	}
 
-	json.NewEncoder(w).Encode(resp)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		slog.Warn("failed to encode metrics response", "error", err)
+	}
 }

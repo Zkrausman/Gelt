@@ -3,6 +3,7 @@ package server
 import (
 	"embed"
 	"io/fs"
+	"log/slog"
 	"net/http"
 )
 
@@ -51,6 +52,8 @@ func (s *TelemetryServer) serveStaticFiles() {
 		}
 
 		w.Header().Set("Content-Type", "text/html")
-		w.Write(content)
+		if _, err := w.Write(content); err != nil {
+			slog.Warn("failed to write static theme response", "error", err)
+		}
 	})
 }
