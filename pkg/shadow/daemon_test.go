@@ -223,7 +223,15 @@ func TestDaemon_AutoSpawnOrchestratorLifecycle(t *testing.T) {
 	awaitDaemonRunning(t, r, statusFile)
 	r.cancel()
 	awaitDaemonStopped(t, r, statusFile)
-	if daemon.orchestratorCmd != nil {
+	statusBytes, err := os.ReadFile(statusFile)
+	if err != nil {
+		t.Fatalf("read stopped daemon status: %v", err)
+	}
+	var status DaemonStatus
+	if err := json.Unmarshal(statusBytes, &status); err != nil {
+		t.Fatalf("decode stopped daemon status: %v", err)
+	}
+	if status.OrchestratorPID != 0 {
 		t.Error("automatic orchestrator must remain disabled without verified price/provenance")
 	}
 }
