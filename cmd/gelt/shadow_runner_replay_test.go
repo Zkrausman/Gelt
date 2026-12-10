@@ -182,10 +182,29 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Fatalf("rejected pre-session reset changed the drawdown halt: %+v err=%v", control, err)
 	}
 
-	nextNYSession := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC) // 00:00 on Dec 8 in New York.
-	code, reset, diagnostic := runPaperRunnerFixture(t, resetArgs, nextNYSession, home, client, paperBase)
+	nextNYSession := time.Date(2026, 12, 8, 14, 31, 0, 0, time.UTC) // 09:31 on Dec 8 in New York.
+	refreshAt := nextNYSession.Add(-time.Minute)
+	code, refreshed, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--kill-switch"}, refreshAt, home, client, paperBase)
+	if code != 0 || diagnostic != "" || refreshed.OrderSubmitted || refreshed.LockoutStatus != "halted" {
+		t.Fatalf("next-session synthetic control refresh failed: code=%d diagnostic=%q receipt=%+v", code, diagnostic, refreshed)
+	}
+	nextSessionAsOf := nextNYSession.Format(time.RFC3339)
+	code, nextSessionBlocked, diagnostic := runOrder(nextNYSession, 1, "1.04", nextSessionAsOf,
+		nextNYSession.Add(-time.Minute).Format(time.RFC3339), "", "filled", 10_000, 200, 10_000)
+	assertBlocked("latched drawdown breaker in next New York session", code, nextSessionBlocked, diagnostic)
+	if !assertReason(nextSessionBlocked, "drawdown_breaker_tripped") || client.submitCalls.Load() != submitsBeforeBlocks {
+		t.Fatalf("next-session drawdown breaker did not remain latched without submission: receipt=%+v submits=%d",
+			nextSessionBlocked, client.submitCalls.Load())
+	}
+	control, err = store.LoadPaperRunnerControl()
+	if err != nil || !control.BreakerTripped || !control.LockoutLatched || control.SessionDate != "2026-12-07" {
+		t.Fatalf("blocked next-session evaluation advanced the latched breaker reset boundary: control=%+v err=%v", control, err)
+	}
+
+	resetAt := nextNYSession.Add(time.Minute)
+	code, reset, diagnostic := runPaperRunnerFixture(t, resetArgs, resetAt, home, client, paperBase)
 	if code != 0 || diagnostic != "" || reset.OrderSubmitted || reset.BreakerStatus != "clear" || reset.LockoutStatus != "clear" {
-		t.Fatalf("next New York session reset failed: code=%d diagnostic=%q receipt=%+v", code, diagnostic, reset)
+		t.Fatalf("next-session breaker reset after a blocked evaluation failed: code=%d diagnostic=%q receipt=%+v", code, diagnostic, reset)
 	}
 	control, err = store.LoadPaperRunnerControl()
 	if err != nil || control.BreakerTripped || control.LockoutLatched || control.SessionDate != "2026-12-08" ||
@@ -193,12 +212,12 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Fatalf("New York session reset did not establish a clean equity baseline: %+v err=%v", control, err)
 	}
 
-	killAt := nextNYSession.Add(time.Minute)
+	killAt := nextNYSession.Add(2 * time.Minute)
 	code, kill, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--kill-switch"}, killAt, home, client, paperBase)
 	if code != 0 || diagnostic != "" || kill.OrderSubmitted || kill.LockoutStatus != "halted" {
 		t.Fatalf("kill switch did not latch in replay: code=%d diagnostic=%q receipt=%+v", code, diagnostic, kill)
 	}
-	clearAt := nextNYSession.Add(2 * time.Minute)
+	clearAt := nextNYSession.Add(3 * time.Minute)
 	code, cleared, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--clear-kill-switch"}, clearAt, home, client, paperBase)
 	if code != 0 || diagnostic != "" || cleared.OrderSubmitted || cleared.LockoutStatus != "clear" {
 		t.Fatalf("safe kill-switch clear failed in replay: code=%d diagnostic=%q receipt=%+v", code, diagnostic, cleared)
@@ -208,7 +227,7 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Fatalf("kill-switch recovery left a halt latched: %+v err=%v", control, err)
 	}
 
-	recoveryAt := nextNYSession.Add(3 * time.Minute)
+	recoveryAt := nextNYSession.Add(4 * time.Minute)
 	recoveryAsOf := recoveryAt.Format(time.RFC3339)
 	recoveryQuoteAt := recoveryAt.Add(-time.Minute).Format(time.RFC3339)
 	code, recovered, diagnostic := runOrder(recoveryAt, 1, "1.05", recoveryAsOf, recoveryQuoteAt, "", "filled", 10_000, 200, 10_000)

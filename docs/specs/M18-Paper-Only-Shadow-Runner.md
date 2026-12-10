@@ -189,10 +189,21 @@ The companion `TestPaperSessionDateAcrossDSTTransitions` regression verifies
 New York calendar dates immediately around spring midnight, the spring-forward
 jump, and the repeated fall-back hour.
 
-Changed files for M35: `cmd/gelt/shadow_runner_replay_test.go` and this
-specification. Focused verification: `go test -p 1 ./cmd/gelt
--run '^(TestShadowRunnerSyntheticMultiSessionReplay|TestPaperSessionDateAcrossDSTTransitions)$' -count=1` (passed). The
-repository-wide race, vet, build, lint, vulnerability, and fuzz gates remain
-assigned to hosted exact-source CI; local heavy verification was deferred by
-the owner while swap pressure is high. Independent final review and hosted CI
-receipts for the follow-up are recorded in its pull request.
+A further synthetic sequence refreshes the latched control record with the mock
+kill switch at the next New York session, performs a valid but breaker-blocked
+evaluation, then resets one minute later in that same session. While the
+drawdown breaker remains latched, normal evaluations preserve the earlier
+`SessionDate` reset boundary. This prevents a blocked evaluation from consuming
+the first eligible recovery session; the explicit reset then records the new
+session date and equity baseline. All client calls in the sequence use the
+in-memory fake and no provider request or paper order is made.
+
+Changed files for M35: `cmd/gelt/shadow_runner_paper.go`,
+`cmd/gelt/shadow_runner_replay_test.go`, and this specification. Focused
+verification passed:
+`go test -p 1 ./cmd/gelt -run
+'^(TestShadowRunnerSyntheticMultiSessionReplay|TestPaperSessionDateAcrossDSTTransitions)$' -count=1`.
+The repository-wide race, vet, build, lint, vulnerability, and fuzz gates were
+not run locally; hosted exact-source CI is required and its receipts will be
+recorded with the pull request. Independent final review and hosted CI receipts
+will be reported with the follow-up pull request.

@@ -431,7 +431,9 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if err != nil {
 			return err
 		}
-		if session != control.SessionDate {
+		// Keep the prior date as the reset boundary while the breaker is latched;
+		// a blocked evaluation must not consume the recovery session.
+		if session != control.SessionDate && !control.BreakerTripped {
 			control.SessionDate, control.DayStartEquityUSD = session, equity
 		}
 		if equity > control.HighWaterEquityUSD {
