@@ -156,3 +156,23 @@ paper-client doubles. No `.env` file or real credentials are loaded, and no
 Alpaca endpoint, account, or order is contacted by tests or CI. Exact final
 review-head and hosted CI receipts are maintained in the pull request and its
 delivery summary after independent final reviews complete.
+
+# M35 offline synthetic replay
+
+`cmd/gelt/shadow_runner_replay_test.go` adds one deterministic multi-session
+replay using the injected in-memory paper-client double and local journals. It
+records normal, partial, and rejected receipts; verifies stale and crossed
+quotes and a drawdown breach do not submit; confirms the drawdown breaker
+persists and drains the mocked open order; checks that UTC midnight alone does
+not advance the New York session; then verifies next-session rebaselining,
+kill-switch clearing, and a later accepted synthetic lifecycle. Every paper
+client call in this replay is served by the test double. It performs no
+provider request or paper order.
+
+Changed files for M35: `cmd/gelt/shadow_runner_replay_test.go` and this
+specification. Focused verification: `go test -p 1 ./cmd/gelt
+-run '^TestShadowRunnerSyntheticMultiSessionReplay$' -count=1` (passed). The
+repository-wide race, vet, build, lint, vulnerability, and fuzz gates remain
+assigned to hosted exact-source CI; local heavy verification was deferred by
+the owner while swap pressure is high. Independent final review and hosted CI
+receipts are recorded in the pull request.
