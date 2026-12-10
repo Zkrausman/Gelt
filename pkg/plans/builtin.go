@@ -1,6 +1,9 @@
 package plans
 
 import (
+	"fmt"
+	"log/slog"
+
 	"gelt/pkg/data"
 	"gelt/pkg/strategies"
 )
@@ -48,18 +51,28 @@ func DefaultPlanSuite() *PlanRegistry {
 	cryptoPlan := NewCryptoPlan()
 
 	featureReg := data.NewFeatureRegistry()
-	alphaPlan.Init(featureReg)
-	defensivePlan.Init(featureReg)
-	breakoutPlan.Init(featureReg)
-	optionsAlphaPlan.Init(featureReg)
-	cryptoPlan.Init(featureReg)
-
-	reg.Register(alphaPlan)
-	reg.Register(defensivePlan)
-	reg.Register(breakoutPlan)
-	reg.Register(optionsAlphaPlan)
-	reg.Register(cryptoPlan)
-	_ = reg.SetActive("IntradayAlphaPlan")
+	builtIns := []TradingPlan{alphaPlan, defensivePlan, breakoutPlan, optionsAlphaPlan, cryptoPlan}
+	if err := initAndRegisterBuiltInPlans(reg, featureReg, builtIns...); err != nil {
+		slog.Error("built-in plan initialization failed; disabling plan registry", "error", err)
+		return NewPlanRegistry()
+	}
+	if err := reg.SetActive("IntradayAlphaPlan"); err != nil {
+		slog.Error("failed to activate default built-in plan; disabling plan registry", "error", err)
+		return NewPlanRegistry()
+	}
 
 	return reg
+}
+
+func initAndRegisterBuiltInPlans(reg *PlanRegistry, featureReg *data.FeatureRegistry, plans ...TradingPlan) error {
+	for _, plan := range plans {
+		if err := plan.Init(featureReg); err != nil {
+			return fmt.Errorf("initialize built-in plan %q: %w", plan.Name(), err)
+		}
+	}
+
+	for _, plan := range plans {
+		reg.Register(plan)
+	}
+	return nil
 }
