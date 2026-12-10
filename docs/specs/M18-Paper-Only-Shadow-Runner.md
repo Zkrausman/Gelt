@@ -152,10 +152,20 @@ the following local checks against the base above:
 - `git diff origin/master...HEAD --check`
 
 Paper API tests use local HTTPS `httptest` fixtures; runner tests use injected
-paper-client doubles. No `.env` file or real credentials are loaded, and no
-Alpaca endpoint, account, or order is contacted by tests or CI. Exact final
-review-head and hosted CI receipts are maintained in the pull request and its
-delivery summary after independent final reviews complete.
+paper-client doubles. The paper-account timeout-body fixture declares a longer
+response than its flushed prefix, keeping the response open until timeout so it
+tests interruption during body reading rather than a clean empty response. No
+`.env` file or real credentials are loaded, and no Alpaca endpoint, account, or
+order is contacted by tests or CI. Exact final review-head and hosted CI receipts
+are maintained in the pull request and its delivery summary after independent
+final reviews complete.
+
+The paper-account timeout fixture follow-up declares a two-byte body and
+flushes a one-byte prefix so the client timeout interrupts body reading.
+Changed files: `pkg/broker/alpaca_paper_account_test.go` and this specification;
+no production broker code changed. Focused verification:
+`go test -p 1 ./pkg/broker -run '^TestPaperAccountReaderTimeoutAndCancellation$' -count=10`
+(passed). Exact-head and master CI receipts are recorded in the follow-up PR.
 
 # M35 offline synthetic replay
 

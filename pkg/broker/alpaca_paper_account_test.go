@@ -193,7 +193,10 @@ func TestPaperAccountReaderTimeoutAndCancellation(t *testing.T) {
 			reader, attempts := paperReaderFixture(t, examplePaperOrigin, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				if stage == "body" {
 					w.Header().Set("Content-Type", "application/json")
+					// Keep the declared body incomplete so timeout interrupts a body read, not a clean EOF.
+					w.Header().Set("Content-Length", "2")
 					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, "{")
 					w.(http.Flusher).Flush()
 				}
 				select {
