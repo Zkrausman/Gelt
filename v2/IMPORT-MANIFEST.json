@@ -4770,16 +4770,16 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/WorkspaceNavigation.tsx",
-      "sha256": "d915545faa9286ac7803d2d672ba92fd8bf6e4bc47aabc310c940cd555ad6826",
-      "reason": "Shared current-page navigation with the M24 payoff/stress and M32 offline options-desk routes; trading-disabled notice retained."
+      "sha256": "6b0b35b80368d3fa07d394d2bd2da8469f28798a6a339328a65c2c51f5aad6d7",
+      "reason": "M36 adds the shared Paper journal route."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "76aa4774811ed732f67c9cceaae430fa5cb3d17ba2b6937754c864d970cf227a",
-      "reason": "Offline shared-navigation labels and current-route assertions, including M24 and M32."
+      "sha256": "c9842ff938e6606afb7e69835c38dcab7f4133b8d3b16209963de5ed7d0b97ce",
+      "reason": "M36 shared navigation route coverage."
     },
     {
       "upstreamPath": null,
@@ -5082,8 +5082,8 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.ts",
-      "sha256": "b343686fecea8839cd193f77263d18e67321b39f404b3074dabcd74a0e8ff662",
-      "reason": "M32 bounded parsing, validation, and derived display model for supplied reports."
+      "sha256": "0ec7e7482c913429fefd4558cb13ff9629c5fb3834e3696319c0702de5d1a2be",
+      "reason": "M36 bounded M18 control parser and redacted display model."
     },
     {
       "upstreamPath": null,
@@ -5108,6 +5108,38 @@
       "path": "web/app/icon.jpg",
       "sha256": "f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a",
       "reason": "Byte-for-byte owner-approved source artwork; source SHA-256 f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/app/paper-journal/page.tsx",
+      "sha256": "aa4508c5a978fdfc0fc48b51bb8252111f3c1d327c5f773b0ed39b0e6524b33f",
+      "reason": "M36 read-only M18 paper journal route."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/PaperJournal.tsx",
+      "sha256": "ab67c73d5a4a44e8e541d9c99ce09010a4575912d1184f587a8192111cc06217",
+      "reason": "M36 sanitized local control and observation journal view."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/PaperJournal.module.css",
+      "sha256": "613c0f23bd799038e6ef4d602264b979405dbbdac8452a83eeb505117c6f1e63",
+      "reason": "M36 responsive read-only paper journal layout."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/paper-journal.test.ts",
+      "sha256": "739759d03546b27a787ed573e9fa8daef39adc2a9631772d159b40d2713abb33",
+      "reason": "M36 offline control schema and redaction regressions."
     }
   ],
   "retiredLocalEntries": []
