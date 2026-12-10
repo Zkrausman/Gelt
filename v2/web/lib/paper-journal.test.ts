@@ -68,6 +68,12 @@ describe('M18 paper-runner control snapshot view', () => {
     ['breaker lockout reason without tripped breaker', { ...validControl(), breaker_tripped: false }],
     ['pending state without an ID', { ...validControl(), pending_client_order_id: '' }],
     ['uninitialized state with account identity', { ...validControl(), initialized: false }],
+    ['pending reconciliation before initialization', {
+      ...validControl(), initialized: false, account_id: '', session_date: '',
+      day_start_equity_usd: 0, high_water_equity_usd: 0,
+      breaker_tripped: false, lockout_latched: false, lockout_reason: '',
+      reconciliation_pending: true, pending_client_order_id: 'PENDING-123',
+    }],
   ])('rejects %s', (_label, invalid) => {
     expect(() => parseM18PaperControl(JSON.stringify(invalid))).toThrow(OptionsDeskError);
   });

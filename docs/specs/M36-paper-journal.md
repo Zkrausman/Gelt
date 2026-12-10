@@ -97,11 +97,12 @@ also labeled “Not initialized”; initialized snapshots retain their existing
 state labels.
 
 - Added parser regressions for zero-value uninitialized flags and a recorded
-  operator kill-switch lockout and breaker trip before account initialization.
+  operator kill-switch lockout and breaker trip before account initialization;
+  invalid pending reconciliation before initialization remains rejected.
 - Extended the synthetic browser acceptance to verify the rendered unknown
   state and preservation of explicit pre-initialization operator-lockout and
   breaker-trip signals.
-- `vitest run v2/web/lib/paper-journal.test.ts` — passed (14 tests), using
+- `vitest run v2/web/lib/paper-journal.test.ts` — passed (15 tests), using
   cached dependencies from a worktree with the identical V2 lockfile hash
   `637637be00aeeb761237b84b67498703bd68d54ffb9d869b5fcb5a073f83d31e`; the
   temporary local dependency link was removed after the test.
