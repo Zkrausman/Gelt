@@ -294,6 +294,47 @@ func TestStructureValidationAndNumericalEdges(t *testing.T) {
 	}
 }
 
+func TestAnalyzeStructureRejectsNonFiniteMarketFields(t *testing.T) {
+	structure := OptionStructure{Kind: VerticalSpread, Legs: []StructureLeg{
+		{Option: Call, Strike: 100, Quantity: 1, Multiplier: 100, Volatility: .2},
+		{Option: Call, Strike: 110, Quantity: -1, Multiplier: 100, Volatility: .2},
+	}}
+	baseMarket := StructureMarket{Spot: 100, Years: 1, Rate: .03, DividendYield: .01}
+	fields := []struct {
+		name  string
+		write func(*StructureMarket, float64)
+	}{
+		{name: "spot", write: func(market *StructureMarket, value float64) { market.Spot = value }},
+		{name: "years", write: func(market *StructureMarket, value float64) { market.Years = value }},
+		{name: "rate", write: func(market *StructureMarket, value float64) { market.Rate = value }},
+		{name: "dividend_yield", write: func(market *StructureMarket, value float64) { market.DividendYield = value }},
+	}
+	invalidValues := []struct {
+		name  string
+		value float64
+	}{
+		{name: "nan", value: math.NaN()},
+		{name: "positive_infinity", value: math.Inf(1)},
+		{name: "negative_infinity", value: math.Inf(-1)},
+	}
+
+	for _, field := range fields {
+		for _, invalid := range invalidValues {
+			t.Run(field.name+"/"+invalid.name, func(t *testing.T) {
+				market := baseMarket
+				field.write(&market, invalid.value)
+				got, err := AnalyzeStructure(structure, market)
+				if !errors.Is(err, ErrModelDomain) {
+					t.Fatalf("AnalyzeStructure accepted nonfinite %s=%v: %+v, %v", field.name, invalid.value, got, err)
+				}
+				if !reflect.DeepEqual(got, StructureAnalysis{}) {
+					t.Fatalf("AnalyzeStructure returned partial output for nonfinite %s=%v: %+v", field.name, invalid.value, got)
+				}
+			})
+		}
+	}
+}
+
 func TestAnalyzeStructureDoesNotMutateInputsAndIsConcurrentDeterministic(t *testing.T) {
 	structure := OptionStructure{Kind: IronCondor, Legs: []StructureLeg{
 		{Option: Put, Strike: 90, Quantity: 1, Multiplier: 100, Premium: 1, Volatility: .2},
