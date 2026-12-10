@@ -248,3 +248,23 @@ Focused verification passed:
 
 Hosted exact-head CI and fresh functional/adversarial reviews are required for
 this follow-up.
+
+## Bounded Greek sign and delta-range regression follow-up
+
+The existing 8,640-point deterministic pricing sweep asserted that each Greek
+was finite and that call/put sensitivities satisfied parity. It now also checks
+the model's sign and range invariants across the full bounded grid: call delta
+lies between zero and the dividend-discounted spot factor, put delta lies
+between its negative and zero, gamma and vega are nonnegative, call rho is
+nonnegative, and put rho is nonpositive. Delta bounds use the existing
+scale-aware property tolerance. These assertions extend coverage beyond the
+single reference case without changing production formulas.
+
+Changed files: `pkg/pricing/bounded_properties_test.go` and this specification.
+Focused verification command:
+
+```text
+go test -p 1 ./pkg/pricing -run '^TestBoundedPutCallParityAndFiniteGreeks$' -count=1
+```
+
+Exact-head hosted CI and independent review remain delivery gates.

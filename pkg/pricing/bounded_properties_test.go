@@ -34,10 +34,14 @@ func TestBoundedPutCallParityAndFiniteGreeks(t *testing.T) {
 							if err != nil {
 								t.Fatalf("bounded put rejected: %+v: %v", putInput, err)
 							}
+							discountSpot := math.Exp(-yield * maturity)
+							discountStrike := math.Exp(-rate * maturity)
+							spotPV, strikePV := spot*discountSpot, strike*discountStrike
 							for _, outcome := range []struct {
 								name   string
+								option OptionType
 								result Result
-							}{{name: "call", result: call}, {name: "put", result: put}} {
+							}{{name: "call", option: Call, result: call}, {name: "put", option: Put, result: put}} {
 								name, result := outcome.name, outcome.result
 								if !result.GreeksAvailable {
 									t.Fatalf("%s Greeks unavailable before expiry: %+v", name, result)
@@ -55,11 +59,22 @@ func TestBoundedPutCallParityAndFiniteGreeks(t *testing.T) {
 										t.Fatalf("%s %s is nonfinite for %+v: %g", name, greek.name, base, value)
 									}
 								}
+								if result.Gamma < 0 || result.Vega < 0 {
+									t.Fatalf("%s gamma/vega must be nonnegative for %+v: gamma=%g vega=%g", name, base, result.Gamma, result.Vega)
+								}
+								deltaTolerance := propertyTolerance(math.Abs(result.Delta) + discountSpot)
+								switch outcome.option {
+								case Call:
+									if result.Delta < -deltaTolerance || result.Delta > discountSpot+deltaTolerance || result.Rho < 0 {
+										t.Fatalf("call Greeks violate delta/rho bounds for %+v: delta=%g discounted spot=%g rho=%g", base, result.Delta, discountSpot, result.Rho)
+									}
+								case Put:
+									if result.Delta < -discountSpot-deltaTolerance || result.Delta > deltaTolerance || result.Rho > 0 {
+										t.Fatalf("put Greeks violate delta/rho bounds for %+v: delta=%g discounted spot=%g rho=%g", base, result.Delta, discountSpot, result.Rho)
+									}
+								}
 							}
 
-							discountSpot := math.Exp(-yield * maturity)
-							discountStrike := math.Exp(-rate * maturity)
-							spotPV, strikePV := spot*discountSpot, strike*discountStrike
 							for _, bound := range []struct {
 								name                string
 								price, lower, upper float64
