@@ -9,14 +9,11 @@ import (
 
 func TestAntigravityAgentBridge_EvaluateThesis(t *testing.T) {
 	tempHome := t.TempDir()
+	t.Chdir(tempHome)
 	t.Setenv("HOME", tempHome)
 	t.Setenv("USERPROFILE", tempHome)
 	t.Setenv("GEMINI_API_KEY", "")
-	tmpDir, err := os.MkdirTemp("", "bridge-test-*")
-	if err != nil {
-		t.Fatalf("failed to create temp dir: %v", err)
-	}
-	defer os.RemoveAll(tmpDir)
+	tmpDir := t.TempDir()
 
 	b := &AntigravityAgentBridge{
 		BrainPath:   filepath.Join(tmpDir, "brain"),
@@ -45,8 +42,8 @@ func TestAntigravityAgentBridge_EvaluateThesis(t *testing.T) {
 	}
 
 	// Verify local journal file was created
-	if _, err := os.Stat(b.JournalPath); os.IsNotExist(err) {
-		t.Errorf("expected journal file at %s to exist", b.JournalPath)
+	if _, err := os.Stat(b.JournalPath); err != nil {
+		t.Fatalf("expected journal file at %s to exist: %v", b.JournalPath, err)
 	}
 }
 
