@@ -169,10 +169,20 @@ kill-switch clearing, and a later accepted synthetic lifecycle. Every paper
 client call in this replay is served by the test double. It performs no
 provider request or paper order.
 
+The follow-up regression assertions verify that the selected vertical candidate
+is rejected specifically for `quote_crossed` with fixture bid greater than ask;
+the drawdown path persists an acknowledged `canceled` receipt and leaves no
+mocked open orders; and a pre-New-York-date reset rejection leaves the breaker
+and lockout latched. The paper-runner fixture injects the in-memory client
+factory with synthetic credentials and a deterministic clock.
+The companion `TestPaperSessionDateAcrossDSTTransitions` regression verifies
+New York calendar dates immediately around spring midnight, the spring-forward
+jump, and the repeated fall-back hour.
+
 Changed files for M35: `cmd/gelt/shadow_runner_replay_test.go` and this
 specification. Focused verification: `go test -p 1 ./cmd/gelt
--run '^TestShadowRunnerSyntheticMultiSessionReplay$' -count=1` (passed). The
+-run '^(TestShadowRunnerSyntheticMultiSessionReplay|TestPaperSessionDateAcrossDSTTransitions)$' -count=1` (passed). The
 repository-wide race, vet, build, lint, vulnerability, and fuzz gates remain
 assigned to hosted exact-source CI; local heavy verification was deferred by
 the owner while swap pressure is high. Independent final review and hosted CI
-receipts are recorded in the pull request.
+receipts for the follow-up are recorded in its pull request.
