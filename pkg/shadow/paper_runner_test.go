@@ -150,6 +150,66 @@ func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
 	}
 }
 
+func TestEvaluatePaperRunnerGateAgeBoundaries(t *testing.T) {
+	now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	limits := PaperRunnerRiskLimits{
+		MaxOpenOrders: 5, MaxDailyLossUSD: 100, MaxDrawdownPercent: 10,
+		MaxPositionRiskUSD: 1000, MaxQuoteAge: 15 * time.Minute, MaxStateAge: 5 * time.Minute,
+	}
+	baseState := PaperRunnerRiskState{
+		ObservedAt: now, Healthy: true, EquityUSD: 1000,
+		DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000,
+	}
+	baseCandidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: 200}
+	tests := []struct {
+		name      string
+		stateAge  time.Duration
+		quoteAge  time.Duration
+		allowed   bool
+		risk      string
+		breaker   string
+		lockout   string
+		reason    string
+	}{
+		{
+			name: "quote age equals its limit", stateAge: time.Minute, quoteAge: limits.MaxQuoteAge,
+			allowed: true, risk: "within_limits", breaker: "clear", lockout: "clear",
+		},
+		{
+			name: "quote age exceeds its limit by one nanosecond", stateAge: time.Minute, quoteAge: limits.MaxQuoteAge + time.Nanosecond,
+			risk: "limit_exceeded", breaker: "clear", lockout: "clear", reason: "quote_stale_or_unavailable",
+		},
+		{
+			name: "state age equals its limit", stateAge: limits.MaxStateAge, quoteAge: time.Minute,
+			allowed: true, risk: "within_limits", breaker: "clear", lockout: "clear",
+		},
+		{
+			name: "state age exceeds its limit by one nanosecond", stateAge: limits.MaxStateAge + time.Nanosecond, quoteAge: time.Minute,
+			risk: "unavailable", breaker: "unavailable", lockout: "unavailable", reason: "risk_state_unavailable_or_stale",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			state, candidate := baseState, baseCandidate
+			state.ObservedAt = now.Add(-test.stateAge)
+			candidate.QuoteAt = now.Add(-test.quoteAge)
+			got := EvaluatePaperRunnerGate(now, state, limits, candidate)
+			if got.Allowed != test.allowed || got.RiskStatus != test.risk || got.CircuitBreakerStatus != test.breaker || got.LockoutStatus != test.lockout {
+				t.Fatalf("unexpected freshness boundary result: %+v", got)
+			}
+			if test.reason == "" {
+				if len(got.Reasons) != 0 {
+					t.Fatalf("fresh inclusive boundary has rejection reasons: %v", got.Reasons)
+				}
+				return
+			}
+			if len(got.Reasons) != 1 || got.Reasons[0] != test.reason {
+				t.Fatalf("rejection reasons = %v; want [%s]", got.Reasons, test.reason)
+			}
+		})
+	}
+}
+
 func TestEvaluatePaperRunnerGateConcurrent(t *testing.T) {
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 	state := PaperRunnerRiskState{ObservedAt: now, Healthy: true, EquityUSD: 1000, DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000}

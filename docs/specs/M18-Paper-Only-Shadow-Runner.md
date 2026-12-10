@@ -239,3 +239,29 @@ independent functional and adversarial remediation reviews of commit
 vulnerability, and fuzz checks were not run locally under the lightweight
 verification constraint; hosted exact-source CI and final review receipts will
 be recorded with the pull request.
+
+## M35 runner freshness boundaries (2026-12-10)
+
+`pkg/shadow/paper_runner_test.go` now fixes the freshness cutoff contract for
+the offline paper-runner risk gate: quote and risk-state ages exactly equal to
+their configured maxima are accepted, while values one nanosecond older are
+rejected with the corresponding reason and gate status. These deterministic
+cases exercise the pure `EvaluatePaperRunnerGate` function and do not create a
+paper client or invoke an order path.
+
+Changed files: `pkg/shadow/paper_runner_test.go` and this specification.
+Focused verification passed:
+
+```text
+env TMPDIR=/home/zack/.cache/dev-tmp GOTMPDIR=/home/zack/.cache/dev-tmp go test -p 1 ./pkg/shadow -run '^TestEvaluatePaperRunnerGateAgeBoundaries$' -count=1
+ok gelt/pkg/shadow 0.003s
+git diff --check
+passed
+```
+
+Initial packet-only functional and adversarial reviews of the boundary test
+and coverage description on base `d28c69b` reported no blocker or high
+findings before this closeout evidence was added. The delegated
+verification scope permits focused non-race checks only, so no full race,
+vet, build, lint, or vulnerability suite was run locally; hosted CI will
+provide exact-source delivery gates.
