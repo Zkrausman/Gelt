@@ -71,11 +71,18 @@ func FuzzCalculateGreeksInvariants(f *testing.F) {
 }
 
 func TestCalculateNumericalTailErrorFailsClosed(t *testing.T) {
-	result, err := Calculate(Inputs{
+	in := Inputs{
 		Option: Call, Spot: 20, Strike: 393.3333333333303, Years: 0.02,
 		Rate: 0.0480000000000004, DividendYield: 0.005333333333333334,
 		Volatility: 0.5486111111111112,
-	})
+	}
+	rawPrice, operandScale := rawCallPriceAndScale(in)
+	envelope := 32*(math.Nextafter(1, 2)-1)*operandScale + 128*math.SmallestNonzeroFloat64
+	if !(rawPrice < -envelope) {
+		t.Fatalf("fixture no longer exercises a negative result beyond the roundoff envelope: raw=%g envelope=%g", rawPrice, envelope)
+	}
+
+	result, err := Calculate(in)
 	if err != ErrModelDomain || result != (Result{}) {
 		t.Fatalf("numerically unsupported deep-tail result did not fail closed: %+v, %v", result, err)
 	}

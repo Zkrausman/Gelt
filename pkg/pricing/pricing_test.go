@@ -191,6 +191,34 @@ func TestCalculateAcceptsDeepOutOfTheMoneyCallWithinSupportedDomain(t *testing.T
 	}
 }
 
+func TestCalculateClampsNegativeCallOnlyWithinCDFRoundoffEnvelope(t *testing.T) {
+	in := Inputs{
+		Option: Call, Spot: 100.05, Strike: 250, Years: 1,
+		Rate: -0.5, DividendYield: 0.5, Volatility: 0.05,
+	}
+	rawPrice, operandScale := rawCallPriceAndScale(in)
+	envelope := 32*(math.Nextafter(1, 2)-1)*operandScale + 128*math.SmallestNonzeroFloat64
+	if !(rawPrice < 0 && rawPrice >= -envelope) {
+		t.Fatalf("fixture no longer exercises an in-envelope negative call: raw=%g envelope=%g", rawPrice, envelope)
+	}
+
+	result, err := Calculate(in)
+	if err != nil || result.Price != 0 {
+		t.Fatalf("in-envelope negative call price was not clamped to zero: %+v, %v", result, err)
+	}
+}
+
+func rawCallPriceAndScale(in Inputs) (float64, float64) {
+	rootT := math.Sqrt(in.Years)
+	d1 := (math.Log(in.Spot/in.Strike) + (in.Rate-in.DividendYield+in.Volatility*in.Volatility/2)*in.Years) / (in.Volatility * rootT)
+	d2 := d1 - in.Volatility*rootT
+	discountSpot := math.Exp(-in.DividendYield * in.Years)
+	discountStrike := math.Exp(-in.Rate * in.Years)
+	spotTerm := in.Spot * discountSpot * (0.5 * math.Erfc(-d1/math.Sqrt2))
+	strikeTerm := in.Strike * discountStrike * (0.5 * math.Erfc(-d2/math.Sqrt2))
+	return spotTerm - strikeTerm, math.Abs(spotTerm) + math.Abs(strikeTerm)
+}
+
 func TestPutCallParityGreeksAndFiniteDifferences(t *testing.T) {
 	call := Inputs{Option: Call, Spot: 80, Strike: 95, Years: .75, Rate: .03, DividendYield: .02, Volatility: .25}
 	put := call
