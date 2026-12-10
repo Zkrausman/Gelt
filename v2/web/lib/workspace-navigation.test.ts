@@ -10,6 +10,7 @@ const destinations = [
   ['/orders', 'Readiness'],
   ['/simulation', 'Synthetic test results'],
   ['/options-desk', 'Options desk'],
+  ['/paper-journal', 'Paper journal'],
   ['/backtest-risk', 'Backtest &amp; Portfolio Risk'],
   ['/payoff-stress', 'Payoff &amp; Stress Grid'],
   ['/history', 'History'],
