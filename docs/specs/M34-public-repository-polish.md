@@ -63,3 +63,27 @@ six files under `docs/wiki/`; this specification.
 Independent and adversarial reviews of the complete candidate diff reported no
 remaining blocker/high findings. Exact-head CI and repository publication
 evidence are recorded with the pull request and final delivery report.
+
+## Follow-up: brand and contributor navigation (2026-12-10)
+
+The repository README now displays the owner-approved transparent Gelt mark,
+states the current Linux/V2 development status, and links to a contributor guide.
+The guide documents the supported contribution path and existing operating
+boundaries. The in-repository wiki source and sidebar include a matching
+Contributing page. The GitHub wiki is a separately managed publication target;
+this source change does not update its current pages or alter repository
+visibility.
+
+The README asset `docs/assets/gelt-mark.png` is an unchanged copy of the
+owner-approved 2048×1152 PNG. Its SHA-256 is
+`2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f`.
+
+Changed files for this follow-up: `README.md`, `CONTRIBUTING.md`,
+`docs/assets/gelt-mark.png`, `docs/wiki/Home.md`, `docs/wiki/_Sidebar.md`,
+`docs/wiki/Contributing.md`, and this specification.
+
+Focused local verification checked relative links and image sources in the
+changed documentation pages and confirmed the approved asset hash. Exact-head
+hosted CI and independent review evidence are recorded with the follow-up pull
+request; no local heavy checks, provider calls, or broker/order operations were
+run for this documentation change.
