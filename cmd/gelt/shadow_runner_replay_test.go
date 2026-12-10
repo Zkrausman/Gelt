@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,6 +46,23 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		}
 		chain := scanSpreadChainFixture(t, crossedSymbol, "")
 		chain = bytes.ReplaceAll(chain, []byte("2026-12-07T14:59:00Z"), []byte(quoteAt))
+		if crossedSymbol != "" {
+			var fixture struct {
+				Snapshots map[string]struct {
+					LatestQuote struct {
+						Bid float64 `json:"bp"`
+						Ask float64 `json:"ap"`
+					} `json:"latestQuote"`
+				} `json:"snapshots"`
+			}
+			if err := json.Unmarshal(chain, &fixture); err != nil {
+				t.Fatalf("decode crossed quote fixture: %v", err)
+			}
+			quote, ok := fixture.Snapshots[crossedSymbol]
+			if !ok || quote.LatestQuote.Bid <= quote.LatestQuote.Ask {
+				t.Fatalf("fixture quote for %s is not crossed: %+v", crossedSymbol, quote.LatestQuote)
+			}
+		}
 		if err := os.WriteFile(args[3], chain, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -62,6 +81,15 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Helper()
 		for _, candidate := range receipt.Candidates {
 			if containsRunnerReason(candidate.Reasons, reason) {
+				return true
+			}
+		}
+		return false
+	}
+	assertCandidateReason := func(receipt shadowRunnerReceipt, candidateID, reason string) bool {
+		t.Helper()
+		for _, candidate := range receipt.Candidates {
+			if candidate.ID == candidateID && containsRunnerReason(candidate.Reasons, reason) {
 				return true
 			}
 		}
@@ -102,8 +130,8 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 
 	code, crossed, diagnostic := runOrder(start, 1, "1.03", scanSpreadAsOf, "2026-12-07T14:59:00Z", "MOCK270115C00100000", "filled", 10_000, 200, 10_000)
 	assertBlocked("crossed quote", code, crossed, diagnostic)
-	if client.submitCalls.Load() != submitsBeforeBlocks {
-		t.Fatalf("crossed quote reached submit: submits=%d", client.submitCalls.Load())
+	if !assertCandidateReason(crossed, "vertical", "quote_crossed") || client.submitCalls.Load() != submitsBeforeBlocks {
+		t.Fatalf("selected vertical was not blocked specifically for its crossed quote: receipt=%+v submits=%d", crossed, client.submitCalls.Load())
 	}
 
 	control, err := store.LoadPaperRunnerControl()
@@ -114,8 +142,9 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 	if err := store.SavePaperRunnerControl(control); err != nil {
 		t.Fatal(err)
 	}
+	drainTarget := runnerOpenOrderReceipt("new", 0)
 	client.mu.Lock()
-	client.open = []broker.PaperOrderReceipt{runnerOpenOrderReceipt("new", 0)}
+	client.open = []broker.PaperOrderReceipt{drainTarget}
 	client.mu.Unlock()
 	code, drawdown, diagnostic := runOrder(start, 1, "1.04", scanSpreadAsOf, "2026-12-07T14:59:00Z", "", "filled", 9_700, 1_000, 12_000)
 	assertBlocked("drawdown breaker", code, drawdown, diagnostic)
@@ -123,6 +152,18 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		client.submitCalls.Load() != submitsBeforeBlocks || client.cancelCalls.Load() != 1 || client.statusCalls.Load() == 0 {
 		t.Fatalf("drawdown breaker did not halt, avoid submission, and drain the open order: receipt=%+v submits=%d cancels=%d polls=%d",
 			drawdown, client.submitCalls.Load(), client.cancelCalls.Load(), client.statusCalls.Load())
+	}
+	remainingOpen, err := client.ListOpen(context.Background())
+	if err != nil || len(remainingOpen) != 0 {
+		t.Fatalf("drawdown breaker returned before the mocked open-order list drained: open=%+v err=%v", remainingOpen, err)
+	}
+	drainPath, err := paperOrderJournalPathForStore(drainTarget.Observation.ClientOrderID, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	drained, err := broker.LoadPaperOrderReceipt(drainPath)
+	if err != nil || drained.Observation == nil || drained.Observation.Status != "canceled" || !drained.CancelRequestAcknowledged {
+		t.Fatalf("drawdown breaker did not persist the terminal cancellation receipt: receipt=%+v err=%v", drained, err)
 	}
 	control, err = store.LoadPaperRunnerControl()
 	if err != nil || !control.BreakerTripped || !control.LockoutLatched || control.LockoutReason != "breaker_tripped" || control.SessionDate != "2026-12-07" {
@@ -135,6 +176,10 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 	code, _, diagnostic = runPaperRunnerFixture(t, resetArgs, utcNextDateSameNYSession, home, client, paperBase)
 	if code == 0 || diagnostic == "" {
 		t.Fatal("breaker reset was allowed after UTC midnight but before the next New York session")
+	}
+	control, err = store.LoadPaperRunnerControl()
+	if err != nil || !control.BreakerTripped || !control.LockoutLatched || control.LockoutReason != "breaker_tripped" || control.SessionDate != "2026-12-07" {
+		t.Fatalf("rejected pre-session reset changed the drawdown halt: %+v err=%v", control, err)
 	}
 
 	nextNYSession := time.Date(2026, 12, 8, 5, 0, 0, 0, time.UTC) // 00:00 on Dec 8 in New York.
@@ -173,5 +218,28 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 	assertFilled("post-recovery", recovered, "filled", 1, 1)
 	if client.submitCalls.Load() != 4 {
 		t.Fatalf("unexpected replay submit count: got %d want 4 accepted lifecycle submissions", client.submitCalls.Load())
+	}
+}
+
+func TestPaperSessionDateAcrossDSTTransitions(t *testing.T) {
+	cases := []struct {
+		name string
+		at   time.Time
+		want string
+	}{
+		{"before spring midnight", time.Date(2026, time.March, 8, 4, 59, 59, 0, time.UTC), "2026-03-07"},
+		{"after spring midnight", time.Date(2026, time.March, 8, 5, 0, 0, 0, time.UTC), "2026-03-08"},
+		{"before spring forward", time.Date(2026, time.March, 8, 6, 59, 59, 0, time.UTC), "2026-03-08"},
+		{"after spring forward", time.Date(2026, time.March, 8, 7, 0, 0, 0, time.UTC), "2026-03-08"},
+		{"before fall back", time.Date(2026, time.November, 1, 5, 59, 59, 0, time.UTC), "2026-11-01"},
+		{"after fall back", time.Date(2026, time.November, 1, 6, 0, 0, 0, time.UTC), "2026-11-01"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := paperSessionDate(test.at)
+			if err != nil || got != test.want {
+				t.Fatalf("paperSessionDate(%s) = %q, %v; want %q", test.at.Format(time.RFC3339), got, err, test.want)
+			}
+		})
 	}
 }
