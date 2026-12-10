@@ -229,3 +229,22 @@ Focused verification passed:
 `go test -p 1 ./pkg/pricing -run 'TestCalculate(ClampsNegativeCallOnlyWithinCDFRoundoffEnvelope|NumericalTailErrorFailsClosed|AcceptsDeepOutOfTheMoneyCallWithinSupportedDomain)$' -count=1`.
 `git diff --check` passed. Hosted exact-head CI and fresh independent review
 are delivery gates for this follow-up.
+
+## Non-finite structure-market regression follow-up
+
+`validStructureMarket` rejects non-finite spot, maturity, rate, and dividend
+yield values, but the existing structure tests exercised only a NaN rate.
+`TestAnalyzeStructureRejectsNonFiniteMarketFields` adds deterministic NaN,
+positive-infinity, and negative-infinity cases for every market field. Each
+case requires `ErrModelDomain` and an empty analysis result, so invalid inputs
+cannot leak partial model or payoff output. This is test coverage only; pricing
+implementation remains unchanged.
+
+Focused verification passed:
+
+- `go test -p 1 ./pkg/pricing -run '^TestAnalyzeStructureRejectsNonFiniteMarketFields$' -count=1`
+- `go test -p 1 ./pkg/pricing -count=1`
+- `git diff --check`
+
+Hosted exact-head CI and fresh functional/adversarial reviews are required for
+this follow-up.
