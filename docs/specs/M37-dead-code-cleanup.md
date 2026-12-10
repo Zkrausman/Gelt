@@ -22,8 +22,8 @@ open documentation PRs without changing their state.
 - Retained `SetAutoSpawnOrchestrator`, its false default, the compatibility
   flag, and the public `DaemonStatus.OrchestratorPID` field. No daemon spawn,
   stop, provider, strategy-runner, or order behavior was added.
-- Updated the lifecycle regression to assert the stopped status contains no
-  orchestrator PID.
+- Updated the lifecycle regression to assert the RUNNING status omits the
+  `orchestrator_pid` field while auto-spawn is enabled.
 - Updated the ZAR-98 status and the prior dead-code audit with the M37 result.
 - Reviewed doc PRs #83, #98, and #100–#112 as of 2026-12-10. All were open
   and each exact head had a successful Gelt CI run listed below. GitHub

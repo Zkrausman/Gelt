@@ -57,6 +57,6 @@ The pre-change run found the ten entries above. The post-original-audit run
 found only `Daemon.spawnOrchestratorBridge` and
 `Daemon.stopOrchestratorBridge`; the M37 follow-up removed them after confirming
 no code or test callers. Repository-wide Go tests, race tests, build, vet,
-independent review, and exact-head hosted CI are required before merge; the M37
-focused test and hosted results are recorded in the [M37 completion
-report](M37-dead-code-cleanup.md) and its pull request.
+independent review, and exact-head hosted CI are required before merge. The M37
+focused test result is recorded in the [M37 completion report](M37-dead-code-cleanup.md);
+the pull request tracks exact-head hosted CI and post-merge master verification.
