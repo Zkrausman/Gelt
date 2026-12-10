@@ -67,7 +67,7 @@ export default function PaperJournal() {
           <StateValue label="Recorded session date" value={control.session_date ?? 'Unavailable'} />
           <StateValue label="Breaker tripped" value={control.breaker_tripped} />
           <StateValue label="Lockout latched" value={control.lockout_latched} />
-          <StateValue label="Lockout reason" value={control.lockout_reason ?? 'None recorded'} />
+          <StateValue label="Lockout reason" value={control.lockout_reason?.replaceAll('_', ' ') ?? 'None recorded'} />
           <StateValue label="Reconciliation pending" value={control.reconciliation_pending} />
         </dl>
       </> : <p className={styles.empty}>No control snapshot loaded.</p>}

@@ -82,7 +82,7 @@ try {
   await page.getByText('Schema checked · selected local control file · read only', { exact: true }).waitFor();
   const visible = await page.locator('body').innerText();
   assert.match(visible, /Breaker tripped\s+Yes/);
-  assert.match(visible, /Lockout reason\s+breaker_tripped/);
+  assert.match(visible, /Lockout reason\s+breaker tripped/);
   assert.match(visible, /Reconciliation pending\s+Yes/);
   for (const secret of ['f4a5c3d2', '12345.67', '12789.01', 'PRIVATE_PENDING_SENTINEL_123', 'm18-control-fixture.json']) {
     assert.equal(visible.includes(secret), false, `private control detail appeared in rendered text: ${secret}`);

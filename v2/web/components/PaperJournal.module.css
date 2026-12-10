@@ -23,7 +23,7 @@
 .stateGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .55rem; margin: .65rem 0 0; }
 .stateValue { min-width: 0; padding: .7rem .75rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); overflow-wrap: anywhere; }
 .stateValue dt { color: var(--text-dim); font-size: .84rem; }
-.stateValue dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; text-transform: capitalize; }
+.stateValue dd { margin: .2rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .empty { color: var(--text-dim); }
 .observationList { display: grid; gap: .65rem; padding: 0; margin: .65rem 0 0; list-style: none; }
 .observationList > li { min-width: 0; padding: .8rem; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); }

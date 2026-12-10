@@ -5122,7 +5122,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/PaperJournal.tsx",
-      "sha256": "a598cf71540d1a25e685f16091a8fd66fa55acac09dddbdc2d9dccefff3d69aa",
+      "sha256": "ab67c73d5a4a44e8e541d9c99ce09010a4575912d1184f587a8192111cc06217",
       "reason": "M36 sanitized local control and observation journal view."
     },
     {
@@ -5130,7 +5130,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/PaperJournal.module.css",
-      "sha256": "6761af6a6abec1d5182b0a587bb41a5e87f7dfe1843927178b74f5d206d2b4a7",
+      "sha256": "613c0f23bd799038e6ef4d602264b979405dbbdac8452a83eeb505117c6f1e63",
       "reason": "M36 responsive read-only paper journal layout."
     },
     {
