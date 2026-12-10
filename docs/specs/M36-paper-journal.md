@@ -86,6 +86,50 @@ nanoseconds and computes that value once per row.
 - Exact-source hosted checks will rerun on the spec-closeout commit before
   merge.
 
+## Uninitialized control state clarity
+
+An uninitialized control snapshot now renders its default-false breaker,
+lockout, and reconciliation fields as “Not initialized.” This prevents absent
+runner baseline data from appearing to confirm a clear state. Recorded true
+breaker or lockout signals and their reason remain visible even before account
+initialization. An uninitialized session date and absent lockout reason are
+also labeled “Not initialized”; initialized snapshots retain their existing
+state labels.
+
+- Added parser regressions for zero-value uninitialized flags and a recorded
+  operator kill-switch lockout and breaker trip before account initialization;
+  invalid pending reconciliation before initialization remains rejected.
+- Extended the synthetic browser acceptance to verify the rendered unknown
+  state and preservation of explicit pre-initialization operator-lockout and
+  breaker-trip signals.
+- `vitest run v2/web/lib/paper-journal.test.ts` — passed (15 tests), using
+  cached dependencies from a worktree with the identical V2 lockfile hash
+  `637637be00aeeb761237b84b67498703bd68d54ffb9d869b5fcb5a073f83d31e`; the
+  temporary local dependency link was removed after the test.
+- `node --check tests/research-browser/paper-journal.mjs` and
+  `git diff --check` — passed.
+- `node v2/scripts/verify-import.mjs` — passed; 82 upstream paths and 610
+  candidate files verified.
+- Independent functional and adversarial reviews found no blocker/high issues.
+  Both questioned whether `reconciliation_pending: true` could be recorded
+  before initialization; the canonical Go contract rejects that state at
+  `pkg/shadow/paper_runner_control.go:191-193`, and the display parser rejects
+  it at `v2/web/lib/options-desk.ts:564`. Both reviewers withdrew that finding.
+- Prior implementation-head Gelt Continuous Integration #533 passed on
+  `d383e3914e157fa4505db200bf379a537cc3a1c8`, including race-enabled Go tests,
+  bounded fuzz targets, vet, build, lint, and vulnerability checks:
+  [Gelt CI](https://github.com/Zkrausman/Gelt/actions/runs/48609227061).
+- Prior implementation-head V2 offline foundation #199 passed on the same
+  commit, including
+  `npm test`, build, smoke checks, and M36 read-only paper-journal desktop and
+  mobile browser acceptance:
+  [V2 CI](https://github.com/Zkrausman/Gelt/actions/runs/48609226846).
+- The first final review cycle found no blocker/high issue and suggested a
+  low-severity coverage improvement for preserving an explicit pre-initialization
+  breaker trip. Parser and synthetic browser regressions were added; the focused
+  suite now passes 15 tests. Review and exact-head verification receipts for
+  this final coverage addition are tracked on PR #242.
+
 ## Safety boundary
 
 The page contains no server route, provider client, polling, execution control,

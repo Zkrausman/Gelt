@@ -5082,7 +5082,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.ts",
-      "sha256": "154187468eba23ac0b3e0495bbef7d1cd9b3544314e4301d16b4c5e71275ce1f",
+      "sha256": "f7f88c9a9482dc94ac63cad8294f9b8b376f128ed2e9792c07f54a50f8b25ab5",
       "reason": "M36 bounded M18 control parser and redacted display model."
     },
     {
@@ -5122,7 +5122,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/PaperJournal.tsx",
-      "sha256": "ab67c73d5a4a44e8e541d9c99ce09010a4575912d1184f587a8192111cc06217",
+      "sha256": "ebeed3a4fc5ac21a96c1d302e7d2baeec4f987c7395b758dc600120491a425d4",
       "reason": "M36 sanitized local control and observation journal view."
     },
     {
@@ -5138,7 +5138,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/paper-journal.test.ts",
-      "sha256": "739759d03546b27a787ed573e9fa8daef39adc2a9631772d159b40d2713abb33",
+      "sha256": "191f001339a65396564d6a7080dcadf384262bdd03aa3117ec304382888ac405",
       "reason": "M36 offline control schema and redaction regressions."
     }
   ],
