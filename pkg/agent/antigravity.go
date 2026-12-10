@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -59,14 +60,19 @@ func (c *client) Dispatch(ctx context.Context, payload InteractionPayload) (*Int
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
+			if closeErr := resp.Body.Close(); closeErr != nil {
+				return nil, fmt.Errorf("unexpected status code on turn %d: %d; failed to close response body: %w", turn, resp.StatusCode, closeErr)
+			}
 			return nil, fmt.Errorf("unexpected status code on turn %d: %d", turn, resp.StatusCode)
 		}
 
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, fmt.Errorf("failed to read response body on turn %d: %w", turn, err)
+		body, readErr := io.ReadAll(resp.Body)
+		closeErr := resp.Body.Close()
+		if readErr != nil {
+			return nil, fmt.Errorf("failed to read response body on turn %d: %w", turn, errors.Join(readErr, closeErr))
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("failed to close response body on turn %d: %w", turn, closeErr)
 		}
 
 		var interactionResp InteractionResponse
