@@ -126,7 +126,7 @@ state labels.
 - The first final review cycle found no blocker/high issue and suggested a
   low-severity coverage improvement for preserving an explicit pre-initialization
   breaker trip. Parser and synthetic browser regressions were added; the focused
-  suite now passes 14 tests. Review and exact-head verification receipts for
+  suite now passes 15 tests. Review and exact-head verification receipts for
   this final coverage addition are tracked on PR #242.
 
 ## Safety boundary
