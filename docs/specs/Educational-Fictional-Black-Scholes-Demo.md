@@ -183,3 +183,28 @@ vulnerability check, build, tests, bounded numerical fuzz targets, and vet.
 Fresh functional and adversarial reviews of that code head reported no
 blocker/high findings. This closeout update requires final exact-head review and
 verification before merge.
+
+## No-arbitrage bounds and IV monotonicity follow-up
+
+`pkg/pricing/bounded_properties_test.go` now checks the discounted European
+call and put lower and upper price bounds on the same 8,640-point deterministic
+input grid used for parity and finite-Greek invariants. The assertions use a
+scale-aware floating-point tolerance based on the price and discounted
+underlying/strike terms.
+
+`TestBoundedImpliedVolatilityMonotonicity` checks four moderate call/put
+moneyness cases at six increasing volatilities. For each case, it verifies
+that model premiums rise, recovered implied volatility rises with the target
+premium, and the recovered value stays within `1e-7` of the generating
+volatility. No pricing implementation defect was reproduced; production
+pricing code remains unchanged.
+
+Changed files in this follow-up: `pkg/pricing/bounded_properties_test.go` and
+this specification. Focused verification passed:
+
+- `go test -p 1 ./pkg/pricing -run 'TestBoundedPutCallParityAndFiniteGreeks|TestBoundedImpliedVolatilityMonotonicity' -count=1`
+- `go test -p 1 ./pkg/pricing -count=1`
+- `git diff --check`
+
+Hosted exact-head CI and fresh functional/adversarial review are delivery gates
+for the follow-up PR.

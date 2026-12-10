@@ -60,6 +60,19 @@ func TestBoundedPutCallParityAndFiniteGreeks(t *testing.T) {
 							discountSpot := math.Exp(-yield * maturity)
 							discountStrike := math.Exp(-rate * maturity)
 							spotPV, strikePV := spot*discountSpot, strike*discountStrike
+							for _, bound := range []struct {
+								name                string
+								price, lower, upper float64
+							}{
+								{name: "call", price: call.Price, lower: math.Max(spotPV-strikePV, 0), upper: spotPV},
+								{name: "put", price: put.Price, lower: math.Max(strikePV-spotPV, 0), upper: strikePV},
+							} {
+								scale := math.Abs(bound.price) + math.Abs(bound.lower) + math.Abs(bound.upper) + math.Abs(spotPV) + math.Abs(strikePV)
+								tolerance := propertyTolerance(scale)
+								if bound.price < bound.lower-tolerance || bound.price > bound.upper+tolerance {
+									t.Fatalf("%s price %.17g outside no-arbitrage bounds [%.17g, %.17g] ± %.3g for %+v", bound.name, bound.price, bound.lower, bound.upper, tolerance, base)
+								}
+							}
 							priceResidual := (call.Price - put.Price) - (spotPV - strikePV)
 							priceScale := math.Abs(call.Price) + math.Abs(put.Price) + math.Abs(spotPV) + math.Abs(strikePV)
 							if math.Abs(priceResidual) > propertyTolerance(priceScale) {
@@ -89,6 +102,46 @@ func TestBoundedPutCallParityAndFiniteGreeks(t *testing.T) {
 	}
 	if cases != 8_640 {
 		t.Fatalf("checked %d bounded model points, want 8640", cases)
+	}
+}
+
+func TestBoundedImpliedVolatilityMonotonicity(t *testing.T) {
+	volatilities := []float64{0.1, 0.2, 0.4, 0.8, 1.2, 2.0}
+	cases := []struct {
+		name string
+		in   Inputs
+	}{
+		{name: "call below spot", in: Inputs{Option: Call, Spot: 95, Strike: 100, Years: 1, Rate: 0.03, DividendYield: 0.01, Volatility: 0.2}},
+		{name: "call above spot", in: Inputs{Option: Call, Spot: 105, Strike: 100, Years: 1, Rate: -0.02, DividendYield: 0.04, Volatility: 0.2}},
+		{name: "put below strike", in: Inputs{Option: Put, Spot: 95, Strike: 100, Years: 1, Rate: 0.03, DividendYield: 0.01, Volatility: 0.2}},
+		{name: "put above strike", in: Inputs{Option: Put, Spot: 105, Strike: 100, Years: 1, Rate: -0.02, DividendYield: 0.04, Volatility: 0.2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			previousPrice, previousIV := math.Inf(-1), math.Inf(-1)
+			for index, volatility := range volatilities {
+				in := tc.in
+				in.Volatility = volatility
+				result, err := Calculate(in)
+				if err != nil {
+					t.Fatalf("Calculate at volatility %.2f: %v", volatility, err)
+				}
+				if index > 0 && result.Price <= previousPrice {
+					t.Fatalf("model price did not increase with volatility: %.2f -> %.17g after %.2f -> %.17g", volatility, result.Price, volatilities[index-1], previousPrice)
+				}
+				implied, err := ImpliedVolatility(tc.in, result.Price)
+				if err != nil {
+					t.Fatalf("ImpliedVolatility for price %.17g at volatility %.2f: %v", result.Price, volatility, err)
+				}
+				if index > 0 && implied <= previousIV {
+					t.Fatalf("implied volatility did not increase with target price: %.17g after %.17g", implied, previousIV)
+				}
+				if math.Abs(implied-volatility) > 1e-7 {
+					t.Fatalf("implied volatility %.17g did not recover %.2f within tolerance", implied, volatility)
+				}
+				previousPrice, previousIV = result.Price, implied
+			}
+		})
 	}
 }
 
