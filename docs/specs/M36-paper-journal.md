@@ -78,7 +78,13 @@ nanoseconds and computes that value once per row.
 - `node v2/scripts/verify-import.mjs` — passed after refreshing both changed
   source hashes in the inventory.
 - `git diff --check` — passed.
-- Hosted exact-source CI — pending.
+- Gelt Continuous Integration #530 and V2 offline foundation #196 passed on
+  the code-fix commit `9ae86859ddd8d832095ab70360f0f8ec1cae2251`:
+  [Gelt CI](https://github.com/Zkrausman/Gelt/actions/runs/48599831223) and
+  [V2 CI](https://github.com/Zkrausman/Gelt/actions/runs/48599830345). V2 CI
+  included the M36 read-only paper-journal browser acceptance.
+- Exact-source hosted checks will rerun on the spec-closeout commit before
+  merge.
 
 ## Safety boundary
 
