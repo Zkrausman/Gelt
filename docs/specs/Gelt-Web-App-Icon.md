@@ -36,6 +36,7 @@ Use the exact owner-approved modern option #3 as the Gelt browser, app, and head
 - Source and installed PNG SHA-256 equality: passed; both are `2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f`.
 - `node v2/scripts/verify-import.mjs` and `git diff --check`: passed.
 - Focused navigation Vitest: passed (18 tests), including exact asset hash, responsive sizing, explicit light-theme filter, manifest route/dimensions, and absence of maskable purpose.
-- Visual/browser checks are deferred until the exclusive local browser slot is assigned; hosted V2 UI acceptance will run on the exact PR head.
-- Two independent exact-delta reviews reported no blocker or high-severity finding.
-- Hosted exact-head Gelt CI #486 and V2 offline foundation #184 passed. The initial V2 browser-readiness attempt failed before acceptance started; the targeted retry passed the full suite.
+- Local read-only inspection of the logo at desktop and narrow/mobile widths is queued for the exclusive browser slot.
+- Hosted V2 offline foundation #185 passed its browser suite and other checks on implementation revision `04d5c61`. Those existing flows do not directly assert this logo's desktop/mobile appearance or platform-specific app-install icon selection.
+- The manifest intentionally declares only the exact supplied 2048×1152 RGBA image with `purpose: any`; target-platform installation selection for this landscape image remains unverified. No maskable or alternate icon is declared.
+- Hosted Gelt CI #487 and V2 offline foundation #185 passed on implementation revision `04d5c61`. The current documentation follow-up clarifies the scope of those checks.
