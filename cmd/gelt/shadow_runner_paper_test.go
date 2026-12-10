@@ -824,12 +824,17 @@ func TestShadowRunnerPaperBreakerResetRequiresNextSessionAndNoOrders(t *testing.
 		t.Fatal("breaker reset was allowed in the same session")
 	}
 	code, receipt, diagnostic := runPaperRunnerFixture(t, args, next, home, client, "https://paper-api.alpaca.markets")
-	if code != 0 || diagnostic != "" || receipt.BreakerStatus != "clear" || receipt.OrderSubmitted {
+	if code != 0 || diagnostic != "" || receipt.BreakerStatus != "clear" || receipt.LockoutStatus != "halted" || receipt.OrderSubmitted {
 		t.Fatalf("next-session reset failed: code=%d stderr=%q receipt=%+v", code, diagnostic, receipt)
 	}
 	control, err := store.LoadPaperRunnerControl()
-	if err != nil || control.BreakerTripped || control.LockoutLatched || control.SessionDate != "2026-12-08" || control.DayStartEquityUSD != 10000 {
+	if err != nil || control.BreakerTripped || control.OperatorKillSwitchLatched == nil || !*control.OperatorKillSwitchLatched ||
+		!control.LockoutLatched || control.LockoutReason != "operator_kill_switch" || control.SessionDate != "2026-12-08" || control.DayStartEquityUSD != 10000 {
 		t.Fatalf("breaker reset state invalid: %+v err=%v", control, err)
+	}
+	code, cleared, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--clear-kill-switch"}, next.Add(time.Minute), home, client, "https://paper-api.alpaca.markets")
+	if code != 0 || diagnostic != "" || cleared.LockoutStatus != "clear" || cleared.OrderSubmitted {
+		t.Fatalf("legacy breaker lockout did not require and accept an explicit operator clear: code=%d diagnostic=%q receipt=%+v", code, diagnostic, cleared)
 	}
 }
 

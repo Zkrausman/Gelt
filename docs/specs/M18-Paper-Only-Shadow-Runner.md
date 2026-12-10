@@ -177,7 +177,7 @@ persists and drains the mocked open order; checks that UTC midnight alone does
 not advance the New York session; then verifies next-session rebaselining,
 kill-switch clearing, and a later accepted synthetic lifecycle. Every paper
 client call in this replay is served by the test double. It performs no
-provider request or paper order.
+provider request or real paper order.
 
 The follow-up regression assertions verify that the selected vertical candidate
 is rejected specifically for `quote_crossed` with fixture bid greater than ask;
@@ -189,10 +189,37 @@ The companion `TestPaperSessionDateAcrossDSTTransitions` regression verifies
 New York calendar dates immediately around spring midnight, the spring-forward
 jump, and the repeated fall-back hour.
 
-Changed files for M35: `cmd/gelt/shadow_runner_replay_test.go` and this
-specification. Focused verification: `go test -p 1 ./cmd/gelt
--run '^(TestShadowRunnerSyntheticMultiSessionReplay|TestPaperSessionDateAcrossDSTTransitions)$' -count=1` (passed). The
-repository-wide race, vet, build, lint, vulnerability, and fuzz gates remain
-assigned to hosted exact-source CI; local heavy verification was deferred by
-the owner while swap pressure is high. Independent final review and hosted CI
-receipts for the follow-up are recorded in its pull request.
+A further synthetic sequence refreshes the prior-day breaker control with the
+mock kill switch at 09:30 New York time, performs a valid but breaker-blocked
+evaluation at 09:31, and resets the breaker at 09:32. While the breaker remains
+latched, ordinary evaluations preserve the prior `SessionDate` reset boundary.
+The explicit reset records the new session date and equity baselines but keeps
+the independently latched operator kill switch active. A 09:33 evaluation
+remains blocked with no fake submission; only the explicit kill-switch clear at
+09:34 permits the later synthetic lifecycle to recover. All client calls use
+the in-memory fake; no provider request or real paper order is made.
+
+`PaperRunnerControlState.operator_kill_switch_latched` records the operator
+latch separately from the breaker reason. New state writes persist explicit
+true or false values. A missing field in legacy schema-v1 state is treated as
+unknown; breaker reset preserves that lockout conservatively until an explicit
+operator clear. The runner reset test covers that legacy path.
+
+Changed files for this M35 follow-up: `cmd/gelt/shadow_runner_paper.go`,
+`cmd/gelt/shadow_runner_paper_test.go`, `cmd/gelt/shadow_runner_replay_test.go`,
+`pkg/shadow/lockout.go`, `pkg/shadow/paper_runner_control.go`,
+`pkg/shadow/paper_runner_control_test.go`, and this specification. Focused
+verification passed:
+
+```text
+go test -p 1 ./pkg/shadow -run '^(TestPaperRunnerControlRoundTripAndLockout|TestPaperRunnerControlPreservesOperatorKillSwitchAlongsideBreaker|TestPaperRunnerControlLoadsLegacyOperatorLockout|TestPaperRunnerControlLoadsLegacyBreakerWithUnknownOperatorLatch)$' -count=1
+go test -p 1 ./cmd/gelt -run '^(TestShadowRunnerSyntheticMultiSessionReplay|TestShadowRunnerPaperBreakerResetRequiresNextSessionAndNoOrders|TestPaperSessionDateAcrossDSTTransitions)$' -count=1
+git diff --check
+```
+
+Each focused test command passed, and `git diff --check` passed. Fresh
+independent functional and adversarial remediation reviews of commit
+`044ad6a` reported no blocker or high findings. Full race, vet, build, lint,
+vulnerability, and fuzz checks were not run locally under the lightweight
+verification constraint; hosted exact-source CI and final review receipts will
+be recorded with the pull request.
