@@ -106,8 +106,23 @@ state labels.
   temporary local dependency link was removed after the test.
 - `node --check tests/research-browser/paper-journal.mjs` and
   `git diff --check` — passed.
-- Inventory verification, independent review, and exact-head hosted checks are
-  recorded after completion.
+- `node v2/scripts/verify-import.mjs` — passed; 82 upstream paths and 610
+  candidate files verified.
+- Independent functional and adversarial reviews found no blocker/high issues.
+  Both questioned whether `reconciliation_pending: true` could be recorded
+  before initialization; the canonical Go contract rejects that state at
+  `pkg/shadow/paper_runner_control.go:191-193`, and the display parser rejects
+  it at `v2/web/lib/options-desk.ts:564`. Both reviewers withdrew that finding.
+- Exact-head Gelt Continuous Integration #533 passed on
+  `d383e3914e157fa4505db200bf379a537cc3a1c8`, including race-enabled Go tests,
+  bounded fuzz targets, vet, build, lint, and vulnerability checks:
+  [Gelt CI](https://github.com/Zkrausman/Gelt/actions/runs/48609227061).
+- Exact-head V2 offline foundation #199 passed on the same commit, including
+  `npm test`, build, smoke checks, and M36 read-only paper-journal desktop and
+  mobile browser acceptance:
+  [V2 CI](https://github.com/Zkrausman/Gelt/actions/runs/48609226846).
+- The closeout commit will rerun all hosted checks against the final reviewed
+  source before merge.
 
 ## Safety boundary
 
