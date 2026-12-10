@@ -26,7 +26,8 @@ proves a paper account or current runtime state.
   values, and pending client-order IDs. The file picker also withholds the
   selected filename.
 - Reused the strict M31 observation journal parser for historical M18
-  observations. Rendered rows are marked caller-supplied and unverified.
+  observations. Rendered rows are marked caller-supplied and unverified, and
+  sorted newest-first using the full RFC3339 nanosecond timestamp precision.
 - Labels the paper/mock origin as unverified because the selected file schema
   does not authenticate account mode or source provenance.
 - Added responsive desktop/mobile browser acceptance with synthetic control
@@ -41,6 +42,7 @@ proves a paper account or current runtime state.
 - `v2/web/components/PaperJournal.module.css`
 - `v2/web/components/WorkspaceNavigation.tsx`
 - `v2/web/lib/options-desk.ts`
+- `v2/web/lib/options-desk.test.ts`
 - `v2/web/lib/paper-journal.test.ts`
 - `v2/web/lib/workspace-navigation.test.ts`
 - `v2/IMPORT-MANIFEST.json`
@@ -60,6 +62,29 @@ proves a paper account or current runtime state.
 - Hosted browser acceptance checks desktop/mobile rendering, redaction of
   account/equity/client-ID sentinels, absence of external/API requests, and
   browser console errors.
+
+## Follow-up chronology correction
+
+The parser previously sorted accepted RFC3339 timestamps using JavaScript
+`Date.parse`, which collapses sub-millisecond differences. A regression now
+places two observations eight nanoseconds apart in reverse order and confirms
+that the newer row renders first. The parser compares parsed integer
+nanoseconds and computes that value once per row.
+
+- Focused `vitest run v2/web/lib/options-desk.test.ts` — passed (7 tests).
+- `v2/node_modules/.bin/vitest run v2/web/lib/options-desk.test.ts` — passed
+  (7 tests); used cached dependencies from a worktree with a byte-identical
+  V2 lockfile, without installing or adding dependencies.
+- `node v2/scripts/verify-import.mjs` — passed after refreshing both changed
+  source hashes in the inventory.
+- `git diff --check` — passed.
+- Gelt Continuous Integration #530 and V2 offline foundation #196 passed on
+  the code-fix commit `9ae86859ddd8d832095ab70360f0f8ec1cae2251`:
+  [Gelt CI](https://github.com/Zkrausman/Gelt/actions/runs/48599831223) and
+  [V2 CI](https://github.com/Zkrausman/Gelt/actions/runs/48599830345). V2 CI
+  included the M36 read-only paper-journal browser acceptance.
+- Exact-source hosted checks will rerun on the spec-closeout commit before
+  merge.
 
 ## Safety boundary
 

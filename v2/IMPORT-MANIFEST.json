@@ -5082,7 +5082,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.ts",
-      "sha256": "0ec7e7482c913429fefd4558cb13ff9629c5fb3834e3696319c0702de5d1a2be",
+      "sha256": "154187468eba23ac0b3e0495bbef7d1cd9b3544314e4301d16b4c5e71275ce1f",
       "reason": "M36 bounded M18 control parser and redacted display model."
     },
     {
@@ -5090,7 +5090,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.test.ts",
-      "sha256": "d346cc67f641c4cbaf7e6660a083122e03adba850cf463c269a554780ede8ddc",
+      "sha256": "ba0e6c3b2c288d3ed3ab6b9f2c7e62e31258ffdbda5810d2cdde2939a1066d65",
       "reason": "M32 offline parsing and report-validation tests."
     },
     {
