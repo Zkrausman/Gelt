@@ -1,3 +1,9 @@
+---
+type: specification
+title: Configurable Slippage and Spread Simulation Model
+updated: "2026-12-10"
+---
+
 # Configurable Slippage & Spread Simulation Model
 
 ## Overview
@@ -21,6 +27,19 @@ Slippage acts as a drag on both entries and exits, ensuring shadow trades accura
   - `FillPrice = MarketPrice * (1 - slippagePct)`
 
 The slippage effectively raises the break-even threshold. The specific `SlippageUSD` dollar drag is recorded continuously and incrementally within the `ShadowTrade` struct.
+
+## Deterministic Regression Invariants
+
+For a long options position, a simulated BUY entry is a debit and its adverse fill must be above the market price. A simulated SELL exit receives credit and its adverse fill must be below the market price. In either direction, recorded `SlippageUSD` is the absolute fill-to-market difference multiplied by quantity, while P&L uses the adjusted fill.
+
+`TestShadowSlippageDebitAndCreditAdverseSigns` exercises both paths through separate shadow sessions using fixed time, deterministic strategy output, and in-memory market-data overrides. It verifies the persisted market price, fill, slippage rate, and dollar slippage without invoking a broker or network provider.
+
+## Change, Review, and Verification Record
+
+- Changed files: `pkg/shadow/ensemble_test.go` and `docs/specs/slippage_model.md`. Production behavior is unchanged.
+- Candidate head `b41c9f7774fa6aa0e4781f59cfdc45eedc9cf8e1` received independent functional and adversarial reviews with no blocker or high-severity findings. The functional review caught and prompted correction of the session-count wording above.
+- On that candidate head, `go test -p 1 ./pkg/shadow -run '^(TestShadowSlippageDebitAndCreditAdverseSigns|TestEnsembleEngineSlippage|TestEnsembleEngine_StopLossExit|TestEnsembleEngine_SellSignalExit)$' -count=1` and `git diff --check` passed. The PR records verification for its exact final head.
+- Full local race, vet, and build gates are deferred under the owner's resource instruction; hosted CI is pending.
 
 ## Auditability
 `ShadowTrade` separates the theoretical price from the actual fill price:
