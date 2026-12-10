@@ -1,6 +1,12 @@
 # Gelt
 
+<p align="center">
+  <img src="docs/assets/gelt-mark.png" alt="" width="72">
+</p>
+
 **Offline-first Go analysis and risk tooling, with a local options desk and a paper-only brokerage tier.**
+
+**Status:** Active development · Linux-supported · V2 execution disabled.
 
 Gelt works with supplied or synthetic inputs for option pricing, hypothetical spread payoff, portfolio-risk descriptions, and deterministic backtests. Its local web desk reads reports you select from disk. Missing quote/model values stay unavailable; malformed reports are rejected. The offline analytical path does not fetch market data or submit orders.
 
@@ -144,9 +150,10 @@ For M29 option enrichment, quote freshness and quality are checked before IV/Gre
 - [V2 workspace guide and provenance](v2/README.md)
 - [Dated project roadmap](docs/ROADMAP.md)
 - [Project wiki](https://github.com/Zkrausman/Gelt/wiki)
+- [Contributor guide](CONTRIBUTING.md)
 - [M32 local options desk specification](docs/specs/M32-options-desk.md)
 - [M33 offline pipeline regression](docs/specs/M33.md)
-- [Agent and contributor guardrails](AGENTS.md)
+- [Agent guardrails](AGENTS.md)
 
 ## License
 

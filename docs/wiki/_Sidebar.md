@@ -3,3 +3,4 @@
 * [Architecture](Architecture)
 * [Usage](Usage)
 * [Testing](Testing)
+* [Contributing](Contributing)
