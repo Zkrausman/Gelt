@@ -31,7 +31,21 @@ describe('M18 paper-runner control snapshot view', () => {
     expect(parseM18PaperControl(JSON.stringify({
       schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
       breaker_tripped: false, lockout_latched: false, reconciliation_pending: false,
-    }))).toMatchObject({ initialized: false, session_date: null, lockout_reason: null });
+    }))).toMatchObject({
+      initialized: false, session_date: null, breaker_tripped: null,
+      lockout_latched: null, lockout_reason: null, reconciliation_pending: null,
+    });
+  });
+
+  it('preserves a recorded operator lockout before account initialization', () => {
+    expect(parseM18PaperControl(JSON.stringify({
+      schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+      breaker_tripped: false, lockout_latched: true, lockout_reason: 'operator_kill_switch',
+      reconciliation_pending: false,
+    }))).toMatchObject({
+      initialized: false, breaker_tripped: null, lockout_latched: true,
+      lockout_reason: 'operator_kill_switch', reconciliation_pending: null,
+    });
   });
 
   it.each([

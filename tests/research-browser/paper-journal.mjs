@@ -34,6 +34,17 @@ writeFileSync(controlPath, JSON.stringify({
   breaker_tripped: true, lockout_latched: true, lockout_reason: 'breaker_tripped',
   reconciliation_pending: true, pending_client_order_id: 'PRIVATE_PENDING_SENTINEL_123',
 }));
+const uninitializedControlPath = join(temp, 'm18-uninitialized-control-fixture.json');
+writeFileSync(uninitializedControlPath, JSON.stringify({
+  schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+  breaker_tripped: false, lockout_latched: false, reconciliation_pending: false,
+}));
+const preInitializationLockoutPath = join(temp, 'm18-pre-initialization-lockout-fixture.json');
+writeFileSync(preInitializationLockoutPath, JSON.stringify({
+  schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+  breaker_tripped: false, lockout_latched: true, lockout_reason: 'operator_kill_switch',
+  reconciliation_pending: false,
+}));
 
 const probe = createServer();
 await new Promise((resolveProbe, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolveProbe); });
@@ -91,6 +102,24 @@ try {
   for (const secret of ['f4a5c3d2', '12345.67', '12789.01', 'PRIVATE_PENDING_SENTINEL_123']) {
     assert.equal(dom.includes(secret), false, `private control detail appeared in the DOM: ${secret}`);
   }
+
+  await page.getByLabel('Choose control snapshot').setInputFiles(uninitializedControlPath);
+  await page.getByText('Not initialized', { exact: true }).first().waitFor();
+  const uninitializedVisible = await page.locator('body').innerText();
+  assert.match(uninitializedVisible, /Initialized\s+No/);
+  assert.match(uninitializedVisible, /Recorded session date\s+Not initialized/);
+  assert.match(uninitializedVisible, /Breaker tripped\s+Not initialized/);
+  assert.match(uninitializedVisible, /Lockout latched\s+Not initialized/);
+  assert.match(uninitializedVisible, /Lockout reason\s+Not initialized/);
+  assert.match(uninitializedVisible, /Reconciliation pending\s+Not initialized/);
+
+  await page.getByLabel('Choose control snapshot').setInputFiles(preInitializationLockoutPath);
+  await page.getByText('operator kill switch', { exact: true }).waitFor();
+  const preInitializationLockoutVisible = await page.locator('body').innerText();
+  assert.match(preInitializationLockoutVisible, /Breaker tripped\s+Not initialized/);
+  assert.match(preInitializationLockoutVisible, /Lockout latched\s+Yes/);
+  assert.match(preInitializationLockoutVisible, /Lockout reason\s+operator kill switch/);
+  assert.match(preInitializationLockoutVisible, /Reconciliation pending\s+Not initialized/);
 
   await page.getByLabel('Choose observation journal').setInputFiles(observationsPath);
   await page.getByText(/\d+ entr(?:y|ies) · supplied status · historical/).waitFor();

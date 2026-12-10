@@ -117,10 +117,10 @@ export type M18PaperControlView = {
   initialized: boolean;
   updated_at: string;
   session_date: string | null;
-  breaker_tripped: boolean;
-  lockout_latched: boolean;
+  breaker_tripped: boolean | null;
+  lockout_latched: boolean | null;
   lockout_reason: string | null;
-  reconciliation_pending: boolean;
+  reconciliation_pending: boolean | null;
 };
 
 type Point = { x: number; y: number | null; label: string; title: string };
@@ -572,10 +572,10 @@ export function parseM18PaperControl(source: string): M18PaperControlView {
     initialized: row.initialized,
     updated_at: row.updated_at,
     session_date: row.initialized ? sessionDate : null,
-    breaker_tripped: row.breaker_tripped,
-    lockout_latched: row.lockout_latched,
+    breaker_tripped: !row.initialized && !row.breaker_tripped ? null : row.breaker_tripped,
+    lockout_latched: !row.initialized && !row.lockout_latched ? null : row.lockout_latched,
     lockout_reason: lockoutReason || null,
-    reconciliation_pending: row.reconciliation_pending,
+    reconciliation_pending: row.initialized ? row.reconciliation_pending : null,
   };
 }
 

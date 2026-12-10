@@ -86,6 +86,29 @@ nanoseconds and computes that value once per row.
 - Exact-source hosted checks will rerun on the spec-closeout commit before
   merge.
 
+## Uninitialized control state clarity
+
+An uninitialized control snapshot now renders its default-false breaker,
+lockout, and reconciliation fields as “Not initialized.” This prevents absent
+runner baseline data from appearing to confirm a clear state. Recorded true
+breaker or lockout signals and their reason remain visible even before account
+initialization. An uninitialized session date and absent lockout reason are
+also labeled “Not initialized”; initialized snapshots retain their existing
+state labels.
+
+- Added parser regressions for zero-value uninitialized flags and a recorded
+  operator kill-switch lockout before account initialization.
+- Extended the synthetic browser acceptance to verify the rendered unknown
+  state and preservation of the explicit pre-initialization lockout signal.
+- `vitest run v2/web/lib/paper-journal.test.ts` — passed (13 tests), using
+  cached dependencies from a worktree with the identical V2 lockfile hash
+  `637637be00aeeb761237b84b67498703bd68d54ffb9d869b5fcb5a073f83d31e`; the
+  temporary local dependency link was removed after the test.
+- `node --check tests/research-browser/paper-journal.mjs` and
+  `git diff --check` — passed.
+- Inventory verification, independent review, and exact-head hosted checks are
+  recorded after completion.
+
 ## Safety boundary
 
 The page contains no server route, provider client, polling, execution control,
