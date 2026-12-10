@@ -5082,7 +5082,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/options-desk.ts",
-      "sha256": "df456a04e5ab3fbd4027fd95418214b50549b9265efa2e259c7fff6eb5d8c287",
+      "sha256": "0ec7e7482c913429fefd4558cb13ff9629c5fb3834e3696319c0702de5d1a2be",
       "reason": "M36 bounded M18 control parser and redacted display model."
     },
     {
@@ -5138,7 +5138,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/paper-journal.test.ts",
-      "sha256": "895503f91110e0d518183df5d44e6476945265e13f6b22c27ef23db59e515514",
+      "sha256": "739759d03546b27a787ed573e9fa8daef39adc2a9631772d159b40d2713abb33",
       "reason": "M36 offline control schema and redaction regressions."
     }
   ],

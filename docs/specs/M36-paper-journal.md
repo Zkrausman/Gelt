@@ -20,7 +20,8 @@ proves a paper account or current runtime state.
 - Added a bounded parser for the 16 KiB Go M18 control snapshot. It rejects
   duplicate or unknown fields and validates the Go schema's UTC timestamp,
   initialization, equity ordering, lockout, breaker, and reconciliation
-  invariants.
+  invariants. It also rejects a breaker lockout reason when the breaker flag is
+  clear, an inconsistent combination tolerated by the Go decoder.
 - The control parser returns a display-only view that omits account IDs, equity
   values, and pending client-order IDs. The file picker also withholds the
   selected filename.

@@ -40,6 +40,7 @@ describe('M18 paper-runner control snapshot view', () => {
     ['invalid calendar date', { ...validControl(), session_date: '2026-02-30' }],
     ['high water below day start', { ...validControl(), high_water_equity_usd: 1 }],
     ['breaker without breaker lockout', { ...validControl(), lockout_latched: false, lockout_reason: '' }],
+    ['breaker lockout reason without tripped breaker', { ...validControl(), breaker_tripped: false }],
     ['pending state without an ID', { ...validControl(), pending_client_order_id: '' }],
     ['uninitialized state with account identity', { ...validControl(), initialized: false }],
   ])('rejects %s', (_label, invalid) => {

@@ -66,7 +66,7 @@ try {
   page.on('pageerror', error => consoleIssues.push(`pageerror: ${error.message}`));
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) {
+    if (url.origin !== origin || url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       unexpected.push(`${route.request().method()} ${url.href}`);
       return route.abort();
     }

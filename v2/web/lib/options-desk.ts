@@ -560,7 +560,8 @@ export function parseM18PaperControl(source: string): M18PaperControlView {
   const reasons = ['', 'operator_kill_switch', 'breaker_tripped', 'reconciliation_unhealthy', 'risk_state_lockout'];
   if (row.reconciliation_pending !== (pendingID !== '') || (row.reconciliation_pending && !row.initialized) ||
       (pendingID !== '' && !/^[A-Za-z0-9_-]{1,48}$/.test(pendingID)) ||
-      (row.breaker_tripped && (!row.lockout_latched || lockoutReason !== 'breaker_tripped')) ||
+      (row.breaker_tripped !== (lockoutReason === 'breaker_tripped')) ||
+      (row.breaker_tripped && !row.lockout_latched) ||
       row.lockout_latched !== (lockoutReason !== '') || !reasons.includes(lockoutReason)) return fail();
 
   return {
