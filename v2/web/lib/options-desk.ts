@@ -525,15 +525,18 @@ export function parseM31ObservationJournal(source: string): M31Observation[] {
     const serialized = JSON.stringify(sourceReport);
     if (row.source_kind === 'm29_options_chain') parseM29OptionsReport(serialized);
     else parseM30SpreadReport(serialized);
-    return {
+    const observedAt = timestampNanos(row.observed_at);
+    if (observedAt === null) return fail();
+    return { observedAt, item: {
       id: row.id, observed_at: row.observed_at, source_kind: row.source_kind as M31Observation['source_kind'],
       source_sha256: row.source_sha256, risk_status: row.risk_status as M31Observation['risk_status'],
       circuit_breaker_status: row.circuit_breaker_status as M31Observation['circuit_breaker_status'], data_basis: 'caller_supplied_unverified' as const,
-    };
+    } };
   });
   const ids = new Set<string>();
-  for (const entry of entries) { if (ids.has(entry.id)) return fail(); ids.add(entry.id); }
-  return entries.sort((left, right) => Date.parse(right.observed_at) - Date.parse(left.observed_at));
+  for (const { item } of entries) { if (ids.has(item.id)) return fail(); ids.add(item.id); }
+  return entries.sort((left, right) => left.observedAt === right.observedAt ? 0 : left.observedAt > right.observedAt ? -1 : 1)
+    .map(({ item }) => item);
 }
 
 export function parseM18PaperControl(source: string): M18PaperControlView {

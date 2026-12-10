@@ -160,4 +160,17 @@ describe('offline options desk report parsing and chart data', () => {
     const observation = { schema_version: 1, id: 'a'.repeat(64), observed_at: '2026-12-07T15:00:00Z', source_kind: 'm29_options_chain', source_sha256: 'b'.repeat(64), source_report: chain, risk_status: 'unavailable', circuit_breaker_status: 'clear', data_basis: 'caller_supplied_unverified' };
     expect(() => parseM31ObservationJournal(JSON.stringify([observation, observation]))).toThrow(OptionsDeskError);
   });
+
+  it('sorts observations by full RFC3339 nanosecond precision', () => {
+    const observation = (id: string, observed_at: string) => ({
+      schema_version: 1, id: id.repeat(64), observed_at, source_kind: 'm29_options_chain',
+      source_sha256: 'b'.repeat(64), source_report: chain, risk_status: 'unavailable',
+      circuit_breaker_status: 'clear', data_basis: 'caller_supplied_unverified',
+    });
+    const journal = parseM31ObservationJournal(JSON.stringify([
+      observation('a', '2026-12-07T15:00:00.000000001Z'),
+      observation('c', '2026-12-07T15:00:00.000000009Z'),
+    ]));
+    expect(journal.map(entry => entry.id)).toEqual(['c'.repeat(64), 'a'.repeat(64)]);
+  });
 });
