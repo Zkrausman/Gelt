@@ -69,9 +69,10 @@ evidence are recorded with the pull request and final delivery report.
 The repository README now displays the owner-approved transparent Gelt mark,
 states the current Linux/V2 development status, and links to a contributor guide.
 The guide documents the supported contribution path and existing operating
-boundaries. The in-repository wiki source and GitHub wiki navigation include a
-matching Contributing page; no wiki enablement or repository visibility setting
-was changed.
+boundaries. The in-repository wiki source and sidebar include a matching
+Contributing page. The GitHub wiki is a separately managed publication target;
+this source change does not update its current pages or alter repository
+visibility.
 
 The README asset `docs/assets/gelt-mark.png` is an unchanged copy of the
 owner-approved 2048×1152 PNG. Its SHA-256 is
