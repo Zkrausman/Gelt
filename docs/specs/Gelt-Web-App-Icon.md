@@ -38,4 +38,4 @@ Use the exact owner-approved modern option #3 as the Gelt browser, app, and head
 - Focused Vitest on `52c8745` passed: 19 shared-navigation tests and 12 Paper Journal tests (31 total). The navigation checks cover the exact asset hash, responsive sizing, theme filter, manifest route/dimensions, and absence of maskable purpose.
 - The desktop and narrow/mobile visual inspection has not been performed and remains an acceptance gate. The automated browser suite does not directly verify this logo's appearance or target-platform app-install selection.
 - The manifest declares only the supplied 2048×1152 RGBA image with `purpose: any`; target-platform installation selection remains unverified. No maskable or alternate icon is declared.
-- Hosted Gelt CI #519 and V2 offline foundation #191 were started for `52c8745`; their result must be refreshed after the verification documentation update.
+- Exact-head hosted Gelt CI and V2 offline foundation checks are tracked in PR #224 and are required before merge. Results from earlier pre-refresh heads are not final.
