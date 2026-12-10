@@ -37,4 +37,5 @@ Use the exact owner-approved modern option #3 as the Gelt browser, app, and head
 - `node v2/scripts/verify-import.mjs` and `git diff --check`: passed.
 - Focused navigation Vitest: passed (18 tests), including exact asset hash, responsive sizing, explicit light-theme filter, manifest route/dimensions, and absence of maskable purpose.
 - Visual/browser checks are deferred until the exclusive local browser slot is assigned; hosted V2 UI acceptance will run on the exact PR head.
-- Independent exact-delta review and hosted exact-head CI are pending.
+- Two independent exact-delta reviews reported no blocker or high-severity finding.
+- Hosted exact-head Gelt CI #486 and V2 offline foundation #184 passed. The initial V2 browser-readiness attempt failed before acceptance started; the targeted retry passed the full suite.
