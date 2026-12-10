@@ -86,6 +86,70 @@ func TestEvaluatePaperRunnerGate(t *testing.T) {
 	}
 }
 
+func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
+	now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	baseState := PaperRunnerRiskState{
+		ObservedAt: now, Healthy: true, EquityUSD: 1000,
+		DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000,
+	}
+	baseLimits := PaperRunnerRiskLimits{
+		MaxOpenOrders: 5, MaxDailyLossUSD: 1000, MaxDrawdownPercent: 50,
+		MaxPositionRiskUSD: 1000, MaxQuoteAge: time.Minute, MaxStateAge: time.Minute,
+	}
+	baseCandidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: 200}
+	tests := []struct {
+		name             string
+		mutate           func(*PaperRunnerRiskState, *PaperRunnerRiskLimits)
+		wantDailyLoss    float64
+		wantDrawdown     float64
+		wantPositionRisk float64
+	}{
+		{
+			name: "daily loss equals its cap",
+			mutate: func(state *PaperRunnerRiskState, limits *PaperRunnerRiskLimits) {
+				state.EquityUSD = 900
+				limits.MaxDailyLossUSD = 100
+			},
+			wantDailyLoss: 100, wantDrawdown: 10, wantPositionRisk: 200,
+		},
+		{
+			name: "drawdown equals its cap",
+			mutate: func(state *PaperRunnerRiskState, limits *PaperRunnerRiskLimits) {
+				state.EquityUSD = 900
+				limits.MaxDailyLossUSD = 200
+				limits.MaxDrawdownPercent = 10
+			},
+			wantDailyLoss: 100, wantDrawdown: 10, wantPositionRisk: 200,
+		},
+		{
+			name: "projected position risk equals its cap",
+			mutate: func(state *PaperRunnerRiskState, limits *PaperRunnerRiskLimits) {
+				state.ExistingPositionRiskUSD = 300
+				limits.MaxPositionRiskUSD = 500
+			},
+			wantDailyLoss: 0, wantDrawdown: 0, wantPositionRisk: 500,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			state, limits := baseState, baseLimits
+			test.mutate(&state, &limits)
+			got := EvaluatePaperRunnerGate(now, state, limits, baseCandidate)
+			if !got.Allowed || got.RiskStatus != "within_limits" || got.CircuitBreakerStatus != "clear" || got.LockoutStatus != "clear" {
+				t.Fatalf("exact inclusive risk boundary was blocked: %+v", got)
+			}
+			if got.DailyLossUSD != test.wantDailyLoss || got.DrawdownPercent != test.wantDrawdown || got.ProjectedPositionRiskUSD != test.wantPositionRisk {
+				t.Fatalf("reported boundary metrics = daily loss %g, drawdown %g, position risk %g; want %g, %g, %g",
+					got.DailyLossUSD, got.DrawdownPercent, got.ProjectedPositionRiskUSD,
+					test.wantDailyLoss, test.wantDrawdown, test.wantPositionRisk)
+			}
+			if len(got.Reasons) != 0 {
+				t.Fatalf("valid exact-boundary state has rejection reasons: %v", got.Reasons)
+			}
+		})
+	}
+}
+
 func TestEvaluatePaperRunnerGateConcurrent(t *testing.T) {
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 	state := PaperRunnerRiskState{ObservedAt: now, Healthy: true, EquityUSD: 1000, DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000}
