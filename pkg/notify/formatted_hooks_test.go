@@ -152,12 +152,22 @@ func TestSendPromotionAlert(t *testing.T) {
 	var mu sync.Mutex
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		defer wg.Done()
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("failed to read promotion webhook request: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		mu.Lock()
-		_ = json.Unmarshal(body, &receivedWebhook)
+		err = json.Unmarshal(body, &receivedWebhook)
 		mu.Unlock()
+		if err != nil {
+			t.Errorf("failed to decode promotion webhook request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
-		wg.Done()
 	}))
 	defer server.Close()
 
@@ -216,12 +226,22 @@ func TestSendDemotionAlert(t *testing.T) {
 	var mu sync.Mutex
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
+		defer wg.Done()
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("failed to read demotion webhook request: %v", err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		mu.Lock()
-		_ = json.Unmarshal(body, &receivedWebhook)
+		err = json.Unmarshal(body, &receivedWebhook)
 		mu.Unlock()
+		if err != nil {
+			t.Errorf("failed to decode demotion webhook request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
-		wg.Done()
 	}))
 	defer server.Close()
 

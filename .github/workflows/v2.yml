@@ -89,6 +89,24 @@ jobs:
           GELT_OFFLINE_OPTIONS_DESK: fixture-only
           GELT_OPTIONS_DESK_FIXTURE_DIR: ${{ runner.temp }}/gelt-options-desk-${{ github.sha }}
           GELT_OPTIONS_DESK_SCREENSHOTS: ${{ runner.temp }}/gelt-options-desk-screenshots-${{ github.sha }}
+      - name: M36 read-only M18 paper journal browser acceptance
+        run: |
+          browser="$(command -v google-chrome || command -v chromium || command -v chromium-browser)"
+          test -n "$browser" && test -x "$browser"
+          GELT_TEST_BROWSER_PATH="$browser" node tests/research-browser/paper-journal.mjs --offline-test-only
+        env:
+          NODE_ENV: test
+          GELT_OFFLINE_PAPER_JOURNAL: fixture-only
+          GELT_OPTIONS_DESK_FIXTURE_DIR: ${{ runner.temp }}/gelt-options-desk-${{ github.sha }}
+          GELT_PAPER_JOURNAL_SCREENSHOTS: ${{ runner.temp }}/gelt-paper-journal-${{ github.sha }}
+      - name: Retain M36 paper journal responsive screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: m36-paper-journal-browser-${{ github.sha }}
+          path: ${{ runner.temp }}/gelt-paper-journal-${{ github.sha }}
+          if-no-files-found: warn
+          retention-days: 7
       - name: Retain M32 supplied-report desk browser screenshots
         if: ${{ always() }}
         uses: actions/upload-artifact@v4

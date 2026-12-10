@@ -152,7 +152,47 @@ the following local checks against the base above:
 - `git diff origin/master...HEAD --check`
 
 Paper API tests use local HTTPS `httptest` fixtures; runner tests use injected
-paper-client doubles. No `.env` file or real credentials are loaded, and no
-Alpaca endpoint, account, or order is contacted by tests or CI. Exact final
-review-head and hosted CI receipts are maintained in the pull request and its
-delivery summary after independent final reviews complete.
+paper-client doubles. The paper-account timeout-body fixture declares a longer
+response than its flushed prefix, keeping the response open until timeout so it
+tests interruption during body reading rather than a clean empty response. No
+`.env` file or real credentials are loaded, and no Alpaca endpoint, account, or
+order is contacted by tests or CI. Exact final review-head and hosted CI receipts
+are maintained in the pull request and its delivery summary after independent
+final reviews complete.
+
+The paper-account timeout fixture follow-up declares a two-byte body and
+flushes a one-byte prefix so the client timeout interrupts body reading.
+Changed files: `pkg/broker/alpaca_paper_account_test.go` and this specification;
+no production broker code changed. Focused verification:
+`go test -p 1 ./pkg/broker -run '^TestPaperAccountReaderTimeoutAndCancellation$' -count=10`
+(passed). Exact-head and master CI receipts are recorded in the follow-up PR.
+
+# M35 offline synthetic replay
+
+`cmd/gelt/shadow_runner_replay_test.go` adds one deterministic multi-session
+replay using the injected in-memory paper-client double and local journals. It
+records normal, partial, and rejected receipts; verifies stale and crossed
+quotes and a drawdown breach do not submit; confirms the drawdown breaker
+persists and drains the mocked open order; checks that UTC midnight alone does
+not advance the New York session; then verifies next-session rebaselining,
+kill-switch clearing, and a later accepted synthetic lifecycle. Every paper
+client call in this replay is served by the test double. It performs no
+provider request or paper order.
+
+The follow-up regression assertions verify that the selected vertical candidate
+is rejected specifically for `quote_crossed` with fixture bid greater than ask;
+the drawdown path persists an acknowledged `canceled` receipt and leaves no
+mocked open orders; and a pre-New-York-date reset rejection leaves the breaker
+and lockout latched. The paper-runner fixture injects the in-memory client
+factory with synthetic credentials and a deterministic clock.
+The companion `TestPaperSessionDateAcrossDSTTransitions` regression verifies
+New York calendar dates immediately around spring midnight, the spring-forward
+jump, and the repeated fall-back hour.
+
+Changed files for M35: `cmd/gelt/shadow_runner_replay_test.go` and this
+specification. Focused verification: `go test -p 1 ./cmd/gelt
+-run '^(TestShadowRunnerSyntheticMultiSessionReplay|TestPaperSessionDateAcrossDSTTransitions)$' -count=1` (passed). The
+repository-wide race, vet, build, lint, vulnerability, and fuzz gates remain
+assigned to hosted exact-source CI; local heavy verification was deferred by
+the owner while swap pressure is high. Independent final review and hosted CI
+receipts for the follow-up are recorded in its pull request.

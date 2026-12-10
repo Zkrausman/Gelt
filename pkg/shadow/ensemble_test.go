@@ -379,6 +379,111 @@ func TestEnsembleEngineSlippage(t *testing.T) {
 	}
 }
 
+type slippageInvariantStrategy struct {
+	signal strategies.SignalType
+}
+
+func (s slippageInvariantStrategy) Name() string { return "SlippageInvariant" }
+func (s slippageInvariantStrategy) Description() string {
+	return "deterministic slippage invariant test strategy"
+}
+func (s slippageInvariantStrategy) CapitalRequirement() float64      { return 0 }
+func (s slippageInvariantStrategy) IsIntradayOnly() bool             { return false }
+func (s slippageInvariantStrategy) SetParams(map[string]float64)     {}
+func (s slippageInvariantStrategy) Init(*data.FeatureRegistry) error { return nil }
+func (s slippageInvariantStrategy) Evaluate(_ context.Context, at time.Time, symbol string, _, _ []float64) (strategies.StrategySignal, error) {
+	return strategies.StrategySignal{
+		StrategyName: s.Name(),
+		Symbol:       symbol,
+		AssetClass:   strategies.AssetOptions,
+		Signal:       s.signal,
+		Timestamp:    at,
+	}, nil
+}
+
+func TestShadowSlippageDebitAndCreditAdverseSigns(t *testing.T) {
+	const marketPrice, slippagePct = 100.0, 0.025
+	now := time.Date(2026, time.December, 9, 16, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name       string
+		signal     strategies.SignalType
+		seedOpen   bool
+		wantStatus string
+		wantFill   float64
+	}{
+		{name: "debit buy entry raises fill", signal: strategies.SignalBuy, wantStatus: "OPEN", wantFill: 102.5},
+		{name: "credit sell exit lowers proceeds", signal: strategies.SignalSell, seedOpen: true, wantStatus: "CLOSED", wantFill: 97.5},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
+			if tc.seedOpen {
+				if err := store.addTrade(ShadowTrade{
+					ID: "seed", PlanName: "SlippageInvariant", Symbol: "SPY", AssetClass: "OPTIONS",
+					Side: "buy", EntryPrice: 80, PeakPrice: marketPrice, Quantity: 1, AmountUSD: 80,
+					SlippagePct: slippagePct, Status: "OPEN",
+				}); err != nil {
+					t.Fatalf("seed open trade: %v", err)
+				}
+			}
+
+			catalog := strategies.NewRegistry()
+			catalog.Register(slippageInvariantStrategy{signal: tc.signal})
+			engine := NewEnsembleEngine(EnsembleConfig{
+				StrategyNames: []string{"SlippageInvariant"}, TotalCapitalUSD: 100,
+				WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "session",
+				Slippage: config.SlippageConfig{OptionsPct: slippagePct}, Catalog: catalog,
+			}, store)
+			engine.timeFunc = func() time.Time { return now }
+			engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) {
+				return LiveIndicators{
+					LastPrice: marketPrice, EMA20: marketPrice, EMA50: marketPrice,
+					RSI14: 50, VWAP: marketPrice, ATR: 2, ProviderTime: now, Source: providerSource,
+				}, nil
+			}
+			engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
+			engine.sendTradeAlert = func(string, string, string, string, float64, float64, float64, float64) {}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := engine.RunSession(ctx, func(EnsembleResult) { cancel() })
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("RunSession error = %v, want context.Canceled after one deterministic cycle", err)
+			}
+
+			trades, err := store.Load()
+			if err != nil {
+				t.Fatalf("load shadow trades: %v", err)
+			}
+			if len(trades) != 1 {
+				t.Fatalf("got %d trades, want one: %+v", len(trades), trades)
+			}
+			trade := trades[0]
+			if trade.Status != tc.wantStatus || trade.MarketPrice != marketPrice || math.Abs(trade.FillPrice-tc.wantFill) > 1e-9 {
+				t.Fatalf("trade status/market/fill = %s/%.2f/%.2f, want %s/%.2f/%.2f", trade.Status, trade.MarketPrice, trade.FillPrice, tc.wantStatus, marketPrice, tc.wantFill)
+			}
+			if trade.SlippagePct != slippagePct {
+				t.Fatalf("slippage pct = %g, want %g", trade.SlippagePct, slippagePct)
+			}
+			wantSlippageUSD := math.Abs(tc.wantFill-marketPrice) * trade.Quantity
+			if math.Abs(trade.SlippageUSD-wantSlippageUSD) > 1e-9 {
+				t.Fatalf("slippage USD = %.12g, want %.12g", trade.SlippageUSD, wantSlippageUSD)
+			}
+			wantPnL := (tc.wantFill - trade.EntryPrice) * trade.Quantity
+			if math.Abs(trade.PnLUSD-wantPnL) > 1e-9 {
+				t.Fatalf("PnL USD = %.12g, want adjusted-fill PnL %.12g", trade.PnLUSD, wantPnL)
+			}
+			if tc.signal == strategies.SignalBuy && trade.FillPrice <= trade.MarketPrice {
+				t.Fatalf("debit entry fill %.2f did not exceed market %.2f", trade.FillPrice, trade.MarketPrice)
+			}
+			if tc.signal == strategies.SignalSell && trade.FillPrice >= trade.MarketPrice {
+				t.Fatalf("credit exit fill %.2f did not reduce proceeds below market %.2f", trade.FillPrice, trade.MarketPrice)
+			}
+		})
+	}
+}
+
 // MockFailingStrategy implements a dummy strategy that always fails.
 type MockFailingStrategy struct{}
 

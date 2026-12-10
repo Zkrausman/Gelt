@@ -1,0 +1,69 @@
+---
+ticket: M36
+title: Read-only M18 paper journal
+status: implemented
+date: 2026-12-10
+---
+
+# M36: Read-only M18 paper journal
+
+## Objective
+
+Provide a read-only V2 page for inspecting a user-selected M18 control snapshot
+and its historical risk and breaker observations. The page must not contact a
+broker, runner, or account, and its presentation must not imply that local JSON
+proves a paper account or current runtime state.
+
+## Implemented behavior
+
+- Added the `/paper-journal` route and shared navigation entry.
+- Added a bounded parser for the 16 KiB Go M18 control snapshot. It rejects
+  duplicate or unknown fields and validates the Go schema's UTC timestamp,
+  initialization, equity ordering, lockout, breaker, and reconciliation
+  invariants. It also rejects a breaker lockout reason when the breaker flag is
+  clear, an inconsistent combination tolerated by the Go decoder.
+- The control parser returns a display-only view that omits account IDs, equity
+  values, and pending client-order IDs. The file picker also withholds the
+  selected filename.
+- Reused the strict M31 observation journal parser for historical M18
+  observations. Rendered rows are marked caller-supplied and unverified.
+- Labels the paper/mock origin as unverified because the selected file schema
+  does not authenticate account mode or source provenance.
+- Added responsive desktop/mobile browser acceptance with synthetic control
+  data, the deterministic M31 fixture, rendered-data redaction checks, and
+  local-request-only enforcement.
+- Added parser regression tests and updated the V2 source inventory.
+
+## Changed files
+
+- `v2/web/app/paper-journal/page.tsx`
+- `v2/web/components/PaperJournal.tsx`
+- `v2/web/components/PaperJournal.module.css`
+- `v2/web/components/WorkspaceNavigation.tsx`
+- `v2/web/lib/options-desk.ts`
+- `v2/web/lib/paper-journal.test.ts`
+- `v2/web/lib/workspace-navigation.test.ts`
+- `v2/IMPORT-MANIFEST.json`
+- `tests/research-browser/paper-journal.mjs`
+- `.github/workflows/v2.yml`
+
+## Verification
+
+- `node v2/scripts/verify-import.mjs` — passed; all 610 candidate files match
+  the V2 source inventory.
+- `node --check tests/research-browser/paper-journal.mjs` — passed.
+- `git diff --cached --check` — passed across all 11 staged files.
+- Focused M18 parser tests and full V2 tests/build/smoke/browser gates: required
+  from exact-source hosted CI. Local V2 dependencies are not installed in this
+  worktree, and local browser/build execution is deferred to the serialized
+  verification slot.
+- Hosted browser acceptance checks desktop/mobile rendering, redaction of
+  account/equity/client-ID sentinels, absence of external/API requests, and
+  browser console errors.
+
+## Safety boundary
+
+The page contains no server route, provider client, polling, execution control,
+or write action. A schema-valid selected file remains unverified caller input;
+it does not establish source authenticity, account identity, paper or mock
+mode, or current runner health.

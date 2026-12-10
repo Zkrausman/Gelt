@@ -2,6 +2,7 @@ export const M29_DESK_MAX_BYTES = 8 << 20;
 export const M30_DESK_MAX_BYTES = 16 << 20;
 export const M31_DESK_MAX_BYTES = 8 << 20;
 export const M31_DESK_MAX_ENTRIES = 4_096;
+export const M18_CONTROL_MAX_BYTES = 16 << 10;
 
 export class OptionsDeskError extends Error {
   constructor(readonly code: 'too_large' | 'invalid_encoding' | 'invalid_report') {
@@ -109,6 +110,19 @@ export type M31Observation = {
   data_basis: 'caller_supplied_unverified';
 };
 
+// This display model intentionally excludes account IDs, equity values, and
+// pending client-order IDs from the selected M18 control file.
+export type M18PaperControlView = {
+  data_basis: 'caller_supplied_unverified';
+  initialized: boolean;
+  updated_at: string;
+  session_date: string | null;
+  breaker_tripped: boolean;
+  lockout_latched: boolean;
+  lockout_reason: string | null;
+  reconciliation_pending: boolean;
+};
+
 type Point = { x: number; y: number | null; label: string; title: string };
 export type PayoffPoint = { spot: number; pnl: number };
 export type RiskBar = { label: string; value: number | null; available: number; required: number };
@@ -201,6 +215,54 @@ function parseRoot(source: string, maxBytes: number): unknown {
   if (size > maxBytes) throw new OptionsDeskError('too_large');
   try { assertStrictJSON(source); return JSON.parse(source) as unknown; }
   catch (error) { if (error instanceof OptionsDeskError) throw error; return fail(); }
+}
+
+// JSON.parse normalizes 1, 1.0, and 1e0 to the same Number. Go's integer
+// schema_version decoder accepts only the integer token, so retain its raw
+// top-level spelling for the cross-language schema check.
+function rawTopLevelValue(source: string, target: string): string | null {
+  let index = 0;
+  const whitespace = () => { while (/[\t\n\r ]/.test(source[index] ?? '')) index++; };
+  whitespace();
+  if (source[index++] !== '{') return null;
+  while (index < source.length) {
+    whitespace();
+    if (source[index] === '}') return null;
+    if (source[index] !== '"') return null;
+    const keyStart = index++;
+    let escaped = false;
+    while (index < source.length) {
+      const char = source[index++];
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') break;
+    }
+    const key = JSON.parse(source.slice(keyStart, index)) as string;
+    whitespace();
+    if (source[index++] !== ':') return null;
+    whitespace();
+    const valueStart = index;
+    let depth = 0, inString = false;
+    escaped = false;
+    while (index < source.length) {
+      const char = source[index];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (char === '\\') escaped = true;
+        else if (char === '"') inString = false;
+      } else if (char === '"') inString = true;
+      else if (char === '{' || char === '[') depth++;
+      else if (char === '}' || char === ']') {
+        if (depth === 0) break;
+        depth--;
+      } else if (char === ',' && depth === 0) break;
+      index++;
+    }
+    if (key === target) return source.slice(valueStart, index).trim();
+    if (source[index] === ',') index++;
+    else return null;
+  }
+  return null;
 }
 
 export async function readOptionsDeskFile(file: File, maxBytes: number): Promise<string> {
@@ -472,6 +534,46 @@ export function parseM31ObservationJournal(source: string): M31Observation[] {
   const ids = new Set<string>();
   for (const entry of entries) { if (ids.has(entry.id)) return fail(); ids.add(entry.id); }
   return entries.sort((left, right) => Date.parse(right.observed_at) - Date.parse(left.observed_at));
+}
+
+export function parseM18PaperControl(source: string): M18PaperControlView {
+  const row = record(parseRoot(source, M18_CONTROL_MAX_BYTES));
+  const required = ['schema_version', 'initialized', 'updated_at', 'breaker_tripped', 'lockout_latched', 'reconciliation_pending'];
+  const optional = ['account_id', 'session_date', 'day_start_equity_usd', 'high_water_equity_usd', 'lockout_reason', 'pending_client_order_id'];
+  if (!exactWithOptional(row, required, optional) || row.schema_version !== 1 || rawTopLevelValue(source, 'schema_version') !== '1' || typeof row.initialized !== 'boolean' ||
+      !validTimestamp(row.updated_at) || !row.updated_at.endsWith('Z') || typeof row.breaker_tripped !== 'boolean' ||
+      typeof row.lockout_latched !== 'boolean' || typeof row.reconciliation_pending !== 'boolean') return fail();
+
+  const accountID = row.account_id === undefined ? '' : typeof row.account_id === 'string' ? row.account_id : fail();
+  const sessionDate = row.session_date === undefined ? '' : typeof row.session_date === 'string' ? row.session_date : fail();
+  const dayStart = row.day_start_equity_usd === undefined ? 0 : finite(row.day_start_equity_usd) ? row.day_start_equity_usd : fail();
+  const highWater = row.high_water_equity_usd === undefined ? 0 : finite(row.high_water_equity_usd) ? row.high_water_equity_usd : fail();
+  const lockoutReason = row.lockout_reason === undefined ? '' : typeof row.lockout_reason === 'string' ? row.lockout_reason : fail();
+  const pendingID = row.pending_client_order_id === undefined ? '' : typeof row.pending_client_order_id === 'string' ? row.pending_client_order_id : fail();
+  const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(sessionDate) &&
+    Number.isFinite(Date.parse(`${sessionDate}T00:00:00Z`)) && new Date(`${sessionDate}T00:00:00Z`).toISOString().slice(0, 10) === sessionDate;
+  if (row.initialized) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(accountID) || !dateValid ||
+        dayStart <= 0 || highWater < dayStart) return fail();
+  } else if (accountID !== '' || sessionDate !== '' || dayStart !== 0 || highWater !== 0) return fail();
+
+  const reasons = ['', 'operator_kill_switch', 'breaker_tripped', 'reconciliation_unhealthy', 'risk_state_lockout'];
+  if (row.reconciliation_pending !== (pendingID !== '') || (row.reconciliation_pending && !row.initialized) ||
+      (pendingID !== '' && !/^[A-Za-z0-9_-]{1,48}$/.test(pendingID)) ||
+      (row.breaker_tripped !== (lockoutReason === 'breaker_tripped')) ||
+      (row.breaker_tripped && !row.lockout_latched) ||
+      row.lockout_latched !== (lockoutReason !== '') || !reasons.includes(lockoutReason)) return fail();
+
+  return {
+    data_basis: 'caller_supplied_unverified',
+    initialized: row.initialized,
+    updated_at: row.updated_at,
+    session_date: row.initialized ? sessionDate : null,
+    breaker_tripped: row.breaker_tripped,
+    lockout_latched: row.lockout_latched,
+    lockout_reason: lockoutReason || null,
+    reconciliation_pending: row.reconciliation_pending,
+  };
 }
 
 export type ChainMetric = 'implied_volatility' | 'delta' | 'gamma' | 'vega' | 'theta' | 'rho';

@@ -3,14 +3,15 @@
 ## Overview
 This specification details the design and implementation of the **Auto-Spawn LLM Orchestrator Bridge** within the Gelt Shadow Trading Daemon (`pkg/shadow/daemon.go`).
 
-## Current Implementation Status (2026-12-07)
+## Current Implementation Status (updated 2026-12-10; historical design dated 2026-12-07)
 Automatic orchestrator spawning is disabled in the current daemon flow.
 `NewDaemon` defaults `autoSpawnOrchestrator` to false. If a caller sets it to
 true, `RunBackground` logs a warning and still does not spawn a child process.
-The private `spawnOrchestratorBridge` and `stopOrchestratorBridge` helpers have
-no current callers; `RunBackground` does not record an orchestrator PID or
-invoke either helper. The setting method remains for API compatibility. The
-historical design below does not describe active runtime behavior.
+M37 removed the private, unreferenced `spawnOrchestratorBridge` and
+`stopOrchestratorBridge` helpers and their command field. The setting method
+and `DaemonStatus.OrchestratorPID` remain for compatibility; the latter stays
+zero and omitted from status JSON. The historical design below does not
+describe active runtime behavior.
 
 ## Original Problem Statement (Historical)
 Previously, when running non-deterministic AI trading strategies (`AI_Choice_Crypto`), `AGENT_REVIEW` signal events required the LLM Agent Orchestrator (`cmd/orchestrator`). Users had to manually launch `orchestrator.exe` or set up stdout piping (`gelt shadow | orchestrator`).

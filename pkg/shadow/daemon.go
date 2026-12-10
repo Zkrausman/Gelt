@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"syscall"
 	"time"
 
@@ -29,16 +27,15 @@ type DaemonStatus struct {
 type Daemon struct {
 	engine                *EnsembleEngine
 	autoSpawnOrchestrator bool
-	orchestratorCmd       *exec.Cmd
 	logger                *slog.Logger
 	writeArtifact         func(string, []byte, os.FileMode) error
 	removeArtifact        func(string) error
 }
 
 func NewDaemon(engine *EnsembleEngine) *Daemon {
-	// Automatic bridge execution is disabled: its heuristic output lacks the
+	// Automatic bridge execution stays disabled: its heuristic output lacks the
 	// verified price/provenance required for promotable shadow journal records.
-	// A caller may explicitly enable it only after that bridge contract is fixed.
+	// The setting remains for compatibility, but this daemon does not spawn a bridge.
 	autoSpawn := false
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	return &Daemon{
@@ -52,51 +49,6 @@ func NewDaemon(engine *EnsembleEngine) *Daemon {
 
 func (d *Daemon) SetAutoSpawnOrchestrator(autoSpawn bool) {
 	d.autoSpawnOrchestrator = autoSpawn
-}
-
-func (d *Daemon) spawnOrchestratorBridge(ctx context.Context) (int, error) {
-	binName := "orchestrator"
-	if runtime.GOOS == "windows" {
-		binName = "orchestrator.exe"
-	}
-
-	execDir := ""
-	if execPath, err := os.Executable(); err == nil {
-		execDir = filepath.Dir(execPath)
-	}
-
-	var cmd *exec.Cmd
-	targetPath := filepath.Join(execDir, binName)
-	if _, err := os.Stat(targetPath); err == nil {
-		cmd = exec.CommandContext(ctx, targetPath)
-	} else if path, err := exec.LookPath(binName); err == nil {
-		cmd = exec.CommandContext(ctx, path)
-	} else if _, err := os.Stat("cmd/orchestrator/main.go"); err == nil {
-		cmd = exec.CommandContext(ctx, "go", "run", "./cmd/orchestrator")
-	} else {
-		return 0, fmt.Errorf("orchestrator binary or source not found")
-	}
-
-	if err := cmd.Start(); err != nil {
-		return 0, fmt.Errorf("failed to start orchestrator process: %w", err)
-	}
-
-	d.orchestratorCmd = cmd
-	pid := cmd.Process.Pid
-	d.logger.Info("Auto-spawned LLM Orchestrator Bridge", "pid", pid, "component", "daemon")
-
-	go func() {
-		_ = cmd.Wait()
-	}()
-
-	return pid, nil
-}
-
-func (d *Daemon) stopOrchestratorBridge() {
-	if d.orchestratorCmd != nil && d.orchestratorCmd.Process != nil {
-		_ = d.orchestratorCmd.Process.Kill()
-		d.orchestratorCmd = nil
-	}
 }
 
 // AcquireSingletonLock ensures only a single instance of the Gelt Daemon can run concurrently.

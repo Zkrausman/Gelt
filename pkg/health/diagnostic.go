@@ -102,7 +102,10 @@ func checkMCPReachable(cfg *robinhood.MCPConfig) (reachable bool, message string
 		"id":      1,
 		"method":  "ping",
 	}
-	data, _ := json.Marshal(reqBody)
+	data, err := json.Marshal(reqBody)
+	if err != nil {
+		return false, fmt.Sprintf("Failed to encode MCP ping request: %v", err)
+	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
 
