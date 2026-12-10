@@ -3,6 +3,7 @@ package strategies
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"sync"
@@ -88,25 +89,42 @@ func (r *Registry) EvaluateAll(ctx context.Context, evalTime time.Time, symbol s
 // DefaultCatalog initializes the standard Gelt Strategy Catalog with all default strategies.
 func DefaultCatalog() *Registry {
 	reg := NewRegistry()
-	reg.Register(NewTrendConfluenceStrategy())
-	reg.Register(NewMeanReversionStrategy())
-	reg.Register(NewMeanReversionBBStrategy())
-	reg.Register(NewBreakoutVolStrategy())
-	reg.Register(NewVWAPReboundStrategy())
-	reg.Register(NewVWAPStrategy())
-	reg.Register(NewMACDStrategy())
-	reg.Register(NewMACDCryptoStrategy())
-	reg.Register(NewAIChoiceStrategy(""))
-	reg.Register(NewAIChoiceCryptoStrategy(""))
-	reg.Register(NewRandomStrategy())
-	reg.Register(NewRandomCryptoStrategy())
-	reg.Register(NewVWAPCryptoStrategy())
-	reg.Register(NewLongOptionsStrategy())
-	reg.Register(NewVerticalSpreadStrategy())
+	builtIns := []Strategy{
+		NewTrendConfluenceStrategy(),
+		NewMeanReversionStrategy(),
+		NewMeanReversionBBStrategy(),
+		NewBreakoutVolStrategy(),
+		NewVWAPReboundStrategy(),
+		NewVWAPStrategy(),
+		NewMACDStrategy(),
+		NewMACDCryptoStrategy(),
+		NewAIChoiceStrategy(""),
+		NewAIChoiceCryptoStrategy(""),
+		NewRandomStrategy(),
+		NewRandomCryptoStrategy(),
+		NewVWAPCryptoStrategy(),
+		NewLongOptionsStrategy(),
+		NewVerticalSpreadStrategy(),
+	}
 
 	featureReg := data.NewFeatureRegistry()
-	for _, s := range reg.List() {
-		s.Init(featureReg)
+	sort.Slice(builtIns, func(i, j int) bool { return builtIns[i].Name() < builtIns[j].Name() })
+	if err := initAndRegisterDefaultStrategies(reg, featureReg, builtIns...); err != nil {
+		slog.Error("default strategy initialization failed; disabling strategy catalog", "error", err)
+		return NewRegistry()
 	}
 	return reg
+}
+
+func initAndRegisterDefaultStrategies(reg *Registry, featureReg *data.FeatureRegistry, strategies ...Strategy) error {
+	for _, strategy := range strategies {
+		if err := strategy.Init(featureReg); err != nil {
+			return fmt.Errorf("initialize default strategy %q: %w", strategy.Name(), err)
+		}
+	}
+
+	for _, strategy := range strategies {
+		reg.Register(strategy)
+	}
+	return nil
 }
