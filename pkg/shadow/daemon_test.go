@@ -221,19 +221,19 @@ func TestDaemon_AutoSpawnOrchestratorLifecycle(t *testing.T) {
 	daemon.SetAutoSpawnOrchestrator(true)
 	r := startDaemonTestRun(t, daemon.RunBackground)
 	awaitDaemonRunning(t, r, statusFile)
+	statusBytes, err := os.ReadFile(statusFile) // #nosec G304 -- offlineDaemon roots this test path under t.TempDir.
+	if err != nil {
+		t.Fatalf("read running daemon status: %v", err)
+	}
+	var statusFields map[string]json.RawMessage
+	if err := json.Unmarshal(statusBytes, &statusFields); err != nil {
+		t.Fatalf("decode running daemon status: %v", err)
+	}
+	if _, ok := statusFields["orchestrator_pid"]; ok {
+		t.Error("disabled orchestrator PID must be omitted from running status")
+	}
 	r.cancel()
 	awaitDaemonStopped(t, r, statusFile)
-	statusBytes, err := os.ReadFile(statusFile)
-	if err != nil {
-		t.Fatalf("read stopped daemon status: %v", err)
-	}
-	var status DaemonStatus
-	if err := json.Unmarshal(statusBytes, &status); err != nil {
-		t.Fatalf("decode stopped daemon status: %v", err)
-	}
-	if status.OrchestratorPID != 0 {
-		t.Error("automatic orchestrator must remain disabled without verified price/provenance")
-	}
 }
 
 func TestDaemon_PublishCycleFailsClosedOnTelemetryOrStatusError(t *testing.T) {
