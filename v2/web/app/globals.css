@@ -1,5 +1,6 @@
 @import "tailwindcss";
-:root { --bg: #0b1012; --panel: #121a1d; --panel-2: #182327; --border: #35464c; --amber: #9ce0cc; --text: #e6efec; --text-dim: #b1c2bd; }
+:root { --bg: #0b1012; --panel: #121a1d; --panel-2: #182327; --border: #35464c; --amber: #9ce0cc; --text: #e6efec; --text-dim: #b1c2bd; --gelt-logo-filter: none; }
+html[data-theme="light"] { --gelt-logo-filter: brightness(.68) saturate(.92); }
 html, body { min-height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; font-size: 15px; line-height: 1.6; }
 * { box-sizing: border-box; }
 a { color: var(--amber); text-underline-offset: .2em; }
@@ -12,7 +13,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
 .amber { color: var(--amber); } .dim { color: var(--text-dim); }
 .gelt-header { display: flex; flex-wrap: wrap; gap: 1rem 2rem; align-items: center; padding: 1rem clamp(1rem, 4vw, 3rem); border-bottom: 1px solid var(--border); }
 .gelt-brand { display: inline-flex; flex: 0 0 auto; align-items: center; color: var(--text); line-height: 0; }
-.gelt-brand-logo { display: block; width: 46px; height: 46px; object-fit: contain; }
+.gelt-brand-logo { display: block; flex: 0 0 auto; width: 72px; height: auto; object-fit: contain; filter: var(--gelt-logo-filter); }
 .gelt-header nav { display: flex; flex-wrap: wrap; gap: .6rem 1.2rem; }
 .gelt-header a[aria-current="page"] { text-decoration: underline double; }
 .gelt-disabled { margin-left: auto; font-size: .85rem; color: var(--text-dim); }
@@ -37,7 +38,7 @@ button:disabled { cursor: not-allowed; opacity: .6; }
   .gelt-disabled { margin-left: 0; }
   .gelt-header { gap: .5rem; }
   .gelt-header nav { font-size: .9rem; }
-  .gelt-brand-logo { width: 40px; height: 40px; }
+  .gelt-brand-logo { width: 64px; }
 }
 .gelt-options-fixture { min-width: 0; }
 .gelt-options-fixture .gelt-result-panel { min-width: 0; }

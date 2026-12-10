@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -57,22 +58,28 @@ describe('offline shared navigation current-page indication', () => {
     expect(css).toContain(':focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }');
     expect(css).toContain('.gelt-header { display: flex; flex-wrap: wrap;');
     expect(css).toContain('.gelt-header nav { display: flex; flex-wrap: wrap;');
-    expect(css).toContain('.gelt-brand-logo { display: block; width: 46px; height: 46px; object-fit: contain; }');
+    expect(css).toContain('.gelt-brand-logo { display: block; flex: 0 0 auto; width: 72px; height: auto; object-fit: contain; filter: var(--gelt-logo-filter); }');
+    expect(css).toContain('html[data-theme="light"] { --gelt-logo-filter: brightness(.68) saturate(.92); }');
     const mobileStyles = css.split('@media(max-width: 600px) {')[1]?.split('\n}')[0] ?? '';
-    expect(mobileStyles).toContain('.gelt-brand-logo { width: 40px; height: 40px; }');
+    expect(mobileStyles).toContain('.gelt-brand-logo { width: 64px; }');
   });
   it('N12 renders the supplied full-frame logo with preserved aspect ratio and no optimizer transformation', () => {
     const html = render('/');
     const brand = links(html).find(link => link.includes('href="/"'));
     expect(brand).toContain('aria-label="Gelt home"');
-    expect(brand).toContain('src="/icon.jpg"');
+    expect(brand).toContain('src="/icon.png"');
     expect(brand).toContain('alt="Gelt"');
-    expect(brand).toContain('width="46"');
-    expect(brand).toContain('height="46"');
+    expect(brand).toContain('width="2048"');
+    expect(brand).toContain('height="1152"');
     expect(brand).not.toContain('/_next/image');
   });
-  it('N13 points the standalone app manifest at the served JPEG route', () => {
+  it('N13 points the standalone app manifest at the served transparent PNG route without maskable purpose', () => {
     const manifest = readFileSync(new URL('../app/manifest.ts', import.meta.url), 'utf8');
-    expect(manifest).toContain("src: '/icon.jpg'");
+    expect(manifest).toContain("{ src: '/icon.png', sizes: '2048x1152', type: 'image/png', purpose: 'any' }");
+    expect(manifest).not.toContain('maskable');
+  });
+  it('N14 preserves the exact owner-approved transparent PNG bytes', () => {
+    const icon = readFileSync(new URL('../app/icon.png', import.meta.url));
+    expect(createHash('sha256').update(icon).digest('hex')).toBe('2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f');
   });
 });

@@ -1,7 +1,7 @@
 ---
 type: specification
-title: Gelt Web App Icon
-description: Owner-approved supplied JPEG used unchanged as the Gelt web app and header logo.
+title: Gelt Web App Mark
+description: Owner-approved modern transparent PNG used unchanged as the Gelt web app icon and header mark.
 status: implemented
 timestamp: 2026-12-09T00:00:00Z
 ---
@@ -10,19 +10,20 @@ timestamp: 2026-12-09T00:00:00Z
 
 ## Purpose
 
-Use the exact owner-approved logo artwork as the Gelt browser, app, and header logo. The JPEG is copied byte-for-byte from the supplied source. The header renders the full square image without cropping or optimization.
+Use the exact owner-approved modern option #3 as the Gelt browser, app, and header mark. Preserve its transparent PNG bytes, native proportions, and geometry. The header applies no crop, backing, or image optimization.
 
 ## Delivery
 
-- `v2/web/app/icon.jpg` is the original JPEG in the Next.js app icon route. Its SHA-256 is `f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a`, matching the owner-supplied source.
-- The Next.js icon route is `/icon.jpg`; both `v2/web/app/manifest.ts` and `v2/web/components/WorkspaceNavigation.tsx` use that served path.
-- `v2/web/components/WorkspaceNavigation.tsx` replaces the text wordmark with the original image in an accessible `Gelt home` link.
-- `v2/web/app/globals.css` renders the image at 46×46 px on desktop and 40×40 px below 600 px, with `object-fit: contain` and wrapping header navigation.
+- `v2/web/app/icon.png` is the owner-approved transparent PNG in the Next.js app icon route. Its SHA-256 is `2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f`, matching the supplied source.
+- The Next.js icon route is `/icon.png`; both `v2/web/app/manifest.ts` and `v2/web/components/WorkspaceNavigation.tsx` use it. The normal manifest entry declares the source dimensions and `purpose: 'any'`; there is no maskable variant.
+- `v2/web/components/WorkspaceNavigation.tsx` uses the image in an accessible `Gelt home` link. The source keeps its 2048×1152 aspect ratio and is not optimized or transformed.
+- `v2/web/app/globals.css` renders the mark at 72 px wide on desktop and 64 px below 600 px, with proportional height and no background. Its filter can adapt through the explicit `html[data-theme="light"]` theme attribute; the current default theme preserves the approved gold.
 - No new dependencies or trading behavior changes.
 
 ## Changed files
 
-- `v2/web/app/icon.jpg`
+- `v2/web/app/icon.png`
+- `v2/web/app/icon.jpg` (removed)
 - `v2/web/app/manifest.ts`
 - `v2/web/components/WorkspaceNavigation.tsx`
 - `v2/web/app/globals.css`
@@ -32,10 +33,8 @@ Use the exact owner-approved logo artwork as the Gelt browser, app, and header l
 
 ## Verification evidence
 
-- Source and installed JPEG SHA-256 equality: passed; both are `f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a`.
-- `node v2/scripts/verify-import.mjs`: passed (82 upstream paths and 606 candidate files).
-- `git diff --check`: passed.
-- Focused navigation Vitest: passed (17 tests).
-- Local Playwright CLI 0.1.25 screenshots at 1440×900 and 375×812: passed; the image loaded at 2048×2048, the accessible home link and navigation rendered, and the header remained within the viewport with mobile navigation wrapping.
-- Local browser console after correction: 0 errors and 0 warnings; all current icon requests returned HTTP 200. An initial local check exposed the incorrect `/icon` route; it was corrected to `/icon.jpg` and covered by N12/N13 assertions.
-- Hosted exact-head CI and independent review of the final delta are pending.
+- Source and installed PNG SHA-256 equality: passed; both are `2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f`.
+- `node v2/scripts/verify-import.mjs` and `git diff --check`: passed.
+- Focused navigation Vitest: passed (18 tests), including exact asset hash, responsive sizing, explicit light-theme filter, manifest route/dimensions, and absence of maskable purpose.
+- Visual/browser checks are deferred until the exclusive local browser slot is assigned; hosted V2 UI acceptance will run on the exact PR head.
+- Independent exact-delta review and hosted exact-head CI are pending.
