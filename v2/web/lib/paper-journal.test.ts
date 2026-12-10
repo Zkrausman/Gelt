@@ -48,6 +48,17 @@ describe('M18 paper-runner control snapshot view', () => {
     });
   });
 
+  it('preserves a recorded breaker trip before account initialization', () => {
+    expect(parseM18PaperControl(JSON.stringify({
+      schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+      breaker_tripped: true, lockout_latched: true, lockout_reason: 'breaker_tripped',
+      reconciliation_pending: false,
+    }))).toMatchObject({
+      initialized: false, breaker_tripped: true, lockout_latched: true,
+      lockout_reason: 'breaker_tripped', reconciliation_pending: null,
+    });
+  });
+
   it.each([
     ['unknown fields', { ...validControl(), secret: true }],
     ['non-UTC time', { ...validControl(), updated_at: '2026-12-10T14:22:31+00:00' }],

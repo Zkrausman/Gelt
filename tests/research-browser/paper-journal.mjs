@@ -45,6 +45,12 @@ writeFileSync(preInitializationLockoutPath, JSON.stringify({
   breaker_tripped: false, lockout_latched: true, lockout_reason: 'operator_kill_switch',
   reconciliation_pending: false,
 }));
+const preInitializationBreakerPath = join(temp, 'm18-pre-initialization-breaker-fixture.json');
+writeFileSync(preInitializationBreakerPath, JSON.stringify({
+  schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+  breaker_tripped: true, lockout_latched: true, lockout_reason: 'breaker_tripped',
+  reconciliation_pending: false,
+}));
 
 const probe = createServer();
 await new Promise((resolveProbe, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolveProbe); });
@@ -120,6 +126,14 @@ try {
   assert.match(preInitializationLockoutVisible, /Lockout latched\s+Yes/);
   assert.match(preInitializationLockoutVisible, /Lockout reason\s+operator kill switch/);
   assert.match(preInitializationLockoutVisible, /Reconciliation pending\s+Not initialized/);
+
+  await page.getByLabel('Choose control snapshot').setInputFiles(preInitializationBreakerPath);
+  await page.getByText('breaker tripped', { exact: true }).waitFor();
+  const preInitializationBreakerVisible = await page.locator('body').innerText();
+  assert.match(preInitializationBreakerVisible, /Breaker tripped\s+Yes/);
+  assert.match(preInitializationBreakerVisible, /Lockout latched\s+Yes/);
+  assert.match(preInitializationBreakerVisible, /Lockout reason\s+breaker tripped/);
+  assert.match(preInitializationBreakerVisible, /Reconciliation pending\s+Not initialized/);
 
   await page.getByLabel('Choose observation journal').setInputFiles(observationsPath);
   await page.getByText(/\d+ entr(?:y|ies) · supplied status · historical/).waitFor();

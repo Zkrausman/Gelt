@@ -97,10 +97,11 @@ also labeled “Not initialized”; initialized snapshots retain their existing
 state labels.
 
 - Added parser regressions for zero-value uninitialized flags and a recorded
-  operator kill-switch lockout before account initialization.
+  operator kill-switch lockout and breaker trip before account initialization.
 - Extended the synthetic browser acceptance to verify the rendered unknown
-  state and preservation of the explicit pre-initialization lockout signal.
-- `vitest run v2/web/lib/paper-journal.test.ts` — passed (13 tests), using
+  state and preservation of explicit pre-initialization operator-lockout and
+  breaker-trip signals.
+- `vitest run v2/web/lib/paper-journal.test.ts` — passed (14 tests), using
   cached dependencies from a worktree with the identical V2 lockfile hash
   `637637be00aeeb761237b84b67498703bd68d54ffb9d869b5fcb5a073f83d31e`; the
   temporary local dependency link was removed after the test.
@@ -121,8 +122,11 @@ state labels.
   `npm test`, build, smoke checks, and M36 read-only paper-journal desktop and
   mobile browser acceptance:
   [V2 CI](https://github.com/Zkrausman/Gelt/actions/runs/48609226846).
-- The closeout commit will rerun all hosted checks against the final reviewed
-  source before merge.
+- The first final review cycle found no blocker/high issue and suggested a
+  low-severity coverage improvement for preserving an explicit pre-initialization
+  breaker trip. Parser and synthetic browser regressions were added; the focused
+  suite now passes 14 tests. Review and exact-head verification receipts for
+  this final coverage addition are tracked on PR #242.
 
 ## Safety boundary
 
