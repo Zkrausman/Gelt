@@ -207,7 +207,7 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Fatalf("next-session breaker reset after a blocked evaluation failed: code=%d diagnostic=%q receipt=%+v", code, diagnostic, reset)
 	}
 	control, err = store.LoadPaperRunnerControl()
-	if err != nil || control.BreakerTripped || !control.OperatorKillSwitchLatched || !control.LockoutLatched || control.LockoutReason != "operator_kill_switch" || control.SessionDate != "2026-12-08" ||
+	if err != nil || control.BreakerTripped || control.OperatorKillSwitchLatched == nil || !*control.OperatorKillSwitchLatched || !control.LockoutLatched || control.LockoutReason != "operator_kill_switch" || control.SessionDate != "2026-12-08" ||
 		control.DayStartEquityUSD != 10_000 || control.HighWaterEquityUSD != 10_000 {
 		t.Fatalf("breaker reset did not preserve the independent kill switch and equity baseline: %+v err=%v", control, err)
 	}
@@ -226,7 +226,7 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Fatalf("safe kill-switch clear failed in replay: code=%d diagnostic=%q receipt=%+v", code, diagnostic, cleared)
 	}
 	control, err = store.LoadPaperRunnerControl()
-	if err != nil || control.LockoutLatched || control.BreakerTripped || control.OperatorKillSwitchLatched {
+	if err != nil || control.LockoutLatched || control.BreakerTripped || control.OperatorKillSwitchLatched == nil || *control.OperatorKillSwitchLatched {
 		t.Fatalf("kill-switch recovery left a halt latched: %+v err=%v", control, err)
 	}
 

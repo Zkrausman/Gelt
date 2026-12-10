@@ -32,7 +32,7 @@ func TestPaperRunnerControlRoundTripAndLockout(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = store.LoadPaperRunnerControl()
-	if err != nil || !got.LockoutLatched || !got.OperatorKillSwitchLatched || got.LockoutReason != "operator_kill_switch" {
+	if err != nil || !got.LockoutLatched || got.OperatorKillSwitchLatched == nil || !*got.OperatorKillSwitchLatched || got.LockoutReason != "operator_kill_switch" {
 		t.Fatalf("lockout did not persist: got=%+v err=%v", got, err)
 	}
 	if err := store.ClearPaperRunnerLockout(now.Add(2*time.Minute), false); !errors.Is(err, ErrPaperRunnerControl) {
@@ -42,7 +42,7 @@ func TestPaperRunnerControlRoundTripAndLockout(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err = store.LoadPaperRunnerControl()
-	if err != nil || got.LockoutLatched || got.LockoutReason != "" || got.OperatorKillSwitchLatched {
+	if err != nil || got.LockoutLatched || got.LockoutReason != "" || got.OperatorKillSwitchLatched == nil || *got.OperatorKillSwitchLatched {
 		t.Fatalf("lockout clear did not persist: got=%+v err=%v", got, err)
 	}
 	info, err := os.Stat(paperRunnerControlPath(store.filePath))
@@ -67,7 +67,7 @@ func TestPaperRunnerControlPreservesOperatorKillSwitchAlongsideBreaker(t *testin
 		t.Fatal(err)
 	}
 	got, err := store.LoadPaperRunnerControl()
-	if err != nil || !got.BreakerTripped || !got.OperatorKillSwitchLatched || !got.LockoutLatched || got.LockoutReason != "breaker_tripped" {
+	if err != nil || !got.BreakerTripped || got.OperatorKillSwitchLatched == nil || !*got.OperatorKillSwitchLatched || !got.LockoutLatched || got.LockoutReason != "breaker_tripped" {
 		t.Fatalf("operator kill switch was not durably retained beside breaker: state=%+v err=%v", got, err)
 	}
 	if err := store.ClearPaperRunnerLockout(now.Add(2*time.Minute), true); !errors.Is(err, ErrPaperRunnerControl) {
@@ -84,7 +84,7 @@ func TestPaperRunnerControlPreservesOperatorKillSwitchAlongsideBreaker(t *testin
 		t.Fatal(err)
 	}
 	got, err = store.LoadPaperRunnerControl()
-	if err != nil || got.BreakerTripped || got.OperatorKillSwitchLatched || got.LockoutLatched || got.LockoutReason != "" {
+	if err != nil || got.BreakerTripped || got.OperatorKillSwitchLatched == nil || *got.OperatorKillSwitchLatched || got.LockoutLatched || got.LockoutReason != "" {
 		t.Fatalf("explicit operator clear did not release the independent latch: state=%+v err=%v", got, err)
 	}
 }
@@ -92,8 +92,16 @@ func TestPaperRunnerControlPreservesOperatorKillSwitchAlongsideBreaker(t *testin
 func TestPaperRunnerControlLoadsLegacyOperatorLockout(t *testing.T) {
 	data := []byte(`{"schema_version":1,"initialized":true,"account_id":"11111111-2222-4333-8444-555555555555","updated_at":"2026-12-09T15:00:00Z","session_date":"2026-12-09","day_start_equity_usd":10000,"high_water_equity_usd":10000,"breaker_tripped":false,"lockout_latched":true,"lockout_reason":"operator_kill_switch","reconciliation_pending":false}`)
 	state, err := decodePaperRunnerControl(data)
-	if err != nil || state.OperatorKillSwitchLatched || !state.LockoutLatched || state.LockoutReason != "operator_kill_switch" {
+	if err != nil || state.OperatorKillSwitchLatched != nil || !state.LockoutLatched || state.LockoutReason != "operator_kill_switch" {
 		t.Fatalf("legacy operator lockout failed to load safely: state=%+v err=%v", state, err)
+	}
+}
+
+func TestPaperRunnerControlLoadsLegacyBreakerWithUnknownOperatorLatch(t *testing.T) {
+	data := []byte(`{"schema_version":1,"initialized":true,"account_id":"11111111-2222-4333-8444-555555555555","updated_at":"2026-12-09T15:00:00Z","session_date":"2026-12-09","day_start_equity_usd":10000,"high_water_equity_usd":10000,"breaker_tripped":true,"lockout_latched":true,"lockout_reason":"breaker_tripped","reconciliation_pending":false}`)
+	state, err := decodePaperRunnerControl(data)
+	if err != nil || !state.BreakerTripped || state.OperatorKillSwitchLatched != nil || !state.LockoutLatched || state.LockoutReason != "breaker_tripped" {
+		t.Fatalf("legacy breaker state lost its unknown operator-latch status: state=%+v err=%v", state, err)
 	}
 }
 

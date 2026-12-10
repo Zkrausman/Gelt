@@ -118,6 +118,13 @@ func paperSessionDate(at time.Time) (string, error) {
 	return at.In(location).Format("2006-01-02"), nil
 }
 
+func paperRunnerOperatorKillSwitchLatched(control shadow.PaperRunnerControlState) bool {
+	if control.OperatorKillSwitchLatched != nil {
+		return *control.OperatorKillSwitchLatched
+	}
+	return control.LockoutReason == "operator_kill_switch"
+}
+
 func paperAccountEquity(snapshot broker.PaperAccountSnapshot) (float64, error) {
 	if snapshot.Status != "ACTIVE" || snapshot.Currency != "USD" || snapshot.AccountBlocked || snapshot.TradingBlocked || snapshot.OptionsApprovedLevel < 3 {
 		return 0, broker.ErrPaperAccountResponse
@@ -284,6 +291,10 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 			}
 			control.SchemaVersion = shadow.PaperRunnerControlSchemaVersion
 			control.Initialized, control.AccountID = true, account.ID
+			if control.OperatorKillSwitchLatched == nil {
+				latched := control.LockoutLatched
+				control.OperatorKillSwitchLatched = &latched
+			}
 			control.UpdatedAt, control.SessionDate = nowUTC, session
 			control.DayStartEquityUSD, control.HighWaterEquityUSD = equity, equity
 			if err := store.SavePaperRunnerControl(control); err != nil {
@@ -294,7 +305,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 					return err
 				}
 				control.LockoutLatched = true
-				if !control.BreakerTripped && !control.OperatorKillSwitchLatched {
+				if !control.BreakerTripped && !paperRunnerOperatorKillSwitchLatched(control) {
 					control.LockoutReason = "risk_state_lockout"
 				}
 			}
@@ -322,8 +333,13 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 					return shadow.ErrPaperRunnerControl
 				}
 				control.SessionDate, control.DayStartEquityUSD, control.HighWaterEquityUSD = currentSession, equity, equity
+				operatorKillSwitchLatched := control.OperatorKillSwitchLatched == nil
+				if control.OperatorKillSwitchLatched != nil {
+					operatorKillSwitchLatched = *control.OperatorKillSwitchLatched
+				}
+				control.OperatorKillSwitchLatched = &operatorKillSwitchLatched
 				control.BreakerTripped = false
-				if control.OperatorKillSwitchLatched {
+				if operatorKillSwitchLatched {
 					control.LockoutLatched, control.LockoutReason = true, "operator_kill_switch"
 				} else {
 					control.LockoutLatched, control.LockoutReason = false, ""
@@ -387,7 +403,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 				return err
 			}
 			control.LockoutLatched = true
-			if !control.BreakerTripped && !control.OperatorKillSwitchLatched {
+			if !control.BreakerTripped && !paperRunnerOperatorKillSwitchLatched(control) {
 				control.LockoutReason = "risk_state_lockout"
 			}
 		}
@@ -435,6 +451,15 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		session, err := paperSessionDate(evaluationAt)
 		if err != nil {
 			return err
+		}
+		if control.OperatorKillSwitchLatched == nil {
+			if control.LockoutReason == "operator_kill_switch" {
+				latched := true
+				control.OperatorKillSwitchLatched = &latched
+			} else if !control.LockoutLatched && !control.BreakerTripped {
+				latched := false
+				control.OperatorKillSwitchLatched = &latched
+			}
 		}
 		// Keep the prior date as the reset boundary while the breaker is latched;
 		// a blocked evaluation must not consume the recovery session.

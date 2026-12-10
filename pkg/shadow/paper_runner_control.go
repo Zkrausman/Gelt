@@ -28,19 +28,20 @@ var (
 // PaperRunnerControlState is durable safety state for explicit paper runs.
 // It contains no credentials or account balances.
 type PaperRunnerControlState struct {
-	SchemaVersion             int       `json:"schema_version"`
-	Initialized               bool      `json:"initialized"`
-	AccountID                 string    `json:"account_id,omitempty"`
-	UpdatedAt                 time.Time `json:"updated_at"`
-	SessionDate               string    `json:"session_date,omitempty"`
-	DayStartEquityUSD         float64   `json:"day_start_equity_usd,omitempty"`
-	HighWaterEquityUSD        float64   `json:"high_water_equity_usd,omitempty"`
-	BreakerTripped            bool      `json:"breaker_tripped"`
-	OperatorKillSwitchLatched bool      `json:"operator_kill_switch_latched,omitempty"`
-	LockoutLatched            bool      `json:"lockout_latched"`
-	LockoutReason             string    `json:"lockout_reason,omitempty"`
-	ReconciliationPending     bool      `json:"reconciliation_pending"`
-	PendingClientOrderID      string    `json:"pending_client_order_id,omitempty"`
+	SchemaVersion      int       `json:"schema_version"`
+	Initialized        bool      `json:"initialized"`
+	AccountID          string    `json:"account_id,omitempty"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	SessionDate        string    `json:"session_date,omitempty"`
+	DayStartEquityUSD  float64   `json:"day_start_equity_usd,omitempty"`
+	HighWaterEquityUSD float64   `json:"high_water_equity_usd,omitempty"`
+	BreakerTripped     bool      `json:"breaker_tripped"`
+	// nil means the state predates independent operator-latch tracking.
+	OperatorKillSwitchLatched *bool  `json:"operator_kill_switch_latched,omitempty"`
+	LockoutLatched            bool   `json:"lockout_latched"`
+	LockoutReason             string `json:"lockout_reason,omitempty"`
+	ReconciliationPending     bool   `json:"reconciliation_pending"`
+	PendingClientOrderID      string `json:"pending_client_order_id,omitempty"`
 }
 
 func paperRunnerControlPath(tradeJournalPath string) string {
@@ -199,9 +200,14 @@ func validPaperRunnerControl(state PaperRunnerControlState) bool {
 	if state.LockoutLatched != (state.LockoutReason != "") {
 		return false
 	}
-	if state.OperatorKillSwitchLatched && (!state.LockoutLatched ||
-		(!state.BreakerTripped && state.LockoutReason != "operator_kill_switch")) {
-		return false
+	if state.OperatorKillSwitchLatched != nil {
+		if *state.OperatorKillSwitchLatched && (!state.LockoutLatched ||
+			(!state.BreakerTripped && state.LockoutReason != "operator_kill_switch")) {
+			return false
+		}
+		if !*state.OperatorKillSwitchLatched && !state.BreakerTripped && state.LockoutReason == "operator_kill_switch" {
+			return false
+		}
 	}
 	switch state.LockoutReason {
 	case "", "operator_kill_switch", "breaker_tripped", "reconciliation_unhealthy", "risk_state_lockout":
