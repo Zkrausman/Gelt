@@ -208,3 +208,24 @@ this specification. Focused verification passed:
 
 Hosted exact-head CI and fresh functional/adversarial review are delivery gates
 for the follow-up PR.
+
+## Subnormal clamp-boundary regression follow-up
+
+The existing deep-tail tests checked successful pricing and fail-closed output,
+but did not prove which side of the documented roundoff envelope each fixture
+exercised. `TestCalculateClampsNegativeCallOnlyWithinCDFRoundoffEnvelope`
+reconstructs the raw CDF-weighted terms for the accepted 100.05 case, asserts
+that its raw price is negative but inside the envelope, and requires
+`Calculate` to clamp it to exactly zero. `TestCalculateNumericalTailErrorFailsClosed`
+now asserts that its separate raw negative is outside the envelope before
+requiring `ErrModelDomain`.
+
+Changed files: `pkg/pricing/pricing_test.go`,
+`pkg/pricing/pricing_fuzz_test.go`, this specification, and
+`docs/specs/Historical-Numerical-Correctness-Coverage.md`. Production pricing
+behavior is unchanged.
+
+Focused verification passed:
+`go test -p 1 ./pkg/pricing -run 'TestCalculate(ClampsNegativeCallOnlyWithinCDFRoundoffEnvelope|NumericalTailErrorFailsClosed|AcceptsDeepOutOfTheMoneyCallWithinSupportedDomain)$' -count=1`.
+`git diff --check` passed. Hosted exact-head CI and fresh independent review
+are delivery gates for this follow-up.
