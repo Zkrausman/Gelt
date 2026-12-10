@@ -37,8 +37,8 @@ For a long options position, a simulated BUY entry is a debit and its adverse fi
 ## Change, Review, and Verification Record
 
 - Changed files: `pkg/shadow/ensemble_test.go` and `docs/specs/slippage_model.md`. Production behavior is unchanged.
-- Candidate head `b41c9f7774fa6aa0e4781f59cfdc45eedc9cf8e1` received independent functional and adversarial reviews with no blocker or high-severity findings. The functional review caught and prompted correction of the session-count wording above; final review of this closeout entry is pending.
-- On that candidate head, `go test -p 1 ./pkg/shadow -run '^(TestShadowSlippageDebitAndCreditAdverseSigns|TestEnsembleEngineSlippage|TestEnsembleEngine_StopLossExit|TestEnsembleEngine_SellSignalExit)$' -count=1` and `git diff --check` passed. Both checks will be rerun after this closeout update.
+- Candidate head `b41c9f7774fa6aa0e4781f59cfdc45eedc9cf8e1` received independent functional and adversarial reviews with no blocker or high-severity findings. The functional review caught and prompted correction of the session-count wording above.
+- On that candidate head, `go test -p 1 ./pkg/shadow -run '^(TestShadowSlippageDebitAndCreditAdverseSigns|TestEnsembleEngineSlippage|TestEnsembleEngine_StopLossExit|TestEnsembleEngine_SellSignalExit)$' -count=1` and `git diff --check` passed. The PR records verification for its exact final head.
 - Full local race, vet, and build gates are deferred under the owner's resource instruction; hosted CI is pending.
 
 ## Auditability
