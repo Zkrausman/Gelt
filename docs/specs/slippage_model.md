@@ -1,7 +1,7 @@
 ---
 type: specification
 title: Configurable Slippage and Spread Simulation Model
-updated: "2026-12-09"
+updated: "2026-12-10"
 ---
 
 # Configurable Slippage & Spread Simulation Model
@@ -32,7 +32,7 @@ The slippage effectively raises the break-even threshold. The specific `Slippage
 
 For a long options position, a simulated BUY entry is a debit and its adverse fill must be above the market price. A simulated SELL exit receives credit and its adverse fill must be below the market price. In either direction, recorded `SlippageUSD` is the absolute fill-to-market difference multiplied by quantity, while P&L uses the adjusted fill.
 
-`TestShadowSlippageDebitAndCreditAdverseSigns` exercises both paths through one shadow session using fixed time, deterministic strategy output, and in-memory market-data overrides. It verifies the persisted market price, fill, slippage rate, and dollar slippage without invoking a broker or network provider.
+`TestShadowSlippageDebitAndCreditAdverseSigns` exercises both paths through separate shadow sessions using fixed time, deterministic strategy output, and in-memory market-data overrides. It verifies the persisted market price, fill, slippage rate, and dollar slippage without invoking a broker or network provider.
 
 ## Auditability
 `ShadowTrade` separates the theoretical price from the actual fill price:
