@@ -199,6 +199,22 @@ remains blocked with no fake submission; only the explicit kill-switch clear at
 09:34 permits the later synthetic lifecycle to recover. All client calls use
 the in-memory fake; no provider request or real paper order is made.
 
+## Risk-limit equality regression (2026-12-10)
+
+`pkg/shadow/paper_runner_test.go` now locks down the inclusive boundary for
+maximum daily loss, drawdown percentage, and projected position risk. A fresh,
+valid synthetic state exactly at each configured cap remains within limits;
+the existing over-limit cases continue to assert rejection. This records the
+gate's strict-`>` comparison semantics without changing runtime behavior.
+
+Focused verification passed:
+
+```text
+go test -p 1 ./pkg/shadow -run '^TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries$' -count=1
+```
+
+No paper client or order path is exercised.
+
 `PaperRunnerControlState.operator_kill_switch_latched` records the operator
 latch separately from the breaker reason. New state writes persist explicit
 true or false values. A missing field in legacy schema-v1 state is treated as
