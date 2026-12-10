@@ -203,19 +203,22 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 
 	resetAt := nextNYSession.Add(time.Minute)
 	code, reset, diagnostic := runPaperRunnerFixture(t, resetArgs, resetAt, home, client, paperBase)
-	if code != 0 || diagnostic != "" || reset.OrderSubmitted || reset.BreakerStatus != "clear" || reset.LockoutStatus != "clear" {
+	if code != 0 || diagnostic != "" || reset.OrderSubmitted || reset.BreakerStatus != "clear" || reset.LockoutStatus != "halted" {
 		t.Fatalf("next-session breaker reset after a blocked evaluation failed: code=%d diagnostic=%q receipt=%+v", code, diagnostic, reset)
 	}
 	control, err = store.LoadPaperRunnerControl()
-	if err != nil || control.BreakerTripped || control.LockoutLatched || control.SessionDate != "2026-12-08" ||
+	if err != nil || control.BreakerTripped || !control.OperatorKillSwitchLatched || !control.LockoutLatched || control.LockoutReason != "operator_kill_switch" || control.SessionDate != "2026-12-08" ||
 		control.DayStartEquityUSD != 10_000 || control.HighWaterEquityUSD != 10_000 {
-		t.Fatalf("New York session reset did not establish a clean equity baseline: %+v err=%v", control, err)
+		t.Fatalf("breaker reset did not preserve the independent kill switch and equity baseline: %+v err=%v", control, err)
 	}
 
-	killAt := nextNYSession.Add(2 * time.Minute)
-	code, kill, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--kill-switch"}, killAt, home, client, paperBase)
-	if code != 0 || diagnostic != "" || kill.OrderSubmitted || kill.LockoutStatus != "halted" {
-		t.Fatalf("kill switch did not latch in replay: code=%d diagnostic=%q receipt=%+v", code, diagnostic, kill)
+	operatorLockoutAt := nextNYSession.Add(2 * time.Minute)
+	operatorLockoutAsOf := operatorLockoutAt.Format(time.RFC3339)
+	code, operatorLocked, diagnostic := runOrder(operatorLockoutAt, 1, "1.04", operatorLockoutAsOf,
+		operatorLockoutAt.Add(-time.Minute).Format(time.RFC3339), "", "filled", 10_000, 200, 10_000)
+	assertBlocked("preserved operator kill switch after breaker reset", code, operatorLocked, diagnostic)
+	if operatorLocked.LockoutStatus != "halted" || client.submitCalls.Load() != submitsBeforeBlocks {
+		t.Fatalf("breaker reset disabled the operator kill switch: receipt=%+v submits=%d", operatorLocked, client.submitCalls.Load())
 	}
 	clearAt := nextNYSession.Add(3 * time.Minute)
 	code, cleared, diagnostic := runPaperRunnerFixture(t, []string{"--paper", "--confirm-paper", "--clear-kill-switch"}, clearAt, home, client, paperBase)
@@ -223,7 +226,7 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		t.Fatalf("safe kill-switch clear failed in replay: code=%d diagnostic=%q receipt=%+v", code, diagnostic, cleared)
 	}
 	control, err = store.LoadPaperRunnerControl()
-	if err != nil || control.LockoutLatched || control.BreakerTripped {
+	if err != nil || control.LockoutLatched || control.BreakerTripped || control.OperatorKillSwitchLatched {
 		t.Fatalf("kill-switch recovery left a halt latched: %+v err=%v", control, err)
 	}
 

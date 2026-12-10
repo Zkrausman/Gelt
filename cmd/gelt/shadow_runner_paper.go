@@ -294,7 +294,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 					return err
 				}
 				control.LockoutLatched = true
-				if !control.BreakerTripped {
+				if !control.BreakerTripped && !control.OperatorKillSwitchLatched {
 					control.LockoutReason = "risk_state_lockout"
 				}
 			}
@@ -322,14 +322,19 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 					return shadow.ErrPaperRunnerControl
 				}
 				control.SessionDate, control.DayStartEquityUSD, control.HighWaterEquityUSD = currentSession, equity, equity
-				control.BreakerTripped, control.LockoutLatched, control.LockoutReason = false, false, ""
+				control.BreakerTripped = false
+				if control.OperatorKillSwitchLatched {
+					control.LockoutLatched, control.LockoutReason = true, "operator_kill_switch"
+				} else {
+					control.LockoutLatched, control.LockoutReason = false, ""
+				}
 				control.UpdatedAt = nowUTC
 				if err := store.SavePaperRunnerControl(control); err != nil {
 					return err
 				}
 				receipt = shadowRunnerReceipt{Mode: "paper", DataBasis: "alpaca_paper_account", EvaluatedAt: nowUTC,
 					OrderSubmitted: false, Interpretation: "breaker_rebaselined_after_new_session_with_no_open_orders", RiskStatus: "within_limits",
-					BreakerStatus: "clear", LockoutStatus: "clear", PaperEndpointVerified: true}
+					BreakerStatus: "clear", LockoutStatus: statusWord(control.LockoutLatched), PaperEndpointVerified: true}
 				return nil
 			}
 			if len(open) != 0 {
@@ -382,7 +387,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 				return err
 			}
 			control.LockoutLatched = true
-			if !control.BreakerTripped {
+			if !control.BreakerTripped && !control.OperatorKillSwitchLatched {
 				control.LockoutReason = "risk_state_lockout"
 			}
 		}

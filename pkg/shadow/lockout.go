@@ -59,12 +59,17 @@ func (s *Store) LatchPaperRunnerLockout(at time.Time, reason string) error {
 	default:
 		return ErrPaperRunnerControl
 	}
+	if reason == "operator_kill_switch" {
+		state.OperatorKillSwitchLatched = true
+	}
 	state.LockoutLatched = true
 	if state.BreakerTripped {
 		// The breaker reason is part of the durable breaker invariant. An
 		// operator kill-switch request must not overwrite it and make the state
 		// invalid before open orders can be canceled.
 		state.LockoutReason = "breaker_tripped"
+	} else if state.OperatorKillSwitchLatched {
+		state.LockoutReason = "operator_kill_switch"
 	} else {
 		state.LockoutReason = reason
 	}
@@ -86,6 +91,7 @@ func (s *Store) ClearPaperRunnerLockout(at time.Time, noOpenOrders bool) error {
 	}
 	state.LockoutLatched = false
 	state.LockoutReason = ""
+	state.OperatorKillSwitchLatched = false
 	state.UpdatedAt = at.UTC()
 	return s.SavePaperRunnerControl(state)
 }
