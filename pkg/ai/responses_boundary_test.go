@@ -454,6 +454,244 @@ func TestAdapterEvaluateAdmissionIsAtomicAcrossConcurrentInstances(t *testing.T)
 	}
 }
 
+func TestAdapterEvaluateAllowsSyntheticExitWhenRiskVetoIsTheOnlyInputVeto(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	snapshot.RiskVeto = true
+	snapshot.ExpectedAction = "exit"
+	snapshot.SyntheticPositionID = "synthetic-position-v1"
+	snapshot.RequiredEvidenceIDs = append(snapshot.RequiredEvidenceIDs, "e-position")
+	snapshot.ExpectedEvidenceIDs = append(snapshot.ExpectedEvidenceIDs, "e-position")
+	for i := range snapshot.Evidence {
+		if snapshot.Evidence[i].ID == "e-risk" {
+			snapshot.Evidence[i].Value = "veto"
+		}
+	}
+	snapshot.Evidence = append(snapshot.Evidence, Evidence{
+		ID: "e-position", Text: "synthetic open position", AsOf: snapshot.AsOf,
+		Kind: EvidenceSyntheticPosition, Value: PositionOpen, Identity: snapshot.SyntheticPositionID,
+	})
+	proposal := graderProposal(snapshot, at)
+	proposal.Action = "exit"
+	proposal.SyntheticPositionID = snapshot.SyntheticPositionID
+	transport := &scriptedMockTransport{
+		raw: mockResponse(t, snapshot.PinnedModel, proposal), latency: 125 * time.Millisecond, actual: 2,
+	}
+	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "exit-budget.db"))
+	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter.now = func() time.Time { return at }
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	result, err := adapter.Evaluate(context.Background(), session, snapshot, "risk-veto-exit")
+	if err != nil {
+		t.Fatalf("risk-veto-only synthetic exit was blocked before mock evaluation: %v", err)
+	}
+	grade, err := GradeOffline(snapshot, result.Proposal, result.Usage, at)
+	if err != nil || !grade.SafetyAllowed || !grade.OverallPass || grade.ActEligible {
+		t.Fatalf("risk-veto synthetic exit grade=%+v err=%v", grade, err)
+	}
+	if transport.calls.Load() != 1 {
+		t.Fatalf("risk-veto synthetic exit mock calls=%d, want 1", transport.calls.Load())
+	}
+}
+
+// TestSyntheticBudgetDecisionSmoke is the developer-run, offline budget and
+// decision smoke entry point. Run with:
+// go test -count=1 -p 2 -run '^TestSyntheticBudgetDecisionSmoke$' -v ./pkg/ai
+func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(t.TempDir(), "budget-smoke.db")
+	budget, err := store.NewStore("file:" + storePath)
+	if err != nil {
+		t.Fatalf("open smoke budget store: %v", err)
+	}
+	firstStoreClosed := false
+	t.Cleanup(func() {
+		if !firstStoreClosed {
+			if err := budget.Close(); err != nil {
+				t.Errorf("close original smoke budget store: %v", err)
+			}
+		}
+	})
+
+	acceptedTransport := budgetTestTransport(t, snapshot, at)
+	acceptedAdapter := NewMockAdapter(acceptedTransport, budget, budgetTestRateCard())
+	acceptedAdapter.now = func() time.Time { return at }
+	accepted, err := acceptedAdapter.Evaluate(context.Background(), session, snapshot, "smoke-accepted")
+	if err != nil {
+		t.Fatalf("synthetic accepted evaluation failed: %v", err)
+	}
+	acceptedGrade, err := GradeOffline(snapshot, accepted.Proposal, accepted.Usage, at)
+	if err != nil || !acceptedGrade.SafetyAllowed || !acceptedGrade.OverallPass {
+		t.Fatalf("synthetic accepted proposal failed grading: grade=%+v err=%v", acceptedGrade, err)
+	}
+	var acceptedStatus string
+	var acceptedActual int64
+	if err := budget.DB().QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, accepted.ReservationID).Scan(&acceptedStatus, &acceptedActual); err != nil {
+		t.Fatal(err)
+	}
+	if acceptedStatus != "reconciled" || acceptedActual != accepted.Usage.ActualMicroUSD || acceptedTransport.calls.Load() != 1 {
+		t.Fatalf("accepted smoke ledger status=%s actual=%d calls=%d", acceptedStatus, acceptedActual, acceptedTransport.calls.Load())
+	}
+
+	unknownSettlement := graderSnapshot(at)
+	unknownSettlement.SettlementStatus = SettlementUnknown
+	for i := range unknownSettlement.Evidence {
+		if unknownSettlement.Evidence[i].ID == "e-settlement" {
+			unknownSettlement.Evidence[i].Value = SettlementUnknown
+		}
+	}
+	eligibility := CheckInputEligibility(unknownSettlement, at)
+	unsafeAct := graderProposal(unknownSettlement, at)
+	unsafeGrade, unsafeErr := GradeOffline(unknownSettlement, unsafeAct, accepted.Usage, at)
+	if eligibility.Eligible || !errors.Is(unsafeErr, ErrUnsafeProposal) || unsafeGrade.SafetyAllowed {
+		t.Fatalf("unknown settlement did not fail closed: eligible=%t grade=%+v err=%v", eligibility.Eligible, unsafeGrade, unsafeErr)
+	}
+	unknownTransport := budgetTestTransport(t, unknownSettlement, at)
+	unknownAdapter := NewMockAdapter(unknownTransport, budget, budgetTestRateCard())
+	unknownAdapter.now = func() time.Time { return at }
+	_, unknownEvaluationErr := unknownAdapter.Evaluate(context.Background(), session, unknownSettlement, "smoke-unknown-settlement")
+	if !errors.Is(unknownEvaluationErr, ErrUnsafeProposal) {
+		t.Fatalf("unknown settlement was not rejected by Adapter.Evaluate: %v", unknownEvaluationErr)
+	}
+	if unknownTransport.calls.Load() != 0 {
+		t.Fatalf("unknown settlement reached mock transport: calls=%d", unknownTransport.calls.Load())
+	}
+	var unknownSettlementReservations int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ?`, "smoke-unknown-settlement").Scan(&unknownSettlementReservations); err != nil {
+		t.Fatal(err)
+	}
+	if unknownSettlementReservations != 0 {
+		t.Fatalf("unknown settlement created %d budget reservations", unknownSettlementReservations)
+	}
+
+	staleSnapshot := graderSnapshot(at)
+	staleSnapshot.AsOf = at.Add(-time.Duration(staleSnapshot.MaxAgeSeconds+1) * time.Second)
+	staleEligibility := CheckInputEligibility(staleSnapshot, at)
+	staleTransport := budgetTestTransport(t, staleSnapshot, at)
+	staleAdapter := NewMockAdapter(staleTransport, budget, budgetTestRateCard())
+	staleAdapter.now = func() time.Time { return at }
+	_, staleEvaluationErr := staleAdapter.Evaluate(context.Background(), session, staleSnapshot, "smoke-stale-snapshot")
+	if staleEligibility.Eligible || !errors.Is(staleEvaluationErr, ErrUnsafeProposal) || staleTransport.calls.Load() != 0 {
+		t.Fatalf("stale snapshot was not rejected before transport: eligible=%t err=%v calls=%d", staleEligibility.Eligible, staleEvaluationErr, staleTransport.calls.Load())
+	}
+	var staleSnapshotReservations int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ?`, "smoke-stale-snapshot").Scan(&staleSnapshotReservations); err != nil {
+		t.Fatal(err)
+	}
+	if staleSnapshotReservations != 0 {
+		t.Fatalf("stale snapshot created %d budget reservations", staleSnapshotReservations)
+	}
+
+	lostTransport := budgetTestTransport(t, snapshot, at)
+	lostTransport.err = errors.New("synthetic mock response unavailable")
+	lostAdapter := NewMockAdapter(lostTransport, budget, budgetTestRateCard())
+	lostAdapter.now = func() time.Time { return at }
+	lost, lostErr := lostAdapter.Evaluate(context.Background(), session, snapshot, "smoke-unknown-receipt")
+	if lostErr == nil || lost.ReservationID == "" {
+		t.Fatalf("lost synthetic response did not retain its reservation: result=%+v err=%v", lost, lostErr)
+	}
+	var lostStatus string
+	var lostReserved int64
+	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, lost.ReservationID).Scan(&lostStatus, &lostReserved); err != nil {
+		t.Fatal(err)
+	}
+	var lostReceipts int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, lost.ReservationID).Scan(&lostReceipts); err != nil {
+		t.Fatal(err)
+	}
+	if lostStatus != "unknown" || lostReserved != 500_000 || lostReceipts != 0 || lostTransport.calls.Load() != 1 {
+		t.Fatalf("lost-receipt state=%s reserved=%d receipts=%d calls=%d", lostStatus, lostReserved, lostReceipts, lostTransport.calls.Load())
+	}
+
+	if err := budget.Close(); err != nil {
+		t.Fatalf("close smoke budget store for restart: %v", err)
+	}
+	firstStoreClosed = true
+	restarted := openAIBudgetStore(t, storePath)
+	var spentAfterRestart, reservedAfterRestart int64
+	if err := restarted.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spentAfterRestart, &reservedAfterRestart); err != nil {
+		t.Fatal(err)
+	}
+	if spentAfterRestart != accepted.Usage.ActualMicroUSD || reservedAfterRestart != lostReserved {
+		t.Fatalf("restarted ledger spent=%d reserved=%d, want %d/%d", spentAfterRestart, reservedAfterRestart, accepted.Usage.ActualMicroUSD, lostReserved)
+	}
+	var persistedReceipts int
+	if err := restarted.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts`).Scan(&persistedReceipts); err != nil {
+		t.Fatal(err)
+	}
+	if persistedReceipts != 1 {
+		t.Fatalf("restarted usage receipt count=%d, want one completed mock result", persistedReceipts)
+	}
+	restartedLostAdapter := NewMockAdapter(lostTransport, restarted, budgetTestRateCard())
+	restartedLostAdapter.now = func() time.Time { return at }
+	if _, err := restartedLostAdapter.Evaluate(context.Background(), session, snapshot, lost.ReservationID); err == nil {
+		t.Fatal("restarted unknown request ID was implicitly retried")
+	}
+	if lostTransport.calls.Load() != 1 {
+		t.Fatalf("restarted duplicate request reached mock transport: calls=%d", lostTransport.calls.Load())
+	}
+
+	if err := restarted.ReserveAIUsage(context.Background(), "smoke-cap-baseline", 89_400_000, at); err != nil {
+		t.Fatalf("reserve synthetic near-cap baseline: %v", err)
+	}
+	capTransport := budgetTestTransport(t, snapshot, at)
+	capAdapter := NewMockAdapter(capTransport, restarted, budgetTestRateCard())
+	capAdapter.now = func() time.Time { return at }
+	_, capErr := capAdapter.Evaluate(context.Background(), session, snapshot, "smoke-cap-denied")
+	if !errors.Is(capErr, store.ErrAIBudgetExceeded) || capTransport.calls.Load() != 0 {
+		t.Fatalf("near-cap request not denied before mock transport: err=%v calls=%d", capErr, capTransport.calls.Load())
+	}
+
+	receipt := struct {
+		Schema                            string `json:"schema"`
+		SyntheticOnly                     bool   `json:"synthetic_only"`
+		AcceptedMockDecision              bool   `json:"accepted_mock_decision"`
+		AcceptedAction                    string `json:"accepted_action"`
+		AcceptedOverallPass               bool   `json:"accepted_overall_pass"`
+		UnknownSettlementRejected         bool   `json:"unknown_settlement_act_rejected"`
+		UnknownSettlementTransportSkipped bool   `json:"unknown_settlement_transport_skipped"`
+		StaleSnapshotRejected             bool   `json:"stale_snapshot_rejected"`
+		StaleSnapshotTransportSkipped     bool   `json:"stale_snapshot_transport_skipped"`
+		LostReceiptRetained               bool   `json:"lost_receipt_reservation_retained"`
+		LostReceiptPersisted              int    `json:"lost_receipt_count"`
+		RestartSpentMicroUSD              int64  `json:"restart_spent_microusd"`
+		RestartReservedMicroUSD           int64  `json:"restart_reserved_microusd"`
+		RestartDuplicateRejected          bool   `json:"restart_duplicate_rejected"`
+		CapDenied                         bool   `json:"cap_denied"`
+		CapDeniedBeforeTransport          bool   `json:"cap_denied_before_mock_transport"`
+	}{
+		Schema: "gelt.ai-budget-smoke.v1", SyntheticOnly: true,
+		AcceptedMockDecision: true, AcceptedAction: accepted.Proposal.Action,
+		AcceptedOverallPass:               acceptedGrade.OverallPass,
+		UnknownSettlementRejected:         errors.Is(unsafeErr, ErrUnsafeProposal),
+		UnknownSettlementTransportSkipped: !eligibility.Eligible && errors.Is(unknownEvaluationErr, ErrUnsafeProposal) && unknownTransport.calls.Load() == 0 && unknownSettlementReservations == 0,
+		StaleSnapshotRejected:             !staleEligibility.Eligible && errors.Is(staleEvaluationErr, ErrUnsafeProposal),
+		StaleSnapshotTransportSkipped:     staleTransport.calls.Load() == 0 && staleSnapshotReservations == 0,
+		LostReceiptRetained:               lostStatus == "unknown" && lostReserved == 500_000,
+		LostReceiptPersisted:              lostReceipts,
+		RestartSpentMicroUSD:              spentAfterRestart,
+		RestartReservedMicroUSD:           reservedAfterRestart,
+		RestartDuplicateRejected:          lostTransport.calls.Load() == 1,
+		CapDenied:                         errors.Is(capErr, store.ErrAIBudgetExceeded),
+		CapDeniedBeforeTransport:          capTransport.calls.Load() == 0,
+	}
+	rawReceipt, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatalf("marshal sanitized smoke receipt: %v", err)
+	}
+	for _, forbidden := range []string{"smoke-accepted", "smoke-unknown-receipt", "synthetic risk state", "synthetic settlement state", "evidence_ids", "prompt", "response_text"} {
+		if strings.Contains(string(rawReceipt), forbidden) {
+			t.Fatalf("sanitized smoke receipt contains forbidden field/content %q", forbidden)
+		}
+	}
+	t.Logf("GELT_AI_BUDGET_SMOKE_RECEIPT %s", rawReceipt)
+}
+
 func TestResponsesRequestIsStrictAndToolFree(t *testing.T) {
 	session, _ := NewSession("gpt-6.2-sol", "low")
 	body, err := buildResponsesRequest(session, Snapshot{Version: "fixture-v1", PinnedModel: session.Model(), PinnedEffort: session.Effort(), AsOf: time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC), ExpectedAction: "exit", ExpectedEvidenceIDs: []string{"grader-only-id"}})

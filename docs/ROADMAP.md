@@ -36,12 +36,16 @@ The separately scoped API desk work wires the shared $90/month UTC gross
 reservation ledger into `Adapter.Evaluate` before its sealed offline mock
 transport. The path requires an explicit request ID and a model/effort-bound
 versioned rate card, reserves worst-case input/output cost atomically, and
-retains uncertain outcomes for explicit reconciliation. This remains a local
-implementation candidate; focused package checks and independent light review
-have passed on the current local snapshot. It adds no provider transport,
-credentials, paid API requests, paper actions, orders, or activation. Provider
-dispatch remains blocked pending separate verification of the provider hard
-cap, owner authorization, and operational enablement.
+retains uncertain outcomes for explicit reconciliation. The base admission
+implementation is local commit `67bcb3c3`. Its next developer-run smoke entry
+is `go test -count=1 -p 2 -run '^TestSyntheticBudgetDecisionSmoke$' -v ./pkg/ai`;
+it emits a content-free JSON receipt for a synthetic accepted proposal,
+unknown-settlement and stale-snapshot rejection, missing-receipt retention and
+restart, and near-cap denial before transport. This is a test harness, not a user-facing CLI
+or trading action. The follow-up remains a local candidate. It adds no provider
+transport, credentials, paid API requests, paper actions, orders, or activation.
+Provider dispatch remains blocked pending separate verification of the provider
+hard cap, owner authorization, and operational enablement.
 
 ## Current source status (2026-11-29; operations held)
 

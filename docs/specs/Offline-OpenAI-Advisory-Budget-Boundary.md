@@ -39,6 +39,12 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   dispatch again, and every explicit retry requires a separate reservation.
   There is no provider transport implementation or user-configurable transport
   hook, and API dispatch remains disabled.
+- `Adapter.Evaluate` applies `CheckInputEligibility` using the same timestamp
+  used to reserve the request. Ineligible snapshots return `ErrUnsafeProposal`
+  before request construction, budget reservation, or mock transport, except
+  when risk veto is the sole failed act-entry input gate. That exception
+  preserves a possible synthetic exit; `GradeOffline` still rejects `act` and
+  permits `exit` only with matching evidence for an open synthetic position.
 - SQLite persists conservative gross reservations in integer microUSD under a
   fixed $90/month UTC calendar cap. Reservation admission is atomic across
   independent Store instances, and receipt insertion is unique per reservation.
@@ -110,6 +116,15 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 - Rate-based cost estimation requires a supported, exact model/effort identity,
   supplied version/source, positive prices, and maximum input/output token
   bounds. It does not fetch, infer, or assume cache-discounted rates.
+- The developer-run synthetic budget/decision smoke is
+  `go test -count=1 -p 2 -run '^TestSyntheticBudgetDecisionSmoke$' -v ./pkg/ai`.
+  It exercises `Adapter.Evaluate` and the offline grader with temporary SQLite
+  state, then logs a content-free JSON receipt for an accepted mock proposal,
+  rejected unknown-settlement and stale-snapshot inputs, a retained
+  missing-receipt reservation across close/reopen, durable duplicate-ID rejection,
+  and a near-cap request denied
+  before mock transport. The harness has no provider, broker, order, credential,
+  or external-client dependency; it does not activate or submit the proposal.
 
 ## Changed files
 
@@ -131,9 +146,27 @@ configured hard limit. That is why API dispatch stays disabled until a provider
 backstop is verified, while the local atomic ledger fails closed at its $90
 internal stop.
 
-## Verification
+## Current synthetic smoke verification
 
-The current local adapter candidate passed, on Go 1.26.8:
+The developer-run entry point passed on Go 1.26.8:
+
+`GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-smoke-cache go test -count=1 -p 2 -run '^TestSyntheticBudgetDecisionSmoke$' -v ./pkg/ai`
+
+It emitted `GELT_AI_BUDGET_SMOKE_RECEIPT` with `synthetic_only=true`, an accepted
+mock `act`, `Adapter.Evaluate` unknown-settlement and stale-snapshot rejections
+before reservation and transport, a retained unknown reservation with zero
+usage receipts,
+restart totals of 2 microUSD spent and 500000 microUSD reserved, duplicate-ID
+rejection after reopen, and near-cap denial before mock transport. No IDs,
+evidence text, prompts, or response content are included. The full `pkg/ai` test suite,
+focused `pkg/ai` vet, the risk-veto-only synthetic exit regression, and
+`git diff --check` also passed on this smoke candidate.
+No full race/build, hosted CI, external API/provider client, or broker/order
+path was used for this follow-up; the task authorized only focused verification.
+
+## Prior adapter verification (base commit `67bcb3c3`)
+
+The base adapter candidate passed, on Go 1.26.8:
 
 - `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-cache go test -count=1 -p 2 ./pkg/ai`.
 - `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-cache go test -count=1 -p 2 ./pkg/store -run 'TestAIBudget|TestRecordAIUsage'`.
@@ -148,12 +181,12 @@ overlapping at the actual mock transport, and UTC month rollover. The repeated
 concurrency case passed 25 times. The allocated full-repository race gate
 `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-race-cache TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-race-tmp go test -race -p 2 ./...`
 passed with exit 0 across all 32 Go packages on implementation commit
-`8c66c1f3deefefe6db3b10113b98cf28162754d6`. The later change to this spec only
-records that result. The separate functional and adversarial final review
-dispositions for the complete changed-file packet are reported in the handoff.
-No provider/API, credential, billing, broker/order, paper action, or activation
-was used. Full-repository vet/build and hosted CI have not run for this local
-candidate; focused `pkg/ai` vet passed.
+`8c66c1f3deefefe6db3b10113b98cf28162754d6`. That race gate predates the new
+smoke test and does not verify it. The separate functional and adversarial
+review dispositions for the complete changed-file packet are reported in the
+handoff. No provider/API, credential, billing, broker/order, paper action, or
+activation was used. Full-repository vet/build and hosted CI have not run for
+this local follow-up.
 Coverage includes fixed model/effort allowlisting and snapshot pinning, strict
 tool-free Responses request construction, dispatch blocked before the injected
 transport, mock response usage capture, exact-key/duplicate-rejecting proposal

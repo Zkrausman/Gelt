@@ -230,6 +230,14 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if a.transport == nil || a.budget == nil || a.now == nil {
 		return MockResult{}, ErrAIBudgetUnavailable
 	}
+	evaluatedAt := a.now()
+	if evaluatedAt.IsZero() {
+		return MockResult{}, errors.New("AI budget clock returned zero time")
+	}
+	eligibility := CheckInputEligibility(snapshot, evaluatedAt)
+	if !eligibility.Eligible && !eligibleForExitInputs(snapshot, evaluatedAt) {
+		return MockResult{}, fmt.Errorf("%w: snapshot failed input eligibility", ErrUnsafeProposal)
+	}
 	body, err := buildResponsesRequest(session, snapshot)
 	if err != nil {
 		return MockResult{}, err
@@ -241,11 +249,7 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if err != nil {
 		return MockResult{}, err
 	}
-	reservedAt := a.now()
-	if reservedAt.IsZero() {
-		return MockResult{}, errors.New("AI budget clock returned zero time")
-	}
-	if err := a.budget.ReserveAIUsage(ctx, requestID, maxCost, reservedAt); err != nil {
+	if err := a.budget.ReserveAIUsage(ctx, requestID, maxCost, evaluatedAt); err != nil {
 		return MockResult{}, fmt.Errorf("reserve worst-case AI gross usage: %w", err)
 	}
 	reservation := MockResult{ReservationID: requestID}
