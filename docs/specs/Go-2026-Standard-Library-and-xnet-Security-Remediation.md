@@ -63,7 +63,13 @@ identified by the official Go vulnerability database and module metadata.
   bounded numerical fuzz, and vet steps all completed successfully.
 - Hosted Gelt CI run [48705340979](https://github.com/Zkrausman/Gelt/actions/runs/48705340979)
   also passed on exact receipt commit `a1f538ee7fb7d846415fd8be732c30fc419ed0a4`.
-  Each step completed successfully. The final receipt commit still requires
-  exact-head review and hosted CI; PR #247 records the resulting final checks.
+  Each step completed successfully; later receipt changes require their own
+  exact-head review and hosted CI.
+- Hosted Gelt CI run [48706075178](https://github.com/Zkrausman/Gelt/actions/runs/48706075178)
+  passed on exact head `0228728d6e941dedec41020e805fcf4c5da980c6` against base
+  `d28c69bd022a894efc065c24af9bbca1393cb7dd`. Lint, govulncheck, build, race
+  tests, bounded numerical fuzz, and vet all completed successfully.
+- Final review and hosted CI receipts for the final PR head are tracked on PR
+  #247; earlier run IDs above identify their exact historical heads.
 - The full local race, fuzz, vulnerability, vet, and build suites remain
   assigned to the exclusive local verification slot.
