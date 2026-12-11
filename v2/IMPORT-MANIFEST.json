@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "3b64b54c990d9748a197da5fb87f768d18ecbd0a3ee166a6f6793541e658f6ea",
+      "sha256": "977a55ccd1ec502c43bbdae1ceb48d67be14524cd8676d22a6468502afb8ca00",
       "reason": "Focused evidence workspace styles; M24 payoff, diagnostics, and horizontally scrollable stress tables."
     },
     {
@@ -4770,16 +4770,16 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/components/WorkspaceNavigation.tsx",
-      "sha256": "6b0b35b80368d3fa07d394d2bd2da8469f28798a6a339328a65c2c51f5aad6d7",
-      "reason": "M36 adds the shared Paper journal route."
+      "sha256": "3e3da184100914085615cd881bef26f0fd27c9dacb64e5b6906287ba319bf6c9",
+      "reason": "Shared current-page navigation with M24 payoff/stress, M32 offline options-desk, and M36 paper-journal routes; trading-disabled notice retained."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "c9842ff938e6606afb7e69835c38dcab7f4133b8d3b16209963de5ed7d0b97ce",
-      "reason": "M36 shared navigation route coverage."
+      "sha256": "2a94d45cab644ed224e78dee4330edb8e5d4d87ecd457f68cac06c62d8b73f78",
+      "reason": "Offline shared-navigation labels and current-route assertions, including M24, M32, and M36."
     },
     {
       "upstreamPath": null,
@@ -5098,16 +5098,16 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/manifest.ts",
-      "sha256": "2899b9973693e91af7e548da80cea525f06491fc8c7ca7f27ace18b315fd220e",
-      "reason": "Declares Gelt standalone web app metadata and the supplied JPEG app icon."
+      "sha256": "e1ec7095bde87860eb52e6ac96356ac2bfa3c2775257dd3f9100e24b95508eda",
+      "reason": "Declares Gelt standalone metadata and the square transparent install icon centered from owner-approved option #3 artwork."
     },
     {
       "upstreamPath": null,
       "upstreamSha256": null,
       "status": "added",
-      "path": "web/app/icon.jpg",
-      "sha256": "f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a",
-      "reason": "Byte-for-byte owner-approved source artwork; source SHA-256 f96eb85d26ac20b127abc9613ce556c880cb67c1624ed083ca749fa733ea2f5a."
+      "path": "web/app/icon.png",
+      "sha256": "2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f",
+      "reason": "Exact-byte owner-approved modern option #3 transparent PNG; source SHA-256 2ed2dc3193cb4939fd7cbc9e2aa004adb619979e1cab9609a6d057c398d7e55f."
     },
     {
       "upstreamPath": null,
@@ -5140,6 +5140,14 @@
       "path": "web/lib/paper-journal.test.ts",
       "sha256": "191f001339a65396564d6a7080dcadf384262bdd03aa3117ec304382888ac405",
       "reason": "M36 offline control schema and redaction regressions."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/public/icon-square.png",
+      "sha256": "db5cf17a919a8148106e7399cb27f6e96c4c60137b8f8297bc7be631d38b6d3e",
+      "reason": "Square transparent install icon centered from the exact owner-approved option #3 artwork."
     }
   ],
   "retiredLocalEntries": []
