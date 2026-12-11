@@ -35,9 +35,10 @@ All inputs are generated locally and mapped into bounded domains. The targets
 exercise pricing, payoff, and the read-only `AnalyzePortfolioRisk` report only.
 They do not load market or account state and do not call network, strategy,
 broker, risk-guard, or order paths. No dependency or `go.mod` change is
-introduced. The repository CI toolchain remains Go 1.26.11; the local toolchain
-used for recorded checks was Go 1.26.8 linux/amd64. The module minimum and
-desktop toolchain were not changed.
+introduced by this fuzz-properties change. When it was verified, repository CI
+used Go 1.26.11 and the local toolchain was Go 1.26.8 linux/amd64. The current
+module minimum and CI patch are recorded in the
+[2026 standard-library and x/net remediation](Go-2026-Standard-Library-and-xnet-Security-Remediation.md).
 
 ## Changed files
 

@@ -11,7 +11,7 @@ Welcome to the Gelt Agentic Trading Suite! This guide will walk you through sett
 
 Before cloning the repository, ensure your system meets the following requirements:
 
-1. **Go:** [go.mod](../go.mod) declares Go 1.25.0; use Go 1.26.11 to match [Go CI](../.github/workflows/ci.yml).
+1. **Go:** [go.mod](../go.mod) declares Go 1.26.0; use Go 1.26.12 to match [Go CI](../.github/workflows/ci.yml).
    - Verify installation: `go version`.
 2. **Git:** Verify installation with `git --version`.
 3. **Operating system:** Current development and delivery acceptance are Linux-only; older platform support is not an acceptance claim. See [repository instructions](../AGENTS.md#owner-authorized-linux-only-delivery-scope-2026-10-13).
