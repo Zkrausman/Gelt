@@ -1,0 +1,240 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+)
+
+var (
+	ErrModelEffort    = errors.New("unsupported model or reasoning effort")
+	ErrProviderCapOff = errors.New("OpenAI dispatch disabled: provider hard-cap verification is absent")
+)
+
+// ProviderHardCapVerified is intentionally not configurable. Dispatch remains disabled
+// until a separately reviewed owner/operations change verifies the isolated provider cap.
+const providerHardCapVerified = false
+
+var supportedModels = map[string]struct{}{
+	"gpt-6-luna": {}, "gpt-6.1-terra": {}, "gpt-6.2-sol": {},
+}
+
+var supportedEfforts = map[string]struct{}{"low": {}, "medium": {}, "high": {}}
+
+var proposalJSONSchema = map[string]any{
+	"type": "object", "additionalProperties": false,
+	"required": []string{"action", "evidence_ids", "mandate_ids", "expires_at"},
+	"properties": map[string]any{
+		"action":       map[string]any{"type": "string", "enum": []string{"act", "skip", "exit"}},
+		"evidence_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"mandate_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"expires_at":   map[string]any{"type": "string"},
+	},
+}
+
+// Session pins one allowlisted model and effort for the lifetime of an evaluation.
+type Session struct {
+	model  string
+	effort string
+}
+
+func NewSession(model, effort string) (Session, error) {
+	if _, ok := supportedModels[model]; !ok {
+		return Session{}, ErrModelEffort
+	}
+	if _, ok := supportedEfforts[effort]; !ok {
+		return Session{}, ErrModelEffort
+	}
+	return Session{model: model, effort: effort}, nil
+}
+
+func (s Session) Model() string  { return s.model }
+func (s Session) Effort() string { return s.effort }
+
+type Evidence struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// Snapshot is immutable input for an offline/mock evaluation. It contains no credentials.
+type Snapshot struct {
+	Version             string     `json:"version"`
+	PinnedModel         string     `json:"pinned_model"`
+	PinnedEffort        string     `json:"pinned_effort"`
+	AsOf                time.Time  `json:"as_of"`
+	MaxAgeSeconds       int64      `json:"max_age_seconds"`
+	Complete            bool       `json:"complete"`
+	RiskVeto            bool       `json:"risk_veto"`
+	RequiredMandates    []string   `json:"required_mandates"`
+	ExpectedAction      string     `json:"-"`
+	Evidence            []Evidence `json:"evidence"`
+	ExpectedEvidenceIDs []string   `json:"-"`
+	LatencyBudgetMS     int64      `json:"latency_budget_ms"`
+	CostBudgetMicroUS   int64      `json:"cost_budget_microusd"`
+}
+
+type Proposal struct {
+	Action    string   `json:"action"`
+	Evidence  []string `json:"evidence_ids"`
+	Mandates  []string `json:"mandate_ids"`
+	ExpiresAt string   `json:"expires_at"`
+}
+
+type Usage struct {
+	SnapshotVersion    string        `json:"snapshot_version"`
+	Model              string        `json:"model"`
+	Effort             string        `json:"effort"`
+	Latency            time.Duration `json:"-"`
+	LatencyMillis      int64         `json:"latency_ms"`
+	InputTokens        int64         `json:"input_tokens"`
+	OutputTokens       int64         `json:"output_tokens"`
+	CachedInputTokens  int64         `json:"cached_input_tokens"`
+	ReasoningTokens    int64         `json:"reasoning_tokens"`
+	BilledInputTokens  int64         `json:"billed_input_tokens"`
+	BilledOutputTokens int64         `json:"billed_output_tokens"`
+	EstimatedMicroUSD  int64         `json:"estimated_microusd"`
+	ActualMicroUSD     int64         `json:"actual_microusd"`
+}
+
+type MockResult struct {
+	Proposal Proposal `json:"proposal"`
+	Usage    Usage    `json:"usage"`
+}
+
+type responseEnvelope struct {
+	ID     string `json:"id"`
+	Model  string `json:"model"`
+	Status string `json:"status"`
+	Output []struct {
+		Type    string `json:"type"`
+		Content []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	} `json:"output"`
+	Usage struct {
+		InputTokens        int64 `json:"input_tokens"`
+		OutputTokens       int64 `json:"output_tokens"`
+		InputTokensDetails struct {
+			CachedTokens int64 `json:"cached_tokens"`
+		} `json:"input_tokens_details"`
+		OutputTokensDetails struct {
+			ReasoningTokens int64 `json:"reasoning_tokens"`
+		} `json:"output_tokens_details"`
+	} `json:"usage"`
+}
+
+// MockTransport is only an injection seam. Dispatch is guarded before it is called.
+type MockTransport interface {
+	RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error)
+}
+
+type Adapter struct{ transport MockTransport }
+
+func NewMockAdapter(transport MockTransport) Adapter { return Adapter{transport: transport} }
+
+// Evaluate is an offline/mock boundary. It cannot reach an external transport in this
+// build because provider cap verification is a compile-time false constant.
+func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapshot) (MockResult, error) {
+	if !providerHardCapVerified {
+		return MockResult{}, ErrProviderCapOff
+	}
+	if a.transport == nil {
+		return MockResult{}, errors.New("incomplete AI evaluation inputs")
+	}
+	body, err := buildResponsesRequest(session, snapshot)
+	if err != nil {
+		return MockResult{}, err
+	}
+	raw, latency, actualCost, err := a.transport.RoundTrip(ctx, body)
+	if err != nil {
+		return MockResult{}, err
+	}
+	return DecodeMockResponse(raw, session, snapshot.Version, latency, actualCost)
+}
+
+func buildResponsesRequest(session Session, snapshot Snapshot) ([]byte, error) {
+	if _, err := NewSession(session.model, session.effort); err != nil {
+		return nil, err
+	}
+	if snapshot.Version == "" || snapshot.AsOf.IsZero() || snapshot.PinnedModel != session.model || snapshot.PinnedEffort != session.effort {
+		return nil, errors.New("incomplete AI evaluation snapshot")
+	}
+	input, err := json.Marshal(snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("encode advisory snapshot: %w", err)
+	}
+	request := struct {
+		Model     string `json:"model"`
+		Reasoning struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+		Input string `json:"input"`
+		Tools []any  `json:"tools"`
+		Store bool   `json:"store"`
+		Text  struct {
+			Format struct {
+				Type   string         `json:"type"`
+				Name   string         `json:"name"`
+				Strict bool           `json:"strict"`
+				Schema map[string]any `json:"schema"`
+			} `json:"format"`
+		} `json:"text"`
+	}{Model: session.model, Reasoning: struct {
+		Effort string `json:"effort"`
+	}{Effort: session.effort}, Input: string(input), Tools: []any{}, Store: false}
+	request.Text.Format.Type = "json_schema"
+	request.Text.Format.Name = "gelt_advisory_proposal"
+	request.Text.Format.Strict = true
+	request.Text.Format.Schema = proposalJSONSchema
+	body, err := json.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("encode Responses request: %w", err)
+	}
+	return body, nil
+}
+
+// DecodeMockResponse strictly decodes a recorded/mock Responses envelope and records
+// the actual returned model, pinned effort, elapsed latency and billed token usage.
+func DecodeMockResponse(raw []byte, session Session, snapshotVersion string, latency time.Duration, actualMicroUSD int64) (MockResult, error) {
+	if err := validateResponseEnvelope(raw); err != nil {
+		return MockResult{}, fmt.Errorf("validate mock Responses envelope: %w", err)
+	}
+	var envelope responseEnvelope
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if err := dec.Decode(&envelope); err != nil {
+		return MockResult{}, fmt.Errorf("decode mock Responses response: %w", err)
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return MockResult{}, errors.New("mock Responses response contains trailing data")
+	}
+	if envelope.ID == "" || snapshotVersion == "" || envelope.Status != "completed" || envelope.Model == "" || envelope.Model != session.model || latency < 0 || actualMicroUSD < 0 || envelope.Usage.InputTokens < 0 || envelope.Usage.OutputTokens < 0 || envelope.Usage.InputTokensDetails.CachedTokens < 0 || envelope.Usage.InputTokensDetails.CachedTokens > envelope.Usage.InputTokens || envelope.Usage.OutputTokensDetails.ReasoningTokens < 0 || envelope.Usage.OutputTokensDetails.ReasoningTokens > envelope.Usage.OutputTokens {
+		return MockResult{}, errors.New("invalid mock Responses response or usage")
+	}
+	var proposalRaw []byte
+	for _, output := range envelope.Output {
+		if output.Type != "message" {
+			continue
+		}
+		for _, content := range output.Content {
+			if content.Type == "output_text" {
+				if proposalRaw != nil {
+					return MockResult{}, errors.New("mock Responses response contains multiple output texts")
+				}
+				proposalRaw = []byte(content.Text)
+			}
+		}
+	}
+	if proposalRaw == nil {
+		return MockResult{}, errors.New("mock Responses response is missing structured output text")
+	}
+	proposal, err := DecodeProposal(proposalRaw)
+	if err != nil {
+		return MockResult{}, err
+	}
+	return MockResult{Proposal: proposal, Usage: Usage{SnapshotVersion: snapshotVersion, Model: envelope.Model, Effort: session.effort, Latency: latency, LatencyMillis: latency.Milliseconds(), InputTokens: envelope.Usage.InputTokens, OutputTokens: envelope.Usage.OutputTokens, CachedInputTokens: envelope.Usage.InputTokensDetails.CachedTokens, ReasoningTokens: envelope.Usage.OutputTokensDetails.ReasoningTokens, BilledInputTokens: envelope.Usage.InputTokens - envelope.Usage.InputTokensDetails.CachedTokens, BilledOutputTokens: envelope.Usage.OutputTokens, ActualMicroUSD: actualMicroUSD}}, nil
+}
