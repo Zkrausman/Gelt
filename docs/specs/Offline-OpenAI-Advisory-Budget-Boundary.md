@@ -145,13 +145,15 @@ reservation before transport, content-free receipt and actual-cost reconciliatio
 request-ID reuse and explicit retries, unknown outcomes with no usage receipt,
 manual reconciliation of a missing receipt, near-cap concurrent admissions held
 overlapping at the actual mock transport, and UTC month rollover. The repeated
-concurrency case passed 25 times. The separate functional and adversarial final
-review dispositions for the exact changed-file packet are recorded in the local
-closeout receipt. No provider/API, credential, billing, broker/order, paper
-action, or activation was used. The single allocated full-repository gate
-`go test -race -p 2 ./...` remains pending its immediate resource preflight and
-execution. Full-repository vet/build and hosted CI have not run for this local
-candidate.
+concurrency case passed 25 times. The allocated full-repository race gate
+`GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-race-cache TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-race-tmp go test -race -p 2 ./...`
+passed with exit 0 across all 32 Go packages on implementation commit
+`8c66c1f3deefefe6db3b10113b98cf28162754d6`. The later change to this spec only
+records that result. The separate functional and adversarial final review
+dispositions for the complete changed-file packet are reported in the handoff.
+No provider/API, credential, billing, broker/order, paper action, or activation
+was used. Full-repository vet/build and hosted CI have not run for this local
+candidate; focused `pkg/ai` vet passed.
 Coverage includes fixed model/effort allowlisting and snapshot pinning, strict
 tool-free Responses request construction, dispatch blocked before the injected
 transport, mock response usage capture, exact-key/duplicate-rejecting proposal
