@@ -54,6 +54,14 @@ identified by the official Go vulnerability database and module metadata.
 - `go mod graph` confirms the x/net v0.64.0 requirements listed above.
 - `go test -p 1 ./pkg/pricing ./pkg/notify ./pkg/shadow` passed.
 - `git diff --check` passed.
-- Independent review and exact-head hosted CI remain pending. Full local race,
-  fuzz, and vulnerability checks are delegated to hosted CI while the local
-  verification slot is assigned elsewhere.
+- On the pre-receipt code head `e31c4222eac659e8d69f6ce3088f5078634aa5e8`
+  against base `d28c69bd022a894efc065c24af9bbca1393cb7dd`, fresh independent
+  functional and adversarial reviews reported no blocker or high findings; the
+  review receipts are summarized in PR #247.
+- Hosted Gelt CI run [48702295703](https://github.com/Zkrausman/Gelt/actions/runs/48702295703)
+  passed on that exact pre-receipt head. Its lint, govulncheck, build, tests,
+  bounded numerical fuzz, and vet steps all completed successfully.
+- The receipt update changes this specification, so final review and a new
+  exact-head hosted CI run remain required before delivery. The full local race,
+  fuzz, vulnerability, vet, and build suites remain assigned to the exclusive
+  local verification slot.
