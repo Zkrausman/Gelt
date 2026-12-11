@@ -8,11 +8,16 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"gelt/pkg/store"
 )
 
 var (
-	ErrModelEffort    = errors.New("unsupported model or reasoning effort")
-	ErrProviderCapOff = errors.New("OpenAI dispatch disabled: provider hard-cap verification is absent")
+	ErrModelEffort             = errors.New("unsupported model or reasoning effort")
+	ErrProviderCapOff          = errors.New("OpenAI dispatch disabled: provider hard-cap verification is absent")
+	ErrProviderPathUnavailable = errors.New("provider transport path is not implemented")
+	ErrAIBudgetUnavailable     = errors.New("AI budget admission is unavailable")
+	ErrAIRequestIDRequired     = errors.New("AI evaluation request ID is required")
 )
 
 // ProviderHardCapVerified is intentionally not configurable. Dispatch remains disabled
@@ -156,8 +161,9 @@ type Usage struct {
 }
 
 type MockResult struct {
-	Proposal Proposal `json:"proposal"`
-	Usage    Usage    `json:"usage"`
+	Proposal      Proposal `json:"proposal"`
+	Usage         Usage    `json:"usage"`
+	ReservationID string   `json:"reservation_id"`
 }
 
 type responseEnvelope struct {
@@ -183,33 +189,102 @@ type responseEnvelope struct {
 	} `json:"usage"`
 }
 
-// MockTransport is only an injection seam. Dispatch is guarded before it is called.
+// MockTransport is sealed to this package so an external caller cannot attach a
+// provider/network transport to the offline evaluation adapter.
 type MockTransport interface {
+	RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error)
+	mockTransport()
+}
+
+type providerTransport interface {
 	RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error)
 }
 
-type Adapter struct{ transport MockTransport }
+type Adapter struct {
+	transport MockTransport
+	provider  providerTransport
+	budget    *store.Store
+	rateCard  RateCard
+	now       func() time.Time
+}
 
-func NewMockAdapter(transport MockTransport) Adapter { return Adapter{transport: transport} }
+// NewMockAdapter creates an offline adapter. It cannot be configured with an
+// external transport; each evaluation requires a durable budget store and a
+// versioned rate card before the sealed mock transport can be called.
+func NewMockAdapter(transport MockTransport, budget *store.Store, rateCard RateCard) Adapter {
+	return Adapter{transport: transport, budget: budget, rateCard: rateCard, now: time.Now}
+}
 
-// Evaluate is an offline/mock boundary. It cannot reach an external transport in this
-// build because provider cap verification is a compile-time false constant.
-func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapshot) (MockResult, error) {
-	if !providerHardCapVerified {
-		return MockResult{}, ErrProviderCapOff
+// Evaluate enforces a durable worst-case reservation before invoking the mock
+// transport. The separately represented provider path remains compile-time gated.
+func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapshot, requestID string) (MockResult, error) {
+	if a.provider != nil {
+		if !providerHardCapVerified {
+			return MockResult{}, ErrProviderCapOff
+		}
+		return MockResult{}, ErrProviderPathUnavailable
 	}
-	if a.transport == nil {
-		return MockResult{}, errors.New("incomplete AI evaluation inputs")
+	if requestID == "" {
+		return MockResult{}, ErrAIRequestIDRequired
+	}
+	if a.transport == nil || a.budget == nil || a.now == nil {
+		return MockResult{}, ErrAIBudgetUnavailable
 	}
 	body, err := buildResponsesRequest(session, snapshot)
 	if err != nil {
 		return MockResult{}, err
 	}
-	raw, latency, actualCost, err := a.transport.RoundTrip(ctx, body)
+	if a.rateCard.Model != session.Model() || a.rateCard.Effort != session.Effort() {
+		return MockResult{}, errors.New("versioned rate card does not match the pinned model and effort")
+	}
+	maxCost, err := EstimateMaxCost(a.rateCard)
 	if err != nil {
 		return MockResult{}, err
 	}
-	return DecodeMockResponse(raw, session, snapshot.Version, latency, actualCost)
+	reservedAt := a.now()
+	if reservedAt.IsZero() {
+		return MockResult{}, errors.New("AI budget clock returned zero time")
+	}
+	if err := a.budget.ReserveAIUsage(ctx, requestID, maxCost, reservedAt); err != nil {
+		return MockResult{}, fmt.Errorf("reserve worst-case AI gross usage: %w", err)
+	}
+	reservation := MockResult{ReservationID: requestID}
+	raw, latency, actualCost, err := a.transport.RoundTrip(ctx, body)
+	if err != nil {
+		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("mock Responses transport: %w", err))
+	}
+	result, err := DecodeMockResponse(raw, session, snapshot.Version, latency, actualCost)
+	if err != nil {
+		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("decode reserved mock Responses result: %w", err))
+	}
+	result.Usage.EstimatedMicroUSD, err = EstimateUsageCost(a.rateCard, result.Usage)
+	if err != nil {
+		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("estimate reserved mock usage: %w", err))
+	}
+	result.ReservationID = requestID
+	recordedAt := a.now()
+	receipt := store.AIUsageReceipt{
+		ReservationID: requestID, SnapshotVersion: result.Usage.SnapshotVersion,
+		Model: result.Usage.Model, Effort: result.Usage.Effort,
+		LatencyMillis: result.Usage.LatencyMillis, InputTokens: result.Usage.InputTokens,
+		OutputTokens: result.Usage.OutputTokens, CachedInputTokens: result.Usage.CachedInputTokens,
+		ReasoningTokens: result.Usage.ReasoningTokens, BilledInputTokens: result.Usage.BilledInputTokens,
+		BilledOutputTokens: result.Usage.BilledOutputTokens, EstimatedMicroUSD: result.Usage.EstimatedMicroUSD,
+	}
+	if err := a.budget.RecordAIUsage(ctx, receipt, recordedAt); err != nil {
+		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("record reserved mock usage: %w", err))
+	}
+	if err := a.budget.ReconcileAIUsage(ctx, requestID, result.Usage.ActualMicroUSD, a.now()); err != nil {
+		return reservation, fmt.Errorf("reconcile reserved mock gross usage: %w", err)
+	}
+	return result, nil
+}
+
+func (a Adapter) retainUnknown(ctx context.Context, requestID string, cause error) error {
+	if err := a.budget.MarkAIUsageUnknown(ctx, requestID); err != nil {
+		return errors.Join(cause, fmt.Errorf("retain AI reservation after uncertain outcome: %w", err))
+	}
+	return cause
 }
 
 func buildResponsesRequest(session Session, snapshot Snapshot) ([]byte, error) {

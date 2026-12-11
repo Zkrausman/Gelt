@@ -7,8 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"gelt/pkg/store"
 )
 
 type countingTransport struct{ calls int }
@@ -16,6 +20,60 @@ type countingTransport struct{ calls int }
 func (c *countingTransport) RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error) {
 	c.calls++
 	return nil, 0, 0, nil
+}
+
+func (*countingTransport) mockTransport() {}
+
+type scriptedMockTransport struct {
+	raw     []byte
+	latency time.Duration
+	actual  int64
+	err     error
+	calls   atomic.Int32
+	entered chan<- struct{}
+	release <-chan struct{}
+}
+
+func (s *scriptedMockTransport) RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error) {
+	s.calls.Add(1)
+	if s.entered != nil {
+		s.entered <- struct{}{}
+		<-s.release
+	}
+	return s.raw, s.latency, s.actual, s.err
+}
+
+func (*scriptedMockTransport) mockTransport() {}
+
+func openAIBudgetStore(t *testing.T, path string) *store.Store {
+	t.Helper()
+	db, err := store.NewStore("file:" + path)
+	if err != nil {
+		t.Fatalf("open AI budget store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close AI budget store: %v", err)
+		}
+	})
+	return db
+}
+
+func budgetTestRateCard() RateCard {
+	return RateCard{
+		Model: "gpt-6.1-terra", Effort: "high",
+		Version: "mock-rates-v1", Source: "fixed-offline-budget-fixture",
+		InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 1_000_000,
+		MaxInputTokens: 250_000, MaxOutputTokens: 250_000,
+	}
+}
+
+func budgetTestTransport(t *testing.T, snapshot Snapshot, at time.Time) *scriptedMockTransport {
+	t.Helper()
+	return &scriptedMockTransport{
+		raw:     mockResponse(t, snapshot.PinnedModel, graderProposal(snapshot, at)),
+		latency: 125 * time.Millisecond, actual: 2,
+	}
 }
 
 func graderSnapshot(at time.Time) Snapshot {
@@ -82,7 +140,7 @@ func mockResponse(t *testing.T, model string, proposal Proposal) []byte {
 	return mockEnvelope(t, model, proposalRaw)
 }
 
-func TestSessionAllowlistAndDispatchHardGate(t *testing.T) {
+func TestSessionAllowlistAndProviderDispatchHardGate(t *testing.T) {
 	for _, model := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"} {
 		session, err := NewSession(model, "medium")
 		if err != nil || session.Model() != model || session.Effort() != "medium" {
@@ -96,11 +154,303 @@ func TestSessionAllowlistAndDispatchHardGate(t *testing.T) {
 		t.Fatalf("unlisted effort accepted: %v", err)
 	}
 	transport := &countingTransport{}
-	adapter := NewMockAdapter(transport)
+	adapter := Adapter{provider: transport}
 	session, _ := NewSession("gpt-6-luna", "low")
-	_, err := adapter.Evaluate(context.Background(), session, Snapshot{Version: "fixture-v1", PinnedModel: session.Model(), PinnedEffort: session.Effort(), AsOf: time.Now().UTC()})
+	_, err := adapter.Evaluate(context.Background(), session, Snapshot{Version: "fixture-v1", PinnedModel: session.Model(), PinnedEffort: session.Effort(), AsOf: time.Now().UTC()}, "provider-disabled")
 	if !errors.Is(err, ErrProviderCapOff) || transport.calls != 0 {
 		t.Fatalf("dispatch wasn't stopped before transport: err=%v calls=%d", err, transport.calls)
+	}
+}
+
+func TestAdapterEvaluateReservesWorstCaseAndPersistsReceiptAndReconciliation(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	storePath := filepath.Join(t.TempDir(), "ai-budget.db")
+	budget := openAIBudgetStore(t, storePath)
+	transport := budgetTestTransport(t, snapshot, at)
+	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter.now = func() time.Time { return at }
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+
+	maxCost, err := EstimateMaxCost(adapter.rateCard)
+	if err != nil || maxCost != 500_000 {
+		t.Fatalf("worst-case mock reservation=%d err=%v, want $0.50", maxCost, err)
+	}
+	result, err := adapter.Evaluate(context.Background(), session, snapshot, "evaluate-success-1")
+	if err != nil {
+		t.Fatalf("Evaluate failed: %v", err)
+	}
+	if result.ReservationID != "evaluate-success-1" || result.Usage.EstimatedMicroUSD != 120 || result.Usage.ActualMicroUSD != 2 || transport.calls.Load() != 1 {
+		t.Fatalf("mock evaluation receipt mismatch: result=%+v calls=%d", result, transport.calls.Load())
+	}
+	var status string
+	var reserved, actual int64
+	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, result.ReservationID).Scan(&status, &reserved, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if status != "reconciled" || reserved != maxCost || actual != 2 {
+		t.Fatalf("reservation status=%s reserved=%d actual=%d", status, reserved, actual)
+	}
+	var spent, outstanding int64
+	if err := budget.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &outstanding); err != nil {
+		t.Fatal(err)
+	}
+	if spent != 2 || outstanding != 0 {
+		t.Fatalf("monthly budget spent=%d outstanding=%d, want 2/0", spent, outstanding)
+	}
+	var receipts int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, result.ReservationID).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if receipts != 1 {
+		t.Fatalf("usage receipts=%d, want exactly one", receipts)
+	}
+
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, result.ReservationID); err == nil {
+		t.Fatal("reusing a completed request ID was treated as an idempotent second dispatch")
+	}
+	if transport.calls.Load() != 1 {
+		t.Fatalf("duplicate request ID reached mock transport: calls=%d", transport.calls.Load())
+	}
+}
+
+func TestAdapterEvaluateRequiresBudgetPricingAndExplicitRequestID(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	transport := budgetTestTransport(t, snapshot, at)
+	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "ai-budget.db"))
+	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter.now = func() time.Time { return at }
+
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, ""); !errors.Is(err, ErrAIRequestIDRequired) {
+		t.Fatalf("missing request ID was accepted: %v", err)
+	}
+	unknownPrice := adapter
+	unknownPrice.rateCard.Source = ""
+	if _, err := unknownPrice.Evaluate(context.Background(), session, snapshot, "unknown-price"); err == nil {
+		t.Fatal("missing pricing source was accepted")
+	}
+	missingBudget := NewMockAdapter(transport, nil, budgetTestRateCard())
+	missingBudget.now = func() time.Time { return at }
+	if _, err := missingBudget.Evaluate(context.Background(), session, snapshot, "missing-budget"); !errors.Is(err, ErrAIBudgetUnavailable) {
+		t.Fatalf("missing budget store was accepted: %v", err)
+	}
+	if transport.calls.Load() != 0 {
+		t.Fatalf("preflight failures called mock transport %d times", transport.calls.Load())
+	}
+	wrongSessionCard := adapter
+	wrongSessionCard.rateCard.Model = "gpt-6-luna"
+	if _, err := wrongSessionCard.Evaluate(context.Background(), session, snapshot, "wrong-model-rate-card"); err == nil {
+		t.Fatal("rate card for another model was accepted")
+	}
+	wrongSessionEffortCard := adapter
+	wrongSessionEffortCard.rateCard.Effort = "low"
+	if _, err := wrongSessionEffortCard.Evaluate(context.Background(), session, snapshot, "wrong-effort-rate-card"); err == nil {
+		t.Fatal("rate card for another effort was accepted")
+	}
+	var reservations int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
+		t.Fatal(err)
+	}
+	if reservations != 0 {
+		t.Fatalf("preflight failures wrote %d reservations", reservations)
+	}
+}
+
+func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	transport := budgetTestTransport(t, snapshot, at)
+	transport.err = errors.New("mock response connection lost")
+	storePath := filepath.Join(t.TempDir(), "ai-budget.db")
+	budget := openAIBudgetStore(t, storePath)
+	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter.now = func() time.Time { return at }
+
+	uncertain, err := adapter.Evaluate(context.Background(), session, snapshot, "uncertain-request")
+	if err == nil || uncertain.ReservationID != "uncertain-request" {
+		t.Fatalf("transport failure did not return its retained reservation: result=%+v err=%v", uncertain, err)
+	}
+	var status string
+	var reserved int64
+	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if status != "unknown" || reserved != 500_000 {
+		t.Fatalf("uncertain reservation status=%s amount=%d", status, reserved)
+	}
+	var receipts int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, uncertain.ReservationID).Scan(&receipts); err != nil {
+		t.Fatal(err)
+	}
+	if receipts != 0 {
+		t.Fatalf("uncertain response unexpectedly produced %d usage receipts", receipts)
+	}
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, uncertain.ReservationID); err == nil {
+		t.Fatal("same request ID retried an unknown outcome")
+	}
+	if transport.calls.Load() != 1 {
+		t.Fatalf("duplicate request ID reached transport: calls=%d", transport.calls.Load())
+	}
+	transport.err = nil
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "explicit-retry-1"); err != nil {
+		t.Fatalf("explicit new retry ID failed: %v", err)
+	}
+	if transport.calls.Load() != 2 {
+		t.Fatalf("explicit retry transport calls=%d, want 2 total", transport.calls.Load())
+	}
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "explicit-retry-1"); err == nil {
+		t.Fatal("reusing explicit retry ID dispatched twice")
+	}
+	if transport.calls.Load() != 2 {
+		t.Fatalf("retry ID reuse reached transport: calls=%d", transport.calls.Load())
+	}
+
+	// A later explicit reconciliation can release an unknown reservation even
+	// when the lost response did not persist a usage receipt.
+	restarted := openAIBudgetStore(t, storePath)
+	if err := restarted.ReconcileAIUsage(context.Background(), uncertain.ReservationID, 2, at.Add(time.Minute)); err != nil {
+		t.Fatalf("explicit reconciliation of missing mock receipt failed: %v", err)
+	}
+	var actual int64
+	if err := restarted.DB().QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if status != "reconciled" || reserved != 500_000 || actual != 2 {
+		t.Fatalf("missing-receipt reconciliation state=%s reserved=%d actual=%d", status, reserved, actual)
+	}
+	var monthSpent, monthReserved int64
+	if err := restarted.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&monthSpent, &monthReserved); err != nil {
+		t.Fatal(err)
+	}
+	if monthSpent != 4 || monthReserved != 0 {
+		t.Fatalf("reconciled month totals spent=%d reserved=%d, want 4/0", monthSpent, monthReserved)
+	}
+}
+
+func TestAdapterEvaluateReconcilesInReservationMonthAcrossUTCRollover(t *testing.T) {
+	december := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	january := time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
+	snapshot := graderSnapshot(december)
+	path := filepath.Join(t.TempDir(), "ai-budget.db")
+	budget := openAIBudgetStore(t, path)
+	transport := budgetTestTransport(t, snapshot, january)
+	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	nowCalls := 0
+	adapter.now = func() time.Time {
+		nowCalls++
+		if nowCalls == 1 {
+			return december
+		}
+		return january
+	}
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "month-rollover"); err != nil {
+		t.Fatalf("evaluation across UTC month rollover failed: %v", err)
+	}
+	var decemberSpent, decemberReserved int64
+	if err := budget.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberSpent, &decemberReserved); err != nil {
+		t.Fatal(err)
+	}
+	if decemberSpent != 2 || decemberReserved != 0 {
+		t.Fatalf("reservation month ledger spent=%d reserved=%d, want 2/0", decemberSpent, decemberReserved)
+	}
+	var januaryBudgets int
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryBudgets); err != nil {
+		t.Fatal(err)
+	}
+	if januaryBudgets != 0 {
+		t.Fatalf("reconciliation moved the reservation into %d new-month budgets", januaryBudgets)
+	}
+}
+
+func TestAdapterEvaluateAdmissionIsAtomicAcrossConcurrentInstances(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	storePath := filepath.Join(t.TempDir(), "ai-budget.db")
+	first := openAIBudgetStore(t, storePath)
+	second := openAIBudgetStore(t, storePath)
+	if err := first.ReserveAIUsage(context.Background(), "baseline-89-25", 89_250_000, at); err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	transportA := budgetTestTransport(t, snapshot, at)
+	transportA.entered, transportA.release = entered, release
+	transportB := budgetTestTransport(t, snapshot, at)
+	transportB.entered, transportB.release = entered, release
+	adapterA := NewMockAdapter(transportA, first, budgetTestRateCard())
+	adapterB := NewMockAdapter(transportB, second, budgetTestRateCard())
+	adapterA.now, adapterB.now = func() time.Time { return at }, func() time.Time { return at }
+
+	type outcome struct{ err error }
+	outcomes := make(chan outcome, 2)
+	var start sync.WaitGroup
+	start.Add(1)
+	var workers sync.WaitGroup
+	workers.Add(2)
+	for _, candidate := range []struct {
+		adapter Adapter
+		id      string
+	}{{adapterA, "parallel-a"}, {adapterB, "parallel-b"}} {
+		candidate := candidate
+		go func() {
+			defer workers.Done()
+			start.Wait()
+			_, err := candidate.adapter.Evaluate(context.Background(), session, snapshot, candidate.id)
+			outcomes <- outcome{err: err}
+		}()
+	}
+	start.Done()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(release)
+		workers.Wait()
+		t.Fatal("neither near-cap evaluation entered the mock transport")
+	}
+	var blocked int
+	select {
+	case <-entered:
+		// A second transport entry proves both adapters passed admission while
+		// the first worst-case reservation was still outstanding.
+	case result := <-outcomes:
+		if !errors.Is(result.err, store.ErrAIBudgetExceeded) {
+			close(release)
+			t.Fatalf("concurrent second admission returned %v, want budget exceeded", result.err)
+		}
+		blocked = 1
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("second concurrent admission neither failed nor entered transport")
+	}
+	close(release)
+	workers.Wait()
+	close(outcomes)
+	accepted := 0
+	for result := range outcomes {
+		if result.err == nil {
+			accepted++
+		} else if errors.Is(result.err, store.ErrAIBudgetExceeded) {
+			blocked++
+		} else {
+			t.Fatalf("unexpected concurrent evaluation error: %v", result.err)
+		}
+	}
+	if accepted != 1 || blocked != 1 || transportA.calls.Load()+transportB.calls.Load() != 1 {
+		var debugSpent, debugReserved int64
+		_ = first.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&debugSpent, &debugReserved)
+		t.Fatalf("concurrent admissions accepted=%d blocked=%d transport calls=%d/%d ledger spent=%d reserved=%d", accepted, blocked, transportA.calls.Load(), transportB.calls.Load(), debugSpent, debugReserved)
+	}
+	var spent, reserved int64
+	if err := first.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if spent != 2 || reserved != 89_250_000 || spent+reserved > store.AIGrossMonthlyLimitMicroUSD {
+		t.Fatalf("near-cap budget spent=%d reserved=%d exceeds or mismatches cap", spent, reserved)
 	}
 }
 
@@ -513,7 +863,7 @@ func TestEstimateMaxCostRequiresVersionedPositiveBounds(t *testing.T) {
 	if _, err := EstimateMaxCost(RateCard{}); err == nil {
 		t.Fatal("missing rate card accepted")
 	}
-	card := RateCard{Version: "fixture-card-v1", Source: "offline-test-fixture", InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 2_000_000, MaxInputTokens: 10, MaxOutputTokens: 5}
+	card := RateCard{Model: "gpt-6.1-terra", Effort: "high", Version: "fixture-card-v1", Source: "offline-test-fixture", InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 2_000_000, MaxInputTokens: 10, MaxOutputTokens: 5}
 	cost, err := EstimateMaxCost(card)
 	if err != nil || cost != 20 {
 		t.Fatalf("estimated max cost=%d err=%v, want 20 microUSD", cost, err)
@@ -550,6 +900,7 @@ func TestSavedMockFixtureKeepsOracleOutOfRequestAndGradesDeterministically(t *te
 	evaluatedAt := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
 	response := mockResponse(t, session.Model(), graderProposal(fixture.Snapshot, evaluatedAt))
 	rateCard := RateCard{
+		Model: session.Model(), Effort: session.Effort(),
 		Version: "offline-rate-card-v1", Source: "synthetic-test-rate-card",
 		InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 2_000_000,
 		MaxInputTokens: 1000, MaxOutputTokens: 1000,
@@ -596,11 +947,11 @@ func TestSavedMockFixtureKeepsOracleOutOfRequestAndGradesDeterministically(t *te
 }
 
 func TestEstimateUsageCostFailsClosedOnUncertainBounds(t *testing.T) {
-	usage := Usage{InputTokens: 10, OutputTokens: 10}
+	usage := Usage{Model: "gpt-6.1-terra", Effort: "high", InputTokens: 10, OutputTokens: 10}
 	if _, err := EstimateUsageCost(RateCard{}, usage); err == nil {
 		t.Fatal("missing rate-card bounds were accepted")
 	}
-	card := RateCard{Version: "v1", Source: "fixture", InputMicroUSDPerMillion: 1, OutputMicroUSDPerMillion: 1, MaxInputTokens: 5, MaxOutputTokens: 10}
+	card := RateCard{Model: usage.Model, Effort: usage.Effort, Version: "v1", Source: "fixture", InputMicroUSDPerMillion: 1, OutputMicroUSDPerMillion: 1, MaxInputTokens: 5, MaxOutputTokens: 10}
 	if _, err := EstimateUsageCost(card, usage); err == nil {
 		t.Fatal("observed input usage above the versioned bound was accepted")
 	}

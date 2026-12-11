@@ -28,7 +28,20 @@ change the existing EOY **AT RISK** assessment, production **CLOSED** or
 operations **DEFER** stance. Consortium Decisions B and C are not approved.
 Provider dispatch remains disabled; wiring the existing shared budget
 reservation ledger before any future transport is a separate prerequisite and
-is not delivered by this grading milestone.
+is not part of this grading milestone.
+
+## Adjacent approved Dec 31 API desk prerequisite (mock-only candidate)
+
+The separately scoped API desk work wires the shared $90/month UTC gross
+reservation ledger into `Adapter.Evaluate` before its sealed offline mock
+transport. The path requires an explicit request ID and a model/effort-bound
+versioned rate card, reserves worst-case input/output cost atomically, and
+retains uncertain outcomes for explicit reconciliation. This remains a local
+implementation candidate; focused package checks and independent light review
+have passed on the current local snapshot. It adds no provider transport,
+credentials, paid API requests, paper actions, orders, or activation. Provider
+dispatch remains blocked pending separate verification of the provider hard
+cap, owner authorization, and operational enablement.
 
 ## Current source status (2026-11-29; operations held)
 

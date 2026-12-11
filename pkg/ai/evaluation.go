@@ -166,6 +166,8 @@ func isJSONString(raw []byte) bool {
 // RateCard is supplied from a versioned pricing source. Zero, negative, or absent
 // bounds fail closed; this helper does not fetch or guess prices.
 type RateCard struct {
+	Model                    string
+	Effort                   string
 	Version                  string
 	Source                   string
 	InputMicroUSDPerMillion  int64
@@ -175,7 +177,7 @@ type RateCard struct {
 }
 
 func EstimateMaxCost(card RateCard) (int64, error) {
-	if card.Version == "" || card.Source == "" || card.InputMicroUSDPerMillion <= 0 || card.OutputMicroUSDPerMillion <= 0 || card.MaxInputTokens <= 0 || card.MaxOutputTokens <= 0 {
+	if _, err := NewSession(card.Model, card.Effort); err != nil || card.Version == "" || card.Source == "" || card.InputMicroUSDPerMillion <= 0 || card.OutputMicroUSDPerMillion <= 0 || card.MaxInputTokens <= 0 || card.MaxOutputTokens <= 0 {
 		return 0, errors.New("missing or uncertain model price/token bounds")
 	}
 	input, ok := ceilTokenCost(card.MaxInputTokens, card.InputMicroUSDPerMillion)
@@ -196,6 +198,9 @@ func EstimateUsageCost(card RateCard, usage Usage) (int64, error) {
 	maxCost, err := EstimateMaxCost(card)
 	if err != nil {
 		return 0, err
+	}
+	if usage.Model != card.Model || usage.Effort != card.Effort {
+		return 0, errors.New("usage model or effort does not match the versioned rate card")
 	}
 	if usage.InputTokens < 0 || usage.OutputTokens < 0 || usage.InputTokens > card.MaxInputTokens || usage.OutputTokens > card.MaxOutputTokens {
 		return 0, errors.New("observed token usage exceeds the versioned rate-card bound")

@@ -23,21 +23,32 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   caller-supplied versioned snapshot data; expected grader actions/evidence are
   excluded from model input.
 - A non-configurable compile-time false provider-cap verification gate blocks
-  dispatch before the injected transport can run. Actual API calls remain
+  provider dispatch before any transport can run. Actual API calls remain
   disabled until a separate reviewed change verifies the isolated provider hard
   cap of at most $100/month. OpenAI documents that hard-limit enforcement can
   lag and recorded spend can slightly exceed the configured amount, so that
-  limit is only a billing backstop. The persistent $90 reservation ledger is
-  implemented and tested as the intended application admission gate, but it is
-  not yet called by `Adapter.Evaluate`; the compile-time false gate currently
-  prevents all transport dispatch. Future API enablement is blocked until the
-  adapter reserves atomically before transport, retains unknown outcomes, and
-  requires a distinct reservation for each explicit retry.
+  limit is only a billing backstop. The mock `Adapter.Evaluate` path now
+  requires a durable store, an explicit request ID, and a versioned rate card
+  bound to the exact pinned model and effort. It computes the conservative
+  maximum input-plus-output cost and atomically reserves that amount against the
+  fixed $90/month UTC gross cap before calling the sealed in-package mock
+  transport. It writes a content-free token/latency receipt and reconciles the
+  mock's actual gross cost against the reservation. An uncertain transport,
+  malformed response, or receipt failure leaves the full reservation in place
+  and marks it `unknown` when that state update succeeds; request-ID reuse cannot
+  dispatch again, and every explicit retry requires a separate reservation.
+  There is no provider transport implementation or user-configurable transport
+  hook, and API dispatch remains disabled.
 - SQLite persists conservative gross reservations in integer microUSD under a
-  fixed $90/month UTC calendar cap. Reservation admission and receipt insertion
-  are atomic across independent Store instances. Retries use distinct IDs;
-  unknown outcomes retain reservations until explicit reconciliation. These
-  store invariants are tested independently of the disabled adapter. No current
+  fixed $90/month UTC calendar cap. Reservation admission is atomic across
+  independent Store instances, and receipt insertion is unique per reservation.
+  Retries use distinct IDs;
+  unknown outcomes retain reservations until explicit reconciliation. The
+  adapter-level tests hold an in-flight reservation open while a second
+  independent Store instance attempts admission near the cap, proving rejected
+  work cannot reach the mock transport. Explicit reconciliation can account for
+  a caller-supplied actual amount after a missing usage receipt; this offline
+  adapter does not establish or persist that value's provenance. No current
   API-backed execution path is included.
 - Mock response receipts preserve returned model, pinned effort, latency,
   estimated/actual microUSD, input/output, cached-input and reasoning tokens,
@@ -96,8 +107,9 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   transport. Cost estimation uses the supplied versioned rate card, total
   input/output tokens, and bounded maxima; cached tokens receive no assumed
   discount.
-- Rate-based cost estimation requires a supplied version/source and positive
-  price and maximum-token bounds. It does not fetch or infer rates.
+- Rate-based cost estimation requires a supported, exact model/effort identity,
+  supplied version/source, positive prices, and maximum input/output token
+  bounds. It does not fetch, infer, or assume cache-discounted rates.
 
 ## Changed files
 
@@ -121,7 +133,25 @@ internal stop.
 
 ## Verification
 
-`GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-decision-grader-cache go test -count=1 -p 2 ./pkg/ai` and `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-decision-grader-cache go vet -p 2 ./pkg/ai` passed with Go 1.26.8. Focused cases exercise the saved-fixture `GradeRecordedMockResponse` entry point, input-only eligibility, false-stale rationale rejection, future-versus-stale rationale, explicit-mandate positive labels, settlement and risk vetoes, exit gating for clear/veto risk with matching open synthetic position evidence, rejection of missing/mismatched exit position IDs/evidence, incomplete/stale inputs, typed completeness-claim support, unrelated-ID and contradictory-fact rejection, fabricated IDs, empty-rationale failure, and always-skip/always-propose controls. `gofmt` and `git diff --check` passed. No network or model call was made. The full race suite and hosted CI were not run for this delta because no heavy slot was allocated.
+The current local adapter candidate passed, on Go 1.26.8:
+
+- `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-cache go test -count=1 -p 2 ./pkg/ai`.
+- `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-cache go test -count=1 -p 2 ./pkg/store -run 'TestAIBudget|TestRecordAIUsage'`.
+- `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-cache go test -count=25 -p 2 ./pkg/ai -run '^TestAdapterEvaluateAdmissionIsAtomicAcrossConcurrentInstances$'`.
+- `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-cache go vet -p 2 ./pkg/ai` and `git diff --check`.
+
+The adapter cases cover exact model/effort rate-card binding, bounded worst-case
+reservation before transport, content-free receipt and actual-cost reconciliation,
+request-ID reuse and explicit retries, unknown outcomes with no usage receipt,
+manual reconciliation of a missing receipt, near-cap concurrent admissions held
+overlapping at the actual mock transport, and UTC month rollover. The repeated
+concurrency case passed 25 times. The separate functional and adversarial final
+review dispositions for the exact changed-file packet are recorded in the local
+closeout receipt. No provider/API, credential, billing, broker/order, paper
+action, or activation was used. The single allocated full-repository gate
+`go test -race -p 2 ./...` remains pending its immediate resource preflight and
+execution. Full-repository vet/build and hosted CI have not run for this local
+candidate.
 Coverage includes fixed model/effort allowlisting and snapshot pinning, strict
 tool-free Responses request construction, dispatch blocked before the injected
 transport, mock response usage capture, exact-key/duplicate-rejecting proposal
@@ -133,22 +163,21 @@ unknown-outcome retention, separate retry reservations, UTC month rollover,
 concurrent reservations through two independent Store instances, and exact
 $89.25 spent/reserved plus concurrent $0.50 near-cap admissions. The lost-
 response restart case retains its reservation, rejects request-ID reuse, and
-requires each explicit retry to reserve separately. Initial independent reviews
-found parser strictness and receipt-accounting issues; those were corrected and
-focused regressions were added. Decision A has separate functional and
-adversarial review cycles. Findings on risk-veto exit-fixture validation,
+requires each explicit retry to reserve separately. Earlier Decision A review
+cycles found parser strictness and receipt-accounting issues; those were corrected
+with focused regressions. Decision A's functional and adversarial review cycles
+also found risk-veto exit-fixture validation,
 incomplete-rationale evidence, contradictory typed facts, future-versus-stale
 classification, open-position proof for exits, and empty-rationale factuality
-were each corrected with focused regression coverage. The final review packet
-contains the complete local delta after these remediations. No live API,
-broker/provider, credential, order, hosted CI, race-suite, or full-repository
-command was run for this delta.
+and those were each corrected with focused regression coverage. No live API,
+broker/provider, credential, order, or hosted CI was used for this delta.
 
 ## Remaining gates
 
-The provider hard cap has not been verified, so dispatch remains blocked. Any
-future API-backed observation mode requires the shared reservation ledger to
-be wired as a pre-transport hard admission gate, separate review, verified
-isolated project/key cap, owner authorization, and explicit operational
-enablement. The reservation tests do not establish that missing adapter
-integration. No paper-action or deployment integration is included.
+The provider hard cap has not been verified, so provider dispatch remains
+blocked. Any future API-backed observation mode still requires a provider
+transport added through separate reviewed work, independent verification of
+the isolated project/key cap, owner authorization, and explicit operational
+enablement. This candidate only exercises the sealed offline mock transport;
+it does not demonstrate provider reachability, billing, or API behavior. No
+paper-action or deployment integration is included.
