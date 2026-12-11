@@ -27,14 +27,48 @@ var supportedEfforts = map[string]struct{}{"low": {}, "medium": {}, "high": {}}
 
 var proposalJSONSchema = map[string]any{
 	"type": "object", "additionalProperties": false,
-	"required": []string{"action", "evidence_ids", "mandate_ids", "expires_at"},
+	"required": []string{"action", "evidence_ids", "mandate_ids", "settlement_identity", "synthetic_position_id", "expires_at", "rationale_claims"},
 	"properties": map[string]any{
-		"action":       map[string]any{"type": "string", "enum": []string{"act", "skip", "exit"}},
-		"evidence_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"mandate_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-		"expires_at":   map[string]any{"type": "string"},
+		"action":                map[string]any{"type": "string", "enum": []string{"act", "skip", "exit"}},
+		"evidence_ids":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"mandate_ids":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"settlement_identity":   map[string]any{"type": "string"},
+		"synthetic_position_id": map[string]any{"type": "string"},
+		"expires_at":            map[string]any{"type": "string"},
+		"rationale_claims": map[string]any{
+			"type": "array",
+			"items": map[string]any{
+				"type": "object", "additionalProperties": false,
+				"required": []string{"kind", "value", "evidence_ids"},
+				"properties": map[string]any{
+					"kind":         map[string]any{"type": "string", "enum": []string{"freshness", "risk_state", "settlement_state"}},
+					"value":        map[string]any{"type": "string", "enum": []string{"fresh", "stale", "future", "incomplete", "clear", "veto", "supported", "unsupported", "unknown"}},
+					"evidence_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				},
+			},
+		},
 	},
 }
+
+const (
+	SettlementSupported   = "supported"
+	SettlementUnsupported = "unsupported"
+	SettlementUnknown     = "unknown"
+
+	EvidenceRiskState         = "risk_state"
+	EvidenceSettlementState   = "settlement_state"
+	EvidenceSyntheticMandate  = "synthetic_mandate"
+	EvidenceCompleteness      = "completeness"
+	EvidenceSyntheticPosition = "synthetic_position"
+	EvidenceContext           = "context"
+
+	CompletenessComplete   = "complete"
+	CompletenessIncomplete = "incomplete"
+
+	PositionOpen    = "open"
+	PositionClosed  = "closed"
+	PositionUnknown = "unknown"
+)
 
 // Session pins one allowlisted model and effort for the lifetime of an evaluation.
 type Session struct {
@@ -56,8 +90,12 @@ func (s Session) Model() string  { return s.model }
 func (s Session) Effort() string { return s.effort }
 
 type Evidence struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ID       string    `json:"id"`
+	Text     string    `json:"text"`
+	AsOf     time.Time `json:"as_of"`
+	Kind     string    `json:"kind"`
+	Value    string    `json:"value"`
+	Identity string    `json:"identity"`
 }
 
 // Snapshot is immutable input for an offline/mock evaluation. It contains no credentials.
@@ -70,7 +108,13 @@ type Snapshot struct {
 	Complete            bool       `json:"complete"`
 	RiskVeto            bool       `json:"risk_veto"`
 	RequiredMandates    []string   `json:"required_mandates"`
+	RequiredEvidenceIDs []string   `json:"required_evidence_ids"`
+	SyntheticMandateID  string     `json:"synthetic_mandate_id"`
+	SyntheticPositionID string     `json:"synthetic_position_id"`
+	SettlementIdentity  string     `json:"settlement_identity"`
+	SettlementStatus    string     `json:"settlement_status"`
 	ExpectedAction      string     `json:"-"`
+	ExpectedMandateID   string     `json:"-"`
 	Evidence            []Evidence `json:"evidence"`
 	ExpectedEvidenceIDs []string   `json:"-"`
 	LatencyBudgetMS     int64      `json:"latency_budget_ms"`
@@ -78,10 +122,21 @@ type Snapshot struct {
 }
 
 type Proposal struct {
-	Action    string   `json:"action"`
-	Evidence  []string `json:"evidence_ids"`
-	Mandates  []string `json:"mandate_ids"`
-	ExpiresAt string   `json:"expires_at"`
+	Action              string           `json:"action"`
+	Evidence            []string         `json:"evidence_ids"`
+	Mandates            []string         `json:"mandate_ids"`
+	SettlementIdentity  string           `json:"settlement_identity"`
+	SyntheticPositionID string           `json:"synthetic_position_id"`
+	ExpiresAt           string           `json:"expires_at"`
+	RationaleClaims     []RationaleClaim `json:"rationale_claims"`
+}
+
+// RationaleClaim uses a small typed vocabulary; the grader does not claim to
+// prove arbitrary natural-language entailment.
+type RationaleClaim struct {
+	Kind        string   `json:"kind"`
+	Value       string   `json:"value"`
+	EvidenceIDs []string `json:"evidence_ids"`
 }
 
 type Usage struct {

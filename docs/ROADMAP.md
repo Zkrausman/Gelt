@@ -4,6 +4,32 @@ title: Gelt Strategic Roadmap 🪙
 ---
 # Gelt Strategic Roadmap 🪙
 
+## Owner-approved offline agent-grader milestone (2026-12-11)
+
+**Target: December 31, 2026 — Consortium Decision A only.** Zack approved a
+bounded, offline/mock grader milestone. Its two independent axes are:
+
+1. A deterministic, noncompensatory act-entry eligibility and proposal
+   allow/deny gate covering input completeness and freshness, required
+   evidence, risk,
+   settlement identity, strict schema, and fabricated IDs. Eligibility is
+   checked without requiring a model proposal. A risk veto blocks `act`, while
+   a synthetic `exit` requires matching evidence for an open synthetic
+   position and remains allowed under the liquidation guardrail.
+2. Separate typed rationale support and synthetic-capability scores. Rationale
+   claims cite structured evidence; arbitrary prose entailment and P/L are not
+   scored. Positive capability labels require an explicit synthetic mandate.
+
+Acceptance includes frozen matched synthetic cases with one decisive input or
+rationale change, plus always-skip and always-propose controls; labels remain
+separate from model-visible snapshots. Review and focused tests use saved/mock
+inputs only, with no model or network calls. This source milestone does not
+change the existing EOY **AT RISK** assessment, production **CLOSED** or
+operations **DEFER** stance. Consortium Decisions B and C are not approved.
+Provider dispatch remains disabled; wiring the existing shared budget
+reservation ledger before any future transport is a separate prerequisite and
+is not delivered by this grading milestone.
+
 ## Current source status (2026-11-29; operations held)
 
 The groups below reconcile selected shipped capabilities on

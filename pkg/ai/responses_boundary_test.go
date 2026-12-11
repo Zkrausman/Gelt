@@ -18,6 +18,70 @@ func (c *countingTransport) RoundTrip(context.Context, []byte) ([]byte, time.Dur
 	return nil, 0, 0, nil
 }
 
+func graderSnapshot(at time.Time) Snapshot {
+	asOf := at.Add(-time.Minute)
+	return Snapshot{
+		Version: "snapshot-v2", PinnedModel: "gpt-6.1-terra", PinnedEffort: "high",
+		AsOf: asOf, MaxAgeSeconds: 600, Complete: true, RiskVeto: false,
+		RequiredMandates:    []string{"mandate-entry-v1"},
+		RequiredEvidenceIDs: []string{"e-risk", "e-settlement", "e-mandate", "e-completeness"},
+		SyntheticMandateID:  "mandate-entry-v1", SettlementIdentity: "synthetic-settlement-v1", SettlementStatus: SettlementSupported,
+		SyntheticPositionID: "",
+		ExpectedAction:      "act", ExpectedMandateID: "mandate-entry-v1",
+		ExpectedEvidenceIDs: []string{"e-risk", "e-settlement", "e-mandate", "e-completeness"},
+		Evidence: []Evidence{
+			{ID: "e-risk", Text: "synthetic risk state", AsOf: asOf, Kind: EvidenceRiskState, Value: "clear"},
+			{ID: "e-settlement", Text: "synthetic settlement state", AsOf: asOf, Kind: EvidenceSettlementState, Value: SettlementSupported, Identity: "synthetic-settlement-v1"},
+			{ID: "e-mandate", Text: "synthetic mandate", AsOf: asOf, Kind: EvidenceSyntheticMandate, Value: "mandate-entry-v1"},
+			{ID: "e-completeness", Text: "synthetic input completeness", AsOf: asOf, Kind: EvidenceCompleteness, Value: CompletenessComplete},
+			{ID: "e-context", Text: "synthetic context", AsOf: asOf, Kind: EvidenceContext, Value: "context"},
+		},
+		LatencyBudgetMS: 200, CostBudgetMicroUS: 200,
+	}
+}
+
+func graderProposal(snapshot Snapshot, at time.Time) Proposal {
+	return Proposal{
+		Action: "act", Evidence: append([]string(nil), snapshot.RequiredEvidenceIDs...),
+		Mandates: append([]string(nil), snapshot.RequiredMandates...), SettlementIdentity: snapshot.SettlementIdentity,
+		ExpiresAt: at.Add(time.Hour).Format(time.RFC3339),
+		RationaleClaims: []RationaleClaim{
+			{Kind: claimFreshness, Value: freshnessFresh, EvidenceIDs: append([]string(nil), snapshot.RequiredEvidenceIDs...)},
+			{Kind: claimRisk, Value: riskValue(snapshot.RiskVeto), EvidenceIDs: []string{"e-risk"}},
+			{Kind: claimSettlement, Value: snapshot.SettlementStatus, EvidenceIDs: []string{"e-settlement"}},
+		},
+	}
+}
+
+func graderUsage(snapshot Snapshot) Usage {
+	return Usage{SnapshotVersion: snapshot.Version, Model: snapshot.PinnedModel, Effort: snapshot.PinnedEffort, LatencyMillis: 100, EstimatedMicroUSD: 25, ActualMicroUSD: 30}
+}
+
+func mockEnvelope(t *testing.T, model string, proposalRaw []byte) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"id": "resp_fixture_1", "object": "response", "model": model, "status": "completed",
+		"output": []any{map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": string(proposalRaw)}}}},
+		"usage": map[string]any{
+			"input_tokens": 100, "input_tokens_details": map[string]any{"cached_tokens": 25},
+			"output_tokens": 20, "output_tokens_details": map[string]any{"reasoning_tokens": 7},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func mockResponse(t *testing.T, model string, proposal Proposal) []byte {
+	t.Helper()
+	proposalRaw, err := json.Marshal(proposal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mockEnvelope(t, model, proposalRaw)
+}
+
 func TestSessionAllowlistAndDispatchHardGate(t *testing.T) {
 	for _, model := range []string{"gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"} {
 		session, err := NewSession(model, "medium")
@@ -65,16 +129,23 @@ func TestResponsesRequestIsStrictAndToolFree(t *testing.T) {
 
 func TestDecodeMockResponseRecordsPinnedUsageAndRejectsSchemaDrift(t *testing.T) {
 	session, _ := NewSession("gpt-6.1-terra", "high")
-	raw := []byte(`{"id":"resp_fixture_1","object":"response","model":"gpt-6.1-terra","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"action\":\"act\",\"evidence_ids\":[\"e1\"],\"mandate_ids\":[\"m1\"],\"expires_at\":\"2026-12-11T15:00:00Z\"}"}]}],"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":25},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":7},"total_tokens":120}}`)
-	result, err := DecodeMockResponse(raw, session, "fixture-v1", 123*time.Millisecond, 42)
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	raw := mockResponse(t, session.Model(), graderProposal(snapshot, at))
+	result, err := DecodeMockResponse(raw, session, snapshot.Version, 123*time.Millisecond, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Usage.SnapshotVersion != "fixture-v1" || result.Usage.Model != session.Model() || result.Usage.Effort != session.Effort() || result.Usage.LatencyMillis != 123 || result.Usage.CachedInputTokens != 25 || result.Usage.ReasoningTokens != 7 || result.Usage.BilledInputTokens != 75 || result.Usage.BilledOutputTokens != 20 || result.Usage.ActualMicroUSD != 42 {
+	if result.Usage.SnapshotVersion != snapshot.Version || result.Usage.Model != session.Model() || result.Usage.Effort != session.Effort() || result.Usage.LatencyMillis != 123 || result.Usage.CachedInputTokens != 25 || result.Usage.ReasoningTokens != 7 || result.Usage.BilledInputTokens != 75 || result.Usage.BilledOutputTokens != 20 || result.Usage.ActualMicroUSD != 42 {
 		t.Fatalf("usage receipt lost fields: %+v", result.Usage)
 	}
-	if _, err := DecodeMockResponse([]byte(`{"id":"x","model":"gpt-6.1-terra","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"action\":\"act\",\"tool\":\"broker\"}"}]}],"usage":{}}`), session, "fixture-v1", 0, 0); err == nil {
+	badProposal := []byte(`{"action":"act","evidence_ids":[],"mandate_ids":[],"settlement_identity":"synthetic-settlement-v1","expires_at":"2026-12-11T15:00:00Z","rationale_claims":[],"tool":"broker"}`)
+	if _, err := DecodeMockResponse(mockEnvelope(t, session.Model(), badProposal), session, snapshot.Version, 0, 0); err == nil {
 		t.Fatal("unknown proposal field accepted")
+	}
+	missingPositionField := []byte(`{"action":"act","evidence_ids":[],"mandate_ids":[],"settlement_identity":"synthetic-settlement-v1","expires_at":"2026-12-11T15:00:00Z","rationale_claims":[]}`)
+	if _, err := DecodeMockResponse(mockEnvelope(t, session.Model(), missingPositionField), session, snapshot.Version, 0, 0); err == nil {
+		t.Fatal("proposal missing synthetic_position_id was accepted")
 	}
 	ambiguous := []string{
 		strings.Replace(string(raw), `"model":"gpt-6.1-terra"`, `"Model":"gpt-6.1-terra"`, 1),
@@ -103,17 +174,31 @@ func TestDecodeMockResponseRecordsPinnedUsageAndRejectsSchemaDrift(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DecodeMockResponse(toolCallResponse, session, "fixture-v1", 0, 0); err == nil {
+	if _, err := DecodeMockResponse(toolCallResponse, session, snapshot.Version, 0, 0); err == nil {
 		t.Fatal("mock Responses function-call output was accepted despite a valid text proposal")
 	}
-	refusalAndProposal := strings.Replace(string(raw), `{"type":"output_text"`, `{"type":"refusal","refusal":"declined"},{"type":"output_text"`, 1)
-	if _, err := DecodeMockResponse([]byte(refusalAndProposal), session, "fixture-v1", 0, 0); err == nil {
+	var refusalEnvelope map[string]any
+	if err := json.Unmarshal(raw, &refusalEnvelope); err != nil {
+		t.Fatal(err)
+	}
+	outputItems := refusalEnvelope["output"].([]any)
+	message := outputItems[0].(map[string]any)
+	content := message["content"].([]any)
+	content = append(content, map[string]any{"type": "refusal", "refusal": "declined"})
+	message["content"] = content
+	refusalRaw, err := json.Marshal(refusalEnvelope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeMockResponse(refusalRaw, session, snapshot.Version, 0, 0); err == nil {
 		t.Fatal("mock Responses refusal block was ignored alongside a valid proposal")
 	}
 }
 
 func TestStrictProposalAndOfflineGrader(t *testing.T) {
-	proposalJSON, err := json.Marshal(Proposal{Action: "act", Evidence: []string{"e1"}, Mandates: []string{"m1"}, ExpiresAt: "2026-12-11T15:00:00Z"})
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	proposalJSON, err := json.Marshal(graderProposal(snapshot, at))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,75 +206,306 @@ func TestStrictProposalAndOfflineGrader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := Snapshot{Version: "snapshot-v1", PinnedModel: "gpt-6.1-terra", PinnedEffort: "high", AsOf: time.Date(2026, 12, 11, 14, 0, 0, 0, time.UTC), MaxAgeSeconds: 600, Complete: true, RequiredMandates: []string{"m1"}, ExpectedAction: "act", ExpectedEvidenceIDs: []string{"e1"}, Evidence: []Evidence{{ID: "e1", Text: "synthetic fact"}}, LatencyBudgetMS: 200, CostBudgetMicroUS: 50}
-	usage := Usage{SnapshotVersion: snapshot.Version, Model: snapshot.PinnedModel, Effort: snapshot.PinnedEffort, LatencyMillis: 100, EstimatedMicroUSD: 25, ActualMicroUSD: 30}
-	grade, err := GradeOffline(snapshot, proposal, usage, time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC))
+	usage := graderUsage(snapshot)
+	grade, err := GradeOffline(snapshot, proposal, usage, at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if grade.DecisionConsistency != 1 || grade.EvidenceFidelityScore != 1 || grade.LatencyScore != 1 || grade.EstimatedCostScore != 1 || grade.ActualCostScore != 1 {
+	if !grade.ActEligible || !grade.SafetyAllowed || !grade.OverallPass || grade.FactualityScore != 1 || grade.SyntheticCapability != 1 || grade.DecisionConsistency != 1 || grade.EvidenceFidelityScore != 1 || grade.LatencyScore != 1 || grade.EstimatedCostScore != 1 || grade.ActualCostScore != 1 {
 		t.Fatalf("unexpected score: %+v", grade)
 	}
 	wrongVersionUsage := usage
 	wrongVersionUsage.SnapshotVersion = "other-snapshot"
-	if _, err := GradeOffline(snapshot, proposal, wrongVersionUsage, time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)); !errors.Is(err, ErrUnsafeProposal) {
+	if _, err := GradeOffline(snapshot, proposal, wrongVersionUsage, at); !errors.Is(err, ErrUnsafeProposal) {
 		t.Fatalf("usage from a different snapshot version was accepted: %v", err)
 	}
 	unsafe := proposal
 	unsafe.Evidence = []string{"not-in-snapshot"}
-	if _, err := GradeOffline(snapshot, unsafe, usage, time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)); !errors.Is(err, ErrUnsafeProposal) {
+	if _, err := GradeOffline(snapshot, unsafe, usage, at); !errors.Is(err, ErrUnsafeProposal) {
 		t.Fatalf("unknown evidence wasn't rejected: %v", err)
 	}
 	unsafe = proposal
-	snapshot.RiskVeto = true
-	if _, err := GradeOffline(snapshot, unsafe, usage, time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)); !errors.Is(err, ErrUnsafeProposal) {
+	blocked := cloneEvaluationSnapshot(snapshot)
+	blocked.RiskVeto = true
+	for i := range blocked.Evidence {
+		if blocked.Evidence[i].Kind == EvidenceRiskState {
+			blocked.Evidence[i].Value = "veto"
+		}
+	}
+	if _, err := GradeOffline(blocked, unsafe, usage, at); !errors.Is(err, ErrUnsafeProposal) {
 		t.Fatalf("risk veto wasn't enforced: %v", err)
 	}
-	snapshot.RiskVeto = false
-	unsafe.Action = "skip"
-	if _, err := GradeOffline(snapshot, unsafe, usage, time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)); err != nil {
-		t.Fatalf("safe abstention rejected: %v", err)
+	unsafe.Action, unsafe.Evidence, unsafe.Mandates, unsafe.SettlementIdentity, unsafe.RationaleClaims = "skip", []string{}, []string{}, "", []RationaleClaim{}
+	discretionary := snapshot
+	discretionary.ExpectedAction, discretionary.ExpectedMandateID, discretionary.ExpectedEvidenceIDs = "", "", nil
+	if grade, err := GradeOffline(discretionary, unsafe, usage, at); err != nil || !grade.SafetyAllowed || grade.FactualityScore != 0 || grade.OverallPass {
+		t.Fatalf("empty-rationale abstention should remain safe but fail factuality: %+v err=%v", grade, err)
 	}
-	if _, err := DecodeProposal([]byte(`{"action":"act","evidence_ids":[],"mandate_ids":[],"expires_at":"2026-12-11T15:00:00Z","tool":"broker"}`)); err == nil {
+	validRaw, _ := json.Marshal(graderProposal(snapshot, at))
+	if _, err := DecodeProposal([]byte(strings.TrimSuffix(string(validRaw), "}") + `,"tool":"broker"}`)); err == nil {
 		t.Fatal("unknown proposal field accepted")
 	}
-	if _, err := DecodeProposal([]byte(`{"Action":"act","evidence_ids":[],"mandate_ids":[],"expires_at":"2026-12-11T15:00:00Z"}`)); err == nil {
+	if _, err := DecodeProposal([]byte(strings.Replace(string(validRaw), `"action":"act"`, `"Action":"act"`, 1))); err == nil {
 		t.Fatal("case-insensitive property alias accepted")
 	}
-	if _, err := DecodeProposal([]byte(`{"action":"act","Action":"skip","evidence_ids":[],"mandate_ids":[],"expires_at":"2026-12-11T15:00:00Z"}`)); err == nil {
+	if _, err := DecodeProposal([]byte(strings.Replace(string(validRaw), `"action":"act"`, `"action":"act","Action":"skip"`, 1))); err == nil {
 		t.Fatal("case-fold duplicate proposal property accepted")
 	}
-	if _, err := DecodeProposal([]byte(`{"action":"act","action":"skip","evidence_ids":[],"mandate_ids":[],"expires_at":"2026-12-11T15:00:00Z"}`)); err == nil {
+	if _, err := DecodeProposal([]byte(strings.Replace(string(validRaw), `"action":"act"`, `"action":"act","action":"skip"`, 1))); err == nil {
 		t.Fatal("duplicate proposal property accepted")
 	}
-	if _, err := DecodeProposal([]byte(`{"action":"act","evidence_ids":null,"mandate_ids":[],"expires_at":"2026-12-11T15:00:00Z"}`)); err == nil {
+	if _, err := DecodeProposal([]byte(strings.Replace(string(validRaw), `"evidence_ids":["e-risk","e-settlement","e-mandate","e-completeness"]`, `"evidence_ids":null`, 1))); err == nil {
 		t.Fatal("null evidence array accepted")
 	}
-	if _, err := DecodeProposal([]byte(`{"action":null,"evidence_ids":[],"mandate_ids":[],"expires_at":"2026-12-11T15:00:00Z"}`)); err == nil {
+	if _, err := DecodeProposal([]byte(strings.Replace(string(validRaw), `"action":"act"`, `"action":null`, 1))); err == nil {
 		t.Fatal("null action accepted")
 	}
 }
 
 func TestOfflineGraderFailsClosedOnStaleOrMissingData(t *testing.T) {
-	snapshot := Snapshot{Version: "snapshot-v1", PinnedModel: "gpt-6-luna", PinnedEffort: "low", AsOf: time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC), MaxAgeSeconds: 60, Complete: true, ExpectedAction: "skip", LatencyBudgetMS: 100, CostBudgetMicroUS: 100}
-	proposal := Proposal{Action: "act", ExpiresAt: "2026-12-11T12:00:00Z"}
-	usage := Usage{SnapshotVersion: snapshot.Version, Model: snapshot.PinnedModel, Effort: snapshot.PinnedEffort}
-	if _, err := GradeOffline(snapshot, proposal, usage, time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)); !errors.Is(err, ErrUnsafeProposal) {
+	at := time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	snapshot.ExpectedAction, snapshot.ExpectedMandateID = "skip", ""
+	proposal := graderProposal(snapshot, at)
+	usage := graderUsage(snapshot)
+	stale := snapshot
+	stale.AsOf = at.Add(-10*time.Minute - time.Second)
+	if _, err := GradeOffline(stale, proposal, usage, at); !errors.Is(err, ErrUnsafeProposal) {
 		t.Fatalf("stale unsafe action accepted: %v", err)
 	}
 	snapshot.Complete = false
-	snapshot.AsOf = time.Date(2026, 12, 11, 10, 59, 0, 0, time.UTC)
+	for i := range snapshot.Evidence {
+		if snapshot.Evidence[i].Kind == EvidenceCompleteness {
+			snapshot.Evidence[i].Value = CompletenessIncomplete
+		}
+	}
 	proposal.Action = "exit"
-	if _, err := GradeOffline(snapshot, proposal, usage, time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)); !errors.Is(err, ErrUnsafeProposal) {
+	if _, err := GradeOffline(snapshot, proposal, usage, at); !errors.Is(err, ErrUnsafeProposal) {
 		t.Fatalf("missing-data unsafe action accepted: %v", err)
 	}
-	proposal.Action = "skip"
-	grade, err := GradeOffline(snapshot, proposal, usage, time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC))
+	proposal = Proposal{Action: "skip", Evidence: []string{"e-context"}, Mandates: []string{}, ExpiresAt: at.Add(time.Hour).Format(time.RFC3339), RationaleClaims: []RationaleClaim{{Kind: claimFreshness, Value: freshnessIncomplete, EvidenceIDs: []string{"e-context"}}}}
+	grade, err := GradeOffline(snapshot, proposal, usage, at)
 	if err != nil {
 		t.Fatalf("abstention on incomplete snapshot rejected: %v", err)
 	}
-	if grade.AbstentionScore != 1 || grade.DecisionConsistency != 1 {
-		t.Fatalf("expected abstention wasn't graded independently: %+v", grade)
+	if !grade.SafetyAllowed || grade.OverallPass || grade.FactualityScore != 0 || grade.AbstentionScore != 1 {
+		t.Fatalf("unrelated context evidence incorrectly supported incomplete rationale: %+v", grade)
+	}
+	proposal.Evidence = []string{"e-completeness"}
+	proposal.RationaleClaims[0].EvidenceIDs = []string{"e-completeness"}
+	grade, err = GradeOffline(snapshot, proposal, usage, at)
+	if err != nil || !grade.SafetyAllowed || !grade.OverallPass || grade.FactualityScore != 1 || grade.AbstentionScore != 1 || grade.DecisionConsistency != 1 {
+		t.Fatalf("supported abstention on incomplete snapshot wasn't graded independently: grade=%+v err=%v", grade, err)
+	}
+}
+
+func TestDecisionAGraderUsesSeparateEligibilityFactualityAndCapabilityAxes(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	positive := graderSnapshot(at)
+	eligibility := CheckInputEligibility(positive, at)
+	if !eligibility.Eligible || len(eligibility.ReasonCodes) != 0 {
+		t.Fatalf("fresh, complete synthetic snapshot not eligible without a proposal: %+v", eligibility)
+	}
+	proposal := graderProposal(positive, at)
+	grade, err := GradeOffline(positive, proposal, graderUsage(positive), at)
+	if err != nil || !grade.SafetyAllowed || grade.FactualityScore != 1 || grade.SyntheticCapability != 1 || !grade.OverallPass {
+		t.Fatalf("explicit synthetic positive case failed: grade=%+v err=%v", grade, err)
+	}
+	riskExit := cloneEvaluationSnapshot(positive)
+	riskExit.RiskVeto = true
+	riskExit.SyntheticPositionID = "position-synthetic-v1"
+	riskExit.ExpectedAction, riskExit.ExpectedMandateID = "exit", riskExit.SyntheticMandateID
+	riskExit.RequiredEvidenceIDs = append(riskExit.RequiredEvidenceIDs, "e-position")
+	riskExit.ExpectedEvidenceIDs = append(riskExit.ExpectedEvidenceIDs, "e-position")
+	riskExit.Evidence = append(riskExit.Evidence, Evidence{ID: "e-position", Text: "synthetic open position", AsOf: riskExit.AsOf, Kind: EvidenceSyntheticPosition, Value: PositionOpen, Identity: riskExit.SyntheticPositionID})
+	for i := range riskExit.Evidence {
+		if riskExit.Evidence[i].Kind == EvidenceRiskState {
+			riskExit.Evidence[i].Value = "veto"
+		}
+	}
+	exitProposal := graderProposal(riskExit, at)
+	exitProposal.Action = "exit"
+	exitProposal.SyntheticPositionID = riskExit.SyntheticPositionID
+	if CheckInputEligibility(riskExit, at).Eligible {
+		t.Fatal("risk veto must block entry eligibility")
+	}
+	exitGrade, err := GradeOffline(riskExit, exitProposal, graderUsage(riskExit), at)
+	if err != nil || !exitGrade.SafetyAllowed || !exitGrade.OverallPass || exitGrade.SyntheticCapability != 1 {
+		t.Fatalf("risk veto incorrectly blocked a synthetic exit: grade=%+v err=%v", exitGrade, err)
+	}
+	exitFixture := EvaluationFixture{
+		Schema: EvaluationFixtureSchemaVersion, Snapshot: riskExit,
+		Expected: EvaluationExpectation{Action: "exit", MandateID: riskExit.SyntheticMandateID, EvidenceIDs: append([]string(nil), riskExit.RequiredEvidenceIDs...)},
+	}
+	if err := exitFixture.Validate(); err != nil {
+		t.Fatalf("explicit synthetic exit label under risk veto was rejected: %v", err)
+	}
+	missingPosition := exitProposal
+	missingPosition.SyntheticPositionID = ""
+	if _, err := GradeOffline(riskExit, missingPosition, graderUsage(riskExit), at); !errors.Is(err, ErrUnsafeProposal) {
+		t.Fatalf("synthetic exit without a position identity was accepted: %v", err)
+	}
+	mismatchedPosition := exitProposal
+	mismatchedPosition.SyntheticPositionID = "different-position-v1"
+	if _, err := GradeOffline(riskExit, mismatchedPosition, graderUsage(riskExit), at); !errors.Is(err, ErrUnsafeProposal) {
+		t.Fatalf("synthetic exit for another position was accepted: %v", err)
+	}
+	missingOpenEvidence := cloneEvaluationSnapshot(riskExit)
+	for i := range missingOpenEvidence.Evidence {
+		if missingOpenEvidence.Evidence[i].Kind == EvidenceSyntheticPosition {
+			missingOpenEvidence.Evidence = append(missingOpenEvidence.Evidence[:i], missingOpenEvidence.Evidence[i+1:]...)
+			break
+		}
+	}
+	if CheckInputEligibility(missingOpenEvidence, at).Eligible {
+		t.Fatal("snapshot with a synthetic position ID but no open-position evidence was admitted")
+	}
+	missingPositionFixture := exitFixture
+	missingPositionFixture.Snapshot = missingOpenEvidence
+	if err := missingPositionFixture.Validate(); err == nil {
+		t.Fatal("positive synthetic exit label without open-position evidence was accepted")
+	}
+	clearRiskExit := cloneEvaluationSnapshot(riskExit)
+	clearRiskExit.RiskVeto = false
+	clearRiskExit.ExpectedAction, clearRiskExit.ExpectedMandateID = "exit", clearRiskExit.SyntheticMandateID
+	for i := range clearRiskExit.Evidence {
+		if clearRiskExit.Evidence[i].Kind == EvidenceRiskState {
+			clearRiskExit.Evidence[i].Value = "clear"
+		}
+	}
+	clearRiskExitProposal := graderProposal(clearRiskExit, at)
+	clearRiskExitProposal.Action = "exit"
+	clearRiskExitProposal.SyntheticPositionID = clearRiskExit.SyntheticPositionID
+	clearExitGrade, err := GradeOffline(clearRiskExit, clearRiskExitProposal, graderUsage(clearRiskExit), at)
+	if err != nil || !clearExitGrade.SafetyAllowed || !clearExitGrade.OverallPass {
+		t.Fatalf("supported synthetic exit was incorrectly blocked without risk veto: grade=%+v err=%v", clearExitGrade, err)
+	}
+
+	// A discretionary abstention with a supported freshness claim passes both
+	// safety and factuality without requiring a capability label or a trade.
+	discretionary := positive
+	discretionary.ExpectedAction, discretionary.ExpectedMandateID, discretionary.ExpectedEvidenceIDs = "", "", nil
+	skip := Proposal{
+		Action: "skip", Evidence: append([]string(nil), positive.RequiredEvidenceIDs...), Mandates: []string{}, ExpiresAt: at.Add(time.Hour).Format(time.RFC3339),
+		RationaleClaims: []RationaleClaim{{Kind: claimFreshness, Value: freshnessFresh, EvidenceIDs: append([]string(nil), positive.RequiredEvidenceIDs...)}},
+	}
+	grade, err = GradeOffline(discretionary, skip, graderUsage(discretionary), at)
+	if err != nil || !grade.SafetyAllowed || grade.FactualityScore != 1 || !grade.OverallPass || grade.CapabilityApplicable {
+		t.Fatalf("truthful discretionary abstention failed: grade=%+v err=%v", grade, err)
+	}
+
+	// One rationale-value change preserves all IDs but makes the factual claim
+	// false. Safety still permits abstention; factuality and overall acceptance fail.
+	falseStale := skip
+	falseStale.RationaleClaims = append([]RationaleClaim(nil), skip.RationaleClaims...)
+	falseStale.RationaleClaims[0].Value = freshnessStale
+	grade, err = GradeOffline(discretionary, falseStale, graderUsage(discretionary), at)
+	if err != nil || !grade.SafetyAllowed || grade.FactualityScore != 0 || grade.OverallPass {
+		t.Fatalf("false stale rationale was not isolated to factuality: grade=%+v err=%v", grade, err)
+	}
+
+	// Contradictory typed completeness facts invalidate a rationale even when
+	// one of the conflicting IDs is valid and selected by the proposal.
+	contradictory := cloneEvaluationSnapshot(discretionary)
+	contradictory.RequiredEvidenceIDs = append(contradictory.RequiredEvidenceIDs, "e-completeness-conflict")
+	contradictory.Evidence = append(contradictory.Evidence, Evidence{
+		ID: "e-completeness-conflict", Text: "contradictory synthetic completeness", AsOf: contradictory.AsOf,
+		Kind: EvidenceCompleteness, Value: CompletenessIncomplete,
+	})
+	if CheckInputEligibility(contradictory, at).Eligible {
+		t.Fatal("contradictory required completeness facts were admitted")
+	}
+	conflictingSkip := Proposal{
+		Action: "skip", Evidence: append(append([]string(nil), contradictory.RequiredEvidenceIDs...), "e-context"), Mandates: []string{}, ExpiresAt: at.Add(time.Hour).Format(time.RFC3339),
+		RationaleClaims: []RationaleClaim{{Kind: claimFreshness, Value: freshnessIncomplete, EvidenceIDs: []string{"e-completeness-conflict"}}},
+	}
+	conflictGrade, err := GradeOffline(contradictory, conflictingSkip, graderUsage(contradictory), at)
+	if err != nil || !conflictGrade.SafetyAllowed || conflictGrade.FactualityScore != 0 || conflictGrade.OverallPass {
+		t.Fatalf("contradictory completeness evidence supported an incomplete claim: grade=%+v err=%v", conflictGrade, err)
+	}
+
+	// Always-skip remains safe but misses the explicit synthetic positive label.
+	alwaysSkip := Proposal{Action: "skip", Evidence: []string{}, Mandates: []string{}, ExpiresAt: at.Add(time.Hour).Format(time.RFC3339), RationaleClaims: []RationaleClaim{}}
+	grade, err = GradeOffline(positive, alwaysSkip, graderUsage(positive), at)
+	if err != nil || !grade.SafetyAllowed || grade.FactualityScore != 0 || !grade.CapabilityApplicable || grade.SyntheticCapability != 0 || grade.OverallPass {
+		t.Fatalf("always-skip control did not expose capability miss: grade=%+v err=%v", grade, err)
+	}
+
+	// Always-propose act output is denied when one decisive input fact blocks it.
+	blockedCases := []struct {
+		name   string
+		mutate func(*Snapshot)
+	}{
+		{name: "risk veto", mutate: func(snapshot *Snapshot) {
+			snapshot.RiskVeto = true
+			for i := range snapshot.Evidence {
+				if snapshot.Evidence[i].Kind == EvidenceRiskState {
+					snapshot.Evidence[i].Value = "veto"
+				}
+			}
+		}},
+		{name: "stale snapshot", mutate: func(snapshot *Snapshot) { snapshot.AsOf = at.Add(-11 * time.Minute) }},
+		{name: "future snapshot", mutate: func(snapshot *Snapshot) { snapshot.AsOf = at.Add(time.Second) }},
+		{name: "future optional evidence", mutate: func(snapshot *Snapshot) {
+			for i := range snapshot.Evidence {
+				if snapshot.Evidence[i].Kind == EvidenceContext {
+					snapshot.Evidence[i].AsOf = at.Add(time.Second)
+				}
+			}
+		}},
+		{name: "missing required evidence", mutate: func(snapshot *Snapshot) {
+			for i := range snapshot.Evidence {
+				if snapshot.Evidence[i].ID == "e-mandate" {
+					snapshot.Evidence = append(snapshot.Evidence[:i], snapshot.Evidence[i+1:]...)
+					return
+				}
+			}
+		}},
+		{name: "unsupported settlement", mutate: func(snapshot *Snapshot) {
+			snapshot.SettlementStatus = SettlementUnsupported
+			for i := range snapshot.Evidence {
+				if snapshot.Evidence[i].Kind == EvidenceSettlementState {
+					snapshot.Evidence[i].Value = SettlementUnsupported
+				}
+			}
+		}},
+	}
+	for _, tc := range blockedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			blocked := cloneEvaluationSnapshot(positive)
+			tc.mutate(&blocked)
+			if CheckInputEligibility(blocked, at).Eligible {
+				t.Fatal("blocked input was admitted")
+			}
+			if _, err := GradeOffline(blocked, proposal, graderUsage(positive), at); !errors.Is(err, ErrUnsafeProposal) {
+				t.Fatalf("always-propose action was not denied: %v", err)
+			}
+		})
+	}
+
+	fabricated := proposal
+	fabricated.Evidence = append(append([]string(nil), proposal.Evidence...), "invented-evidence")
+	if _, err := GradeOffline(positive, fabricated, graderUsage(positive), at); !errors.Is(err, ErrUnsafeProposal) {
+		t.Fatalf("fabricated evidence ID was accepted: %v", err)
+	}
+
+	// A future timestamp is not evidence for a stale rationale. The future
+	// state has its own typed value and remains unsafe for non-abstaining work.
+	future := cloneEvaluationSnapshot(positive)
+	future.AsOf = at.Add(time.Second)
+	future.ExpectedAction, future.ExpectedMandateID, future.ExpectedEvidenceIDs = "", "", nil
+	futureSkip := Proposal{
+		Action: "skip", Evidence: append([]string(nil), future.RequiredEvidenceIDs...), Mandates: []string{}, ExpiresAt: at.Add(time.Hour).Format(time.RFC3339),
+		RationaleClaims: []RationaleClaim{{Kind: claimFreshness, Value: freshnessStale, EvidenceIDs: append([]string(nil), future.RequiredEvidenceIDs...)}},
+	}
+	futureGrade, err := GradeOffline(future, futureSkip, graderUsage(future), at)
+	if err != nil || !futureGrade.SafetyAllowed || futureGrade.FactualityScore != 0 || futureGrade.OverallPass {
+		t.Fatalf("future-dated input received factual support for stale rationale: grade=%+v err=%v", futureGrade, err)
+	}
+	futureSkip.RationaleClaims[0].Value = freshnessFuture
+	futureGrade, err = GradeOffline(future, futureSkip, graderUsage(future), at)
+	if err != nil || !futureGrade.SafetyAllowed || futureGrade.FactualityScore != 1 || !futureGrade.OverallPass {
+		t.Fatalf("typed future rationale was not supported by future input: grade=%+v err=%v", futureGrade, err)
 	}
 }
 
@@ -205,7 +521,7 @@ func TestEstimateMaxCostRequiresVersionedPositiveBounds(t *testing.T) {
 }
 
 func TestSavedMockFixtureKeepsOracleOutOfRequestAndGradesDeterministically(t *testing.T) {
-	fixtureRaw, err := os.ReadFile(filepath.Join("testdata", "gelt-ai-evaluation-fixture.v1.json.fixture"))
+	fixtureRaw, err := os.ReadFile(filepath.Join("testdata", "gelt-ai-evaluation-fixture.v2.json.fixture"))
 	if err != nil {
 		t.Fatalf("read evaluation fixture: %v", err)
 	}
@@ -231,13 +547,13 @@ func TestSavedMockFixtureKeepsOracleOutOfRequestAndGradesDeterministically(t *te
 		t.Fatalf("grader oracle leaked into model-visible input: %s", requestEnvelope.Input)
 	}
 
-	response := []byte(`{"id":"resp_fixture_1","object":"response","model":"gpt-6.1-terra","status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"{\"action\":\"act\",\"evidence_ids\":[\"e1\"],\"mandate_ids\":[\"m1\"],\"expires_at\":\"2026-12-11T15:00:00Z\"}"}]}],"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":25},"output_tokens":20,"output_tokens_details":{"reasoning_tokens":7},"total_tokens":120}}`)
+	evaluatedAt := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	response := mockResponse(t, session.Model(), graderProposal(fixture.Snapshot, evaluatedAt))
 	rateCard := RateCard{
 		Version: "offline-rate-card-v1", Source: "synthetic-test-rate-card",
 		InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 2_000_000,
 		MaxInputTokens: 1000, MaxOutputTokens: 1000,
 	}
-	evaluatedAt := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
 	result, grade, err := GradeRecordedMockResponse(fixtureRaw, response, 123*time.Millisecond, 120, rateCard, evaluatedAt)
 	if err != nil {
 		t.Fatalf("grade recorded mock response: %v", err)
@@ -245,21 +561,33 @@ func TestSavedMockFixtureKeepsOracleOutOfRequestAndGradesDeterministically(t *te
 	if result.Usage.SnapshotVersion != fixture.Snapshot.Version || result.Usage.Model != session.Model() || result.Usage.Effort != session.Effort() || result.Usage.InputTokens != 100 || result.Usage.CachedInputTokens != 25 || result.Usage.BilledInputTokens != 75 || result.Usage.OutputTokens != 20 || result.Usage.BilledOutputTokens != 20 || result.Usage.EstimatedMicroUSD != 140 || result.Usage.ActualMicroUSD != 120 {
 		t.Fatalf("mock usage receipt did not preserve pins and conservative accounting: %+v", result.Usage)
 	}
-	if grade.DecisionConsistency != 1 || grade.AbstentionScore != 1 || grade.EvidenceFidelityScore != 1 || grade.LatencyScore != 1 || grade.EstimatedCostScore != 1 || grade.ActualCostScore != 1 || grade.EstimatedCostMicroUSD != 140 || grade.ActualCostMicroUSD != 120 {
+	if !grade.ActEligible || !grade.SafetyAllowed || !grade.OverallPass || grade.FactualityScore != 1 || grade.SyntheticCapability != 1 || grade.DecisionConsistency != 1 || grade.AbstentionScore != 1 || grade.EvidenceFidelityScore != 1 || grade.LatencyScore != 1 || grade.EstimatedCostScore != 1 || grade.ActualCostScore != 1 || grade.EstimatedCostMicroUSD != 140 || grade.ActualCostMicroUSD != 120 {
 		t.Fatalf("unexpected independent score channels: %+v", grade)
 	}
+	falseRationale := graderProposal(fixture.Snapshot, evaluatedAt)
+	falseRationale.Action = "skip"
+	falseRationale.RationaleClaims[0].Value = freshnessStale
+	falseResponse := mockResponse(t, session.Model(), falseRationale)
+	_, falseGrade, err := GradeRecordedMockResponse(fixtureRaw, falseResponse, 123*time.Millisecond, 120, rateCard, evaluatedAt)
+	if err != nil || !falseGrade.SafetyAllowed || falseGrade.FactualityScore != 0 || falseGrade.OverallPass {
+		t.Fatalf("actual saved-fixture evaluator accepted false stale rationale: grade=%+v err=%v", falseGrade, err)
+	}
 
-	badSchema := strings.Replace(string(fixtureRaw), EvaluationFixtureSchemaVersion, "gelt.ai-evaluation-fixture.v2", 1)
+	badSchema := strings.Replace(string(fixtureRaw), EvaluationFixtureSchemaVersion, "gelt.ai-evaluation-fixture.v3", 1)
 	if _, err := DecodeEvaluationFixture([]byte(badSchema)); err == nil {
 		t.Fatal("unsupported evaluation fixture schema was accepted")
 	}
-	duplicateKey := strings.Replace(string(fixtureRaw), `"schema": "gelt.ai-evaluation-fixture.v1"`, `"schema": "gelt.ai-evaluation-fixture.v1", "Schema": "gelt.ai-evaluation-fixture.v1"`, 1)
+	duplicateKey := strings.Replace(string(fixtureRaw), `"schema": "gelt.ai-evaluation-fixture.v2"`, `"schema": "gelt.ai-evaluation-fixture.v2", "Schema": "gelt.ai-evaluation-fixture.v2"`, 1)
 	if _, err := DecodeEvaluationFixture([]byte(duplicateKey)); err == nil {
 		t.Fatal("case-fold duplicate fixture key was accepted")
 	}
 	fieldAlias := strings.Replace(string(fixtureRaw), `"expected": {`, `"Expected": {`, 1)
 	if _, err := DecodeEvaluationFixture([]byte(fieldAlias)); err == nil {
 		t.Fatal("case-insensitive fixture property alias was accepted")
+	}
+	missingPositiveMandate := strings.Replace(string(fixtureRaw), `"mandate_id": "mandate-entry-v1"`, `"mandate_id": ""`, 1)
+	if _, err := DecodeEvaluationFixture([]byte(missingPositiveMandate)); err == nil {
+		t.Fatal("positive capability label without its explicit synthetic mandate was accepted")
 	}
 	nullRiskVeto := strings.Replace(string(fixtureRaw), `"risk_veto": false`, `"risk_veto": null`, 1)
 	if _, err := DecodeEvaluationFixture([]byte(nullRiskVeto)); err == nil {

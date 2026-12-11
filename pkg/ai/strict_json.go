@@ -43,16 +43,31 @@ func validateEvaluationFixtureShape(raw []byte) error {
 	}
 	snapshot, err := exactEvaluationObject(root["snapshot"],
 		"version", "pinned_model", "pinned_effort", "as_of", "max_age_seconds",
-		"complete", "risk_veto", "required_mandates", "evidence", "latency_budget_ms", "cost_budget_microusd")
+		"complete", "risk_veto", "required_mandates", "required_evidence_ids", "synthetic_mandate_id",
+		"synthetic_position_id", "settlement_identity", "settlement_status", "evidence", "latency_budget_ms", "cost_budget_microusd")
 	if err != nil {
 		return fmt.Errorf("invalid snapshot fields: %w", err)
 	}
-	expected, err := exactEvaluationObject(root["expected"], "action", "evidence_ids")
+	expected, err := exactEvaluationObject(root["expected"], "action", "mandate_id", "evidence_ids")
 	if err != nil {
 		return fmt.Errorf("invalid expected-label fields: %w", err)
 	}
-	if !isJSONArray(snapshot["required_mandates"]) || !isJSONArray(snapshot["evidence"]) || !isJSONArray(expected["evidence_ids"]) {
+	if !isJSONArray(snapshot["required_mandates"]) || !isJSONArray(snapshot["required_evidence_ids"]) ||
+		!isJSONArray(snapshot["evidence"]) || !isJSONArray(expected["evidence_ids"]) {
 		return errors.New("evaluation fixture list fields must be arrays")
+	}
+	for _, key := range []string{"version", "pinned_model", "pinned_effort", "as_of", "synthetic_mandate_id", "synthetic_position_id", "settlement_identity", "settlement_status"} {
+		if !isJSONString(snapshot[key]) {
+			return fmt.Errorf("evaluation fixture snapshot %q must be a string", key)
+		}
+	}
+	for _, key := range []string{"max_age_seconds", "latency_budget_ms", "cost_budget_microusd"} {
+		if !isJSONInteger(snapshot[key]) {
+			return fmt.Errorf("evaluation fixture snapshot %q must be an integer", key)
+		}
+	}
+	if !isJSONString(expected["action"]) || !isJSONString(expected["mandate_id"]) {
+		return errors.New("evaluation fixture expected action and mandate ID must be strings")
 	}
 	for _, key := range []string{"complete", "risk_veto"} {
 		value := string(bytes.TrimSpace(snapshot[key]))
@@ -65,8 +80,14 @@ func validateEvaluationFixtureShape(raw []byte) error {
 		return fmt.Errorf("invalid fixture evidence list: %w", err)
 	}
 	for _, item := range evidence {
-		if _, err := exactEvaluationObject(item, "id", "text"); err != nil {
+		fields, err := exactEvaluationObject(item, "id", "text", "as_of", "kind", "value", "identity")
+		if err != nil {
 			return fmt.Errorf("invalid fixture evidence fields: %w", err)
+		}
+		for _, key := range []string{"id", "text", "as_of", "kind", "value", "identity"} {
+			if !isJSONString(fields[key]) {
+				return fmt.Errorf("fixture evidence %q must be a string", key)
+			}
 		}
 	}
 	return nil
