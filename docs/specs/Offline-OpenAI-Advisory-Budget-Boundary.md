@@ -117,14 +117,22 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   supplied version/source, positive prices, and maximum input/output token
   bounds. It does not fetch, infer, or assume cache-discounted rates.
 - The developer-run synthetic budget/decision smoke is
-  `go test -count=1 -p 2 -run '^TestSyntheticBudgetDecisionSmoke$' -v ./pkg/ai`.
-  It exercises `Adapter.Evaluate` and the offline grader with temporary SQLite
-  state, then logs a content-free JSON receipt for an accepted mock proposal,
-  rejected unknown-settlement and stale-snapshot inputs, a retained
-  missing-receipt reservation across close/reopen, durable duplicate-ID rejection,
-  and a near-cap request denied
-  before mock transport. The harness has no provider, broker, order, credential,
-  or external-client dependency; it does not activate or submit the proposal.
+  `scripts/gelt-ai-budget-smoke`. It is intentionally separate from `cmd/gelt`:
+  the existing CLI binary imports broker/order and market-data routes. The
+  script pins the exact AI source, internal-test, and external-test inventories
+  and runs only the adapter, grader, strict JSON, evaluation fixture, and smoke
+  test source files. Its dependency check requires an exact non-standard
+  dependency allowlist and rejects standard HTTP/RPC/SMTP client packages;
+  `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, `GOENV=off`, and empty
+  `GOFLAGS` prevent module/toolchain downloads and ambient compiler overlays or
+  wrappers. It runs the actual `Adapter.Evaluate` smoke under `strace` and fails
+  on any traced socket/network syscall. A source or test inventory change fails
+  closed until the isolated file list is reviewed. This is a developer
+  diagnostic, not a new `gelt` operator command or trading action.
+  It logs a content-free JSON receipt for an accepted mock proposal, rejected
+  unknown-settlement and stale-snapshot inputs, retained missing-receipt state
+  across close/reopen, durable duplicate-ID rejection, and near-cap denial
+  before transport. It cannot activate or submit a proposal.
 
 ## Changed files
 
@@ -137,6 +145,7 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 - `pkg/store/sqlite.go`
 - `pkg/store/ai_budget.go`
 - `pkg/store/ai_budget_test.go`
+- `scripts/gelt-ai-budget-smoke`
 - `docs/ROADMAP.md`
 - `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
 
@@ -146,9 +155,9 @@ configured hard limit. That is why API dispatch stays disabled until a provider
 backstop is verified, while the local atomic ledger fails closed at its $90
 internal stop.
 
-## Current synthetic smoke verification
+## Base smoke verification (`bc141d13`)
 
-The developer-run entry point passed on Go 1.26.8:
+The base developer-run test entry point passed on Go 1.26.8:
 
 `GOTOOLCHAIN=local GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-smoke-cache go test -count=1 -p 2 -run '^TestSyntheticBudgetDecisionSmoke$' -v ./pkg/ai`
 
@@ -162,7 +171,22 @@ evidence text, prompts, or response content are included. The full `pkg/ai` test
 focused `pkg/ai` vet, the risk-veto-only synthetic exit regression, and
 `git diff --check` also passed on this smoke candidate.
 No full race/build, hosted CI, external API/provider client, or broker/order
-path was used for this follow-up; the task authorized only focused verification.
+path was used for the base smoke follow-up.
+
+## Current isolated command verification
+
+`scripts/gelt-ai-budget-smoke` passed on Go 1.26.8. Its receipt records the
+same synthetic outcomes above. Its exact non-standard dependency allowlist and
+standard network-client package check passed for the selected sources.
+`strace -f -e trace=network` observed no socket/network syscalls. The wrapper
+requires the system `strace` executable, stops if the `pkg/ai` source or either
+test inventory changes, and disables ambient Go environment flags as well as
+module/toolchain downloads. A second run with ambient
+`GOFLAGS=-toolexec=/nonexistent` and `GOENV=/nonexistent` also passed. It does
+not verify the full package suite, product CLI integration,
+provider dispatch, account pricing, billing, or the provider hard cap. No
+credentials, provider/broker clients, live account data, orders, hosted CI, or
+deployment were used.
 
 ## Prior adapter verification (base commit `67bcb3c3`)
 
