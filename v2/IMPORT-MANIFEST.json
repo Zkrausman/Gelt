@@ -376,7 +376,7 @@
       "upstreamSha256": "23c5f7e2a1ab1016141b2de1f0994db08accf40e8e1d58ae99bc3de732a33d50",
       "status": "modified",
       "path": "web/app/globals.css",
-      "sha256": "d597ce34fa833b60f2f0fc9a1c3f7f02478e4ddb62012482a8a1bbd93f21e14c",
+      "sha256": "977a55ccd1ec502c43bbdae1ceb48d67be14524cd8676d22a6468502afb8ca00",
       "reason": "Focused evidence workspace styles; M24 payoff, diagnostics, and horizontally scrollable stress tables."
     },
     {
@@ -4778,7 +4778,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/workspace-navigation.test.ts",
-      "sha256": "3c07051a196d2ba4f3dfad6fb6c95c867c45668f7b741b380d369281e59db702",
+      "sha256": "2a94d45cab644ed224e78dee4330edb8e5d4d87ecd457f68cac06c62d8b73f78",
       "reason": "Offline shared-navigation labels and current-route assertions, including M24, M32, and M36."
     },
     {
@@ -5098,8 +5098,8 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/app/manifest.ts",
-      "sha256": "7fd7ee38995a0f5d03e5218c893eae2b4c8f7e372c71c081e2638beb75b04e37",
-      "reason": "Declares Gelt standalone web app metadata and the owner-approved transparent PNG icon."
+      "sha256": "e1ec7095bde87860eb52e6ac96356ac2bfa3c2775257dd3f9100e24b95508eda",
+      "reason": "Declares Gelt standalone metadata and the square transparent install icon centered from owner-approved option #3 artwork."
     },
     {
       "upstreamPath": null,
@@ -5140,6 +5140,14 @@
       "path": "web/lib/paper-journal.test.ts",
       "sha256": "739759d03546b27a787ed573e9fa8daef39adc2a9631772d159b40d2713abb33",
       "reason": "M36 offline control schema and redaction regressions."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/public/icon-square.png",
+      "sha256": "db5cf17a919a8148106e7399cb27f6e96c4c60137b8f8297bc7be631d38b6d3e",
+      "reason": "Square transparent install icon centered from the exact owner-approved option #3 artwork."
     }
   ],
   "retiredLocalEntries": []
