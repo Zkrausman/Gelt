@@ -61,7 +61,9 @@ identified by the official Go vulnerability database and module metadata.
 - Hosted Gelt CI run [48702295703](https://github.com/Zkrausman/Gelt/actions/runs/48702295703)
   passed on that exact pre-receipt head. Its lint, govulncheck, build, tests,
   bounded numerical fuzz, and vet steps all completed successfully.
-- The receipt update changes this specification, so final review and a new
-  exact-head hosted CI run remain required before delivery. The full local race,
-  fuzz, vulnerability, vet, and build suites remain assigned to the exclusive
-  local verification slot.
+- Hosted Gelt CI run [48705340979](https://github.com/Zkrausman/Gelt/actions/runs/48705340979)
+  also passed on exact receipt commit `a1f538ee7fb7d846415fd8be732c30fc419ed0a4`.
+  Each step completed successfully. The final receipt commit still requires
+  exact-head review and hosted CI; PR #247 records the resulting final checks.
+- The full local race, fuzz, vulnerability, vet, and build suites remain
+  assigned to the exclusive local verification slot.
