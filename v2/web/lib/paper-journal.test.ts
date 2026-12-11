@@ -31,7 +31,32 @@ describe('M18 paper-runner control snapshot view', () => {
     expect(parseM18PaperControl(JSON.stringify({
       schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
       breaker_tripped: false, lockout_latched: false, reconciliation_pending: false,
-    }))).toMatchObject({ initialized: false, session_date: null, lockout_reason: null });
+    }))).toMatchObject({
+      initialized: false, session_date: null, breaker_tripped: null,
+      lockout_latched: null, lockout_reason: null, reconciliation_pending: null,
+    });
+  });
+
+  it('preserves a recorded operator lockout before account initialization', () => {
+    expect(parseM18PaperControl(JSON.stringify({
+      schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+      breaker_tripped: false, lockout_latched: true, lockout_reason: 'operator_kill_switch',
+      reconciliation_pending: false,
+    }))).toMatchObject({
+      initialized: false, breaker_tripped: null, lockout_latched: true,
+      lockout_reason: 'operator_kill_switch', reconciliation_pending: null,
+    });
+  });
+
+  it('preserves a recorded breaker trip before account initialization', () => {
+    expect(parseM18PaperControl(JSON.stringify({
+      schema_version: 1, initialized: false, updated_at: '2026-12-10T14:22:31Z',
+      breaker_tripped: true, lockout_latched: true, lockout_reason: 'breaker_tripped',
+      reconciliation_pending: false,
+    }))).toMatchObject({
+      initialized: false, breaker_tripped: true, lockout_latched: true,
+      lockout_reason: 'breaker_tripped', reconciliation_pending: null,
+    });
   });
 
   it.each([
@@ -43,6 +68,12 @@ describe('M18 paper-runner control snapshot view', () => {
     ['breaker lockout reason without tripped breaker', { ...validControl(), breaker_tripped: false }],
     ['pending state without an ID', { ...validControl(), pending_client_order_id: '' }],
     ['uninitialized state with account identity', { ...validControl(), initialized: false }],
+    ['pending reconciliation before initialization', {
+      ...validControl(), initialized: false, account_id: '', session_date: '',
+      day_start_equity_usd: 0, high_water_equity_usd: 0,
+      breaker_tripped: false, lockout_latched: false, lockout_reason: '',
+      reconciliation_pending: true, pending_client_order_id: 'PENDING-123',
+    }],
   ])('rejects %s', (_label, invalid) => {
     expect(() => parseM18PaperControl(JSON.stringify(invalid))).toThrow(OptionsDeskError);
   });

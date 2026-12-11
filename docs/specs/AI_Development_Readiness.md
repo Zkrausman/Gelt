@@ -12,7 +12,7 @@ The goal of this initiative is to establish centralized repository context files
 
 ### 2.1 AGENTS.md
 Located at the repository root, `AGENTS.md` provides explicit instructions for autonomous AI agents reading the repository. It codifies the following guardrails:
-*   **Go Requirement:** `go.mod` declares Go 1.25.0. Go CI uses 1.26.1.
+*   **Go Requirement:** The current `go.mod` declares Go 1.26.0; Go CI uses 1.26.12. The current minimum and pin are maintained through reviewed compatibility or security updates.
 *   **Concurrency:** Requires thread-safe metrics injection and state modification using `sync.RWMutex`.
 *   **Telemetry:** Enforces the Zero-Fake-Telemetry rule; no mock data on production endpoints.
 *   **Database:** Restricts the embedded SQLite database to a single connection (`SetMaxOpenConns(1)`).

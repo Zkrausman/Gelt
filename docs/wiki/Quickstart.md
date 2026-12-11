@@ -3,7 +3,7 @@
 ## Requirements
 
 - Linux for supported development and delivery.
-- Go 1.25.0 or newer (CI uses Go 1.26.11).
+- Go 1.26.0 or newer (CI uses Go 1.26.12).
 - Node.js 22 for the local V2 web workspace.
 
 ## Build the CLI

@@ -229,3 +229,42 @@ Focused verification passed:
 `go test -p 1 ./pkg/pricing -run 'TestCalculate(ClampsNegativeCallOnlyWithinCDFRoundoffEnvelope|NumericalTailErrorFailsClosed|AcceptsDeepOutOfTheMoneyCallWithinSupportedDomain)$' -count=1`.
 `git diff --check` passed. Hosted exact-head CI and fresh independent review
 are delivery gates for this follow-up.
+
+## Non-finite structure-market regression follow-up
+
+`validStructureMarket` rejects non-finite spot, maturity, rate, and dividend
+yield values, but the existing structure tests exercised only a NaN rate.
+`TestAnalyzeStructureRejectsNonFiniteMarketFields` adds deterministic NaN,
+positive-infinity, and negative-infinity cases for every market field. Each
+case requires `ErrModelDomain` and an empty analysis result, so invalid inputs
+cannot leak partial model or payoff output. This is test coverage only; pricing
+implementation remains unchanged.
+
+Focused verification passed:
+
+- `go test -p 1 ./pkg/pricing -run '^TestAnalyzeStructureRejectsNonFiniteMarketFields$' -count=1`
+- `go test -p 1 ./pkg/pricing -count=1`
+- `git diff --check`
+
+Hosted exact-head CI and fresh functional/adversarial reviews are required for
+this follow-up.
+
+## Bounded Greek sign and delta-range regression follow-up
+
+The existing 8,640-point deterministic pricing sweep asserted that each Greek
+was finite and that call/put sensitivities satisfied parity. It now also checks
+the model's sign and range invariants across the full bounded grid: call delta
+lies between zero and the dividend-discounted spot factor, put delta lies
+between its negative and zero, gamma and vega are nonnegative, call rho is
+nonnegative, and put rho is nonpositive. Delta bounds use the existing
+scale-aware property tolerance. These assertions extend coverage beyond the
+single reference case without changing production formulas.
+
+Changed files: `pkg/pricing/bounded_properties_test.go` and this specification.
+Focused verification command:
+
+```text
+go test -p 1 ./pkg/pricing -run '^TestBoundedPutCallParityAndFiniteGreeks$' -count=1
+```
+
+Exact-head hosted CI and independent review remain delivery gates.

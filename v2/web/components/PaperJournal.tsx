@@ -34,8 +34,9 @@ function LocalFile({ id, label, accept, maximum, onLoad, loaded, onClear }: {
   </div>;
 }
 
-function StateValue({ label, value }: { label: string; value: string | boolean }) {
-  return <div className={styles.stateValue}><dt>{label}</dt><dd>{typeof value === 'boolean' ? value ? 'Yes' : 'No' : value}</dd></div>;
+function StateValue({ label, value }: { label: string; value: string | boolean | null }) {
+  const display = value === null ? 'Not initialized' : typeof value === 'boolean' ? value ? 'Yes' : 'No' : value;
+  return <div className={styles.stateValue}><dt>{label}</dt><dd>{display}</dd></div>;
 }
 
 export default function PaperJournal() {
@@ -64,10 +65,10 @@ export default function PaperJournal() {
         <dl className={styles.stateGrid}>
           <StateValue label="Initialized" value={control.initialized} />
           <StateValue label="Snapshot updated at" value={control.updated_at} />
-          <StateValue label="Recorded session date" value={control.session_date ?? 'Unavailable'} />
+          <StateValue label="Recorded session date" value={control.session_date ?? (control.initialized ? 'Unavailable' : null)} />
           <StateValue label="Breaker tripped" value={control.breaker_tripped} />
           <StateValue label="Lockout latched" value={control.lockout_latched} />
-          <StateValue label="Lockout reason" value={control.lockout_reason?.replaceAll('_', ' ') ?? 'None recorded'} />
+          <StateValue label="Lockout reason" value={control.lockout_reason?.replaceAll('_', ' ') ?? (control.initialized ? 'None recorded' : null)} />
           <StateValue label="Reconciliation pending" value={control.reconciliation_pending} />
         </dl>
       </> : <p className={styles.empty}>No control snapshot loaded.</p>}
