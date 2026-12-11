@@ -1,7 +1,7 @@
 # Testing
 
-Supported delivery checks target Linux. The Go module declares Go 1.25.0; CI
-uses Go 1.26.11. From the repository root:
+Supported delivery checks target Linux. The Go module declares Go 1.26.0; CI
+uses Go 1.26.12. From the repository root:
 
 ```bash
 go test ./...
