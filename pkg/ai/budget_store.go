@@ -288,16 +288,17 @@ func (s *BudgetStore) recordKnownAIUsageOverrunLocked(ctx context.Context, id st
 }
 
 func (s *BudgetStore) persistKnownAIUsageOverrunLatch(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
-	var storedReserved int64
-	var status string
-	var storedActual sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT reserved_microusd, status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, id).Scan(&storedReserved, &status, &storedActual); err != nil {
-		return fmt.Errorf("verify reservation before durable AI overrun latch: %w", err)
-	}
-	if storedReserved != reservedMicroUSD || (status != "reserved" && status != "unknown") || (storedActual.Valid && storedActual.Int64 != actualMicroUSD) {
-		return errAIReservation
-	}
-	result, err := s.db.ExecContext(ctx, `INSERT INTO ai_budget_overrun_latches(reservation_id, reserved_microusd, actual_microusd) VALUES (?, ?, ?) ON CONFLICT(reservation_id) DO NOTHING`, id, reservedMicroUSD, actualMicroUSD)
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO ai_budget_overrun_latches(reservation_id, reserved_microusd, actual_microusd)
+		SELECT ?, ?, ?
+		WHERE EXISTS (
+			SELECT 1 FROM ai_budget_reservations
+			WHERE id = ? AND reserved_microusd = ?
+				AND status IN ('reserved', 'unknown')
+				AND (actual_microusd IS NULL OR actual_microusd = ?)
+		)
+		ON CONFLICT(reservation_id) DO NOTHING
+	`, id, reservedMicroUSD, actualMicroUSD, id, reservedMicroUSD, actualMicroUSD)
 	if err != nil {
 		return fmt.Errorf("persist durable AI overrun latch: %w", err)
 	}
@@ -310,6 +311,9 @@ func (s *BudgetStore) persistKnownAIUsageOverrunLatch(ctx context.Context, id st
 	}
 	var existingReserved, existingActual int64
 	if err := s.db.QueryRowContext(ctx, `SELECT reserved_microusd, actual_microusd FROM ai_budget_overrun_latches WHERE reservation_id = ?`, id).Scan(&existingReserved, &existingActual); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAIReservation
+		}
 		return fmt.Errorf("verify durable AI overrun latch: %w", err)
 	}
 	if existingReserved != reservedMicroUSD || existingActual != actualMicroUSD {

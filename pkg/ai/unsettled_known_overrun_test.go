@@ -1,9 +1,14 @@
 package ai
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,7 +84,8 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 func TestUnpersistedKnownOverrunBlocksColdProcess(t *testing.T) {
 	ctx := context.Background()
 	dec := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
-	path := filepath.Join(t.TempDir(), "triple-failure.db")
+	fixtureDir := newKnownOverrunFixtureDir(t)
+	path := filepath.Join(fixtureDir, knownOverrunChildDatabase)
 	original, closeOriginal := openKnownOverrunStore(t, path)
 	for _, q := range []string{
 		"CREATE TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
@@ -114,7 +120,8 @@ func TestUnpersistedKnownOverrunBlocksColdProcess(t *testing.T) {
 	if err := closeOriginal(); err != nil {
 		t.Fatal(err)
 	}
-	runKnownOverrunColdStartChild(t, path)
+	fixtureIdentity := writeKnownOverrunFixtureIdentity(t, fixtureDir)
+	runKnownOverrunColdStartChild(t, fixtureDir, fixtureIdentity)
 	db, _ := openKnownOverrunStore(t, path)
 	var januaryRows int
 	if err := db.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
@@ -122,20 +129,49 @@ func TestUnpersistedKnownOverrunBlocksColdProcess(t *testing.T) {
 	}
 }
 
+func TestKnownOverrunLatchRequiresMatchingReservation(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	db, _ := openKnownOverrunStore(t, filepath.Join(t.TempDir(), knownOverrunChildDatabase))
+	if err := db.reserveAIUsage(ctx, "first", 120, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.persistKnownAIUsageOverrunLatch(ctx, "first", 121, 122); !errors.Is(err, errAIReservation) {
+		t.Fatalf("mismatched reservation produced latch error=%v, want errAIReservation", err)
+	}
+	var latches int
+	if err := db.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_overrun_latches`).Scan(&latches); err != nil {
+		t.Fatal(err)
+	}
+	if latches != 0 {
+		t.Fatalf("mismatched reservation persisted %d overrun latches, want 0", latches)
+	}
+}
+
 const (
-	knownOverrunChildMode = "GELT_TEST_KNOWN_OVERRUN_CHILD"
-	knownOverrunChildDB   = "GELT_TEST_KNOWN_OVERRUN_DB"
+	knownOverrunChildMode     = "GELT_TEST_KNOWN_OVERRUN_CHILD"
+	knownOverrunChildDir      = "GELT_TEST_KNOWN_OVERRUN_FIXTURE_DIR"
+	knownOverrunChildIdentity = "GELT_TEST_KNOWN_OVERRUN_FIXTURE_ID"
+	knownOverrunChildDatabase = "known-overrun-fixture.sqlite"
+	knownOverrunFixtureMarker = ".gelt-known-overrun-fixture"
 )
 
 func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 	if os.Getenv(knownOverrunChildMode) != "run-fixed-b02-check" {
 		return
 	}
-	path := os.Getenv(knownOverrunChildDB)
-	if path == "" {
-		t.Fatal("cold-start fixture database path is missing")
+	directory := os.Getenv(knownOverrunChildDir)
+	identity := os.Getenv(knownOverrunChildIdentity)
+	path, err := validateKnownOverrunChildFixture(directory, identity)
+	if err != nil {
+		t.Fatalf("cold child rejected unsafe synthetic fixture: %v", err)
 	}
-	db, err := NewBudgetStore("file:" + path)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := verifyKnownOverrunChildFixture(ctx, path); err != nil {
+		t.Fatalf("cold child rejected synthetic fixture identity before mutation: %v", err)
+	}
+	db, err := NewBudgetStore(path)
 	if err != nil {
 		t.Fatalf("cold child could not open synthetic budget store: %v", err)
 	}
@@ -145,7 +181,7 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 		}
 	}()
 	jan := time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
-	if err := db.reserveAIUsage(context.Background(), "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
+	if err := db.reserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
 		t.Fatalf("cold January admission error=%v, want durable unresolved-overrun denial", err)
 	}
 	var reservationID string
@@ -162,7 +198,190 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 	}
 }
 
-func runKnownOverrunColdStartChild(t *testing.T, path string) {
+func TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture(t *testing.T) {
+	directory := newKnownOverrunFixtureDir(t)
+	path := filepath.Join(directory, knownOverrunChildDatabase)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE synthetic_sentinel (value TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := invokeKnownOverrunColdStartChild(t, directory, strings.Repeat("0", 64))
+	if err == nil || !bytes.Contains(output, []byte("fixture identity")) {
+		t.Fatalf("unmarked fixture child result err=%v output=%s, want fail-closed identity rejection", err, output)
+	}
+	readOnly, err := sql.Open("sqlite", knownOverrunReadOnlyDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := readOnly.Close(); err != nil {
+			t.Errorf("close unmarked fixture inspection: %v", err)
+		}
+	})
+	var sentinelTables, budgetTables int
+	if err := readOnly.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'synthetic_sentinel'`).Scan(&sentinelTables); err != nil {
+		t.Fatal(err)
+	}
+	if err := readOnly.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ai_budget_reservations', 'ai_budget_overrun_latches')`).Scan(&budgetTables); err != nil {
+		t.Fatal(err)
+	}
+	if sentinelTables != 1 || budgetTables != 0 {
+		t.Fatalf("unmarked child changed fixture before identity validation: sentinelTables=%d budgetTables=%d", sentinelTables, budgetTables)
+	}
+}
+
+func writeKnownOverrunFixtureIdentity(t *testing.T, directory string) string {
+	t.Helper()
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		t.Fatalf("could not create synthetic fixture identity: %v", err)
+	}
+	identity := hex.EncodeToString(token[:])
+	markerPath := filepath.Join(directory, knownOverrunFixtureMarker)
+	if err := os.WriteFile(markerPath, []byte(identity), 0o600); err != nil {
+		t.Fatalf("could not mark synthetic fixture directory: %v", err)
+	}
+	return identity
+}
+
+func newKnownOverrunFixtureDir(t *testing.T) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.Chmod(directory, 0o700); err != nil {
+		t.Fatalf("could not restrict synthetic fixture directory: %v", err)
+	}
+	return directory
+}
+
+func validateKnownOverrunChildFixture(directory, identity string) (string, error) {
+	if len(identity) != 64 {
+		return "", errors.New("invalid synthetic fixture identity")
+	}
+	if _, err := hex.DecodeString(identity); err != nil {
+		return "", errors.New("invalid synthetic fixture identity")
+	}
+	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
+		return "", errors.New("fixture directory must be an absolute clean path")
+	}
+	tempRoot := os.Getenv("TMPDIR")
+	if tempRoot == "" {
+		tempRoot = os.TempDir()
+	}
+	tempRoot, err := filepath.Abs(tempRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve test temporary root: %w", err)
+	}
+	directory, err = filepath.Abs(directory)
+	if err != nil {
+		return "", fmt.Errorf("resolve fixture directory: %w", err)
+	}
+	relative, err := filepath.Rel(tempRoot, directory)
+	if err != nil || relative == "." || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", errors.New("fixture directory is outside the parent test temporary root")
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(tempRoot)
+	if err != nil {
+		return "", fmt.Errorf("resolve test temporary root: %w", err)
+	}
+	resolvedDirectory, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return "", fmt.Errorf("resolve fixture directory: %w", err)
+	}
+	resolvedRelative, err := filepath.Rel(resolvedRoot, resolvedDirectory)
+	if err != nil || resolvedRelative == "." || resolvedRelative == ".." || strings.HasPrefix(resolvedRelative, ".."+string(filepath.Separator)) {
+		return "", errors.New("resolved fixture directory escaped the parent test temporary root")
+	}
+	current := tempRoot
+	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return "", fmt.Errorf("inspect fixture directory path: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", errors.New("fixture directory path contains a symlink")
+		}
+		if !info.IsDir() {
+			return "", errors.New("fixture directory path contains a non-directory component")
+		}
+	}
+	info, err := os.Lstat(directory)
+	if err != nil {
+		return "", fmt.Errorf("inspect fixture directory: %w", err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("fixture directory is not a private real directory (mode=%s)", info.Mode())
+	}
+	markerPath := filepath.Join(directory, knownOverrunFixtureMarker)
+	markerInfo, err := os.Lstat(markerPath)
+	if err != nil || !markerInfo.Mode().IsRegular() || markerInfo.Mode()&os.ModeSymlink != 0 || markerInfo.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("fixture identity marker is missing or unsafe")
+	}
+	marker, err := os.ReadFile(markerPath)
+	if err != nil || string(marker) != identity {
+		return "", errors.New("fixture identity marker does not match the parent")
+	}
+	path := filepath.Join(directory, knownOverrunChildDatabase)
+	databaseInfo, err := os.Lstat(path)
+	if err != nil || !databaseInfo.Mode().IsRegular() || databaseInfo.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("fixture database is missing or unsafe")
+	}
+	return path, nil
+}
+
+func verifyKnownOverrunChildFixture(ctx context.Context, path string) (resultErr error) {
+	db, err := sql.Open("sqlite", knownOverrunReadOnlyDSN(path))
+	if err != nil {
+		return fmt.Errorf("open fixture read-only: %w", err)
+	}
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close fixture preflight: %w", closeErr))
+		}
+	}()
+	if err := db.PingContext(ctx); err != nil {
+		return fmt.Errorf("read fixture identity: %w", err)
+	}
+	var reservations, latches, januaryRows int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_budget_reservations WHERE id = 'first' AND reserved_microusd = 120 AND status = 'reserved' AND actual_microusd IS NULL`).Scan(&reservations); err != nil {
+		return fmt.Errorf("read synthetic reservation identity: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_budget_overrun_latches WHERE reservation_id = 'first' AND reserved_microusd = 120 AND actual_microusd = 121`).Scan(&latches); err != nil {
+		return fmt.Errorf("read synthetic overrun identity: %w", err)
+	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+		return fmt.Errorf("read January fixture identity: %w", err)
+	}
+	if reservations != 1 || latches != 1 || januaryRows != 0 {
+		return fmt.Errorf("unexpected synthetic fixture state: reservations=%d latches=%d januaryRows=%d", reservations, latches, januaryRows)
+	}
+	return nil
+}
+
+func knownOverrunReadOnlyDSN(path string) string {
+	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	query := url.Values{}
+	query.Set("mode", "ro")
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+func runKnownOverrunColdStartChild(t *testing.T, directory, identity string) {
+	t.Helper()
+	output, err := invokeKnownOverrunColdStartChild(t, directory, identity)
+	if err != nil {
+		t.Fatalf("cold recovery child rejected the expected durable fence: %v\n%s", err, output)
+	}
+}
+
+func invokeKnownOverrunColdStartChild(t *testing.T, directory, identity string) ([]byte, error) {
 	t.Helper()
 	executable, err := os.Executable()
 	if err != nil {
@@ -174,15 +393,15 @@ func runKnownOverrunColdStartChild(t *testing.T, path string) {
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestUnpersistedKnownOverrunColdStartChild$")
 	cmd.Env = []string{
 		knownOverrunChildMode + "=run-fixed-b02-check",
-		knownOverrunChildDB + "=" + path,
+		knownOverrunChildDir + "=" + directory,
+		knownOverrunChildIdentity + "=" + identity,
+		"TMPDIR=" + os.TempDir(),
 	}
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("cold recovery child exceeded its fixed timeout: %s", output)
 	}
-	if err != nil {
-		t.Fatalf("cold recovery child rejected the expected durable fence: %v\n%s", err, output)
-	}
+	return output, err
 }
 
 func TestUnpersistedKnownOverrunLatchFailureWarnsRestart(t *testing.T) {
