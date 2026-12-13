@@ -6,6 +6,7 @@ import (
 
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"math/rand"
@@ -16,8 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"gelt/pkg/telemetry"
 
 	"gelt/pkg/notify"
 
@@ -40,6 +39,11 @@ import (
 )
 
 const Version = "v0.1.0"
+
+func tier3LockedOrderDenial(_ []string, stderr io.Writer) int {
+	fmt.Fprintln(stderr, robinhood.ErrTier3Locked)
+	return 1
+}
 
 // These two legacy previews always evaluate generated closes, even when their
 // symbol labels or synthetic price anchors come from user configuration.
@@ -1030,187 +1034,8 @@ func main() {
 			os.Exit(1)
 		}
 
-	case "buy":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: gelt buy <SYMBOL> [AMOUNT_USD]")
-			os.Exit(1)
-		}
-		symbol := strings.ToUpper(os.Args[2])
-		amountUsd := 10.00
-		if len(os.Args) >= 4 {
-			if val, err := strconv.ParseFloat(os.Args[3], 64); err == nil {
-				amountUsd = val
-			}
-		}
-
-		appCfg, _ := config.LoadAppConfig()
-		limits := risk.TestAccountRiskLimits(appCfg)
-		if err := limits.ValidateTrade(symbol, amountUsd, 50.00); err != nil {
-			fmt.Printf("RISK GOVERNANCE REJECTION: %v\n", err)
-			os.Exit(1)
-		}
-
-		basePrice := 450.0
-		switch symbol {
-		case "GOOGL":
-			basePrice = 182.67
-		case "TSLA":
-			basePrice = 253.82
-		case "QQQ":
-			basePrice = 449.86
-		case "SPY":
-			basePrice = 505.83
-		}
-
-		closes := generateSampleCloses(60, basePrice, time.Now().UnixNano()%10000)
-		summary, err := signals.EvaluateConfluence(symbol, closes)
-		if err != nil {
-			fmt.Printf("Error calculating signals for %s: %v\n", symbol, err)
-			os.Exit(1)
-		}
-
-		price := summary.LatestPrice
-		if price <= 0 {
-			price = basePrice
-		}
-		qty := amountUsd / price
-		adaptive := risk.GetAdaptiveRiskGuardrails(symbol, appCfg)
-
-		home, _ := os.UserHomeDir()
-		mcpPath := filepath.Join(home, ".gelt", "mcp.json")
-		mcpCfg, err := robinhood.LoadConfig(mcpPath)
-		if err != nil || mcpCfg == nil {
-			mcpCfg = &robinhood.MCPConfig{ServerURL: "https://agent.robinhood.com/mcp/trading"}
-		}
-
-		mcpRes, mcpErr := robinhood.ExecuteMCPOrder(mcpCfg, symbol, qty, amountUsd, "buy")
-		orderID := fmt.Sprintf("rh-%04x-%04x-%04x", rand.Intn(0xffff), rand.Intn(0xffff), rand.Intn(0xffff))
-		fillStatus := "SUBMITTED"
-		if mcpErr != nil {
-			fmt.Printf("NOTICE: Live MCP Dispatch Warning: %v\n", mcpErr)
-			fillStatus = "MCP_AUTH_REQUIRED"
-		} else if mcpRes != nil {
-			orderID = mcpRes.OrderID
-			fillStatus = mcpRes.Status
-		}
-
-		trade := thesis.TradeThesis{
-			ID:              fmt.Sprintf("trade-%s-%d", strings.ToLower(symbol), time.Now().Unix()),
-			Symbol:          symbol,
-			Side:            "buy",
-			AmountUSD:       amountUsd,
-			ConfluenceScore: summary.Score,
-			Bias:            string(summary.Bias),
-			Signals:         summary.SignalsTriggered,
-			Catalyst:        fmt.Sprintf("Automated 15-min scan setup (Score: %.1f)", summary.Score),
-			StopLossPct:     adaptive.StopLossPct,
-			TargetProfitPct: adaptive.TargetProfitPct,
-			OrderID:         orderID,
-			FillPrice:       price,
-			Quantity:        qty,
-			Status:          fillStatus,
-			Timestamp:       time.Now(),
-		}
-
-		journalPath := filepath.Join(home, ".gelt", "journals", "live_journal.json")
-		if err := thesis.SaveJournalEntry(journalPath, trade); err != nil {
-			fmt.Printf("Error saving trade thesis: %v\n", err)
-			os.Exit(1)
-		}
-
-		fmt.Println("================================================================================")
-		telemetry.GetLogger().LogTrade(context.Background(), telemetry.TradeTelemetryEvent{
-			Symbol:    symbol,
-			Action:    "BUY",
-			Quantity:  qty,
-			Price:     price,
-			Strategy:  trade.Catalyst,
-			Timestamp: time.Now(),
-		})
-		fmt.Println("================================================================================")
-		fmt.Printf("Robinhood MCP Endpoint: %s\n", mcpCfg.ServerURL)
-		fmt.Printf("Order Execution Status: %s (Order ID: %s)\n", fillStatus, orderID)
-		fmt.Println("--------------------------------------------------------------------------------")
-		rat, ev := trade.FormatSelfDoc()
-		fmt.Println(rat)
-		fmt.Println(ev)
-		fmt.Println("================================================================================")
-
-	case "sell":
-		if len(os.Args) < 3 {
-			fmt.Println("Usage: gelt sell <SYMBOL> [AMOUNT_USD]")
-			os.Exit(1)
-		}
-		symbol := strings.ToUpper(os.Args[2])
-		amountUsd := 10.00
-		if len(os.Args) >= 4 {
-			if val, err := strconv.ParseFloat(os.Args[3], 64); err == nil {
-				amountUsd = val
-			}
-		}
-
-		basePrice := 450.0
-		switch symbol {
-		case "QQQ":
-			basePrice = 449.86
-		case "SPY":
-			basePrice = 738.50
-		}
-
-		qty := amountUsd / basePrice
-
-		home, _ := os.UserHomeDir()
-		mcpPath := filepath.Join(home, ".gelt", "mcp.json")
-		mcpCfg, err := robinhood.LoadConfig(mcpPath)
-		if err != nil || mcpCfg == nil {
-			mcpCfg = &robinhood.MCPConfig{ServerURL: "https://agent.robinhood.com/mcp/trading"}
-		}
-
-		mcpRes, mcpErr := robinhood.ExecuteMCPOrder(mcpCfg, symbol, qty, amountUsd, "sell")
-		orderID := fmt.Sprintf("rh-%04x-%04x-%04x", rand.Intn(0xffff), rand.Intn(0xffff), rand.Intn(0xffff))
-		fillStatus := "SUBMITTED"
-		if mcpErr != nil {
-			fmt.Printf("NOTICE: Live MCP Dispatch Warning: %v\n", mcpErr)
-			fillStatus = "MCP_AUTH_REQUIRED"
-		} else if mcpRes != nil {
-			orderID = mcpRes.OrderID
-			fillStatus = mcpRes.Status
-		}
-
-		trade := thesis.TradeThesis{
-			ID:              fmt.Sprintf("trade-sell-%s-%d", strings.ToLower(symbol), time.Now().Unix()),
-			Symbol:          symbol,
-			Side:            "sell",
-			AmountUSD:       amountUsd,
-			ConfluenceScore: 100.0,
-			Bias:            "EXIT",
-			Signals:         []string{"Trailing Stop Triggered or Profit Target Reached"},
-			Catalyst:        "Position Exit Execution",
-			StopLossPct:     0.0,
-			TargetProfitPct: 0.0,
-			OrderID:         orderID,
-			FillPrice:       basePrice,
-			Quantity:        qty,
-			Status:          fillStatus,
-			Timestamp:       time.Now(),
-		}
-
-		journalPath := filepath.Join(home, ".gelt", "journals", "live_journal.json")
-		if err := thesis.SaveJournalEntry(journalPath, trade); err != nil {
-			fmt.Printf("Error saving trade thesis: %v\n", err)
-			os.Exit(1)
-		}
-
-		fmt.Println("================================================================================")
-		fmt.Printf("  GELT TRADE EXECUTION & THNEED SYNC (%s SELL)\n", symbol)
-		fmt.Println("================================================================================")
-		fmt.Printf("Robinhood MCP Endpoint: %s\n", mcpCfg.ServerURL)
-		fmt.Printf("Order Execution Status: %s (Order ID: %s)\n", fillStatus, orderID)
-		fmt.Println("--------------------------------------------------------------------------------")
-		rat, ev := trade.FormatSelfDoc()
-		fmt.Println(rat)
-		fmt.Println(ev)
-		fmt.Println("================================================================================")
+	case "buy", "sell":
+		os.Exit(tier3LockedOrderDenial(os.Args[2:], os.Stderr))
 
 	case "diagnose-causal-csv":
 		os.Exit(runDiagnoseCausalCSV(context.Background(), os.Args[2:], os.Stdout, os.Stderr))

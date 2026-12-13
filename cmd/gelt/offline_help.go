@@ -140,8 +140,8 @@ const otherCommandHelp = `  options-chain                        View offline op
   signals [SYMBOL]                     Show indicators and scores from generated demo closes
   scan [MIN_SCORE]                     Rank generated demo series using watchlist declarations
   monitor                              Check trailing stops and exit triggers for built-in sample positions
-  buy <SYMBOL> [AMOUNT_USD]            Execute risk-governed buy order & log thesis to Thneed
-  sell <SYMBOL> [AMOUNT_USD]           Execute sell/exit order & log thesis to Thneed
+  buy <SYMBOL> [AMOUNT_USD]            Disabled: Tier 3 order path is locked (tier3_locked)
+  sell <SYMBOL> [AMOUNT_USD]           Disabled: Tier 3 order path is locked (tier3_locked)
   test-suite                           Run pre-market diagnostic health checks
   health                               Run pre-market broker integration diagnostic checks
   thesis                               Display logged trade rationales and Thneed self-doc history

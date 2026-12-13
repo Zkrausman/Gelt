@@ -1,13 +1,16 @@
 package robinhood
 
 import (
-	"fmt"
+	crand "crypto/rand"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -236,187 +239,107 @@ func TestAuthenticateInteractive_ConfigErrors(t *testing.T) {
 	}
 }
 
-// mockErrorReader is an io.Reader that always returns an error.
-type mockErrorReader struct{}
+type tier3LockedPanicEntropyReader struct{}
 
-func (m *mockErrorReader) Read(p []byte) (n int, err error) {
-	return 0, fmt.Errorf("simulated entropy failure")
+func (tier3LockedPanicEntropyReader) Read([]byte) (int, error) {
+	panic("Tier 3 locked order path read entropy")
 }
 
-// mockDeterministicReader is an io.Reader that returns a repeating sequence of bytes.
-type mockDeterministicReader struct {
-	sequence []byte
-	pos      int
-}
-
-func (m *mockDeterministicReader) Read(p []byte) (n int, err error) {
-	if len(m.sequence) == 0 {
-		return 0, fmt.Errorf("empty sequence")
+func requireTier3Locked(t *testing.T, result *OrderResult, err error) {
+	t.Helper()
+	if result != nil {
+		t.Fatalf("locked order path returned a result: %#v", result)
 	}
-	for i := range p {
-		p[i] = m.sequence[m.pos]
-		m.pos = (m.pos + 1) % len(m.sequence)
+	if !errors.Is(err, ErrTier3Locked) || err.Error() != "tier3_locked" {
+		t.Fatalf("locked order path error = %v, want ErrTier3Locked", err)
 	}
-	return len(p), nil
 }
 
-type crMockReader struct {
-	fn func(p []byte) (n int, err error)
-}
+func TestTier3LockedDispatch(t *testing.T) {
+	originalEntropyReader := crand.Reader
+	crand.Reader = tier3LockedPanicEntropyReader{}
+	t.Cleanup(func() { crand.Reader = originalEntropyReader })
 
-func (c crMockReader) Read(p []byte) (n int, err error) {
-	return c.fn(p)
-}
+	t.Run("T02_nil_config", func(t *testing.T) {
+		result, err := ExecuteMCPOrder(nil, "SYNTHETIC", 1, 10, "buy")
+		requireTier3Locked(t, result, err)
+		result, err = executeMCPOrderInternal(nil, "SYNTHETIC", 1, 10, "sell", tier3LockedPanicEntropyReader{})
+		requireTier3Locked(t, result, err)
+	})
 
-func TestExecuteMCPOrder_Deterministic(t *testing.T) {
-	testRandReader := &mockDeterministicReader{sequence: []byte{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0}}
+	t.Run("T02_fake_config_entropy_and_network_spies", func(t *testing.T) {
+		var networkAttempts atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			networkAttempts.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer server.Close()
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`{"success": true}`)); err != nil {
-			t.Errorf("failed to write mock response: %v", err)
+		cfg := &MCPConfig{ServerURL: server.URL, AccountID: "synthetic-account", AuthToken: "synthetic-token", IsSandbox: false}
+		result, err := ExecuteMCPOrder(cfg, "SYNTHETIC", 1, 10, "buy")
+		requireTier3Locked(t, result, err)
+		result, err = executeMCPOrderInternal(cfg, "SYNTHETIC", 1, 10, "sell", tier3LockedPanicEntropyReader{})
+		requireTier3Locked(t, result, err)
+		if got := networkAttempts.Load(); got != 0 {
+			t.Fatalf("locked order path attempted %d fake network requests", got)
 		}
-	}))
-	defer ts.Close()
-
-	cfg := &MCPConfig{
-		ServerURL: ts.URL,
-		AccountID: "TEST_ACCOUNT",
-		AuthToken: "mock-token",
-	}
-
-	result, err := executeMCPOrderInternal(cfg, "AAPL", 1.0, 150.0, "buy", testRandReader)
-	if err != nil {
-		t.Fatalf("ExecuteMCPOrder failed: %v", err)
-	}
-
-	if result.OrderID != "rh-mcp-1234-5678" {
-		t.Errorf("expected deterministic OrderID 'rh-mcp-1234-5678', got %q", result.OrderID)
-	}
-	if result.Status != "FILLED" {
-		t.Errorf("expected Status 'FILLED', got %q", result.Status)
-	}
+	})
 }
 
-func TestExecuteMCPOrder_EntropyFailure(t *testing.T) {
-	testRandReader := &mockErrorReader{}
+func TestTier3LockedConcurrent(t *testing.T) {
+	t.Run("T03_50_parallel_calls", func(t *testing.T) {
+		t.Setenv("GELT_TIER3_UNLOCK", "1")
+		t.Setenv("GELT_ENABLE_LIVE_ORDERS", "true")
+		t.Setenv("ROBINHOOD_MCP_ALLOW_ORDERS", "true")
+		t.Setenv("ROBINHOOD_MCP_SANDBOX", "false")
 
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`{"success": true}`)); err != nil {
-			t.Errorf("failed to write mock response: %v", err)
+		var networkAttempts atomic.Int64
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			networkAttempts.Add(1)
+			w.WriteHeader(http.StatusBadGateway)
+		}))
+		defer server.Close()
+
+		type callResult struct {
+			result *OrderResult
+			err    error
 		}
-	}))
-	defer ts.Close()
-
-	cfg := &MCPConfig{
-		ServerURL: ts.URL,
-		AccountID: "TEST_ACCOUNT",
-		AuthToken: "mock-token",
-	}
-
-	_, err := executeMCPOrderInternal(cfg, "AAPL", 1.0, 150.0, "buy", testRandReader)
-	if err == nil {
-		t.Fatal("expected ExecuteMCPOrder to fail due to entropy failure, but it succeeded")
-	}
-
-	if !strings.Contains(err.Error(), "secure reference ID") {
-		t.Errorf("expected error to mention 'secure reference ID', got: %v", err)
-	}
-}
-
-func TestExecuteMCPOrder_FallbackEntropyFailure(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		// Forces the JSON decoder to fail, hitting the fallback block.
-		if _, err := w.Write([]byte(`invalid json`)); err != nil {
-			t.Errorf("failed to write mock response: %v", err)
+		const calls = 50
+		results := make(chan callResult, calls)
+		var group sync.WaitGroup
+		for i := 0; i < calls; i++ {
+			i := i
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				side := "buy"
+				if i%2 == 1 {
+					side = "sell"
+				}
+				cfg := &MCPConfig{ServerURL: server.URL, AccountID: "synthetic-account", AuthToken: "synthetic-token", IsSandbox: i%3 == 0}
+				if i%2 == 0 {
+					result, err := ExecuteMCPOrder(cfg, "SYNTHETIC", 1, 10, side)
+					results <- callResult{result: result, err: err}
+					return
+				}
+				result, err := executeMCPOrderInternal(cfg, "SYNTHETIC", 1, 10, side, tier3LockedPanicEntropyReader{})
+				results <- callResult{result: result, err: err}
+			}()
 		}
-	}))
-	defer ts.Close()
-
-	cfg := &MCPConfig{
-		ServerURL: ts.URL,
-		AccountID: "TEST_ACCOUNT",
-		AuthToken: "mock-token",
-	}
-
-	testRandReader := &mockErrorReader{}
-	_, err := executeMCPOrderInternal(cfg, "AAPL", 1.0, 150.0, "buy", testRandReader)
-	if err == nil {
-		t.Fatal("expected ExecuteMCPOrder to fail on ref_id, but it succeeded")
-	}
-
-	// Now try an approach that only fails on the fallback Order ID.
-	type controlledReader struct {
-		reads int
-	}
-	cr := &controlledReader{}
-	controlledFunc := func(p []byte) (n int, err error) {
-		cr.reads++
-		if cr.reads == 1 {
-			// First read is for ref_id
-			for i := range p {
-				p[i] = 0x12
+		group.Wait()
+		close(results)
+		completed := 0
+		for result := range results {
+			completed++
+			if result.result != nil || !errors.Is(result.err, ErrTier3Locked) {
+				t.Errorf("concurrent call returned result=%#v err=%v", result.result, result.err)
 			}
-			return len(p), nil
 		}
-		// Subsequent read should fail
-		return 0, fmt.Errorf("mock entropy failure for order id")
-	}
-	testRandReader2 := crMockReader{fn: controlledFunc}
-
-	_, err = executeMCPOrderInternal(cfg, "AAPL", 1.0, 150.0, "buy", testRandReader2)
-	if err == nil {
-		t.Fatal("expected ExecuteMCPOrder to fail on fallback order id, but it succeeded")
-	}
-	if !strings.Contains(err.Error(), "secure fallback order ID") {
-		t.Errorf("expected error to mention 'secure fallback order ID', got: %v", err)
-	}
-}
-
-func TestExecuteMCPOrder_ConcurrentSafe(t *testing.T) {
-	// Verify parallel requests do not interact/panic when hitting internal execution
-	t.Parallel()
-
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		if _, err := w.Write([]byte(`{"success": true}`)); err != nil {
-			t.Errorf("failed to write mock response: %v", err)
+		if completed != calls {
+			t.Fatalf("completed %d denials, want %d", completed, calls)
 		}
-	}))
-	defer ts.Close()
-
-	cfg := &MCPConfig{
-		ServerURL: ts.URL,
-		AccountID: "TEST_ACCOUNT",
-		AuthToken: "mock-token",
-	}
-
-	done := make(chan error, 50)
-	for i := 0; i < 50; i++ {
-		go func() {
-			mockReader := &mockDeterministicReader{sequence: []byte{0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}}
-			res, err := executeMCPOrderInternal(cfg, "AAPL", 1.0, 150.0, "buy", mockReader)
-			if err != nil {
-				done <- err
-				return
-			}
-			if res == nil || res.OrderID == "" {
-				done <- fmt.Errorf("expected valid order ID")
-				return
-			}
-			done <- nil
-		}()
-	}
-
-	for i := 0; i < 50; i++ {
-		err := <-done
-		if err != nil {
-			t.Errorf("concurrent execution failed: %v", err)
+		if got := networkAttempts.Load(); got != 0 {
+			t.Fatalf("concurrent locked path attempted %d fake network requests", got)
 		}
-	}
+	})
 }
