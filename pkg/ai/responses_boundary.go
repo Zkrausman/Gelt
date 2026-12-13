@@ -257,7 +257,8 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	}
 	result, err := DecodeMockResponse(raw, session, snapshot.Version, latency, actualCost)
 	if err != nil {
-		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("decode reserved mock Responses result: %w", err))
+		cause := fmt.Errorf("decode reserved mock Responses result: %w", err)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, actualCost, cause)
 	}
 	result.Usage.EstimatedMicroUSD, err = EstimateUsageCost(a.rateCard, result.Usage)
 	if err != nil {

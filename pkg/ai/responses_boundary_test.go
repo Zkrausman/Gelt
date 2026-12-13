@@ -518,6 +518,66 @@ func TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission(t *testing.T) {
 	}
 }
 
+func TestAdapterMalformedResponseKnownOverrunPausesAdmission(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	rateCard := knownOverrunRateCard()
+	maxCost, err := EstimateMaxCost(rateCard)
+	if err != nil || maxCost != 119 {
+		t.Fatalf("synthetic reservation=%d err=%v, want 119 microUSD", maxCost, err)
+	}
+	raw := mockEnvelope(t, session.Model(), []byte("not-json"))
+	if _, err := DecodeMockResponse(raw, session, snapshot.Version, time.Millisecond, 120); err == nil {
+		t.Fatal("malformed synthetic proposal unexpectedly decoded")
+	}
+	transport := &scriptedMockTransport{raw: raw, latency: time.Millisecond, actual: 120}
+	path := filepath.Join(t.TempDir(), "malformed-overrun.db")
+	budget, err := NewBudgetStore("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budgetOpen := true
+	t.Cleanup(func() {
+		if budgetOpen {
+			if err := budget.Close(); err != nil {
+				t.Errorf("close initial malformed-overrun budget store: %v", err)
+			}
+		}
+	})
+	adapter := newMockAdapter(transport, budget, rateCard)
+	adapter.now = func() time.Time { return at }
+	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "malformed-known-overrun")
+	if !errors.Is(evalErr, errAIUsageOverrun) {
+		t.Errorf("malformed response with known 120-over-119 cost error=%v, want overrun safety error", evalErr)
+	}
+	if result.ReservationID != "malformed-known-overrun" || result.Proposal.Action != "" {
+		t.Errorf("malformed overrun returned a proposal or lost request identity: %+v", result)
+	}
+	assertKnownOverrunLedger(t, budget, "malformed-known-overrun")
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "malformed-follow-up"); !errors.Is(err, errAIBudgetPaused) {
+		t.Errorf("follow-up after malformed known overrun error=%v, want durable budget pause", err)
+	}
+	if calls := transport.calls.Load(); calls != 1 {
+		t.Errorf("follow-up after malformed overrun reached mock transport; calls=%d, want 1", calls)
+	}
+	if err := budget.Close(); err != nil {
+		t.Fatal(err)
+	}
+	budgetOpen = false
+
+	reopened := openAIBudgetStore(t, path)
+	assertKnownOverrunLedger(t, reopened, "malformed-known-overrun")
+	reopenedAdapter := newMockAdapter(transport, reopened, rateCard)
+	reopenedAdapter.now = func() time.Time { return at }
+	if _, err := reopenedAdapter.Evaluate(context.Background(), session, snapshot, "malformed-reopened-follow-up"); !errors.Is(err, errAIBudgetPaused) {
+		t.Errorf("reopened follow-up after malformed overrun error=%v, want durable budget pause", err)
+	}
+	if calls := transport.calls.Load(); calls != 1 {
+		t.Errorf("reopened follow-up reached mock transport; calls=%d, want 1", calls)
+	}
+}
+
 func TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause(t *testing.T) {
 	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	snapshot := graderSnapshot(at)
