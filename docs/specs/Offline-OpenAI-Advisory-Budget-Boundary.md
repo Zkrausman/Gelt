@@ -67,8 +67,10 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   when it does not match the synthetic expected-action label. `GradeOffline`
   rejects `act` under a risk veto and permits `exit` only with matching
   evidence for an open synthetic position.
-- The package-private AI `BudgetStore` persists conservative gross reservations
-  in integer microUSD under a fixed $90/month UTC calendar cap. Reservation
+- The AI `BudgetStore` type and constructor are exported from `pkg/ai` for
+  opening and closing the ledger; its mutation methods remain package-private.
+  It persists conservative gross reservations in integer microUSD under a
+  fixed $90/month UTC calendar cap. Reservation
   admission is atomic across independent `BudgetStore` instances, and receipt
   insertion is unique per reservation.
   Retries use distinct IDs;
@@ -256,8 +258,9 @@ The same environment with `go vet -p 2 ./pkg/ai ./pkg/store ./pkg/portfolio ./pk
 
 The known-overrun regressions cover actual cost beyond the reservation despite
 out-of-card token counts, malformed proposal decoding, or a transport error.
-Each withholds a proposal, preserves the unresolved charge, and prevents
-follow-up transport on the same or reopened store. Their focused command passed
+Each withholds a proposal, records the known actual cost, and prevents
+follow-up transport on the same or reopened store. Successful reconciliation
+marks the reservation settled and pauses admission. Their focused command passed
 offline with `-p 1`; the guarded smoke above also exercises the malformed and
 transport-error cases under its network syscall trace.
 
