@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"time"
-
-	"gelt/pkg/store"
 )
 
 var (
@@ -203,7 +201,7 @@ type providerTransport interface {
 type Adapter struct {
 	transport MockTransport
 	provider  providerTransport
-	budget    *store.Store
+	budget    *BudgetStore
 	rateCard  RateCard
 	now       func() time.Time
 }
@@ -211,7 +209,7 @@ type Adapter struct {
 // NewMockAdapter creates an offline adapter. It cannot be configured with an
 // external transport; each evaluation requires a durable budget store and a
 // versioned rate card before the sealed mock transport can be called.
-func NewMockAdapter(transport MockTransport, budget *store.Store, rateCard RateCard) Adapter {
+func NewMockAdapter(transport MockTransport, budget *BudgetStore, rateCard RateCard) Adapter {
 	return Adapter{transport: transport, budget: budget, rateCard: rateCard, now: time.Now}
 }
 
@@ -249,7 +247,7 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if err != nil {
 		return MockResult{}, err
 	}
-	if err := a.budget.ReserveAIUsage(ctx, requestID, maxCost, evaluatedAt); err != nil {
+	if err := a.budget.reserveAIUsage(ctx, requestID, maxCost, evaluatedAt); err != nil {
 		return MockResult{}, fmt.Errorf("reserve worst-case AI gross usage: %w", err)
 	}
 	reservation := MockResult{ReservationID: requestID}
@@ -268,7 +266,7 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	}
 	result.ReservationID = requestID
 	recordedAt := a.now()
-	receipt := store.AIUsageReceipt{
+	receipt := aiUsageReceipt{
 		ReservationID: requestID, SnapshotVersion: result.Usage.SnapshotVersion,
 		Model: result.Usage.Model, Effort: result.Usage.Effort,
 		LatencyMillis: result.Usage.LatencyMillis, InputTokens: result.Usage.InputTokens,
@@ -278,14 +276,14 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	}
 	var liabilityErr error
 	if result.Usage.ActualMicroUSD > maxCost {
-		liabilityErr = a.budget.RecordKnownAIUsageOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD)
+		liabilityErr = a.budget.recordKnownAIUsageOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD)
 	}
-	if err := recordValidatedAIUsage(ctx, a.budget, receipt, result.Usage.ActualMicroUSD, recordedAt); err != nil {
+	if err := a.budget.recordValidatedAIUsage(ctx, receipt, result.Usage.ActualMicroUSD, recordedAt); err != nil {
 		cause := fmt.Errorf("record reserved mock usage: %w", err)
 		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD, cause)
 	}
-	if err := a.budget.ReconcileAIUsage(ctx, requestID, result.Usage.ActualMicroUSD, a.now()); err != nil {
-		if errors.Is(err, store.ErrAIUsageOverrun) {
+	if err := a.budget.reconcileAIUsage(ctx, requestID, result.Usage.ActualMicroUSD, a.now()); err != nil {
+		if errors.Is(err, errAIUsageOverrun) {
 			return reservation, fmt.Errorf("mock actual gross usage exceeded reservation; admission paused: %w", err)
 		}
 		return reservation, errors.Join(liabilityError("record known mock overrun liability", liabilityErr), fmt.Errorf("reconcile reserved mock gross usage: %w", err))
@@ -300,9 +298,9 @@ func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, reque
 	if actualCost <= reservedCost {
 		return a.retainUnknown(ctx, requestID, cause)
 	}
-	liabilityErr := a.budget.RecordKnownAIUsageOverrun(ctx, requestID, reservedCost, actualCost)
-	reconcileErr := a.budget.ReconcileAIUsage(ctx, requestID, actualCost, a.now())
-	if errors.Is(reconcileErr, store.ErrAIUsageOverrun) {
+	liabilityErr := a.budget.recordKnownAIUsageOverrun(ctx, requestID, reservedCost, actualCost)
+	reconcileErr := a.budget.reconcileAIUsage(ctx, requestID, actualCost, a.now())
+	if errors.Is(reconcileErr, errAIUsageOverrun) {
 		return errors.Join(cause, fmt.Errorf("known mock usage overrun recorded; admission paused: %w", reconcileErr))
 	}
 	if reconcileErr != nil {
@@ -319,7 +317,7 @@ func liabilityError(label string, err error) error {
 }
 
 func (a Adapter) retainUnknown(ctx context.Context, requestID string, cause error) error {
-	if err := a.budget.MarkAIUsageUnknown(ctx, requestID); err != nil {
+	if err := a.budget.markAIUsageUnknown(ctx, requestID); err != nil {
 		return errors.Join(cause, fmt.Errorf("retain AI reservation after uncertain outcome: %w", err))
 	}
 	return cause

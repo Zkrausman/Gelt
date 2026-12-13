@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"gelt/pkg/store"
 )
 
 // A recoverable known-overrun marker must block new admissions after reopening
@@ -24,7 +22,7 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 		"CREATE TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
 		"CREATE TRIGGER fail_pause BEFORE UPDATE ON main.ai_budget_admission_state BEGIN SELECT RAISE(ABORT,'mock settlement failed'); END",
 	} {
-		if _, err := aiTestDB(t, original).Exec(q); err != nil {
+		if _, err := original.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -43,32 +41,32 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	a := NewMockAdapter(first, original, rate)
 	a.now = func() time.Time { return dec }
 	result, err := a.Evaluate(ctx, session, snap, "first")
-	if err == nil || !strings.Contains(err.Error(), "mock receipt failed") || !strings.Contains(err.Error(), "mock settlement failed") || errors.Is(err, store.ErrAIUsageOverrun) || first.calls.Load() != 1 || result.Proposal.Action != "" {
+	if err == nil || !strings.Contains(err.Error(), "mock receipt failed") || !strings.Contains(err.Error(), "mock settlement failed") || errors.Is(err, errAIUsageOverrun) || first.calls.Load() != 1 || result.Proposal.Action != "" {
 		t.Fatalf("expected failed receipt and rolled-back settlement, got %v", err)
 	}
-	if err := original.ReserveAIUsage(ctx, "december-check", 1, dec); !errors.Is(err, store.ErrAIBudgetPaused) {
+	if err := original.reserveAIUsage(ctx, "december-check", 1, dec); !errors.Is(err, errAIBudgetPaused) {
 		t.Error("new December reservation admitted during unresolved known overrun")
 	}
 	assertKnownOverrunLiability(t, original, "unknown", 121, 120, 0, 0)
-	if err := closeOriginal(); err != nil {
-		t.Fatal(err)
-	}
 	// Remove the persisted fault fixtures before reopening. Do not supply the lost amount.
 	for _, name := range []string{"fail_receipt", "fail_pause"} {
-		if _, err := aiTestDB(t, original).Exec(`DROP TRIGGER ` + name); err != nil {
+		if _, err := original.db.Exec(`DROP TRIGGER ` + name); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := closeOriginal(); err != nil {
+		t.Fatal(err)
 	}
 	db, _ := openKnownOverrunStore(t, path)
 	fresh := graderSnapshot(jan)
 	next := budgetTestTransport(t, fresh, jan)
 	b := NewMockAdapter(next, db, rate)
 	b.now = func() time.Time { return jan }
-	if _, err := b.Evaluate(ctx, session, fresh, "january-check"); !errors.Is(err, store.ErrAIBudgetPaused) || next.calls.Load() != 0 {
+	if _, err := b.Evaluate(ctx, session, fresh, "january-check"); !errors.Is(err, errAIBudgetPaused) || next.calls.Load() != 0 {
 		t.Errorf("expected January admission to stop before mock transport, calls=%d err=%v", next.calls.Load(), err)
 	}
 	assertKnownOverrunLiability(t, db, "unknown", 121, 120, 0, 0)
-	if err := db.ReconcileAIUsage(ctx, "first", 121, jan); !errors.Is(err, store.ErrAIUsageOverrun) {
+	if err := db.reconcileAIUsage(ctx, "first", 121, jan); !errors.Is(err, errAIUsageOverrun) {
 		t.Fatalf("explicit settlement did not record the known overrun: %v", err)
 	}
 	assertKnownOverrunLiability(t, db, "reconciled", 121, 0, 121, 1)
@@ -88,7 +86,7 @@ func TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess(t *testing.T) {
 		"CREATE TRIGGER fail_pause BEFORE UPDATE ON main.ai_budget_admission_state BEGIN SELECT RAISE(ABORT,'mock settlement failed'); END",
 		"CREATE TRIGGER fail_liability BEFORE UPDATE ON main.ai_budget_reservations WHEN NEW.status = 'unknown' BEGIN SELECT RAISE(ABORT,'mock liability write failed'); END",
 	} {
-		if _, err := aiTestDB(t, original).Exec(q); err != nil {
+		if _, err := original.db.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -104,34 +102,34 @@ func TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess(t *testing.T) {
 	a := NewMockAdapter(first, original, rate)
 	a.now = func() time.Time { return dec }
 	result, err := a.Evaluate(ctx, session, snap, "first")
-	if err == nil || !strings.Contains(err.Error(), "mock liability write failed") || !strings.Contains(err.Error(), "process restart cannot be guaranteed") || !errors.Is(err, store.ErrAIUsageEvidenceUnavailable) || strings.Contains(err.Error(), "mock settlement failed") || first.calls.Load() != 1 || result.Proposal.Action != "" {
+	if err == nil || !strings.Contains(err.Error(), "mock liability write failed") || !strings.Contains(err.Error(), "process restart cannot be guaranteed") || !errors.Is(err, errAIUsageEvidenceUnavailable) || strings.Contains(err.Error(), "mock settlement failed") || first.calls.Load() != 1 || result.Proposal.Action != "" {
 		t.Fatalf("expected explicit nondurable fallback warning with no proposal, got %v", err)
 	}
 	assertKnownOverrunLiability(t, original, "reserved", -1, 120, 0, 0)
-	if err := closeOriginal(); err != nil {
-		t.Fatal(err)
-	}
 	for _, name := range []string{"fail_receipt", "fail_pause", "fail_liability"} {
-		if _, err := aiTestDB(t, original).Exec(`DROP TRIGGER ` + name); err != nil {
+		if _, err := original.db.Exec(`DROP TRIGGER ` + name); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if err := closeOriginal(); err != nil {
+		t.Fatal(err)
+	}
 	db, _ := openKnownOverrunStore(t, path)
-	if err := db.ReserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, store.ErrAIBudgetPaused) {
+	if err := db.reserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
 		t.Fatalf("same-process reopened store did not honor its local pause: %v", err)
 	}
 	var januaryRows int
-	if err := aiTestDB(t, db).QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
+	if err := db.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
 		t.Fatalf("blocked January reservation left a budget row: rows=%d err=%v", januaryRows, err)
 	}
 }
 
-func assertKnownOverrunLiability(t *testing.T, db *store.Store, status string, actual, held, spent, paused int64) {
+func assertKnownOverrunLiability(t *testing.T, db *BudgetStore, status string, actual, held, spent, paused int64) {
 	t.Helper()
 	var gotStatus string
 	var gotActual sql.NullInt64
 	var gotHeld, gotSpent, gotPaused, receipts int64
-	if err := aiTestDB(t, db).QueryRow(`SELECT r.status, r.actual_microusd, b.reserved_microusd, b.spent_microusd, p.paused, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = 'first') FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month CROSS JOIN ai_budget_admission_state p WHERE r.id = 'first'`).Scan(&gotStatus, &gotActual, &gotHeld, &gotSpent, &gotPaused, &receipts); err != nil {
+	if err := db.db.QueryRow(`SELECT r.status, r.actual_microusd, b.reserved_microusd, b.spent_microusd, p.paused, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = 'first') FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month CROSS JOIN ai_budget_admission_state p WHERE r.id = 'first'`).Scan(&gotStatus, &gotActual, &gotHeld, &gotSpent, &gotPaused, &receipts); err != nil {
 		t.Fatal(err)
 	}
 	var actualValue int64 = -1
@@ -143,13 +141,12 @@ func assertKnownOverrunLiability(t *testing.T, db *store.Store, status string, a
 	}
 }
 
-func openKnownOverrunStore(t *testing.T, path string) (*store.Store, func() error) {
+func openKnownOverrunStore(t *testing.T, path string) (*BudgetStore, func() error) {
 	t.Helper()
-	db, err := store.NewStore("file:" + path)
+	db, err := NewBudgetStore("file:" + path)
 	if err != nil {
 		t.Fatalf("open known-overrun test store: %v", err)
 	}
-	registerAIBudgetInspector(t, db, path)
 	closed := false
 	closeStore := func() error {
 		if closed {

@@ -25,9 +25,8 @@ type TradeRecord struct {
 
 // Store manages database connections and asynchronous writes.
 type Store struct {
-	db                *sql.DB
-	wg                sync.WaitGroup
-	aiBudgetAdmission *aiBudgetAdmissionGuard
+	db *sql.DB
+	wg sync.WaitGroup
 }
 
 // NewStore initializes the SQLite database, provisions the file, and runs migrations.
@@ -49,7 +48,7 @@ func NewStore(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("failed to configure sqlite busy timeout: %w", err)
 	}
 
-	store := &Store{db: db, aiBudgetAdmission: aiBudgetAdmissionGuardForDSN(dsn)}
+	store := &Store{db: db}
 
 	if err := store.migrate(); err != nil {
 		if closeErr := store.Close(); closeErr != nil {
@@ -98,50 +97,6 @@ func (s *Store) migrate() error {
 		id TEXT PRIMARY KEY,
 		definition JSON,
 		created_at DATETIME
-	);
-	CREATE TABLE IF NOT EXISTS ai_monthly_budget (
-		month TEXT PRIMARY KEY,
-		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd >= 0),
-		spent_microusd INTEGER NOT NULL CHECK (spent_microusd >= 0)
-	);
-
-	CREATE TABLE IF NOT EXISTS ai_budget_reservations (
-		id TEXT PRIMARY KEY,
-		month TEXT NOT NULL,
-		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
-		status TEXT NOT NULL CHECK (status IN ('reserved', 'unknown', 'reconciled')),
-		actual_microusd INTEGER,
-		created_at TEXT NOT NULL,
-		reconciled_at TEXT
-	);
-
-	CREATE TABLE IF NOT EXISTS ai_usage_receipts (
-		reservation_id TEXT PRIMARY KEY,
-		snapshot_version TEXT NOT NULL,
-		model TEXT NOT NULL,
-		effort TEXT NOT NULL,
-		latency_ms INTEGER NOT NULL CHECK (latency_ms >= 0),
-		input_tokens INTEGER NOT NULL CHECK (input_tokens >= 0),
-		output_tokens INTEGER NOT NULL CHECK (output_tokens >= 0),
-		cached_input_tokens INTEGER NOT NULL CHECK (cached_input_tokens >= 0),
-		reasoning_tokens INTEGER NOT NULL CHECK (reasoning_tokens >= 0),
-		billed_input_tokens INTEGER NOT NULL CHECK (billed_input_tokens >= 0),
-		billed_output_tokens INTEGER NOT NULL CHECK (billed_output_tokens >= 0),
-		estimated_microusd INTEGER NOT NULL CHECK (estimated_microusd >= 0),
-		recorded_at TEXT NOT NULL,
-		FOREIGN KEY(reservation_id) REFERENCES ai_budget_reservations(id)
-	);
-
-	CREATE TABLE IF NOT EXISTS ai_budget_admission_state (
-		singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-		paused INTEGER NOT NULL CHECK (paused IN (0, 1))
-	);
-	INSERT OR IGNORE INTO ai_budget_admission_state(singleton, paused) VALUES (1, 0);
-	UPDATE ai_budget_admission_state
-	SET paused = 1
-	WHERE singleton = 1 AND EXISTS (
-		SELECT 1 FROM ai_budget_reservations
-		WHERE status = 'reconciled' AND actual_microusd > reserved_microusd
 	);
 	`
 	_, err := s.db.Exec(query)

@@ -1,4 +1,4 @@
-package store
+package ai
 
 import (
 	"context"
@@ -11,20 +11,18 @@ import (
 	"sync"
 	"time"
 
-	"gelt/internal/aiusage"
+	_ "modernc.org/sqlite"
 )
 
-const AIGrossMonthlyLimitMicroUSD int64 = 90_000_000
+const aiGrossMonthlyLimitMicroUSD int64 = 90_000_000
 
 var (
-	ErrAIBudgetExceeded           = errors.New("AI monthly gross reservation limit exceeded")
-	ErrAIBudgetPaused             = fmt.Errorf("%w: admissions paused after a known usage overrun", ErrAIBudgetExceeded)
-	ErrAIUsageOverrun             = errors.New("actual AI gross usage exceeded its reservation")
-	ErrAIUsageEvidenceUnavailable = errors.New("AI usage reconciliation requires a persisted known-usage receipt")
-	ErrAIReservation              = errors.New("invalid AI budget reservation state")
+	errAIBudgetExceeded           = errors.New("AI monthly gross reservation limit exceeded")
+	errAIBudgetPaused             = fmt.Errorf("%w: admissions paused after a known usage overrun", errAIBudgetExceeded)
+	errAIUsageOverrun             = errors.New("actual AI gross usage exceeded its reservation")
+	errAIUsageEvidenceUnavailable = errors.New("AI usage reconciliation requires a persisted known-usage receipt")
+	errAIReservation              = errors.New("invalid AI budget reservation state")
 )
-
-const maxInt64 = int64(1<<63 - 1)
 
 type aiBudgetAdmissionGuard struct {
 	mu     sync.Mutex
@@ -78,9 +76,9 @@ func aiBudgetDatabaseKey(dsn string) string {
 	return filepath.Clean(absolute)
 }
 
-// AIUsageReceipt contains model/latency/token accounting only; prompt and response
-// content are deliberately not persisted here.
-type AIUsageReceipt struct {
+// aiUsageReceipt contains token accounting only; prompt and response content
+// are deliberately not persisted.
+type aiUsageReceipt struct {
 	ReservationID      string
 	SnapshotVersion    string
 	Model              string
@@ -95,74 +93,97 @@ type AIUsageReceipt struct {
 	EstimatedMicroUSD  int64
 }
 
-// RecordValidatedAIUsage atomically persists actual gross usage and its
-// content-free receipt after the in-module adapter validates a completed
-// response. The evidence type is internal to this module; callers outside the
-// module cannot construct it through Store's public API.
-func (s *Store) RecordValidatedAIUsage(ctx context.Context, completed aiusage.CompletedResponse, now time.Time) error {
-	if completed.ReservationID() == "" || completed.SnapshotVersion() == "" || completed.Model() == "" || completed.Effort() == "" || now.IsZero() || completed.ActualMicroUSD() < 0 || completed.LatencyMillis() < 0 || completed.InputTokens() < 0 || completed.OutputTokens() < 0 || completed.CachedInputTokens() < 0 || completed.CachedInputTokens() > completed.InputTokens() || completed.ReasoningTokens() < 0 || completed.ReasoningTokens() > completed.OutputTokens() || completed.BilledInputTokens() != completed.InputTokens()-completed.CachedInputTokens() || completed.BilledOutputTokens() != completed.OutputTokens() || completed.EstimatedMicroUSD() < 0 {
-		return errors.New("invalid validated AI usage receipt")
-	}
-	guard := s.aiBudgetAdmission
-	guard.mu.Lock()
-	defer guard.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin validated AI usage receipt: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var reserved int64
-	var status string
-	var priorActual sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT reserved_microusd, status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, completed.ReservationID()).Scan(&reserved, &status, &priorActual); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrAIReservation
-		}
-		return fmt.Errorf("load reservation for validated AI usage: %w", err)
-	}
-	if status != "reserved" && status != "unknown" {
-		return ErrAIReservation
-	}
-	if priorActual.Valid && priorActual.Int64 != completed.ActualMicroUSD() {
-		return ErrAIReservation
-	}
-	if status == "unknown" && !priorActual.Valid {
-		return ErrAIUsageEvidenceUnavailable
-	}
-	if completed.ActualMicroUSD() > reserved && !priorActual.Valid {
-		return ErrAIUsageEvidenceUnavailable
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE ai_budget_reservations SET actual_microusd = ? WHERE id = ? AND status IN ('reserved', 'unknown') AND (actual_microusd IS NULL OR actual_microusd = ?)`, completed.ActualMicroUSD(), completed.ReservationID(), completed.ActualMicroUSD())
-	if err != nil {
-		return fmt.Errorf("persist validated AI actual amount: %w", err)
-	}
-	if err := requireOneAIReservation(result); err != nil {
-		return fmt.Errorf("AI reservation missing or actual usage conflicts: %w", err)
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO ai_usage_receipts(reservation_id, snapshot_version, model, effort, latency_ms, input_tokens, output_tokens, cached_input_tokens, reasoning_tokens, billed_input_tokens, billed_output_tokens, estimated_microusd, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, completed.ReservationID(), completed.SnapshotVersion(), completed.Model(), completed.Effort(), completed.LatencyMillis(), completed.InputTokens(), completed.OutputTokens(), completed.CachedInputTokens(), completed.ReasoningTokens(), completed.BilledInputTokens(), completed.BilledOutputTokens(), completed.EstimatedMicroUSD(), now.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return fmt.Errorf("persist validated AI usage receipt: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit validated AI usage receipt: %w", err)
-	}
-	if completed.ActualMicroUSD() > reserved {
-		guard.paused = true
-	}
-	return nil
+// BudgetStore owns the single SQLite connection for the offline/mock AI budget
+// ledger. Mutation methods are unexported and live beside the adapter package.
+type BudgetStore struct {
+	db                *sql.DB
+	aiBudgetAdmission *aiBudgetAdmissionGuard
 }
 
-// ReserveAIUsage atomically reserves a conservative gross estimate before any dispatch.
+// NewBudgetStore opens the persistent offline/mock AI budget ledger.
+func NewBudgetStore(dsn string) (*BudgetStore, error) {
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open AI budget database: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("ping AI budget database: %w", err)
+	}
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("configure AI budget database: %w", err)
+	}
+	budget := &BudgetStore{db: db, aiBudgetAdmission: aiBudgetAdmissionGuardForDSN(dsn)}
+	if err := budget.migrate(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("migrate AI budget database: %w", err)
+	}
+	return budget, nil
+}
+
+// Close releases the budget store's SQLite connection.
+func (s *BudgetStore) Close() error { return s.db.Close() }
+
+func (s *BudgetStore) migrate() error {
+	query := `
+	CREATE TABLE IF NOT EXISTS ai_monthly_budget (
+		month TEXT PRIMARY KEY,
+		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd >= 0),
+		spent_microusd INTEGER NOT NULL CHECK (spent_microusd >= 0)
+	);
+	CREATE TABLE IF NOT EXISTS ai_budget_reservations (
+		id TEXT PRIMARY KEY,
+		month TEXT NOT NULL,
+		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
+		status TEXT NOT NULL CHECK (status IN ('reserved', 'unknown', 'reconciled')),
+		actual_microusd INTEGER,
+		created_at TEXT NOT NULL,
+		reconciled_at TEXT
+	);
+	CREATE TABLE IF NOT EXISTS ai_usage_receipts (
+		reservation_id TEXT PRIMARY KEY,
+		snapshot_version TEXT NOT NULL,
+		model TEXT NOT NULL,
+		effort TEXT NOT NULL,
+		latency_ms INTEGER NOT NULL CHECK (latency_ms >= 0),
+		input_tokens INTEGER NOT NULL CHECK (input_tokens >= 0),
+		output_tokens INTEGER NOT NULL CHECK (output_tokens >= 0),
+		cached_input_tokens INTEGER NOT NULL CHECK (cached_input_tokens >= 0),
+		reasoning_tokens INTEGER NOT NULL CHECK (reasoning_tokens >= 0),
+		billed_input_tokens INTEGER NOT NULL CHECK (billed_input_tokens >= 0),
+		billed_output_tokens INTEGER NOT NULL CHECK (billed_output_tokens >= 0),
+		estimated_microusd INTEGER NOT NULL CHECK (estimated_microusd >= 0),
+		recorded_at TEXT NOT NULL,
+		FOREIGN KEY(reservation_id) REFERENCES ai_budget_reservations(id)
+	);
+	CREATE TABLE IF NOT EXISTS ai_budget_admission_state (
+		singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+		paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+	);
+	INSERT OR IGNORE INTO ai_budget_admission_state(singleton, paused) VALUES (1, 0);
+	UPDATE ai_budget_admission_state
+	SET paused = 1
+	WHERE singleton = 1 AND EXISTS (
+		SELECT 1 FROM ai_budget_reservations
+		WHERE status = 'reconciled' AND actual_microusd > reserved_microusd
+	);`
+	_, err := s.db.Exec(query)
+	return err
+}
+
+// reserveAIUsage atomically reserves a conservative gross estimate before any dispatch.
 // The monthly cap is fixed in code and cannot be raised through configuration.
-func (s *Store) ReserveAIUsage(ctx context.Context, id string, amountMicroUSD int64, now time.Time) error {
-	if id == "" || now.IsZero() || amountMicroUSD <= 0 || amountMicroUSD > AIGrossMonthlyLimitMicroUSD {
-		return ErrAIBudgetExceeded
+func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicroUSD int64, now time.Time) error {
+	if id == "" || now.IsZero() || amountMicroUSD <= 0 || amountMicroUSD > aiGrossMonthlyLimitMicroUSD {
+		return errAIBudgetExceeded
 	}
 	guard := s.aiBudgetAdmission
 	guard.mu.Lock()
 	defer guard.mu.Unlock()
 	if guard.paused {
-		return ErrAIBudgetPaused
+		return errAIBudgetPaused
 	}
 	month := now.UTC().Format("2006-01")
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -176,13 +197,13 @@ func (s *Store) ReserveAIUsage(ctx context.Context, id string, amountMicroUSD in
 	var paused int
 	if err = tx.QueryRowContext(ctx, `SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("AI budget admission state missing: %w", ErrAIBudgetExceeded)
+			return fmt.Errorf("AI budget admission state missing: %w", errAIBudgetExceeded)
 		}
 		return fmt.Errorf("read AI budget admission state: %w", err)
 	}
 	if paused != 0 {
 		guard.paused = true
-		return ErrAIBudgetPaused
+		return errAIBudgetPaused
 	}
 	var unresolvedOverrun int
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ai_budget_reservations WHERE actual_microusd IS NOT NULL AND actual_microusd > reserved_microusd)`).Scan(&unresolvedOverrun); err != nil {
@@ -190,9 +211,9 @@ func (s *Store) ReserveAIUsage(ctx context.Context, id string, amountMicroUSD in
 	}
 	if unresolvedOverrun != 0 {
 		guard.paused = true
-		return ErrAIBudgetPaused
+		return errAIBudgetPaused
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE ai_monthly_budget SET reserved_microusd = reserved_microusd + ? WHERE month = ? AND spent_microusd + reserved_microusd + ? <= ?`, amountMicroUSD, month, amountMicroUSD, AIGrossMonthlyLimitMicroUSD)
+	result, err := tx.ExecContext(ctx, `UPDATE ai_monthly_budget SET reserved_microusd = reserved_microusd + ? WHERE month = ? AND spent_microusd + reserved_microusd + ? <= ?`, amountMicroUSD, month, amountMicroUSD, aiGrossMonthlyLimitMicroUSD)
 	if err != nil {
 		return fmt.Errorf("reserve AI monthly budget: %w", err)
 	}
@@ -201,7 +222,7 @@ func (s *Store) ReserveAIUsage(ctx context.Context, id string, amountMicroUSD in
 		return fmt.Errorf("read AI budget reservation result: %w", err)
 	}
 	if rows != 1 {
-		return ErrAIBudgetExceeded
+		return errAIBudgetExceeded
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ai_budget_reservations(id, month, reserved_microusd, status, actual_microusd, created_at) VALUES (?, ?, ?, 'reserved', NULL, ?)`, id, month, amountMicroUSD, now.UTC().Format(time.RFC3339Nano)); err != nil {
 		return fmt.Errorf("write AI reservation receipt: %w", err)
@@ -212,13 +233,13 @@ func (s *Store) ReserveAIUsage(ctx context.Context, id string, amountMicroUSD in
 	return nil
 }
 
-// RecordKnownAIUsageOverrun latches local admission closed before trying to
+// recordKnownAIUsageOverrun latches local admission closed before trying to
 // persist a known liability. The database marker blocks new processes when it
 // can be written; the in-process latch still protects reopened handles if all
 // durable writes fail.
-func (s *Store) RecordKnownAIUsageOverrun(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
+func (s *BudgetStore) recordKnownAIUsageOverrun(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
 	if id == "" || reservedMicroUSD <= 0 || actualMicroUSD <= reservedMicroUSD {
-		return ErrAIReservation
+		return errAIReservation
 	}
 	guard := s.aiBudgetAdmission
 	guard.mu.Lock()
@@ -230,7 +251,7 @@ func (s *Store) RecordKnownAIUsageOverrun(ctx context.Context, id string, reserv
 	return nil
 }
 
-func (s *Store) recordKnownAIUsageOverrunLocked(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
+func (s *BudgetStore) recordKnownAIUsageOverrunLocked(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE ai_budget_reservations SET status = 'unknown', actual_microusd = ? WHERE id = ? AND reserved_microusd = ? AND status IN ('reserved', 'unknown') AND (actual_microusd IS NULL OR actual_microusd = ?)`, actualMicroUSD, id, reservedMicroUSD, actualMicroUSD)
 	if err != nil {
 		return fmt.Errorf("persist known AI overrun liability: %w", err)
@@ -251,11 +272,11 @@ func (s *Store) recordKnownAIUsageOverrunLocked(ctx context.Context, id string, 
 	if status == "reconciled" && reserved == reservedMicroUSD && previous.Valid && previous.Int64 == actualMicroUSD {
 		return nil
 	}
-	return ErrAIReservation
+	return errAIReservation
 }
 
-// MarkAIUsageUnknown retains the reservation when a request's outcome is uncertain.
-func (s *Store) MarkAIUsageUnknown(ctx context.Context, id string) error {
+// markAIUsageUnknown retains the reservation when a request's outcome is uncertain.
+func (s *BudgetStore) markAIUsageUnknown(ctx context.Context, id string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE ai_budget_reservations SET status = 'unknown' WHERE id = ? AND status IN ('reserved', 'unknown')`, id)
 	if err != nil {
 		return fmt.Errorf("mark AI usage unknown: %w", err)
@@ -263,13 +284,13 @@ func (s *Store) MarkAIUsageUnknown(ctx context.Context, id string) error {
 	return requireOneAIReservation(result)
 }
 
-// ReconcileAIUsage settles only an amount already persisted by the validated adapter
+// reconcileAIUsage settles only an amount already persisted by the validated adapter
 // completion path or a known-overrun marker. If actual usage exceeded the reservation,
-// it is still recorded truthfully and future admission is paused; ErrAIUsageOverrun
+// it is still recorded truthfully and future admission is paused; errAIUsageOverrun
 // reports the discrepancy after the durable update.
-func (s *Store) ReconcileAIUsage(ctx context.Context, id string, actualMicroUSD int64, now time.Time) (resultErr error) {
+func (s *BudgetStore) reconcileAIUsage(ctx context.Context, id string, actualMicroUSD int64, now time.Time) (resultErr error) {
 	if actualMicroUSD < 0 {
-		return ErrAIReservation
+		return errAIReservation
 	}
 	guard := s.aiBudgetAdmission
 	guard.mu.Lock()
@@ -297,7 +318,7 @@ func (s *Store) ReconcileAIUsage(ctx context.Context, id string, actualMicroUSD 
 	}()
 	err = tx.QueryRowContext(ctx, `SELECT month, status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, id).Scan(&month, &status, &reserved, &priorActual)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrAIReservation
+		return errAIReservation
 	}
 	if err != nil {
 		return fmt.Errorf("load AI reservation: %w", err)
@@ -306,16 +327,16 @@ func (s *Store) ReconcileAIUsage(ctx context.Context, id string, actualMicroUSD 
 		if priorActual.Valid && priorActual.Int64 == actualMicroUSD {
 			return nil
 		}
-		return ErrAIReservation
+		return errAIReservation
 	}
 	if status != "reserved" && status != "unknown" {
-		return ErrAIReservation
+		return errAIReservation
 	}
 	if !priorActual.Valid {
-		return ErrAIUsageEvidenceUnavailable
+		return errAIUsageEvidenceUnavailable
 	}
 	if priorActual.Int64 != actualMicroUSD {
-		return ErrAIReservation
+		return errAIReservation
 	}
 	knownOverrun = actualMicroUSD > reserved
 	if knownOverrun {
@@ -352,7 +373,7 @@ func (s *Store) ReconcileAIUsage(ctx context.Context, id string, actualMicroUSD 
 	}
 	committed = true
 	if actualMicroUSD > reserved {
-		return ErrAIUsageOverrun
+		return errAIUsageOverrun
 	}
 	return nil
 }
@@ -363,7 +384,7 @@ func requireOneAIReservation(result sql.Result) error {
 		return fmt.Errorf("read AI reservation state result: %w", err)
 	}
 	if rows != 1 {
-		return ErrAIReservation
+		return errAIReservation
 	}
 	return nil
 }

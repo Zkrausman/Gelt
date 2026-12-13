@@ -28,7 +28,7 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   cap of at most $100/month. OpenAI documents that hard-limit enforcement can
   lag and recorded spend can slightly exceed the configured amount, so that
   limit is only a billing backstop. The mock `Adapter.Evaluate` path now
-  requires a durable store, an explicit request ID, and a versioned rate card
+  requires a durable `BudgetStore`, an explicit request ID, and a versioned rate card
   bound to the exact pinned model and effort. It computes the conservative
   maximum input-plus-output cost and atomically reserves that amount against the
   fixed $90/month UTC gross cap before calling the sealed in-package mock
@@ -59,14 +59,15 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   when risk veto is the sole failed act-entry input gate. That exception
   preserves a possible synthetic exit; `GradeOffline` still rejects `act` and
   permits `exit` only with matching evidence for an open synthetic position.
-- SQLite persists conservative gross reservations in integer microUSD under a
-  fixed $90/month UTC calendar cap. Reservation admission is atomic across
-  independent Store instances, and receipt insertion is unique per reservation.
+- The package-private AI `BudgetStore` persists conservative gross reservations
+  in integer microUSD under a fixed $90/month UTC calendar cap. Reservation
+  admission is atomic across independent `BudgetStore` instances, and receipt
+  insertion is unique per reservation.
   Retries use distinct IDs;
   unknown outcomes retain reservations until known actual usage is persisted
   and explicitly reconciled. The
   adapter-level tests hold an in-flight reservation open while a second
-  independent Store instance attempts admission near the cap, proving rejected
+  independent `BudgetStore` instance attempts admission near the cap, proving rejected
   work cannot reach the mock transport. Explicit reconciliation can account for
   only an actual amount persisted with a completed usage receipt or a known
   overrun marker. An amount alone cannot clear a missing or untrusted usage hold;
@@ -152,7 +153,8 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 
 ## Changed files
 
-- `internal/aiusage/completion.go`
+- `pkg/ai/budget_store.go`
+- `pkg/ai/budget_store_test.go`
 - `pkg/ai/responses_boundary.go`
 - `pkg/ai/responses_boundary_test.go`
 - `pkg/ai/usage_evidence.go`
@@ -161,8 +163,6 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 - `pkg/ai/strict_json.go`
 - `pkg/ai/testdata/gelt-ai-evaluation-fixture.v2.json.fixture`
 - `pkg/store/sqlite.go`
-- `pkg/store/ai_budget.go`
-- `pkg/store/ai_budget_test.go`
 - `pkg/store/store_public_api_test.go`
 - `pkg/portfolio/rebalancer_test.go`
 - `pkg/robinhood/sandbox_test.go`
@@ -177,7 +177,7 @@ configured hard limit. That is why API dispatch stays disabled until a provider
 backstop is verified, while the local atomic ledger fails closed at its $90
 internal stop.
 
-## Known-overrun double-failure follow-up (current-master PR candidate)
+## Known-overrun double-failure follow-up (earlier shared-Store candidate)
 
 When receipt insertion and transactional settlement both fail after a valid
 mock response reports an actual amount above its reservation, the adapter now
@@ -197,15 +197,14 @@ with module resolution disabled and an isolated network namespace:
 
 The first hosted `build-and-test` run on PR head `e22a184c32b01e191a092c3e3e4c509edb8b4ace` reported staticcheck `QF1003` in the freshness-claim grader. The grader now uses a tagged switch and rejects an unrecognized freshness value by default. After this correction, the full `pkg/ai` test package and `go vet -p 2 ./pkg/ai` passed with module downloads disabled. The local `golangci-lint` binary is unavailable; the corrected exact-head hosted run is the lint verification.
 
-## Reconciliation evidence correction
+## Reconciliation evidence correction (earlier shared-Store candidate)
 
 Reconciliation now requires the exact actual amount already persisted with a
-completed usage receipt, or on the known-overrun liability marker. The ordinary
-receipt and reservation amount are committed together in one Store transaction
-through a narrow module-internal completion type; Store exposes neither a raw
-writable database handle nor an unrestricted caller-supplied receipt writer.
-The adapter supplies that type only after post-decode `Adapter.Evaluate`
-validation.
+completed usage receipt, or on the known-overrun liability marker. In the
+earlier shared-Store candidate, the ordinary receipt and reservation amount
+were committed together by a Store transaction after post-decode adapter
+validation. That transition was later found mintable through public module
+APIs; the package-private ownership correction below supersedes this design.
 An unknown transport outcome with no persisted actual amount rejects
 caller-supplied amounts and newly supplied receipts, including zero; its original
 hold remains across reopen. Only a completed receipt already persisted before
@@ -225,6 +224,23 @@ resolution disabled:
   `strace` observed no socket/network syscalls.
 - `git diff --check` passed. No repository-wide race/build/fuzz suite or actual
   provider, account, broker, or order action was run.
+
+## Package-private budget ownership correction (current PR candidate)
+
+The AI budget ledger now lives in `pkg/ai` beside `Adapter.Evaluate`. Its
+reservation, unknown-state, overrun, reconciliation, and receipt-write methods
+are unexported to other Go packages. Exported `NewBudgetStore` returns a handle
+with only `Close`; the general `pkg/store.Store` no longer creates these AI
+tables or exposes a writable database handle. The sealed `MockTransport`
+interface prevents external transport implementations. This keeps
+completed-response persistence within the package that decodes and validates
+the response, without an exported evidence constructor or writer.
+
+On the pinned local candidate, this focused package command passed:
+
+`GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache go test -p 2 -parallel 2 -count=1 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood`
+
+The same environment with `go vet -p 2 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood` passed. `TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache scripts/gelt-ai-budget-smoke` passed its exact source/dependency inventory and synthetic `Adapter.Evaluate` receipt; `strace` observed no network syscalls. `git diff --check` passed. The full race suite, repository-wide vet/build/lint, and hosted exact-head CI have not run on this local candidate. No provider-side cap, account, paper order, or live operation was tested.
 
 ## Independent runtime acceptance gates
 
