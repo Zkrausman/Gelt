@@ -142,6 +142,11 @@ func (s *BudgetStore) migrate() error {
 		created_at TEXT NOT NULL,
 		reconciled_at TEXT
 	);
+	CREATE TABLE IF NOT EXISTS ai_budget_overrun_latches (
+		reservation_id TEXT PRIMARY KEY,
+		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
+		actual_microusd INTEGER NOT NULL CHECK (actual_microusd > reserved_microusd)
+	);
 	CREATE TABLE IF NOT EXISTS ai_usage_receipts (
 		reservation_id TEXT PRIMARY KEY,
 		snapshot_version TEXT NOT NULL,
@@ -206,7 +211,11 @@ func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicro
 		return errAIBudgetPaused
 	}
 	var unresolvedOverrun int
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM ai_budget_reservations WHERE actual_microusd IS NOT NULL AND actual_microusd > reserved_microusd)`).Scan(&unresolvedOverrun); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM ai_budget_overrun_latches
+		UNION ALL
+		SELECT 1 FROM ai_budget_reservations WHERE actual_microusd IS NOT NULL AND actual_microusd > reserved_microusd
+	)`).Scan(&unresolvedOverrun); err != nil {
 		return fmt.Errorf("read known AI overrun liability: %w", err)
 	}
 	if unresolvedOverrun != 0 {
@@ -234,9 +243,8 @@ func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicro
 }
 
 // recordKnownAIUsageOverrun latches local admission closed before trying to
-// persist a known liability. The database marker blocks new processes when it
-// can be written; the in-process latch still protects reopened handles if all
-// durable writes fail.
+// persist a known liability. If the reservation row cannot store the overrun,
+// a separate durable latch blocks later processes from opening admission.
 func (s *BudgetStore) recordKnownAIUsageOverrun(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
 	if id == "" || reservedMicroUSD <= 0 || actualMicroUSD <= reservedMicroUSD {
 		return errAIReservation
@@ -246,7 +254,11 @@ func (s *BudgetStore) recordKnownAIUsageOverrun(ctx context.Context, id string, 
 	defer guard.mu.Unlock()
 	guard.paused = true
 	if err := s.recordKnownAIUsageOverrunLocked(ctx, id, reservedMicroUSD, actualMicroUSD); err != nil {
-		return fmt.Errorf("could not persist known AI overrun liability; admissions remain blocked only in this process and a process restart cannot be guaranteed to stay blocked: %w", err)
+		latchErr := s.persistKnownAIUsageOverrunLatch(ctx, id, reservedMicroUSD, actualMicroUSD)
+		if latchErr == nil {
+			return fmt.Errorf("could not write the reservation overrun marker; durable global overrun latch persisted: %w", err)
+		}
+		return fmt.Errorf("could not persist known AI overrun liability; admissions remain blocked only in this process and a process restart cannot be guaranteed to stay blocked: %w", errors.Join(err, latchErr))
 	}
 	return nil
 }
@@ -273,6 +285,41 @@ func (s *BudgetStore) recordKnownAIUsageOverrunLocked(ctx context.Context, id st
 		return nil
 	}
 	return errAIReservation
+}
+
+func (s *BudgetStore) persistKnownAIUsageOverrunLatch(ctx context.Context, id string, reservedMicroUSD, actualMicroUSD int64) error {
+	result, err := s.db.ExecContext(ctx, `
+		INSERT INTO ai_budget_overrun_latches(reservation_id, reserved_microusd, actual_microusd)
+		SELECT ?, ?, ?
+		WHERE EXISTS (
+			SELECT 1 FROM ai_budget_reservations
+			WHERE id = ? AND reserved_microusd = ?
+				AND status IN ('reserved', 'unknown')
+				AND (actual_microusd IS NULL OR actual_microusd = ?)
+		)
+		ON CONFLICT(reservation_id) DO NOTHING
+	`, id, reservedMicroUSD, actualMicroUSD, id, reservedMicroUSD, actualMicroUSD)
+	if err != nil {
+		return fmt.Errorf("persist durable AI overrun latch: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read durable AI overrun latch result: %w", err)
+	}
+	if rows == 1 {
+		return nil
+	}
+	var existingReserved, existingActual int64
+	if err := s.db.QueryRowContext(ctx, `SELECT reserved_microusd, actual_microusd FROM ai_budget_overrun_latches WHERE reservation_id = ?`, id).Scan(&existingReserved, &existingActual); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAIReservation
+		}
+		return fmt.Errorf("verify durable AI overrun latch: %w", err)
+	}
+	if existingReserved != reservedMicroUSD || existingActual != actualMicroUSD {
+		return errAIReservation
+	}
+	return nil
 }
 
 // markAIUsageUnknown retains the reservation when a request's outcome is uncertain.
