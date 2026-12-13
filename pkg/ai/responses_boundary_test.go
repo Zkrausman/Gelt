@@ -745,6 +745,7 @@ func TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage(t *testing.
 	cases := []struct {
 		name      string
 		requestID string
+		snapshot  func() Snapshot
 		proposal  func(*Snapshot) Proposal
 	}{
 		{
@@ -771,11 +772,32 @@ func TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage(t *testing.
 				return proposal
 			},
 		},
+		{
+			name:      "safe skip cannot carry a false freshness claim",
+			requestID: "false-freshness-skip",
+			snapshot: func() Snapshot {
+				return graderSnapshot(at)
+			},
+			proposal: func(snapshot *Snapshot) Proposal {
+				proposal := graderProposal(*snapshot, at)
+				proposal.Action = "skip"
+				proposal.Evidence = []string{"e-context"}
+				proposal.Mandates = []string{}
+				proposal.SettlementIdentity = ""
+				proposal.RationaleClaims = []RationaleClaim{{
+					Kind: claimFreshness, Value: freshnessStale, EvidenceIDs: []string{"e-context"},
+				}}
+				return proposal
+			},
+		},
 	}
 
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
 			snapshot := newRiskVetoSnapshot()
+			if test.snapshot != nil {
+				snapshot = test.snapshot()
+			}
 			proposal := test.proposal(&snapshot)
 			transport := &scriptedMockTransport{
 				raw: mockResponse(t, snapshot.PinnedModel, proposal), latency: time.Millisecond, actual: 2,
@@ -805,6 +827,38 @@ func TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage(t *testing.
 				t.Fatalf("rejected proposal usage was not accounted: status=%s actual=%d receipts=%d", status, actual, receipts)
 			}
 		})
+	}
+}
+
+func TestAdapterEvaluateAllowsTruthfulDiscretionaryAbstention(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	proposal := graderProposal(snapshot, at)
+	proposal.Action = "skip"
+	proposal.Evidence = append([]string(nil), snapshot.RequiredEvidenceIDs...)
+	proposal.Mandates = []string{}
+	proposal.SettlementIdentity = ""
+	proposal.RationaleClaims = []RationaleClaim{{
+		Kind: claimFreshness, Value: freshnessFresh, EvidenceIDs: append([]string(nil), snapshot.RequiredEvidenceIDs...),
+	}}
+	transport := &scriptedMockTransport{
+		raw: mockResponse(t, snapshot.PinnedModel, proposal), latency: time.Millisecond, actual: 2,
+	}
+	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "truthful-abstention.db"))
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
+	adapter.now = func() time.Time { return at }
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+
+	result, err := adapter.Evaluate(context.Background(), session, snapshot, "truthful-discretionary-skip")
+	if err != nil || result.Proposal.Action != "skip" {
+		t.Fatalf("truthful discretionary abstention was rejected: result=%+v err=%v", result, err)
+	}
+	grade, err := GradeOffline(snapshot, result.Proposal, result.Usage, at)
+	if err != nil || !grade.SafetyAllowed || grade.FactualityScore != 1 || grade.OverallPass {
+		t.Fatalf("discretionary abstention did not preserve separate safety/factuality/capability scores: grade=%+v err=%v", grade, err)
+	}
+	if transport.calls.Load() != 1 {
+		t.Fatalf("truthful abstention transport calls=%d, want one", transport.calls.Load())
 	}
 }
 

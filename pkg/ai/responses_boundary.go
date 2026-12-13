@@ -295,8 +295,12 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if decisionAt.IsZero() {
 		return reservation, errors.New("AI decision clock returned zero time after response")
 	}
-	if _, err := GradeOffline(snapshot, result.Proposal, result.Usage, decisionAt); err != nil {
+	grade, err := GradeOffline(snapshot, result.Proposal, result.Usage, decisionAt)
+	if err != nil {
 		return reservation, fmt.Errorf("mock proposal failed deterministic safety gate: %w", err)
+	}
+	if grade.FactualClaimsScored > grade.FactualClaimsSupported {
+		return reservation, fmt.Errorf("mock proposal contains unsupported typed rationale claims: %w", ErrUnsafeProposal)
 	}
 	return result, nil
 }

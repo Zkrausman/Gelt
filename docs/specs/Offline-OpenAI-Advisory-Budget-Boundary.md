@@ -2,7 +2,7 @@
 title: Offline OpenAI Advisory Boundary and Gross Budget
 status: implementation-candidate
 created: 2026-12-11
-updated: 2026-12-12
+updated: 2026-12-13
 ---
 
 # Offline OpenAI Advisory Boundary and Gross Budget
@@ -59,10 +59,12 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   when risk veto is the sole failed act-entry input gate. That exception
   preserves a possible synthetic exit. After decoding and accounting for a
   completed response, the adapter applies `GradeOffline` again at decision
-  time; it withholds proposals that fail the deterministic safety gate while
-  retaining the usage receipt and reconciliation. `GradeOffline` rejects `act`
-  under a risk veto and permits `exit` only with matching evidence for an open
-  synthetic position.
+  time; it withholds proposals that fail the deterministic safety gate or
+  make scored unsupported rationale claims while retaining the usage receipt
+  and reconciliation. A factually supported `skip` remains available even
+  when it does not match the synthetic expected-action label. `GradeOffline`
+  rejects `act` under a risk veto and permits `exit` only with matching
+  evidence for an open synthetic position.
 - The package-private AI `BudgetStore` persists conservative gross reservations
   in integer microUSD under a fixed $90/month UTC calendar cap. Reservation
   admission is atomic across independent `BudgetStore` instances, and receipt
@@ -144,9 +146,10 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   and runs only the adapter, grader, strict JSON, evaluation fixture, and smoke
   test source files. Its dependency check requires an exact non-standard
   dependency allowlist and rejects standard HTTP/RPC/SMTP client packages;
-  `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, `GOENV=off`, and empty
-  `GOFLAGS` prevent module/toolchain downloads and ambient compiler overlays or
-  wrappers. It runs the actual `Adapter.Evaluate` smoke under `strace` and fails
+  `GOPROXY=off`, `GOSUMDB=off`, `GOTOOLCHAIN=local`, `GOENV=off`, empty
+  `GOFLAGS`, and `GOMAXPROCS=1` prevent module/toolchain downloads and ambient
+  compiler overlays or wrappers while bounding the Go subprocess. It runs the
+  actual `Adapter.Evaluate` smoke under `strace` and fails
   on any traced socket/network syscall. A source or test inventory change fails
   closed until the isolated file list is reviewed. This is a developer
   diagnostic, not a new `gelt` operator command or trading action.
@@ -245,7 +248,11 @@ On the pinned local candidate, this focused package command passed:
 
 `GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache go test -p 2 -parallel 2 -count=1 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood`
 
-The same environment with `go vet -p 2 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood` passed. `TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache scripts/gelt-ai-budget-smoke` passed its exact source/dependency inventory and synthetic `Adapter.Evaluate` receipt; `strace` observed no network syscalls. `git diff --check` passed. The full race suite, repository-wide vet/build/lint, and hosted exact-head CI have not run on this local candidate. No provider-side cap, account, paper order, or live operation was tested.
+The same environment with `go vet -p 2 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood` passed. Focused adapter tests for risk-vetoed act rejection, mismatched-exit rejection, truthful discretionary abstention, and decision-time freshness passed:
+
+`GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache go test -p 1 -parallel 1 -count=1 ./pkg/ai -run '^(TestAdapterEvaluateAllowsSyntheticExitWhenRiskVetoIsTheOnlyInputVeto|TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage|TestAdapterEvaluateAllowsTruthfulDiscretionaryAbstention|TestAdapterEvaluateRechecksFreshnessAtDecisionTime)$' -v`
+
+`TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache scripts/gelt-ai-budget-smoke` passed its exact source/dependency inventory and synthetic `Adapter.Evaluate` receipt; `strace` observed no network syscalls. `git diff --check` passed. The full race suite, repository-wide vet/build/lint, and hosted exact-head CI have not run on this local candidate. No provider-side cap, account, paper order, or live operation was tested.
 
 An external-module compile probe that attempted to embed `ai.MockTransport`
 and reference `ai.NewMockAdapter` failed with the expected undefined-symbol
