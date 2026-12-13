@@ -366,113 +366,18 @@ func FetchTechnicalIndicator(cfg *MCPConfig, symbol, indicatorType, interval str
 	}, nil
 }
 
-// ExecuteMCPOrder dispatches a live tool execution request to the configured Robinhood MCP Server URL.
-func ExecuteMCPOrder(cfg *MCPConfig, symbol string, quantity float64, amountUSD float64, side string) (*OrderResult, error) {
-	return executeMCPOrderInternal(cfg, symbol, quantity, amountUSD, side, crand.Reader)
+// ErrTier3Locked is returned by the legacy Robinhood order API, which cannot dispatch orders.
+var ErrTier3Locked = errors.New("tier3_locked")
+
+// ExecuteMCPOrder is retained for compatibility and always denies legacy order dispatch.
+func ExecuteMCPOrder(_ *MCPConfig, _ string, _ float64, _ float64, _ string) (*OrderResult, error) {
+	return nil, ErrTier3Locked
 }
 
-func executeMCPOrderInternal(cfg *MCPConfig, symbol string, quantity float64, amountUSD float64, side string, randReader io.Reader) (*OrderResult, error) {
-	if cfg == nil || cfg.ServerURL == "" {
-		return nil, fmt.Errorf("robinhood MCP server URL is not configured")
-	}
-
-	accountNumber := cfg.AccountID
-	if accountNumber == "" {
-		accountNumber = "DEMO_ACCOUNT_123456"
-	}
-
-	refBuf := make([]byte, 16)
-	if _, err := io.ReadFull(randReader, refBuf); err != nil {
-		return nil, fmt.Errorf("failed to generate secure reference ID: %w", err)
-	}
-	refID := fmt.Sprintf("%x-%x-%x-%x-%x", refBuf[0:4], refBuf[4:6], refBuf[6:8], refBuf[8:10], refBuf[10:16])
-
-	args := map[string]interface{}{
-		"account_number": accountNumber,
-		"symbol":         symbol,
-		"side":           side,
-		"type":           "market",
-		"dollar_amount":  fmt.Sprintf("%.2f", amountUSD),
-		"time_in_force":  "gfd",
-		"ref_id":         refID,
-	}
-
-	params := MCPParams{
-		Name:      "place_equity_order",
-		Arguments: args,
-	}
-
-	reqBody := MCPRequest{
-		JSONRPC: "2.0",
-		ID:      1,
-		Method:  "tools/call",
-		Params:  params,
-	}
-
-	data, err := json.Marshal(reqBody)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal MCP request: %w", err)
-	}
-
-	client := &http.Client{Timeout: 10 * time.Second}
-	req, err := http.NewRequest("POST", cfg.ServerURL, bytes.NewBuffer(data))
-	if err != nil {
-		return nil, fmt.Errorf("failed to create MCP HTTP request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json, text/event-stream")
-	if cfg.AuthToken != "" {
-		req.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to reach Robinhood MCP server (%s): %w", cfg.ServerURL, err)
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == 401 {
-		return nil, fmt.Errorf("robinhood MCP authentication required (HTTP 401 unauthorized). Please set auth_token in ~/.gelt/mcp.json")
-	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("robinhood MCP server returned HTTP status %d %s", resp.StatusCode, resp.Status)
-	}
-
-	var mcpResp MCPResponse
-	if err := json.NewDecoder(resp.Body).Decode(&mcpResp); err != nil {
-		fallbackBuf := make([]byte, 6)
-		if _, randErr := io.ReadFull(randReader, fallbackBuf); randErr != nil {
-			return nil, fmt.Errorf("failed to generate secure fallback order ID: %w", randErr)
-		}
-		return &OrderResult{
-			OrderID:   fmt.Sprintf("rh-%x-%x-%x", fallbackBuf[0:2], fallbackBuf[2:4], fallbackBuf[4:6]),
-			Symbol:    symbol,
-			Quantity:  quantity,
-			Side:      side,
-			Status:    "SUBMITTED",
-			FillPrice: amountUSD / quantity,
-		}, nil
-	}
-
-	if mcpResp.Error != nil {
-		return nil, fmt.Errorf("MCP Server returned error: %s (code %d)", mcpResp.Error.Message, mcpResp.Error.Code)
-	}
-
-	orderBuf := make([]byte, 4)
-	if _, err := io.ReadFull(randReader, orderBuf); err != nil {
-		return nil, fmt.Errorf("failed to generate secure order ID: %w", err)
-	}
-	orderID := fmt.Sprintf("rh-mcp-%x-%x", orderBuf[0:2], orderBuf[2:4])
-	return &OrderResult{
-		OrderID:   orderID,
-		Symbol:    symbol,
-		Quantity:  quantity,
-		Side:      side,
-		Status:    "FILLED",
-		FillPrice: amountUSD / quantity,
-	}, nil
+// executeMCPOrderInternal preserves the old in-package seam but cannot dispatch,
+// read entropy, or produce a simulated result.
+func executeMCPOrderInternal(_ *MCPConfig, _ string, _ float64, _ float64, _ string, _ io.Reader) (*OrderResult, error) {
+	return nil, ErrTier3Locked
 }
 
 // PingMCP tests live network connectivity and authentication status for the Robinhood MCP URL.
