@@ -1,0 +1,55 @@
+{
+  "schema": "gelt.ai-decision-input-timestamp-recreation.v1",
+  "decision_at": "2026-12-13T14:00:00Z",
+  "snapshot": {
+    "version": "synthetic-timestamp-recreation-v1",
+    "pinned_model": "gpt-6.1-terra",
+    "pinned_effort": "high",
+    "as_of": "2026-12-13T13:55:00Z",
+    "max_age_seconds": 600,
+    "complete": true,
+    "risk_veto": false,
+    "required_mandates": ["synthetic-entry-v1"],
+    "required_evidence_ids": ["synthetic-risk-v1", "synthetic-settlement-v1", "synthetic-mandate-v1", "synthetic-completeness-v1"],
+    "synthetic_mandate_id": "synthetic-entry-v1",
+    "synthetic_position_id": "",
+    "settlement_identity": "synthetic-settlement-v1",
+    "settlement_status": "supported",
+    "evidence": [
+      {
+        "id": "synthetic-risk-v1",
+        "text": "Synthetic risk state is clear.",
+        "as_of": "2026-12-13T13:50:00Z",
+        "kind": "risk_state",
+        "value": "clear",
+        "identity": ""
+      },
+      {
+        "id": "synthetic-settlement-v1",
+        "text": "Synthetic settlement state is supported.",
+        "as_of": "2026-12-13T13:50:00Z",
+        "kind": "settlement_state",
+        "value": "supported",
+        "identity": "synthetic-settlement-v1"
+      },
+      {
+        "id": "synthetic-mandate-v1",
+        "text": "Synthetic entry mandate is present.",
+        "as_of": "2026-12-13T13:50:00Z",
+        "kind": "synthetic_mandate",
+        "value": "synthetic-entry-v1",
+        "identity": ""
+      },
+      {
+        "id": "synthetic-completeness-v1",
+        "text": "Synthetic input is complete.",
+        "as_of": "2026-12-13T13:50:00Z",
+        "kind": "completeness",
+        "value": "complete",
+        "identity": ""
+      }
+    ],
+    "latency_budget_ms": 200,
+    "cost_budget_microusd": 200
+  }
+}

@@ -171,7 +171,9 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 - `pkg/ai/usage_evidence.go`
 - `pkg/ai/decision_grade.go`
 - `pkg/ai/evaluation.go`
+- `pkg/ai/decision_input_timestamp_test.go`
 - `pkg/ai/strict_json.go`
+- `pkg/ai/testdata/decision-input-timestamp-recreated.v1.json.fixture`
 - `pkg/ai/testdata/gelt-ai-evaluation-fixture.v2.json.fixture`
 - `pkg/store/sqlite.go`
 - `pkg/store/store_public_api_test.go`
@@ -417,3 +419,40 @@ the isolated project/key cap, owner authorization, and explicit operational
 enablement. This candidate only exercises the sealed offline mock transport;
 it does not demonstrate provider reachability, billing, or API behavior. No
 paper-action or deployment integration is included.
+
+## Fresh decision-timestamp fixture recreation (2026-12-13)
+
+Added a newly authored, sanitized, synthetic timestamp fixture for the offline
+input-eligibility gate. Its fixed `decision_at` is `2026-12-13T14:00:00Z`;
+snapshot metadata is fixed at `2026-12-13T13:55:00Z` and required evidence at
+`2026-12-13T13:50:00Z`, with a 600-second maximum age. The regression requires
+the corrected timestamp to pass at the exact evidence age boundary. A decision
+timestamp one second later
+specifically makes required evidence stale and must fail closed. Removing
+`decision_at` leaves it absent, and the zero evaluation time must be rejected
+as invalid input. The test does not
+consult the wall clock or call a provider, broker, account, or order path.
+
+The fixture is a fresh recreation and is not claimed to match or reproduce any
+historical grader packet. The historical v2 packet digest
+`96ebf07288e95d01e871d7b46cd1a80ca4e9b034f38d0f74cd592fdc587d7b10` is retained
+only as provenance; this change does not replay it or infer equivalence. The
+previous v1 report remains 7 pass and 1 held because the held case lacked a
+frozen evaluator timestamp.
+
+Verification on the staged source:
+
+- `GOTOOLCHAIN=go1.26.12 go test -p 2 ./pkg/ai -run '^TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock$' -count=1` passed.
+- The single serialized repository-wide race suite,
+  `GOTOOLCHAIN=go1.26.1 go test -race -p 2 ./...`, passed. It was not repeated
+  after confirming the workflow's Go 1.26.12 pin, preserving the one-heavy-suite
+  slot; exact-source hosted CI remains pending.
+- `GOTOOLCHAIN=go1.26.12 go vet -p 2 ./...` and
+  `GOTOOLCHAIN=go1.26.12 go build -p 2 ./...` passed.
+- Pinned `govulncheck` v1.10.0 in default text mode reported no vulnerabilities
+  with Go 1.26.12. Earlier scans with Go 1.26.1 and 1.26.11 reported standard
+  library findings fixed by the workflow-pinned Go 1.26.12.
+- Pinned `golangci-lint` v2.15.0 with
+  `--concurrency 2 --new-from-rev=HEAD` reported 0 patch findings. The
+  unscoped full-repository run reported 79 existing findings (19 `errcheck`,
+  25 `exhaustive`, 35 `gosec`) outside this patch.
