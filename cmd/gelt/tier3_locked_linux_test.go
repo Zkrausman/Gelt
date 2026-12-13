@@ -196,9 +196,9 @@ func runTier3LockedCLIChild(t *testing.T, home, proxyURL, command string) (int, 
 	default:
 		t.Fatal("child command is outside the fixed synthetic scenarios")
 	}
-	executable, err := filepath.Abs(os.Args[0])
+	executable, err := os.Executable()
 	if err != nil {
-		t.Fatal("could not resolve the isolated test executable")
+		t.Fatal("could not resolve the running test executable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

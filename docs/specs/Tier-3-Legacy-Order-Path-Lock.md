@@ -108,6 +108,11 @@ Remove legacy Robinhood order reachability from the general `gelt buy` and
   diagnostic has a specific `errcheck` suppression because its write result
   cannot change the unconditional nonzero exit. The exact-head CI rerun and
   fresh exact-diff reviews remain pending.
+- CI run `49163870266` on follow-up commit `5daca59067dbcfbd5ad2dd476665e01d668403ef`
+  cleared those findings but reported one `G702` taint warning because the
+  child executable path came from `os.Args[0]`. The child now uses
+  `os.Executable()` to obtain the running test binary directly; exact-head CI
+  and fresh exact-diff reviews are required before merge.
 
 ## Limits
 
