@@ -249,9 +249,10 @@ errors after both declarations were made package-private.
 
 ## Independent runtime acceptance gates
 
-This offline boundary can be reviewed and delivered independently; it does not
-qualify an unattended shadow runtime. Provider dispatch remains compile-time
-disabled. Before that separate runtime acceptance, the exact reviewed Linux
+The December 31 acceptance target is an unattended 24/7 paper-only shadow
+runtime. This offline boundary can be reviewed and delivered independently, but
+does not qualify that runtime. Provider dispatch remains compile-time disabled.
+Before that separate runtime acceptance, the exact reviewed Linux
 head still needs serialized `-p 2` repository gates, verified provider-side
 gross cap at or below $100/month with the internal $90/month stop, and restart
 and reconciliation checks. Real-quote no-order shadow evidence is still needed
