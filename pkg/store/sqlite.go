@@ -25,8 +25,9 @@ type TradeRecord struct {
 
 // Store manages database connections and asynchronous writes.
 type Store struct {
-	db *sql.DB
-	wg sync.WaitGroup
+	db                *sql.DB
+	wg                sync.WaitGroup
+	aiBudgetAdmission *aiBudgetAdmissionGuard
 }
 
 // NewStore initializes the SQLite database, provisions the file, and runs migrations.
@@ -48,7 +49,7 @@ func NewStore(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("failed to configure sqlite busy timeout: %w", err)
 	}
 
-	store := &Store{db: db}
+	store := &Store{db: db, aiBudgetAdmission: aiBudgetAdmissionGuardForDSN(dsn)}
 
 	if err := store.migrate(); err != nil {
 		if closeErr := store.Close(); closeErr != nil {
@@ -129,6 +130,18 @@ func (s *Store) migrate() error {
 		estimated_microusd INTEGER NOT NULL CHECK (estimated_microusd >= 0),
 		recorded_at TEXT NOT NULL,
 		FOREIGN KEY(reservation_id) REFERENCES ai_budget_reservations(id)
+	);
+
+	CREATE TABLE IF NOT EXISTS ai_budget_admission_state (
+		singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+		paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+	);
+	INSERT OR IGNORE INTO ai_budget_admission_state(singleton, paused) VALUES (1, 0);
+	UPDATE ai_budget_admission_state
+	SET paused = 1
+	WHERE singleton = 1 AND EXISTS (
+		SELECT 1 FROM ai_budget_reservations
+		WHERE status = 'reconciled' AND actual_microusd > reserved_microusd
 	);
 	`
 	_, err := s.db.Exec(query)

@@ -2,7 +2,7 @@
 title: Offline OpenAI Advisory Boundary and Gross Budget
 status: implementation-candidate
 created: 2026-12-11
-updated: 2026-12-11
+updated: 2026-12-12
 ---
 
 # Offline OpenAI Advisory Boundary and Gross Budget
@@ -33,10 +33,24 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   maximum input-plus-output cost and atomically reserves that amount against the
   fixed $90/month UTC gross cap before calling the sealed in-package mock
   transport. It writes a content-free token/latency receipt and reconciles the
-  mock's actual gross cost against the reservation. An uncertain transport,
-  malformed response, or receipt failure leaves the full reservation in place
-  and marks it `unknown` when that state update succeeds; request-ID reuse cannot
-  dispatch again, and every explicit retry requires a separate reservation.
+  mock's actual gross cost against the reservation. A transport error or
+  malformed/untrusted response leaves the full reservation in place and marks
+  it `unknown` when that state update succeeds. If a structurally valid mock
+  completion supplies a known actual gross cost above its reservation, the
+  adapter first latches local admission closed and stores the known actual amount
+  on the unresolved reservation before attempting reconciliation. Admissions
+  check this liability across UTC months and process restarts. Successful
+  reconciliation records the actual amount and durably pauses future admission,
+  even when token counts exceed rate-card bounds or a detailed usage-receipt
+  write fails. If settlement fails but the liability marker can be written, the
+  original hold and known actual remain recorded and all later admissions stay
+  paused until explicit reconciliation. If storage also rejects the marker,
+  reopened handles in the current process remain paused; the error states that a
+  process restart cannot be guaranteed to stay blocked because no durable pause
+  was saved. Those safety paths return no proposal and do not invent a receipt or
+  cost estimate. A receipt failure without a known overrun remains unknown with
+  the reservation held. Request-ID reuse cannot dispatch again, and every
+  explicit retry requires a separate reservation.
   There is no provider transport implementation or user-configurable transport
   hook, and API dispatch remains disabled.
 - `Adapter.Evaluate` applies `CheckInputEligibility` using the same timestamp
@@ -145,6 +159,7 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 - `pkg/store/sqlite.go`
 - `pkg/store/ai_budget.go`
 - `pkg/store/ai_budget_test.go`
+- `pkg/ai/unsettled_known_overrun_test.go`
 - `scripts/gelt-ai-budget-smoke`
 - `docs/ROADMAP.md`
 - `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
@@ -154,6 +169,38 @@ says enforcement is not instantaneous and tracked spend can slightly exceed a
 configured hard limit. That is why API dispatch stays disabled until a provider
 backstop is verified, while the local atomic ledger fails closed at its $90
 internal stop.
+
+## Known-overrun double-failure follow-up (current-master PR candidate)
+
+When receipt insertion and transactional settlement both fail after a valid
+mock response reports an actual amount above its reservation, the adapter now
+latches admission closed, records the known amount on the unresolved hold when
+SQLite permits, and returns no proposal. Reservation checks reject that marker
+independently of UTC month. If the marker write also fails, the in-process
+guard still blocks reopened handles for that database path and the returned
+error explicitly says persistence across a process restart is not guaranteed.
+
+Focused verification on the current-master PR candidate ran on Go 1.26.8,
+with module resolution disabled and an isolated network namespace:
+
+- `go test -p 1 -parallel 1 -count=1 ./pkg/ai -run '^(TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess)$' -v` passed both regressions.
+- `go test -p 1 -parallel 1 -count=1 ./pkg/store ./pkg/ai -run '^(TestAIBudget.*|TestRecordAIUsage.*|TestAdapterEvaluate.*|TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission|TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause|TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess)$' -v` passed the budget, retry, rollover, concurrent-admission, adapter, and new double-failure cases.
+- `scripts/gelt-ai-budget-smoke` passed. It ran the synthetic acceptance smoke and both regressions; its `strace` network check found no network syscalls. The script's source and dependency inventories passed.
+- `git diff --check` passed. No full suite, race build, provider, broker, account, or paid call was used.
+
+## Independent runtime acceptance gates
+
+This offline boundary can be reviewed and delivered independently; it does not
+qualify an unattended shadow runtime. Provider dispatch remains compile-time
+disabled. Before that separate runtime acceptance, the exact reviewed Linux
+head still needs serialized `-p 2` repository gates, verified provider-side
+gross cap at or below $100/month with the internal $90/month stop, and restart
+and reconciliation checks. Real-quote no-order shadow evidence is still needed
+for options candidates V/L/C during supported options sessions and BTC/ETH
+spot observations around the clock. The runtime also needs an independently
+tested kill switch and lockout, plus evidence that Tier 3/live execution remains
+inaccessible. These are separate reviewed slices; this PR neither enables paid
+dispatch nor deploys or activates a runner.
 
 ## Base smoke verification (`bc141d13`)
 
@@ -187,6 +234,26 @@ not verify the full package suite, product CLI integration,
 provider dispatch, account pricing, billing, or the provider hard cap. No
 credentials, provider/broker clients, live account data, orders, hosted CI, or
 deployment were used.
+
+## Known-overrun follow-up (local successor)
+
+On December 12, 2026, focused synthetic `Adapter.Evaluate` regressions verified
+that a valid mock completion with 120 microUSD actual cost against a 119
+microUSD reservation now records the actual amount and durably pauses
+admission when its input token count exceeds the rate-card bound by one. The
+same invariant is covered when insertion of the detailed usage receipt fails:
+the overrun is still reconciled, the receipt storage error remains visible,
+and no proposal is returned. Both cases deny a second evaluation before the
+mock transport; the rate-bound case also denies after closing and reopening
+the SQLite store. Tests verify that no detailed receipt is fabricated. The
+unchanged transport-unknown test still confirms that missing/untrusted usage
+retains the reservation as unknown. The focused command was:
+
+`GOPROXY=off GOSUMDB=off go test -p 2 ./pkg/ai -run '^(TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission|TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause|TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestAdapterEvaluateReservesWorstCaseAndPersistsReceiptAndReconciliation)$' -count=1 -v`
+
+It passed on the local successor. This does not verify the complete package or
+repository gates, provider pricing/caps, credentials, billing, or any runtime
+provider path.
 
 ## Prior adapter verification (base commit `67bcb3c3`)
 

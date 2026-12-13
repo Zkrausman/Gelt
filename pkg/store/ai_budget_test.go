@@ -283,3 +283,197 @@ func TestAIBudgetUsesUTCMonthAndRetriesReserveSeparately(t *testing.T) {
 		t.Fatalf("new UTC month should have a fresh cap: %v", err)
 	}
 }
+
+func TestAIBudgetOverrunBlocksFreshAndReopenedStores(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budget.db")
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	first, err := NewStore("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstOpen := true
+	t.Cleanup(func() {
+		if firstOpen {
+			if err := first.Close(); err != nil {
+				t.Errorf("close initial store: %v", err)
+			}
+		}
+	})
+	if err := first.ReserveAIUsage(context.Background(), "overrun-request", 1_000_000, now); err != nil {
+		t.Fatalf("reserve synthetic $1: %v", err)
+	}
+	if err := first.ReconcileAIUsage(context.Background(), "overrun-request", 2_000_000, now.Add(time.Second)); !errors.Is(err, ErrAIUsageOverrun) {
+		t.Fatalf("synthetic $2 settlement error=%v, want reservation overrun", err)
+	}
+
+	assertOverrunEvidence := func(s *Store, label string) {
+		t.Helper()
+		var status string
+		var actual, spent, reserved int64
+		if err := s.DB().QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = 'overrun-request'`).Scan(&status, &actual); err != nil {
+			t.Errorf("%s read actual settlement: %v", label, err)
+			return
+		}
+		if err := s.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+			t.Errorf("%s read monthly ledger: %v", label, err)
+			return
+		}
+		if status != "reconciled" || actual != 2_000_000 || spent != 2_000_000 || reserved != 0 || spent >= AIGrossMonthlyLimitMicroUSD {
+			t.Errorf("%s overrun evidence status=%s actual=%d spent=%d reserved=%d; want reconciled $2 actual/spend below cap", label, status, actual, spent, reserved)
+		}
+	}
+	assertOverrunEvidence(first, "initial store")
+
+	fresh, err := NewStore("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	freshOpen := true
+	t.Cleanup(func() {
+		if freshOpen {
+			if err := fresh.Close(); err != nil {
+				t.Errorf("close fresh store: %v", err)
+			}
+		}
+	})
+	if err := fresh.ReserveAIUsage(context.Background(), "fresh-admission", 1_000_000, now.Add(2*time.Second)); !errors.Is(err, ErrAIBudgetPaused) {
+		t.Errorf("fresh store admission error=%v, want durable overrun pause", err)
+	}
+	assertOverrunEvidence(fresh, "fresh store")
+	if err := fresh.Close(); err != nil {
+		t.Fatal(err)
+	}
+	freshOpen = false
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	firstOpen = false
+
+	reopened, err := NewStore("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := reopened.Close(); err != nil {
+			t.Errorf("close reopened store: %v", err)
+		}
+	})
+	if err := reopened.ReserveAIUsage(context.Background(), "reopened-admission", 1_000_000, now.Add(3*time.Second)); !errors.Is(err, ErrAIBudgetPaused) {
+		t.Errorf("reopened store admission error=%v, want durable overrun pause", err)
+	}
+	assertOverrunEvidence(reopened, "reopened store")
+}
+
+func TestAIBudgetDuplicateReservationCannotInflateAcrossUTCRollover(t *testing.T) {
+	s := openBudgetStore(t, filepath.Join(t.TempDir(), "budget.db"))
+	local := time.FixedZone("plus-one", 60*60)
+	december := time.Date(2026, 12, 31, 23, 59, 59, 0, local)
+	january := time.Date(2027, 1, 1, 1, 0, 1, 0, local)
+	if err := s.ReserveAIUsage(context.Background(), "same-request", 89_250_000, december); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ReserveAIUsage(context.Background(), "same-request", AIGrossMonthlyLimitMicroUSD, january); err == nil {
+		t.Fatal("duplicate request ID was accepted across the UTC month boundary")
+	}
+	var decemberReserved int64
+	if err := s.DB().QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberReserved); err != nil {
+		t.Fatal(err)
+	}
+	if decemberReserved != 89_250_000 {
+		t.Fatalf("duplicate changed original month reservation to %d, want 89250000", decemberReserved)
+	}
+	var januaryRows int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+		t.Fatal(err)
+	}
+	if januaryRows != 0 {
+		t.Fatalf("duplicate left %d new-month budget rows, want none", januaryRows)
+	}
+	var reservations int
+	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
+		t.Fatal(err)
+	}
+	if reservations != 1 {
+		t.Fatalf("duplicate wrote %d reservation rows, want original only", reservations)
+	}
+
+	if err := s.ReserveAIUsage(context.Background(), "new-january-request", AIGrossMonthlyLimitMicroUSD, january); err != nil {
+		t.Fatalf("duplicate inflated January's fresh cap: %v", err)
+	}
+	var januaryReserved int64
+	if err := s.DB().QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryReserved); err != nil {
+		t.Fatal(err)
+	}
+	if januaryReserved != AIGrossMonthlyLimitMicroUSD {
+		t.Fatalf("January reserved=%d, want exactly the configured cap %d", januaryReserved, AIGrossMonthlyLimitMicroUSD)
+	}
+}
+
+func TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "budget.db")
+	december := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
+	january := time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
+	first, err := NewStore("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstOpen := true
+	t.Cleanup(func() {
+		if firstOpen {
+			if err := first.Close(); err != nil {
+				t.Errorf("close initial store: %v", err)
+			}
+		}
+	})
+	if err := first.ReserveAIUsage(context.Background(), "unknown-december", 3_000_000, december); err != nil {
+		t.Fatalf("reserve unresolved December usage: %v", err)
+	}
+	if err := first.MarkAIUsageUnknown(context.Background(), "unknown-december"); err != nil {
+		t.Fatalf("mark unresolved December usage: %v", err)
+	}
+	if err := first.ReserveAIUsage(context.Background(), "overrun-december", 1_000_000, december.Add(time.Second)); err != nil {
+		t.Fatalf("reserve December overrun request: %v", err)
+	}
+	if err := first.ReconcileAIUsage(context.Background(), "overrun-december", 2_000_000, january); !errors.Is(err, ErrAIUsageOverrun) {
+		t.Fatalf("January settlement error=%v, want recorded overrun", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	firstOpen = false
+
+	reopened := openBudgetStore(t, path)
+	if err := reopened.ReserveAIUsage(context.Background(), "fresh-january-request", 1_000_000, january); !errors.Is(err, ErrAIBudgetPaused) {
+		t.Fatalf("fresh January admission error=%v, want durable overrun pause", err)
+	}
+	var decemberSpent, decemberReserved int64
+	if err := reopened.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberSpent, &decemberReserved); err != nil {
+		t.Fatalf("read December ledger after reopen: %v", err)
+	}
+	if decemberSpent != 2_000_000 || decemberReserved != 3_000_000 {
+		t.Fatalf("December spend/hold=%d/%d, want $2 charged and $3 unresolved", decemberSpent, decemberReserved)
+	}
+	var overrunMonth, overrunStatus string
+	var actual int64
+	if err := reopened.DB().QueryRow(`SELECT month, status, actual_microusd FROM ai_budget_reservations WHERE id = 'overrun-december'`).Scan(&overrunMonth, &overrunStatus, &actual); err != nil {
+		t.Fatalf("read December overrun receipt: %v", err)
+	}
+	if overrunMonth != "2026-12" || overrunStatus != "reconciled" || actual != 2_000_000 {
+		t.Fatalf("overrun receipt month/status/actual=%s/%s/%d, want 2026-12/reconciled/$2", overrunMonth, overrunStatus, actual)
+	}
+	var unknownMonth, unknownStatus string
+	var unknownReserved int64
+	if err := reopened.DB().QueryRow(`SELECT month, status, reserved_microusd FROM ai_budget_reservations WHERE id = 'unknown-december'`).Scan(&unknownMonth, &unknownStatus, &unknownReserved); err != nil {
+		t.Fatalf("read unresolved December reservation: %v", err)
+	}
+	if unknownMonth != "2026-12" || unknownStatus != "unknown" || unknownReserved != 3_000_000 {
+		t.Fatalf("unresolved hold month/status/amount=%s/%s/%d, want 2026-12/unknown/$3", unknownMonth, unknownStatus, unknownReserved)
+	}
+	var januaryRows int
+	if err := reopened.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+		t.Fatalf("count January ledger rows: %v", err)
+	}
+	if januaryRows != 0 {
+		t.Fatalf("paused January admission left %d budget rows, want none", januaryRows)
+	}
+}

@@ -68,6 +68,14 @@ func budgetTestRateCard() RateCard {
 	}
 }
 
+func knownOverrunRateCard() RateCard {
+	return RateCard{
+		Model: "gpt-6.1-terra", Effort: "high", Version: "mock-overrun-rates-v1", Source: "fixed-offline-overrun-fixture",
+		InputMicroUSDPerMillion: 118, OutputMicroUSDPerMillion: 1,
+		MaxInputTokens: 1_000_000, MaxOutputTokens: 1,
+	}
+}
+
 func budgetTestTransport(t *testing.T, snapshot Snapshot, at time.Time) *scriptedMockTransport {
 	t.Helper()
 	return &scriptedMockTransport{
@@ -138,6 +146,86 @@ func mockResponse(t *testing.T, model string, proposal Proposal) []byte {
 		t.Fatal(err)
 	}
 	return mockEnvelope(t, model, proposalRaw)
+}
+
+func mockResponseWithTokenUsage(t *testing.T, model string, proposal Proposal, input, cached, output, reasoning int64) []byte {
+	t.Helper()
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(mockResponse(t, model, proposal), &envelope); err != nil {
+		t.Fatalf("decode mock response fixture: %v", err)
+	}
+	var usage map[string]json.RawMessage
+	if err := json.Unmarshal(envelope["usage"], &usage); err != nil {
+		t.Fatalf("decode mock usage fixture: %v", err)
+	}
+	var inputDetails, outputDetails map[string]json.RawMessage
+	var err error
+	if err := json.Unmarshal(usage["input_tokens_details"], &inputDetails); err != nil {
+		t.Fatalf("decode mock input-token details: %v", err)
+	}
+	if err := json.Unmarshal(usage["output_tokens_details"], &outputDetails); err != nil {
+		t.Fatalf("decode mock output-token details: %v", err)
+	}
+	marshalTokenCount := func(value int64) json.RawMessage {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("encode mock token count: %v", err)
+		}
+		return encoded
+	}
+	usage["input_tokens"] = marshalTokenCount(input)
+	usage["output_tokens"] = marshalTokenCount(output)
+	inputDetails["cached_tokens"] = marshalTokenCount(cached)
+	outputDetails["reasoning_tokens"] = marshalTokenCount(reasoning)
+	usage["input_tokens_details"], err = json.Marshal(inputDetails)
+	if err != nil {
+		t.Fatalf("encode mock input-token details: %v", err)
+	}
+	usage["output_tokens_details"], err = json.Marshal(outputDetails)
+	if err != nil {
+		t.Fatalf("encode mock output-token details: %v", err)
+	}
+	envelope["usage"], err = json.Marshal(usage)
+	if err != nil {
+		t.Fatalf("encode mock usage: %v", err)
+	}
+	raw, err := json.Marshal(envelope)
+	if err != nil {
+		t.Fatalf("encode mock response usage fixture: %v", err)
+	}
+	return raw
+}
+
+func assertKnownOverrunLedger(t *testing.T, budget *store.Store, requestID string) {
+	t.Helper()
+	var status string
+	var reserved, actual int64
+	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd, COALESCE(actual_microusd, -1) FROM ai_budget_reservations WHERE id = ?`, requestID).Scan(&status, &reserved, &actual); err != nil {
+		t.Errorf("read known-overrun reservation: %v", err)
+		return
+	}
+	if status != "reconciled" || reserved != 119 || actual != 120 {
+		t.Errorf("known-overrun reservation status/reserved/actual=%s/%d/%d, want reconciled/119/120", status, reserved, actual)
+	}
+	var spent, held int64
+	if err := budget.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &held); err != nil {
+		t.Errorf("read known-overrun monthly ledger: %v", err)
+		return
+	}
+	if spent != 120 || held != 0 {
+		t.Errorf("known-overrun monthly spent/held=%d/%d, want 120/0", spent, held)
+	}
+	var paused, receipts int
+	if err := budget.DB().QueryRow(`SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
+		t.Errorf("read known-overrun admission pause: %v", err)
+	} else if paused != 1 {
+		t.Errorf("known-overrun admission pause=%d, want 1", paused)
+	}
+	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, requestID).Scan(&receipts); err != nil {
+		t.Errorf("count known-overrun usage receipts: %v", err)
+	} else if receipts != 0 {
+		t.Errorf("known overrun produced %d detailed receipts without a valid cost estimate", receipts)
+	}
 }
 
 func TestSessionAllowlistAndProviderDispatchHardGate(t *testing.T) {
@@ -263,15 +351,15 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	snapshot := graderSnapshot(at)
 	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
 	transport := budgetTestTransport(t, snapshot, at)
-	transport.err = errors.New("mock response connection lost")
+	transport.err = context.DeadlineExceeded
 	storePath := filepath.Join(t.TempDir(), "ai-budget.db")
 	budget := openAIBudgetStore(t, storePath)
 	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
 	adapter.now = func() time.Time { return at }
 
 	uncertain, err := adapter.Evaluate(context.Background(), session, snapshot, "uncertain-request")
-	if err == nil || uncertain.ReservationID != "uncertain-request" {
-		t.Fatalf("transport failure did not return its retained reservation: result=%+v err=%v", uncertain, err)
+	if !errors.Is(err, context.DeadlineExceeded) || uncertain.ReservationID != "uncertain-request" {
+		t.Fatalf("mock timeout did not return its retained reservation: result=%+v err=%v", uncertain, err)
 	}
 	var status string
 	var reserved int64
@@ -327,6 +415,113 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	}
 	if monthSpent != 4 || monthReserved != 0 {
 		t.Fatalf("reconciled month totals spent=%d reserved=%d, want 4/0", monthSpent, monthReserved)
+	}
+}
+
+func TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	rateCard := knownOverrunRateCard()
+	maxCost, err := EstimateMaxCost(rateCard)
+	if err != nil || maxCost != 119 {
+		t.Fatalf("synthetic reservation=%d err=%v, want 119 microUSD", maxCost, err)
+	}
+	raw := mockResponseWithTokenUsage(t, session.Model(), graderProposal(snapshot, at), 1_000_001, 0, 1, 0)
+	decoded, err := DecodeMockResponse(raw, session, snapshot.Version, time.Millisecond, 120)
+	if err != nil || decoded.Usage.InputTokens != rateCard.MaxInputTokens+1 {
+		t.Fatalf("synthetic completion was not structurally valid and one token over bound: usage=%+v err=%v", decoded.Usage, err)
+	}
+	if _, err := EstimateUsageCost(rateCard, decoded.Usage); err == nil {
+		t.Fatal("out-of-bound token usage unexpectedly received an estimate")
+	}
+	transport := &scriptedMockTransport{raw: raw, latency: time.Millisecond, actual: 120}
+	path := filepath.Join(t.TempDir(), "known-overrun.db")
+	budget, err := store.NewStore("file:" + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	budgetOpen := true
+	t.Cleanup(func() {
+		if budgetOpen {
+			if err := budget.Close(); err != nil {
+				t.Errorf("close initial budget store: %v", err)
+			}
+		}
+	})
+	adapter := NewMockAdapter(transport, budget, rateCard)
+	adapter.now = func() time.Time { return at }
+	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "known-overrun")
+	if !errors.Is(evalErr, store.ErrAIUsageOverrun) {
+		t.Errorf("known 120-over-119 cost error=%v, want durable overrun safety error", evalErr)
+	}
+	if result.ReservationID != "known-overrun" || result.Proposal.Action != "" {
+		t.Errorf("known overrun returned a proposal or lost request identity: %+v", result)
+	}
+	assertKnownOverrunLedger(t, budget, "known-overrun")
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "same-store-follow-up"); !errors.Is(err, store.ErrAIBudgetPaused) {
+		t.Errorf("same-store follow-up error=%v, want durable budget pause", err)
+	}
+	if calls := transport.calls.Load(); calls != 1 {
+		t.Errorf("same-store follow-up reached mock transport; calls=%d, want 1", calls)
+	}
+	if err := budget.Close(); err != nil {
+		t.Fatal(err)
+	}
+	budgetOpen = false
+
+	reopened := openAIBudgetStore(t, path)
+	assertKnownOverrunLedger(t, reopened, "known-overrun")
+	reopenedAdapter := NewMockAdapter(transport, reopened, rateCard)
+	reopenedAdapter.now = func() time.Time { return at }
+	if _, err := reopenedAdapter.Evaluate(context.Background(), session, snapshot, "reopened-follow-up"); !errors.Is(err, store.ErrAIBudgetPaused) {
+		t.Errorf("reopened follow-up error=%v, want durable budget pause", err)
+	}
+	if calls := transport.calls.Load(); calls != 1 {
+		t.Errorf("reopened follow-up reached mock transport; calls=%d, want 1", calls)
+	}
+}
+
+func TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	rateCard := knownOverrunRateCard()
+	maxCost, err := EstimateMaxCost(rateCard)
+	if err != nil || maxCost != 119 {
+		t.Fatalf("synthetic reservation=%d err=%v, want 119 microUSD", maxCost, err)
+	}
+	raw := mockResponseWithTokenUsage(t, session.Model(), graderProposal(snapshot, at), 1_000_000, 0, 1, 0)
+	decoded, err := DecodeMockResponse(raw, session, snapshot.Version, time.Millisecond, 120)
+	if err != nil {
+		t.Fatalf("decode valid synthetic completion: %v", err)
+	}
+	if estimate, err := EstimateUsageCost(rateCard, decoded.Usage); err != nil || estimate != maxCost {
+		t.Fatalf("valid token usage estimate=%d err=%v, want %d", estimate, err, maxCost)
+	}
+	transport := &scriptedMockTransport{raw: raw, latency: time.Millisecond, actual: 120}
+	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "receipt-overrun.db"))
+	if _, err := budget.DB().Exec(`CREATE TRIGGER reject_synthetic_usage_receipt BEFORE INSERT ON ai_usage_receipts BEGIN SELECT RAISE(ABORT, 'synthetic receipt write failure'); END`); err != nil {
+		t.Fatalf("install synthetic receipt failure: %v", err)
+	}
+	adapter := NewMockAdapter(transport, budget, rateCard)
+	adapter.now = func() time.Time { return at }
+	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "receipt-write-overrun")
+	if !errors.Is(evalErr, store.ErrAIUsageOverrun) {
+		t.Errorf("known overrun after receipt storage failure error=%v, want durable overrun safety error", evalErr)
+	}
+	if evalErr == nil || !strings.Contains(evalErr.Error(), "synthetic receipt write failure") {
+		t.Errorf("receipt storage failure was not preserved in returned error: %v", evalErr)
+	}
+	if result.ReservationID != "receipt-write-overrun" || result.Proposal.Action != "" {
+		t.Errorf("receipt failure overrun returned a proposal or lost request identity: %+v", result)
+	}
+	assertKnownOverrunLedger(t, budget, "receipt-write-overrun")
+	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "receipt-follow-up"); !errors.Is(err, store.ErrAIBudgetPaused) {
+		t.Errorf("follow-up after receipt failure error=%v, want durable budget pause", err)
+	}
+	if calls := transport.calls.Load(); calls != 1 {
+		t.Errorf("follow-up after receipt failure reached mock transport; calls=%d, want 1", calls)
 	}
 }
 

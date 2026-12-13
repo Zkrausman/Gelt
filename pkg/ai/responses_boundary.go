@@ -263,7 +263,8 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	}
 	result.Usage.EstimatedMicroUSD, err = EstimateUsageCost(a.rateCard, result.Usage)
 	if err != nil {
-		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("estimate reserved mock usage: %w", err))
+		cause := fmt.Errorf("estimate reserved mock usage: %w", err)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD, cause)
 	}
 	result.ReservationID = requestID
 	recordedAt := a.now()
@@ -276,12 +277,45 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 		BilledOutputTokens: result.Usage.BilledOutputTokens, EstimatedMicroUSD: result.Usage.EstimatedMicroUSD,
 	}
 	if err := a.budget.RecordAIUsage(ctx, receipt, recordedAt); err != nil {
-		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("record reserved mock usage: %w", err))
+		cause := fmt.Errorf("record reserved mock usage: %w", err)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD, cause)
+	}
+	var liabilityErr error
+	if result.Usage.ActualMicroUSD > maxCost {
+		liabilityErr = a.budget.RecordKnownAIUsageOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD)
 	}
 	if err := a.budget.ReconcileAIUsage(ctx, requestID, result.Usage.ActualMicroUSD, a.now()); err != nil {
-		return reservation, fmt.Errorf("reconcile reserved mock gross usage: %w", err)
+		if errors.Is(err, store.ErrAIUsageOverrun) {
+			return reservation, fmt.Errorf("mock actual gross usage exceeded reservation; admission paused: %w", err)
+		}
+		return reservation, errors.Join(liabilityError("record known mock overrun liability", liabilityErr), fmt.Errorf("reconcile reserved mock gross usage: %w", err))
+	}
+	if liabilityErr != nil {
+		return reservation, fmt.Errorf("record known mock overrun liability: %w", liabilityErr)
 	}
 	return result, nil
+}
+
+func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, requestID string, reservedCost, actualCost int64, cause error) error {
+	if actualCost <= reservedCost {
+		return a.retainUnknown(ctx, requestID, cause)
+	}
+	liabilityErr := a.budget.RecordKnownAIUsageOverrun(ctx, requestID, reservedCost, actualCost)
+	reconcileErr := a.budget.ReconcileAIUsage(ctx, requestID, actualCost, a.now())
+	if errors.Is(reconcileErr, store.ErrAIUsageOverrun) {
+		return errors.Join(cause, fmt.Errorf("known mock usage overrun recorded; admission paused: %w", reconcileErr))
+	}
+	if reconcileErr != nil {
+		return a.retainUnknown(ctx, requestID, errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), fmt.Errorf("reconcile known mock usage overrun: %w", reconcileErr)))
+	}
+	return errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), errors.New("known mock usage exceeded the reserved maximum but the ledger reported no overrun"))
+}
+
+func liabilityError(label string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", label, err)
 }
 
 func (a Adapter) retainUnknown(ctx context.Context, requestID string, cause error) error {
