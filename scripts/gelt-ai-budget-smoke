@@ -14,7 +14,7 @@ fi
 repo_root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 cd "$repo_root"
 
-expected_go_files='decision_grade.go evaluation.go orchestrator.go responses_boundary.go strict_json.go'
+expected_go_files='decision_grade.go evaluation.go orchestrator.go responses_boundary.go strict_json.go usage_evidence.go'
 actual_go_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .GoFiles " "}}' ./pkg/ai)
 if [ "$actual_go_files" != "$expected_go_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai source inventory changed; review the isolated source list' >&2
@@ -40,6 +40,7 @@ set -- \
 	pkg/ai/decision_grade.go \
 	pkg/ai/strict_json.go \
 	pkg/ai/evaluation.go \
+	pkg/ai/usage_evidence.go \
 	pkg/ai/responses_boundary_test.go \
 	pkg/ai/unsettled_known_overrun_test.go
 

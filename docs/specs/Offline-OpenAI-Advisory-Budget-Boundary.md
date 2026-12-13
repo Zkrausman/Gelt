@@ -196,11 +196,12 @@ The first hosted `build-and-test` run on PR head `e22a184c32b01e191a092c3e3e4c50
 
 Reconciliation now requires the exact actual amount already persisted with a
 completed usage receipt, or on the known-overrun liability marker. The ordinary
-receipt and reservation amount are committed together. An unknown transport
-outcome with no persisted actual amount rejects caller-supplied amounts and
-newly supplied receipts, including zero; its original hold remains across
-reopen. Only a completed receipt already persisted before the unknown
-transition, or a known-overrun marker, can authorize settlement. The overrun
+receipt and reservation amount are committed together by the package-private
+post-decode Adapter.Evaluate path; Store exposes no public receipt-write method.
+An unknown transport outcome with no persisted actual amount rejects
+caller-supplied amounts and newly supplied receipts, including zero; its original
+hold remains across reopen. Only a completed receipt already persisted before
+the unknown transition, or a known-overrun marker, can authorize settlement. The overrun
 marker path still lets the adapter retain a known amount when detailed receipt
 insertion fails, while a failed marker write prevents settlement and reports
 that a later process restart cannot be guaranteed to remain blocked.

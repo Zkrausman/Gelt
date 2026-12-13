@@ -46,12 +46,6 @@ func TestAIBudgetPersistentUnknownRequiresEvidence(t *testing.T) {
 	if err := s.MarkAIUsageUnknown(context.Background(), "req-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.ReserveAIUsage(context.Background(), "complete-1", 1_000_000, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RecordAIUsage(context.Background(), AIUsageReceipt{ReservationID: "complete-1", SnapshotVersion: "fixture-v1", Model: "gpt-6-luna", Effort: "medium", LatencyMillis: 125, InputTokens: 100, OutputTokens: 20, CachedInputTokens: 10, ReasoningTokens: 5, BilledInputTokens: 90, BilledOutputTokens: 20, EstimatedMicroUSD: 500, ActualMicroUSD: 0}, now); err != nil {
-		t.Fatal(err)
-	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -73,27 +67,10 @@ func TestAIBudgetPersistentUnknownRequiresEvidence(t *testing.T) {
 	if status != "unknown" || reserved != 10_000_000 {
 		t.Fatalf("unknown reservation lost: status=%s reserved=%d", status, reserved)
 	}
-	var model, effort, version string
-	var latency, billedInput, billedOutput, estimate int64
-	if err := reopened.DB().QueryRow(`SELECT model, effort, snapshot_version, latency_ms, billed_input_tokens, billed_output_tokens, estimated_microusd FROM ai_usage_receipts WHERE reservation_id = 'complete-1'`).Scan(&model, &effort, &version, &latency, &billedInput, &billedOutput, &estimate); err != nil {
-		t.Fatal(err)
-	}
-	if model != "gpt-6-luna" || effort != "medium" || version != "fixture-v1" || latency != 125 || billedInput != 90 || billedOutput != 20 || estimate != 500 {
-		t.Fatalf("persistent AI usage receipt mismatch: %s/%s %s latency=%d billed=%d/%d estimate=%d", model, effort, version, latency, billedInput, billedOutput, estimate)
-	}
 	for _, actual := range []int64{0, 2_000_000} {
 		if err := reopened.ReconcileAIUsage(context.Background(), "req-1", actual, now.Add(time.Minute)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
 			t.Fatalf("unverified actual %d reconciliation error=%v, want evidence rejection", actual, err)
 		}
-	}
-	if err := reopened.ReconcileAIUsage(context.Background(), "complete-1", 1, now.Add(time.Minute)); !errors.Is(err, ErrAIReservation) {
-		t.Fatalf("caller amount differing from persisted receipt was accepted: %v", err)
-	}
-	if err := reopened.ReconcileAIUsage(context.Background(), "complete-1", 0, now.Add(time.Minute)); err != nil {
-		t.Fatalf("persisted receipt actual should reconcile: %v", err)
-	}
-	if err := reopened.ReconcileAIUsage(context.Background(), "complete-1", 0, now.Add(2*time.Minute)); err != nil {
-		t.Fatalf("same reconciliation should be idempotent: %v", err)
 	}
 	if err := reopened.ReserveAIUsage(context.Background(), "retry-1", 80_000_001, now); !errors.Is(err, ErrAIBudgetExceeded) {
 		t.Fatalf("unresolved request hold should continue blocking admission: %v", err)
@@ -115,12 +92,11 @@ func TestReconcileAIUsageRejectsUnverifiedUnknownUsage(t *testing.T) {
 	if err := s.ReserveAIUsage(context.Background(), "lost-response", 500_000, now); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.ReconcileAIUsage(context.Background(), "lost-response", 0, now.Add(time.Second)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
+		t.Fatalf("uncompleted reservation accepted fabricated zero usage: %v", err)
+	}
 	if err := s.MarkAIUsageUnknown(context.Background(), "lost-response"); err != nil {
 		t.Fatal(err)
-	}
-	unverifiedReceipt := AIUsageReceipt{ReservationID: "lost-response", SnapshotVersion: "unverified", Model: "gpt-6-luna", Effort: "low"}
-	if err := s.RecordAIUsage(context.Background(), unverifiedReceipt, now.Add(time.Second)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
-		t.Fatalf("unverified receipt after unknown outcome error=%v, want evidence rejection", err)
 	}
 	for _, actual := range []int64{0, 2} {
 		if err := s.ReconcileAIUsage(context.Background(), "lost-response", actual, now.Add(time.Minute)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
@@ -138,27 +114,6 @@ func TestReconcileAIUsageRejectsUnverifiedUnknownUsage(t *testing.T) {
 	}
 	if err := s.ReserveAIUsage(context.Background(), "near-cap", 89_600_000, now); !errors.Is(err, ErrAIBudgetExceeded) {
 		t.Fatalf("unverified reconciliation released the retained hold: %v", err)
-	}
-}
-
-func TestRecordAIUsageRejectsInconsistentBilledTokenCounts(t *testing.T) {
-	s := openBudgetStore(t, filepath.Join(t.TempDir(), "budget.db"))
-	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
-	if err := s.ReserveAIUsage(context.Background(), "receipt-1", 1_000_000, now); err != nil {
-		t.Fatal(err)
-	}
-	receipt := AIUsageReceipt{
-		ReservationID: "receipt-1", SnapshotVersion: "snapshot-v1", Model: "gpt-6-luna", Effort: "low",
-		InputTokens: 100, CachedInputTokens: 10, BilledInputTokens: 0,
-		OutputTokens: 20, BilledOutputTokens: 19,
-	}
-	if err := s.RecordAIUsage(context.Background(), receipt, now); err == nil {
-		t.Fatal("inconsistent billed input/output token counts were persisted")
-	}
-	receipt.BilledInputTokens = 90
-	receipt.BilledOutputTokens = 20
-	if err := s.RecordAIUsage(context.Background(), receipt, now); err != nil {
-		t.Fatalf("consistent billed token counts were rejected: %v", err)
 	}
 }
 
@@ -223,11 +178,22 @@ func TestAIBudgetNearCapConcurrentAdmissionsRespectSpentAndReserved(t *testing.T
 				t.Fatal(err)
 			}
 			if tc.markSpent {
-				if err := a.RecordAIUsage(context.Background(), AIUsageReceipt{ReservationID: "baseline", SnapshotVersion: "synthetic-baseline", Model: "gpt-6-luna", Effort: "low", EstimatedMicroUSD: baseline, ActualMicroUSD: baseline}, now); err != nil {
-					t.Fatalf("record synthetic baseline evidence: %v", err)
+				month := now.UTC().Format("2006-01")
+				result, err := a.DB().Exec(`UPDATE ai_monthly_budget SET reserved_microusd = reserved_microusd - ?, spent_microusd = spent_microusd + ? WHERE month = ? AND reserved_microusd >= ?`, baseline, baseline, month, baseline)
+				if err != nil {
+					t.Fatalf("seed synthetic baseline budget: %v", err)
 				}
-				if err := a.ReconcileAIUsage(context.Background(), "baseline", baseline, now.Add(time.Second)); err != nil {
-					t.Fatalf("reconcile baseline spend: %v", err)
+				rows, err := result.RowsAffected()
+				if err != nil || rows != 1 {
+					t.Fatalf("seed baseline monthly row count=%d err=%v", rows, err)
+				}
+				result, err = a.DB().Exec(`UPDATE ai_budget_reservations SET status = 'reconciled', actual_microusd = ?, reconciled_at = ? WHERE id = 'baseline' AND status = 'reserved'`, baseline, now.Add(time.Second).UTC().Format(time.RFC3339Nano))
+				if err != nil {
+					t.Fatalf("seed synthetic baseline reservation: %v", err)
+				}
+				rows, err = result.RowsAffected()
+				if err != nil || rows != 1 {
+					t.Fatalf("seed baseline reservation row count=%d err=%v", rows, err)
 				}
 			}
 

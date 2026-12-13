@@ -91,66 +91,6 @@ type AIUsageReceipt struct {
 	BilledInputTokens  int64
 	BilledOutputTokens int64
 	EstimatedMicroUSD  int64
-	ActualMicroUSD     int64
-}
-
-// RecordAIUsage persists non-content telemetry and the validated actual amount for a
-// completed offline/mock receipt. The amount is recorded on the reservation in the
-// same transaction so reconciliation cannot accept an unproven caller value.
-func (s *Store) RecordAIUsage(ctx context.Context, receipt AIUsageReceipt, now time.Time) error {
-	if receipt.ReservationID == "" || receipt.SnapshotVersion == "" || receipt.Model == "" || receipt.Effort == "" || now.IsZero() || receipt.LatencyMillis < 0 || receipt.InputTokens < 0 || receipt.OutputTokens < 0 || receipt.CachedInputTokens < 0 || receipt.CachedInputTokens > receipt.InputTokens || receipt.ReasoningTokens < 0 || receipt.ReasoningTokens > receipt.OutputTokens || receipt.BilledInputTokens != receipt.InputTokens-receipt.CachedInputTokens || receipt.BilledOutputTokens != receipt.OutputTokens || receipt.EstimatedMicroUSD < 0 || receipt.ActualMicroUSD < 0 {
-		return errors.New("invalid AI usage receipt")
-	}
-	guard := s.aiBudgetAdmission
-	guard.mu.Lock()
-	defer guard.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin AI usage receipt: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	var reserved int64
-	var status string
-	var actual sql.NullInt64
-	if err := tx.QueryRowContext(ctx, `SELECT reserved_microusd, status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, receipt.ReservationID).Scan(&reserved, &status, &actual); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrAIReservation
-		}
-		return fmt.Errorf("load AI reservation for usage receipt: %w", err)
-	}
-	if status != "reserved" && status != "unknown" {
-		return ErrAIReservation
-	}
-	if actual.Valid && actual.Int64 != receipt.ActualMicroUSD {
-		return ErrAIReservation
-	}
-	if status == "unknown" && !actual.Valid {
-		return ErrAIUsageEvidenceUnavailable
-	}
-	if receipt.ActualMicroUSD > reserved {
-		guard.paused = true
-		if !actual.Valid {
-			return ErrAIUsageEvidenceUnavailable
-		}
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE ai_budget_reservations SET actual_microusd = ? WHERE id = ? AND status IN ('reserved', 'unknown') AND (actual_microusd IS NULL OR actual_microusd = ?)`, receipt.ActualMicroUSD, receipt.ReservationID, receipt.ActualMicroUSD)
-	if err != nil {
-		return fmt.Errorf("persist actual AI usage amount: %w", err)
-	}
-	if err := requireOneAIReservation(result); err != nil {
-		return fmt.Errorf("AI reservation missing or actual usage conflicts: %w", err)
-	}
-	result, err = tx.ExecContext(ctx, `INSERT INTO ai_usage_receipts(reservation_id, snapshot_version, model, effort, latency_ms, input_tokens, output_tokens, cached_input_tokens, reasoning_tokens, billed_input_tokens, billed_output_tokens, estimated_microusd, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, receipt.ReservationID, receipt.SnapshotVersion, receipt.Model, receipt.Effort, receipt.LatencyMillis, receipt.InputTokens, receipt.OutputTokens, receipt.CachedInputTokens, receipt.ReasoningTokens, receipt.BilledInputTokens, receipt.BilledOutputTokens, receipt.EstimatedMicroUSD, now.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return fmt.Errorf("persist AI usage receipt: %w", err)
-	}
-	if err := requireOneAIReservation(result); err != nil {
-		return fmt.Errorf("AI usage receipt already exists: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit AI usage receipt: %w", err)
-	}
-	return nil
 }
 
 // ReserveAIUsage atomically reserves a conservative gross estimate before any dispatch.
@@ -264,10 +204,10 @@ func (s *Store) MarkAIUsageUnknown(ctx context.Context, id string) error {
 	return requireOneAIReservation(result)
 }
 
-// ReconcileAIUsage settles only an amount previously persisted by RecordAIUsage or a
-// known-overrun marker. If actual usage exceeded the reservation, it is still recorded
-// truthfully and future admission is paused; ErrAIUsageOverrun reports the discrepancy
-// after the durable update.
+// ReconcileAIUsage settles only an amount already persisted by the validated adapter
+// completion path or a known-overrun marker. If actual usage exceeded the reservation,
+// it is still recorded truthfully and future admission is paused; ErrAIUsageOverrun
+// reports the discrepancy after the durable update.
 func (s *Store) ReconcileAIUsage(ctx context.Context, id string, actualMicroUSD int64, now time.Time) (resultErr error) {
 	if actualMicroUSD < 0 {
 		return ErrAIReservation

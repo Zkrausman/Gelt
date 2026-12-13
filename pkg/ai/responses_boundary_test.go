@@ -420,6 +420,42 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	}
 }
 
+func TestValidatedUsageEvidenceWritesReceiptAndActualAtomically(t *testing.T) {
+	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "validated-usage.db"))
+	if err := budget.ReserveAIUsage(context.Background(), "completed", 500_000, at); err != nil {
+		t.Fatal(err)
+	}
+	receipt := store.AIUsageReceipt{
+		ReservationID: "completed", SnapshotVersion: "fixture-v1", Model: "gpt-6-luna", Effort: "low",
+		InputTokens: 100, CachedInputTokens: 10, BilledInputTokens: 0,
+		OutputTokens: 20, BilledOutputTokens: 19,
+	}
+	if err := recordValidatedAIUsage(context.Background(), budget, receipt, 0, at); err == nil {
+		t.Fatal("inconsistent token receipt was persisted")
+	}
+	var status string
+	var actual any
+	var receipts int
+	if err := budget.DB().QueryRow(`SELECT status, actual_microusd, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?) FROM ai_budget_reservations WHERE id = ?`, "completed", "completed").Scan(&status, &actual, &receipts); err != nil {
+		t.Fatal(err)
+	}
+	if status != "reserved" || actual != nil || receipts != 0 {
+		t.Fatalf("invalid receipt changed reservation: status=%s actual=%v receipts=%d", status, actual, receipts)
+	}
+	if err := budget.ReconcileAIUsage(context.Background(), "completed", 0, at.Add(time.Second)); !errors.Is(err, store.ErrAIUsageEvidenceUnavailable) {
+		t.Fatalf("invalid receipt authorized zero settlement: %v", err)
+	}
+	receipt.BilledInputTokens = 90
+	receipt.BilledOutputTokens = 20
+	if err := recordValidatedAIUsage(context.Background(), budget, receipt, 0, at); err != nil {
+		t.Fatalf("valid completed receipt rejected: %v", err)
+	}
+	if err := budget.ReconcileAIUsage(context.Background(), "completed", 0, at.Add(time.Second)); err != nil {
+		t.Fatalf("persisted completed actual failed to reconcile: %v", err)
+	}
+}
+
 func TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission(t *testing.T) {
 	at := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 	snapshot := graderSnapshot(at)

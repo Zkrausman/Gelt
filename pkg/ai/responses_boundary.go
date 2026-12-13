@@ -275,13 +275,12 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 		OutputTokens: result.Usage.OutputTokens, CachedInputTokens: result.Usage.CachedInputTokens,
 		ReasoningTokens: result.Usage.ReasoningTokens, BilledInputTokens: result.Usage.BilledInputTokens,
 		BilledOutputTokens: result.Usage.BilledOutputTokens, EstimatedMicroUSD: result.Usage.EstimatedMicroUSD,
-		ActualMicroUSD: result.Usage.ActualMicroUSD,
 	}
 	var liabilityErr error
 	if result.Usage.ActualMicroUSD > maxCost {
 		liabilityErr = a.budget.RecordKnownAIUsageOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD)
 	}
-	if err := a.budget.RecordAIUsage(ctx, receipt, recordedAt); err != nil {
+	if err := recordValidatedAIUsage(ctx, a.budget, receipt, result.Usage.ActualMicroUSD, recordedAt); err != nil {
 		cause := fmt.Errorf("record reserved mock usage: %w", err)
 		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD, cause)
 	}
