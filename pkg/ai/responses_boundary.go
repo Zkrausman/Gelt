@@ -253,7 +253,8 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	reservation := MockResult{ReservationID: requestID}
 	raw, latency, actualCost, err := a.transport.RoundTrip(ctx, body)
 	if err != nil {
-		return reservation, a.retainUnknown(ctx, requestID, fmt.Errorf("mock Responses transport: %w", err))
+		cause := fmt.Errorf("mock Responses transport: %w", err)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, actualCost, cause)
 	}
 	result, err := DecodeMockResponse(raw, session, snapshot.Version, latency, actualCost)
 	if err != nil {

@@ -36,10 +36,11 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   mock's actual gross cost against the reservation. A transport error or
   malformed/untrusted response without a known overrun leaves the full
   reservation in place and marks it `unknown` when that state update succeeds.
-  If a completed response supplies a nonnegative known actual gross cost above
-  its reservation, the adapter latches local admission closed and stores the
-  known actual amount on the unresolved reservation before reconciliation,
-  even when proposal decoding fails. Admissions
+  If the transport reports a nonnegative known actual gross cost above its
+  reservation, including alongside a transport error, the adapter latches
+  local admission closed and stores the known actual amount on the unresolved
+  reservation before reconciliation. It applies the same rule when proposal
+  decoding fails. Admissions
   check this liability across UTC months and process restarts. Successful
   reconciliation records the actual amount and durably pauses future admission,
   even when token counts exceed rate-card bounds or a detailed usage-receipt
@@ -251,7 +252,14 @@ On the pinned local candidate, this focused package command passed:
 
 The same environment with `go vet -p 2 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood` passed. Focused adapter tests for risk-vetoed act rejection, mismatched-exit rejection, truthful discretionary abstention, and decision-time freshness passed:
 
-`GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache go test -p 1 -parallel 1 -count=1 ./pkg/ai -run '^(TestAdapterEvaluateAllowsSyntheticExitWhenRiskVetoIsTheOnlyInputVeto|TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage|TestAdapterEvaluateAllowsTruthfulDiscretionaryAbstention|TestAdapterEvaluateRechecksFreshnessAtDecisionTime|TestAdapterMalformedResponseKnownOverrunPausesAdmission)$' -v`
+`GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache go test -p 1 -parallel 1 -count=1 ./pkg/ai -run '^(TestAdapterEvaluateAllowsSyntheticExitWhenRiskVetoIsTheOnlyInputVeto|TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage|TestAdapterEvaluateAllowsTruthfulDiscretionaryAbstention|TestAdapterEvaluateRechecksFreshnessAtDecisionTime|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission)$' -v`
+
+The known-overrun regressions cover actual cost beyond the reservation despite
+out-of-card token counts, malformed proposal decoding, or a transport error.
+Each withholds a proposal, preserves the unresolved charge, and prevents
+follow-up transport on the same or reopened store. Their focused command passed
+offline with `-p 1`; the guarded smoke above also exercises the malformed and
+transport-error cases under its network syscall trace.
 
 `TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache scripts/gelt-ai-budget-smoke` passed its exact source/dependency inventory and synthetic `Adapter.Evaluate` receipt; `strace` observed no network syscalls. `git diff --check` passed. The full race suite, repository-wide vet/build/lint, and hosted exact-head CI have not run on this local candidate. No provider-side cap, account, paper order, or live operation was tested.
 
