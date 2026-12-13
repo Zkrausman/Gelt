@@ -154,6 +154,7 @@ const (
 	knownOverrunChildIdentity = "GELT_TEST_KNOWN_OVERRUN_FIXTURE_ID"
 	knownOverrunChildDatabase = "known-overrun-fixture.sqlite"
 	knownOverrunFixtureMarker = ".gelt-known-overrun-fixture"
+	knownOverrunURIDecoyName  = "known-overrun-"
 )
 
 func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
@@ -282,15 +283,33 @@ func TestUnpersistedKnownOverrunColdChildRejectsURISensitivePathWithoutWrites(t 
 		t.Fatal("URI-sensitive fixture path was accepted by the shared SQLite DSN builder")
 	}
 
-	decoyPath := strings.SplitN(directory, "?", 2)[0]
-	if filepath.Dir(decoyPath) != parent {
+	decoyPath := filepath.Join(parent, knownOverrunURIDecoyName)
+	if filepath.Dir(decoyPath) != parent || decoyPath != strings.SplitN(directory, "?", 2)[0] {
 		t.Fatalf("unexpected URI-decoy location %q", decoyPath)
 	}
 	decoyBefore := []byte("synthetic decoy must remain untouched")
 	if err := os.WriteFile(decoyPath, decoyBefore, 0o600); err != nil {
 		t.Fatalf("create SQLite URI decoy: %v", err)
 	}
-	databaseBefore, err := os.ReadFile(path)
+	parentRoot, err := os.OpenRoot(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := parentRoot.Close(); err != nil {
+			t.Errorf("close URI-decoy directory: %v", err)
+		}
+	})
+	fixtureRoot, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fixtureRoot.Close(); err != nil {
+			t.Errorf("close URI-fixture directory: %v", err)
+		}
+	})
+	databaseBefore, err := fixtureRoot.ReadFile(knownOverrunChildDatabase)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,11 +328,11 @@ func TestUnpersistedKnownOverrunColdChildRejectsURISensitivePathWithoutWrites(t 
 	}
 	assertKnownOverrunDirectoryEntries(t, parent, parentEntriesBefore)
 	assertKnownOverrunDirectoryEntries(t, directory, fixtureEntriesBefore)
-	databaseAfter, err := os.ReadFile(path)
+	databaseAfter, err := fixtureRoot.ReadFile(knownOverrunChildDatabase)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoyAfter, err := os.ReadFile(decoyPath)
+	decoyAfter, err := parentRoot.ReadFile(knownOverrunURIDecoyName)
 	if err != nil {
 		t.Fatal(err)
 	}
