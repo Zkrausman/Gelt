@@ -152,8 +152,10 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 
 ## Changed files
 
+- `internal/aiusage/completion.go`
 - `pkg/ai/responses_boundary.go`
 - `pkg/ai/responses_boundary_test.go`
+- `pkg/ai/usage_evidence.go`
 - `pkg/ai/decision_grade.go`
 - `pkg/ai/evaluation.go`
 - `pkg/ai/strict_json.go`
@@ -161,6 +163,9 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 - `pkg/store/sqlite.go`
 - `pkg/store/ai_budget.go`
 - `pkg/store/ai_budget_test.go`
+- `pkg/store/store_public_api_test.go`
+- `pkg/portfolio/rebalancer_test.go`
+- `pkg/robinhood/sandbox_test.go`
 - `pkg/ai/unsettled_known_overrun_test.go`
 - `scripts/gelt-ai-budget-smoke`
 - `docs/ROADMAP.md`
@@ -196,8 +201,11 @@ The first hosted `build-and-test` run on PR head `e22a184c32b01e191a092c3e3e4c50
 
 Reconciliation now requires the exact actual amount already persisted with a
 completed usage receipt, or on the known-overrun liability marker. The ordinary
-receipt and reservation amount are committed together by the package-private
-post-decode Adapter.Evaluate path; Store exposes no public receipt-write method.
+receipt and reservation amount are committed together in one Store transaction
+through a narrow module-internal completion type; Store exposes neither a raw
+writable database handle nor an unrestricted caller-supplied receipt writer.
+The adapter supplies that type only after post-decode `Adapter.Evaluate`
+validation.
 An unknown transport outcome with no persisted actual amount rejects
 caller-supplied amounts and newly supplied receipts, including zero; its original
 hold remains across reopen. Only a completed receipt already persisted before
@@ -231,6 +239,33 @@ spot observations around the clock. The runtime also needs an independently
 tested kill switch and lockout, plus evidence that Tier 3/live execution remains
 inaccessible. These are separate reviewed slices; this PR neither enables paid
 dispatch nor deploys or activates a runner.
+
+## Independently reviewable runtime increments
+
+1. **This PR:** close the local budget and settlement failure paths while keeping
+   provider dispatch disabled. It can ship after independent source review and
+   exact-head Linux CI; it is not the provider hard-cap proof.
+2. **Durable operations guards:** verify restart/reconciliation against the
+   persistent ledger, then separately test kill-switch lockout and that Tier 3
+   endpoints/actions cannot be selected. Keep each guard change narrowly scoped
+   and inactive by default.
+3. **No-order observation inputs:** qualify source identity, rights, per-leg
+   quote timestamps and session/calendar eligibility. Add independent
+   observation receipts for V, L and C one candidate at a time, then BTC and
+   ETH spot separately. These record would-act/skip evidence only and never
+   submit orders.
+4. **24/7 supervisor:** after the quote and guard slices pass their own review,
+   add the around-the-clock process lifecycle and prove restart, lockout,
+   supported options-session behavior, and continuous BTC/ETH observation.
+5. **Paid API prerequisite:** independently verify an isolated provider limit
+   of at most $100 gross per UTC month and the local $90 fail-closed reserve
+   across concurrency, restart and reconciliation. Only a separate owner-
+   approved change may introduce API dispatch; no result in this candidate
+   qualifies that change.
+
+Each successor needs its own focused tests, independent review, exact-source
+Linux gates and CI. Passing one increment does not qualify or activate the
+unattended runtime.
 
 ## Base smoke verification (`bc141d13`)
 

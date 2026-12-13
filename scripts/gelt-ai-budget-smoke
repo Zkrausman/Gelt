@@ -45,6 +45,7 @@ set -- \
 	pkg/ai/unsettled_known_overrun_test.go
 
 expected_dependencies='command-line-arguments
+gelt/internal/aiusage
 gelt/pkg/store
 github.com/dustin/go-humanize
 github.com/google/uuid

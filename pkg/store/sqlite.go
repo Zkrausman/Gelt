@@ -148,11 +148,6 @@ func (s *Store) migrate() error {
 	return err
 }
 
-// DB exposes the underlying database connection for caching and direct queries.
-func (s *Store) DB() *sql.DB {
-	return s.db
-}
-
 // InsertTrade asynchronously logs a completed trade into the database.
 // It is thread-safe.
 func (s *Store) InsertTrade(trade TradeRecord) {

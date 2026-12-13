@@ -2,6 +2,7 @@ package ai
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -51,12 +52,44 @@ func openAIBudgetStore(t *testing.T, path string) *store.Store {
 	if err != nil {
 		t.Fatalf("open AI budget store: %v", err)
 	}
+	registerAIBudgetInspector(t, db, path)
 	t.Cleanup(func() {
 		if err := db.Close(); err != nil {
 			t.Errorf("close AI budget store: %v", err)
 		}
 	})
 	return db
+}
+
+var aiBudgetInspectors sync.Map
+
+func registerAIBudgetInspector(t *testing.T, budget *store.Store, path string) {
+	t.Helper()
+	inspector, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatalf("open AI budget test inspector: %v", err)
+	}
+	inspector.SetMaxOpenConns(1)
+	if _, err := inspector.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		_ = inspector.Close()
+		t.Fatalf("configure AI budget test inspector: %v", err)
+	}
+	aiBudgetInspectors.Store(budget, inspector)
+	t.Cleanup(func() {
+		aiBudgetInspectors.Delete(budget)
+		if err := inspector.Close(); err != nil {
+			t.Errorf("close AI budget test inspector: %v", err)
+		}
+	})
+}
+
+func aiTestDB(t *testing.T, budget *store.Store) *sql.DB {
+	t.Helper()
+	inspector, ok := aiBudgetInspectors.Load(budget)
+	if !ok {
+		t.Fatal("AI budget test inspector was not registered")
+	}
+	return inspector.(*sql.DB)
 }
 
 func budgetTestRateCard() RateCard {
@@ -200,7 +233,7 @@ func assertKnownOverrunLedger(t *testing.T, budget *store.Store, requestID strin
 	t.Helper()
 	var status string
 	var reserved, actual int64
-	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd, COALESCE(actual_microusd, -1) FROM ai_budget_reservations WHERE id = ?`, requestID).Scan(&status, &reserved, &actual); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT status, reserved_microusd, COALESCE(actual_microusd, -1) FROM ai_budget_reservations WHERE id = ?`, requestID).Scan(&status, &reserved, &actual); err != nil {
 		t.Errorf("read known-overrun reservation: %v", err)
 		return
 	}
@@ -208,7 +241,7 @@ func assertKnownOverrunLedger(t *testing.T, budget *store.Store, requestID strin
 		t.Errorf("known-overrun reservation status/reserved/actual=%s/%d/%d, want reconciled/119/120", status, reserved, actual)
 	}
 	var spent, held int64
-	if err := budget.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &held); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &held); err != nil {
 		t.Errorf("read known-overrun monthly ledger: %v", err)
 		return
 	}
@@ -216,12 +249,12 @@ func assertKnownOverrunLedger(t *testing.T, budget *store.Store, requestID strin
 		t.Errorf("known-overrun monthly spent/held=%d/%d, want 120/0", spent, held)
 	}
 	var paused, receipts int
-	if err := budget.DB().QueryRow(`SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
 		t.Errorf("read known-overrun admission pause: %v", err)
 	} else if paused != 1 {
 		t.Errorf("known-overrun admission pause=%d, want 1", paused)
 	}
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, requestID).Scan(&receipts); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, requestID).Scan(&receipts); err != nil {
 		t.Errorf("count known-overrun usage receipts: %v", err)
 	} else if receipts != 0 {
 		t.Errorf("known overrun produced %d detailed receipts without a valid cost estimate", receipts)
@@ -273,21 +306,21 @@ func TestAdapterEvaluateReservesWorstCaseAndPersistsReceiptAndReconciliation(t *
 	}
 	var status string
 	var reserved, actual int64
-	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, result.ReservationID).Scan(&status, &reserved, &actual); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, result.ReservationID).Scan(&status, &reserved, &actual); err != nil {
 		t.Fatal(err)
 	}
 	if status != "reconciled" || reserved != maxCost || actual != 2 {
 		t.Fatalf("reservation status=%s reserved=%d actual=%d", status, reserved, actual)
 	}
 	var spent, outstanding int64
-	if err := budget.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &outstanding); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &outstanding); err != nil {
 		t.Fatal(err)
 	}
 	if spent != 2 || outstanding != 0 {
 		t.Fatalf("monthly budget spent=%d outstanding=%d, want 2/0", spent, outstanding)
 	}
 	var receipts int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, result.ReservationID).Scan(&receipts); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, result.ReservationID).Scan(&receipts); err != nil {
 		t.Fatal(err)
 	}
 	if receipts != 1 {
@@ -338,7 +371,7 @@ func TestAdapterEvaluateRequiresBudgetPricingAndExplicitRequestID(t *testing.T) 
 		t.Fatal("rate card for another effort was accepted")
 	}
 	var reservations int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
 		t.Fatal(err)
 	}
 	if reservations != 0 {
@@ -363,14 +396,14 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	}
 	var status string
 	var reserved int64
-	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved); err != nil {
 		t.Fatal(err)
 	}
 	if status != "unknown" || reserved != 500_000 {
 		t.Fatalf("uncertain reservation status=%s amount=%d", status, reserved)
 	}
 	var receipts int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, uncertain.ReservationID).Scan(&receipts); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, uncertain.ReservationID).Scan(&receipts); err != nil {
 		t.Fatal(err)
 	}
 	if receipts != 0 {
@@ -405,14 +438,14 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 		}
 	}
 	var actual any
-	if err := restarted.DB().QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved, &actual); err != nil {
+	if err := aiTestDB(t, restarted).QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved, &actual); err != nil {
 		t.Fatal(err)
 	}
 	if status != "unknown" || reserved != 500_000 || actual != nil {
 		t.Fatalf("missing-receipt reservation changed: status=%s reserved=%d actual=%v", status, reserved, actual)
 	}
 	var monthSpent, monthReserved int64
-	if err := restarted.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&monthSpent, &monthReserved); err != nil {
+	if err := aiTestDB(t, restarted).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&monthSpent, &monthReserved); err != nil {
 		t.Fatal(err)
 	}
 	if monthSpent != accepted.Usage.ActualMicroUSD || monthReserved != 500_000 {
@@ -437,7 +470,7 @@ func TestValidatedUsageEvidenceWritesReceiptAndActualAtomically(t *testing.T) {
 	var status string
 	var actual any
 	var receipts int
-	if err := budget.DB().QueryRow(`SELECT status, actual_microusd, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?) FROM ai_budget_reservations WHERE id = ?`, "completed", "completed").Scan(&status, &actual, &receipts); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT status, actual_microusd, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?) FROM ai_budget_reservations WHERE id = ?`, "completed", "completed").Scan(&status, &actual, &receipts); err != nil {
 		t.Fatal(err)
 	}
 	if status != "reserved" || actual != nil || receipts != 0 {
@@ -479,6 +512,7 @@ func TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	registerAIBudgetInspector(t, budget, path)
 	budgetOpen := true
 	t.Cleanup(func() {
 		if budgetOpen {
@@ -539,7 +573,7 @@ func TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause(t *testing.T) 
 	}
 	transport := &scriptedMockTransport{raw: raw, latency: time.Millisecond, actual: 120}
 	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "receipt-overrun.db"))
-	if _, err := budget.DB().Exec(`CREATE TRIGGER reject_synthetic_usage_receipt BEFORE INSERT ON ai_usage_receipts BEGIN SELECT RAISE(ABORT, 'synthetic receipt write failure'); END`); err != nil {
+	if _, err := aiTestDB(t, budget).Exec(`CREATE TRIGGER reject_synthetic_usage_receipt BEFORE INSERT ON ai_usage_receipts BEGIN SELECT RAISE(ABORT, 'synthetic receipt write failure'); END`); err != nil {
 		t.Fatalf("install synthetic receipt failure: %v", err)
 	}
 	adapter := NewMockAdapter(transport, budget, rateCard)
@@ -584,14 +618,14 @@ func TestAdapterEvaluateReconcilesInReservationMonthAcrossUTCRollover(t *testing
 		t.Fatalf("evaluation across UTC month rollover failed: %v", err)
 	}
 	var decemberSpent, decemberReserved int64
-	if err := budget.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberSpent, &decemberReserved); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberSpent, &decemberReserved); err != nil {
 		t.Fatal(err)
 	}
 	if decemberSpent != 2 || decemberReserved != 0 {
 		t.Fatalf("reservation month ledger spent=%d reserved=%d, want 2/0", decemberSpent, decemberReserved)
 	}
 	var januaryBudgets int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryBudgets); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryBudgets); err != nil {
 		t.Fatal(err)
 	}
 	if januaryBudgets != 0 {
@@ -675,11 +709,11 @@ func TestAdapterEvaluateAdmissionIsAtomicAcrossConcurrentInstances(t *testing.T)
 	}
 	if accepted != 1 || blocked != 1 || transportA.calls.Load()+transportB.calls.Load() != 1 {
 		var debugSpent, debugReserved int64
-		_ = first.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&debugSpent, &debugReserved)
+		_ = aiTestDB(t, first).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&debugSpent, &debugReserved)
 		t.Fatalf("concurrent admissions accepted=%d blocked=%d transport calls=%d/%d ledger spent=%d reserved=%d", accepted, blocked, transportA.calls.Load(), transportB.calls.Load(), debugSpent, debugReserved)
 	}
 	var spent, reserved int64
-	if err := first.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+	if err := aiTestDB(t, first).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
 		t.Fatal(err)
 	}
 	if spent != 2 || reserved != 89_250_000 || spent+reserved > store.AIGrossMonthlyLimitMicroUSD {
@@ -742,6 +776,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open smoke budget store: %v", err)
 	}
+	registerAIBudgetInspector(t, budget, storePath)
 	firstStoreClosed := false
 	t.Cleanup(func() {
 		if !firstStoreClosed {
@@ -764,7 +799,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	}
 	var acceptedStatus string
 	var acceptedActual int64
-	if err := budget.DB().QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, accepted.ReservationID).Scan(&acceptedStatus, &acceptedActual); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, accepted.ReservationID).Scan(&acceptedStatus, &acceptedActual); err != nil {
 		t.Fatal(err)
 	}
 	if acceptedStatus != "reconciled" || acceptedActual != accepted.Usage.ActualMicroUSD || acceptedTransport.calls.Load() != 1 {
@@ -795,7 +830,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 		t.Fatalf("unknown settlement reached mock transport: calls=%d", unknownTransport.calls.Load())
 	}
 	var unknownSettlementReservations int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ?`, "smoke-unknown-settlement").Scan(&unknownSettlementReservations); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ?`, "smoke-unknown-settlement").Scan(&unknownSettlementReservations); err != nil {
 		t.Fatal(err)
 	}
 	if unknownSettlementReservations != 0 {
@@ -813,7 +848,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 		t.Fatalf("stale snapshot was not rejected before transport: eligible=%t err=%v calls=%d", staleEligibility.Eligible, staleEvaluationErr, staleTransport.calls.Load())
 	}
 	var staleSnapshotReservations int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ?`, "smoke-stale-snapshot").Scan(&staleSnapshotReservations); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ?`, "smoke-stale-snapshot").Scan(&staleSnapshotReservations); err != nil {
 		t.Fatal(err)
 	}
 	if staleSnapshotReservations != 0 {
@@ -830,11 +865,11 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	}
 	var lostStatus string
 	var lostReserved int64
-	if err := budget.DB().QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, lost.ReservationID).Scan(&lostStatus, &lostReserved); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, lost.ReservationID).Scan(&lostStatus, &lostReserved); err != nil {
 		t.Fatal(err)
 	}
 	var lostReceipts int
-	if err := budget.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, lost.ReservationID).Scan(&lostReceipts); err != nil {
+	if err := aiTestDB(t, budget).QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, lost.ReservationID).Scan(&lostReceipts); err != nil {
 		t.Fatal(err)
 	}
 	if lostStatus != "unknown" || lostReserved != 500_000 || lostReceipts != 0 || lostTransport.calls.Load() != 1 {
@@ -847,14 +882,14 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	firstStoreClosed = true
 	restarted := openAIBudgetStore(t, storePath)
 	var spentAfterRestart, reservedAfterRestart int64
-	if err := restarted.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spentAfterRestart, &reservedAfterRestart); err != nil {
+	if err := aiTestDB(t, restarted).QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spentAfterRestart, &reservedAfterRestart); err != nil {
 		t.Fatal(err)
 	}
 	if spentAfterRestart != accepted.Usage.ActualMicroUSD || reservedAfterRestart != lostReserved {
 		t.Fatalf("restarted ledger spent=%d reserved=%d, want %d/%d", spentAfterRestart, reservedAfterRestart, accepted.Usage.ActualMicroUSD, lostReserved)
 	}
 	var persistedReceipts int
-	if err := restarted.DB().QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts`).Scan(&persistedReceipts); err != nil {
+	if err := aiTestDB(t, restarted).QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts`).Scan(&persistedReceipts); err != nil {
 		t.Fatal(err)
 	}
 	if persistedReceipts != 1 {

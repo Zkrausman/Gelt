@@ -61,7 +61,7 @@ func TestAIBudgetPersistentUnknownRequiresEvidence(t *testing.T) {
 	}()
 	var status string
 	var reserved int64
-	if err := reopened.DB().QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, "req-1").Scan(&status, &reserved); err != nil {
+	if err := reopened.db.QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, "req-1").Scan(&status, &reserved); err != nil {
 		t.Fatal(err)
 	}
 	if status != "unknown" || reserved != 10_000_000 {
@@ -106,7 +106,7 @@ func TestReconcileAIUsageRejectsUnverifiedUnknownUsage(t *testing.T) {
 	var status string
 	var actual sql.NullInt64
 	var spent, reserved int64
-	if err := s.DB().QueryRow(`SELECT r.status, r.actual_microusd, b.spent_microusd, b.reserved_microusd FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month WHERE r.id = ?`, "lost-response").Scan(&status, &actual, &spent, &reserved); err != nil {
+	if err := s.db.QueryRow(`SELECT r.status, r.actual_microusd, b.spent_microusd, b.reserved_microusd FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month WHERE r.id = ?`, "lost-response").Scan(&status, &actual, &spent, &reserved); err != nil {
 		t.Fatal(err)
 	}
 	if status != "unknown" || actual.Valid || spent != 0 || reserved != 500_000 {
@@ -149,7 +149,7 @@ func TestAIBudgetAtomicAcrossStoreInstances(t *testing.T) {
 		t.Fatalf("accepted reservations=%d, want exactly 9 under fixed cap", accepted)
 	}
 	var reserved int64
-	if err := a.DB().QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&reserved); err != nil {
+	if err := a.db.QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&reserved); err != nil {
 		t.Fatal(err)
 	}
 	if reserved != AIGrossMonthlyLimitMicroUSD {
@@ -179,7 +179,7 @@ func TestAIBudgetNearCapConcurrentAdmissionsRespectSpentAndReserved(t *testing.T
 			}
 			if tc.markSpent {
 				month := now.UTC().Format("2006-01")
-				result, err := a.DB().Exec(`UPDATE ai_monthly_budget SET reserved_microusd = reserved_microusd - ?, spent_microusd = spent_microusd + ? WHERE month = ? AND reserved_microusd >= ?`, baseline, baseline, month, baseline)
+				result, err := a.db.Exec(`UPDATE ai_monthly_budget SET reserved_microusd = reserved_microusd - ?, spent_microusd = spent_microusd + ? WHERE month = ? AND reserved_microusd >= ?`, baseline, baseline, month, baseline)
 				if err != nil {
 					t.Fatalf("seed synthetic baseline budget: %v", err)
 				}
@@ -187,7 +187,7 @@ func TestAIBudgetNearCapConcurrentAdmissionsRespectSpentAndReserved(t *testing.T
 				if err != nil || rows != 1 {
 					t.Fatalf("seed baseline monthly row count=%d err=%v", rows, err)
 				}
-				result, err = a.DB().Exec(`UPDATE ai_budget_reservations SET status = 'reconciled', actual_microusd = ?, reconciled_at = ? WHERE id = 'baseline' AND status = 'reserved'`, baseline, now.Add(time.Second).UTC().Format(time.RFC3339Nano))
+				result, err = a.db.Exec(`UPDATE ai_budget_reservations SET status = 'reconciled', actual_microusd = ?, reconciled_at = ? WHERE id = 'baseline' AND status = 'reserved'`, baseline, now.Add(time.Second).UTC().Format(time.RFC3339Nano))
 				if err != nil {
 					t.Fatalf("seed synthetic baseline reservation: %v", err)
 				}
@@ -220,7 +220,7 @@ func TestAIBudgetNearCapConcurrentAdmissionsRespectSpentAndReserved(t *testing.T
 				t.Fatalf("accepted concurrent $0.50 attempts=%d, want 1", accepted)
 			}
 			var spent, reserved int64
-			if err := a.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+			if err := a.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
 				t.Fatal(err)
 			}
 			if spent != tc.wantSpent || reserved != tc.wantHeld || spent+reserved != 89_750_000 {
@@ -249,7 +249,7 @@ func TestAIBudgetLostResponseRestartRetainsReservationAndRetryIsSeparate(t *test
 	restarted := openBudgetStore(t, path)
 	var status string
 	var reserved int64
-	if err := restarted.DB().QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = 'original-request'`).Scan(&status, &reserved); err != nil {
+	if err := restarted.db.QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = 'original-request'`).Scan(&status, &reserved); err != nil {
 		t.Fatal(err)
 	}
 	if status != "unknown" || reserved != 89_250_000 {
@@ -265,7 +265,7 @@ func TestAIBudgetLostResponseRestartRetainsReservationAndRetryIsSeparate(t *test
 		t.Fatalf("second explicit retry should be blocked by shared admission: %v", err)
 	}
 	var count int
-	if err := restarted.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE month = '2026-12'`).Scan(&count); err != nil {
+	if err := restarted.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE month = '2026-12'`).Scan(&count); err != nil {
 		t.Fatal(err)
 	}
 	if count != 2 {
@@ -283,7 +283,7 @@ func TestAIBudgetUsesUTCMonthAndRetriesReserveSeparately(t *testing.T) {
 		t.Fatal(err)
 	}
 	var month string
-	if err := s.DB().QueryRow(`SELECT month FROM ai_budget_reservations WHERE id = 'first'`).Scan(&month); err != nil {
+	if err := s.db.QueryRow(`SELECT month FROM ai_budget_reservations WHERE id = 'first'`).Scan(&month); err != nil {
 		t.Fatal(err)
 	}
 	if month != "2026-12" {
@@ -323,11 +323,11 @@ func TestAIBudgetOverrunBlocksFreshAndReopenedStores(t *testing.T) {
 		t.Helper()
 		var status string
 		var actual, spent, reserved int64
-		if err := s.DB().QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = 'overrun-request'`).Scan(&status, &actual); err != nil {
+		if err := s.db.QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = 'overrun-request'`).Scan(&status, &actual); err != nil {
 			t.Errorf("%s read actual settlement: %v", label, err)
 			return
 		}
-		if err := s.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+		if err := s.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
 			t.Errorf("%s read monthly ledger: %v", label, err)
 			return
 		}
@@ -389,21 +389,21 @@ func TestAIBudgetDuplicateReservationCannotInflateAcrossUTCRollover(t *testing.T
 		t.Fatal("duplicate request ID was accepted across the UTC month boundary")
 	}
 	var decemberReserved int64
-	if err := s.DB().QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberReserved); err != nil {
+	if err := s.db.QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberReserved); err != nil {
 		t.Fatal(err)
 	}
 	if decemberReserved != 89_250_000 {
 		t.Fatalf("duplicate changed original month reservation to %d, want 89250000", decemberReserved)
 	}
 	var januaryRows int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
 		t.Fatal(err)
 	}
 	if januaryRows != 0 {
 		t.Fatalf("duplicate left %d new-month budget rows, want none", januaryRows)
 	}
 	var reservations int
-	if err := s.DB().QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
 		t.Fatal(err)
 	}
 	if reservations != 1 {
@@ -414,7 +414,7 @@ func TestAIBudgetDuplicateReservationCannotInflateAcrossUTCRollover(t *testing.T
 		t.Fatalf("duplicate inflated January's fresh cap: %v", err)
 	}
 	var januaryReserved int64
-	if err := s.DB().QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryReserved); err != nil {
+	if err := s.db.QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryReserved); err != nil {
 		t.Fatal(err)
 	}
 	if januaryReserved != AIGrossMonthlyLimitMicroUSD {
@@ -463,7 +463,7 @@ func TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen(t *testing.T) {
 		t.Fatalf("fresh January admission error=%v, want durable overrun pause", err)
 	}
 	var decemberSpent, decemberReserved int64
-	if err := reopened.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberSpent, &decemberReserved); err != nil {
+	if err := reopened.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberSpent, &decemberReserved); err != nil {
 		t.Fatalf("read December ledger after reopen: %v", err)
 	}
 	if decemberSpent != 2_000_000 || decemberReserved != 3_000_000 {
@@ -471,7 +471,7 @@ func TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen(t *testing.T) {
 	}
 	var overrunMonth, overrunStatus string
 	var actual int64
-	if err := reopened.DB().QueryRow(`SELECT month, status, actual_microusd FROM ai_budget_reservations WHERE id = 'overrun-december'`).Scan(&overrunMonth, &overrunStatus, &actual); err != nil {
+	if err := reopened.db.QueryRow(`SELECT month, status, actual_microusd FROM ai_budget_reservations WHERE id = 'overrun-december'`).Scan(&overrunMonth, &overrunStatus, &actual); err != nil {
 		t.Fatalf("read December overrun receipt: %v", err)
 	}
 	if overrunMonth != "2026-12" || overrunStatus != "reconciled" || actual != 2_000_000 {
@@ -479,14 +479,14 @@ func TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen(t *testing.T) {
 	}
 	var unknownMonth, unknownStatus string
 	var unknownReserved int64
-	if err := reopened.DB().QueryRow(`SELECT month, status, reserved_microusd FROM ai_budget_reservations WHERE id = 'unknown-december'`).Scan(&unknownMonth, &unknownStatus, &unknownReserved); err != nil {
+	if err := reopened.db.QueryRow(`SELECT month, status, reserved_microusd FROM ai_budget_reservations WHERE id = 'unknown-december'`).Scan(&unknownMonth, &unknownStatus, &unknownReserved); err != nil {
 		t.Fatalf("read unresolved December reservation: %v", err)
 	}
 	if unknownMonth != "2026-12" || unknownStatus != "unknown" || unknownReserved != 3_000_000 {
 		t.Fatalf("unresolved hold month/status/amount=%s/%s/%d, want 2026-12/unknown/$3", unknownMonth, unknownStatus, unknownReserved)
 	}
 	var januaryRows int
-	if err := reopened.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+	if err := reopened.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
 		t.Fatalf("count January ledger rows: %v", err)
 	}
 	if januaryRows != 0 {

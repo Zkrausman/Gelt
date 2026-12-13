@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gelt/internal/aiusage"
 )
 
 const AIGrossMonthlyLimitMicroUSD int64 = 90_000_000
@@ -91,6 +93,63 @@ type AIUsageReceipt struct {
 	BilledInputTokens  int64
 	BilledOutputTokens int64
 	EstimatedMicroUSD  int64
+}
+
+// RecordValidatedAIUsage atomically persists actual gross usage and its
+// content-free receipt after the in-module adapter validates a completed
+// response. The evidence type is internal to this module; callers outside the
+// module cannot construct it through Store's public API.
+func (s *Store) RecordValidatedAIUsage(ctx context.Context, completed aiusage.CompletedResponse, now time.Time) error {
+	if completed.ReservationID() == "" || completed.SnapshotVersion() == "" || completed.Model() == "" || completed.Effort() == "" || now.IsZero() || completed.ActualMicroUSD() < 0 || completed.LatencyMillis() < 0 || completed.InputTokens() < 0 || completed.OutputTokens() < 0 || completed.CachedInputTokens() < 0 || completed.CachedInputTokens() > completed.InputTokens() || completed.ReasoningTokens() < 0 || completed.ReasoningTokens() > completed.OutputTokens() || completed.BilledInputTokens() != completed.InputTokens()-completed.CachedInputTokens() || completed.BilledOutputTokens() != completed.OutputTokens() || completed.EstimatedMicroUSD() < 0 {
+		return errors.New("invalid validated AI usage receipt")
+	}
+	guard := s.aiBudgetAdmission
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin validated AI usage receipt: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var reserved int64
+	var status string
+	var priorActual sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT reserved_microusd, status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, completed.ReservationID()).Scan(&reserved, &status, &priorActual); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrAIReservation
+		}
+		return fmt.Errorf("load reservation for validated AI usage: %w", err)
+	}
+	if status != "reserved" && status != "unknown" {
+		return ErrAIReservation
+	}
+	if priorActual.Valid && priorActual.Int64 != completed.ActualMicroUSD() {
+		return ErrAIReservation
+	}
+	if status == "unknown" && !priorActual.Valid {
+		return ErrAIUsageEvidenceUnavailable
+	}
+	if completed.ActualMicroUSD() > reserved && !priorActual.Valid {
+		return ErrAIUsageEvidenceUnavailable
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE ai_budget_reservations SET actual_microusd = ? WHERE id = ? AND status IN ('reserved', 'unknown') AND (actual_microusd IS NULL OR actual_microusd = ?)`, completed.ActualMicroUSD(), completed.ReservationID(), completed.ActualMicroUSD())
+	if err != nil {
+		return fmt.Errorf("persist validated AI actual amount: %w", err)
+	}
+	if err := requireOneAIReservation(result); err != nil {
+		return fmt.Errorf("AI reservation missing or actual usage conflicts: %w", err)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO ai_usage_receipts(reservation_id, snapshot_version, model, effort, latency_ms, input_tokens, output_tokens, cached_input_tokens, reasoning_tokens, billed_input_tokens, billed_output_tokens, estimated_microusd, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, completed.ReservationID(), completed.SnapshotVersion(), completed.Model(), completed.Effort(), completed.LatencyMillis(), completed.InputTokens(), completed.OutputTokens(), completed.CachedInputTokens(), completed.ReasoningTokens(), completed.BilledInputTokens(), completed.BilledOutputTokens(), completed.EstimatedMicroUSD(), now.UTC().Format(time.RFC3339Nano))
+	if err != nil {
+		return fmt.Errorf("persist validated AI usage receipt: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit validated AI usage receipt: %w", err)
+	}
+	if completed.ActualMicroUSD() > reserved {
+		guard.paused = true
+	}
+	return nil
 }
 
 // ReserveAIUsage atomically reserves a conservative gross estimate before any dispatch.

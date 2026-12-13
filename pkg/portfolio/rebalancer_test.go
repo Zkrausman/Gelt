@@ -2,6 +2,7 @@ package portfolio
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"testing"
 	"time"
@@ -9,6 +10,21 @@ import (
 	"gelt/pkg/store"
 	"gelt/pkg/strategies"
 )
+
+func openRebalancerTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file::memory:?cache=shared")
+	if err != nil {
+		t.Fatalf("open rebalancer test database: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close rebalancer test database: %v", err)
+		}
+	})
+	return db
+}
 
 func TestRebalancer_ConcurrentUpdates(t *testing.T) {
 	// Initialize an in-memory SQLite store
@@ -23,7 +39,7 @@ func TestRebalancer_ConcurrentUpdates(t *testing.T) {
 	}()
 
 	// Initialize Rebalancer and PortfolioManager
-	rebalancer := NewRebalancer(s.DB())
+	rebalancer := NewRebalancer(openRebalancerTestDB(t))
 	pm := NewPortfolioManager(10000.0)
 	pm.SetRebalancer(rebalancer)
 
@@ -92,7 +108,7 @@ func TestRebalancer_ConcurrentUpdates(t *testing.T) {
 }
 
 func TestRebalancerUpdateWeightsUsesRealizedPnLAndFloor(t *testing.T) {
-	s, err := store.NewStore(":memory:")
+	s, err := store.NewStore("file::memory:?cache=shared")
 	if err != nil {
 		t.Fatalf("create in-memory store: %v", err)
 	}
@@ -102,6 +118,7 @@ func TestRebalancerUpdateWeightsUsesRealizedPnLAndFloor(t *testing.T) {
 		}
 	})
 
+	testDB := openRebalancerTestDB(t)
 	for _, row := range []struct {
 		plan string
 		pnl  float64
@@ -109,14 +126,14 @@ func TestRebalancerUpdateWeightsUsesRealizedPnLAndFloor(t *testing.T) {
 		{plan: "Profitable", pnl: 500},
 		{plan: "LossFloor", pnl: -2000},
 	} {
-		if _, err := s.DB().Exec(`INSERT INTO trades (
+		if _, err := testDB.Exec(`INSERT INTO trades (
 			timestamp, symbol, side, quantity, execution_price, realized_pnl, active_plan, macro_regime
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, time.Date(2026, time.January, 2, 15, 0, 0, 0, time.UTC), "AAPL", "SELL", 1.0, 150.0, row.pnl, row.plan, "BULL"); err != nil {
 			t.Fatalf("insert %s trade: %v", row.plan, err)
 		}
 	}
 
-	rebalancer := NewRebalancer(s.DB())
+	rebalancer := NewRebalancer(testDB)
 	rebalancer.UpdateWeights()
 	if got := rebalancer.GetWeight("Profitable"); got != 1.5 {
 		t.Errorf("profitable plan weight = %v, want 1.5", got)

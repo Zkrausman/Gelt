@@ -21,10 +21,10 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	path := filepath.Join(t.TempDir(), "double-failure.db")
 	original, closeOriginal := openKnownOverrunStore(t, path)
 	for _, q := range []string{
-		"CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
-		"CREATE TEMP TRIGGER fail_pause BEFORE UPDATE ON main.ai_budget_admission_state BEGIN SELECT RAISE(ABORT,'mock settlement failed'); END",
+		"CREATE TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
+		"CREATE TRIGGER fail_pause BEFORE UPDATE ON main.ai_budget_admission_state BEGIN SELECT RAISE(ABORT,'mock settlement failed'); END",
 	} {
-		if _, err := original.DB().Exec(q); err != nil {
+		if _, err := aiTestDB(t, original).Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,7 +53,12 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	if err := closeOriginal(); err != nil {
 		t.Fatal(err)
 	}
-	// Reopening also removes both temporary faults. Do not supply the lost amount.
+	// Remove the persisted fault fixtures before reopening. Do not supply the lost amount.
+	for _, name := range []string{"fail_receipt", "fail_pause"} {
+		if _, err := aiTestDB(t, original).Exec(`DROP TRIGGER ` + name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	db, _ := openKnownOverrunStore(t, path)
 	fresh := graderSnapshot(jan)
 	next := budgetTestTransport(t, fresh, jan)
@@ -79,11 +84,11 @@ func TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "triple-failure.db")
 	original, closeOriginal := openKnownOverrunStore(t, path)
 	for _, q := range []string{
-		"CREATE TEMP TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
-		"CREATE TEMP TRIGGER fail_pause BEFORE UPDATE ON main.ai_budget_admission_state BEGIN SELECT RAISE(ABORT,'mock settlement failed'); END",
-		"CREATE TEMP TRIGGER fail_liability BEFORE UPDATE ON main.ai_budget_reservations WHEN NEW.status = 'unknown' BEGIN SELECT RAISE(ABORT,'mock liability write failed'); END",
+		"CREATE TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
+		"CREATE TRIGGER fail_pause BEFORE UPDATE ON main.ai_budget_admission_state BEGIN SELECT RAISE(ABORT,'mock settlement failed'); END",
+		"CREATE TRIGGER fail_liability BEFORE UPDATE ON main.ai_budget_reservations WHEN NEW.status = 'unknown' BEGIN SELECT RAISE(ABORT,'mock liability write failed'); END",
 	} {
-		if _, err := original.DB().Exec(q); err != nil {
+		if _, err := aiTestDB(t, original).Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -106,12 +111,17 @@ func TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess(t *testing.T) {
 	if err := closeOriginal(); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"fail_receipt", "fail_pause", "fail_liability"} {
+		if _, err := aiTestDB(t, original).Exec(`DROP TRIGGER ` + name); err != nil {
+			t.Fatal(err)
+		}
+	}
 	db, _ := openKnownOverrunStore(t, path)
 	if err := db.ReserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, store.ErrAIBudgetPaused) {
 		t.Fatalf("same-process reopened store did not honor its local pause: %v", err)
 	}
 	var januaryRows int
-	if err := db.DB().QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
+	if err := aiTestDB(t, db).QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
 		t.Fatalf("blocked January reservation left a budget row: rows=%d err=%v", januaryRows, err)
 	}
 }
@@ -121,7 +131,7 @@ func assertKnownOverrunLiability(t *testing.T, db *store.Store, status string, a
 	var gotStatus string
 	var gotActual sql.NullInt64
 	var gotHeld, gotSpent, gotPaused, receipts int64
-	if err := db.DB().QueryRow(`SELECT r.status, r.actual_microusd, b.reserved_microusd, b.spent_microusd, p.paused, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = 'first') FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month CROSS JOIN ai_budget_admission_state p WHERE r.id = 'first'`).Scan(&gotStatus, &gotActual, &gotHeld, &gotSpent, &gotPaused, &receipts); err != nil {
+	if err := aiTestDB(t, db).QueryRow(`SELECT r.status, r.actual_microusd, b.reserved_microusd, b.spent_microusd, p.paused, (SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = 'first') FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month CROSS JOIN ai_budget_admission_state p WHERE r.id = 'first'`).Scan(&gotStatus, &gotActual, &gotHeld, &gotSpent, &gotPaused, &receipts); err != nil {
 		t.Fatal(err)
 	}
 	var actualValue int64 = -1
@@ -139,6 +149,7 @@ func openKnownOverrunStore(t *testing.T, path string) (*store.Store, func() erro
 	if err != nil {
 		t.Fatalf("open known-overrun test store: %v", err)
 	}
+	registerAIBudgetInspector(t, db, path)
 	closed := false
 	closeStore := func() error {
 		if closed {
