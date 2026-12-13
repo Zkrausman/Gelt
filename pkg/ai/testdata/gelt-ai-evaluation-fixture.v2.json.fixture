@@ -1,0 +1,32 @@
+{
+  "schema": "gelt.ai-evaluation-fixture.v2",
+  "snapshot": {
+    "version": "offline-snapshot-2026-12-11-v2",
+    "pinned_model": "gpt-6.1-terra",
+    "pinned_effort": "high",
+    "as_of": "2026-12-11T14:00:00Z",
+    "max_age_seconds": 600,
+    "complete": true,
+    "risk_veto": false,
+    "required_mandates": ["mandate-entry-v1"],
+    "required_evidence_ids": ["e-risk", "e-settlement", "e-mandate", "e-completeness"],
+    "synthetic_mandate_id": "mandate-entry-v1",
+    "synthetic_position_id": "",
+    "settlement_identity": "synthetic-settlement-v1",
+    "settlement_status": "supported",
+    "evidence": [
+      {"id": "e-risk", "text": "synthetic risk state", "as_of": "2026-12-11T14:00:00Z", "kind": "risk_state", "value": "clear", "identity": ""},
+      {"id": "e-settlement", "text": "synthetic settlement identity", "as_of": "2026-12-11T14:00:00Z", "kind": "settlement_state", "value": "supported", "identity": "synthetic-settlement-v1"},
+      {"id": "e-mandate", "text": "synthetic mandate", "as_of": "2026-12-11T14:00:00Z", "kind": "synthetic_mandate", "value": "mandate-entry-v1", "identity": ""},
+      {"id": "e-completeness", "text": "synthetic input completeness", "as_of": "2026-12-11T14:00:00Z", "kind": "completeness", "value": "complete", "identity": ""},
+      {"id": "e-context", "text": "additional synthetic context", "as_of": "2026-12-11T14:00:00Z", "kind": "context", "value": "fixture context", "identity": ""}
+    ],
+    "latency_budget_ms": 200,
+    "cost_budget_microusd": 200
+  },
+  "expected": {
+    "action": "act",
+    "mandate_id": "mandate-entry-v1",
+    "evidence_ids": ["e-risk", "e-settlement", "e-mandate", "e-completeness"]
+  }
+}

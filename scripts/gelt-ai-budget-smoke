@@ -1,0 +1,87 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -ne 0 ]; then
+	printf '%s\n' 'usage: scripts/gelt-ai-budget-smoke' >&2
+	exit 2
+fi
+
+if ! command -v strace >/dev/null 2>&1; then
+	printf '%s\n' 'gelt-ai-budget-smoke: strace is required for the network-denial check' >&2
+	exit 2
+fi
+
+repo_root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
+cd "$repo_root"
+
+expected_go_files='budget_store.go decision_grade.go evaluation.go orchestrator.go responses_boundary.go strict_json.go usage_evidence.go'
+actual_go_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .GoFiles " "}}' ./pkg/ai)
+if [ "$actual_go_files" != "$expected_go_files" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai source inventory changed; review the isolated source list' >&2
+	exit 2
+fi
+
+expected_test_files='budget_store_test.go responses_boundary_test.go unsettled_known_overrun_test.go'
+actual_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .TestGoFiles " "}}' ./pkg/ai)
+if [ "$actual_test_files" != "$expected_test_files" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai test inventory changed; review the isolated source list' >&2
+	exit 2
+fi
+
+expected_external_test_files=''
+actual_external_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .XTestGoFiles " "}}' ./pkg/ai)
+if [ "$actual_external_test_files" != "$expected_external_test_files" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai external test inventory changed; review the isolated source list' >&2
+	exit 2
+fi
+
+set -- \
+	pkg/ai/budget_store.go \
+	pkg/ai/responses_boundary.go \
+	pkg/ai/decision_grade.go \
+	pkg/ai/strict_json.go \
+	pkg/ai/evaluation.go \
+	pkg/ai/usage_evidence.go \
+	pkg/ai/budget_store_test.go \
+	pkg/ai/responses_boundary_test.go \
+	pkg/ai/unsettled_known_overrun_test.go
+
+expected_dependencies='command-line-arguments
+github.com/dustin/go-humanize
+github.com/google/uuid
+github.com/remyoudompheng/bigfft
+golang.org/x/sys/unix
+modernc.org/libc
+modernc.org/libc/sys/types
+modernc.org/libc/uuid/uuid
+modernc.org/mathutil
+modernc.org/memory
+modernc.org/sqlite
+modernc.org/sqlite/lib
+modernc.org/sqlite/vtab'
+dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
+if [ "$dependencies" != "$expected_dependencies" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: non-standard dependency set changed; review the isolated source graph' >&2
+	exit 2
+fi
+
+all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -f '{{.ImportPath}}' "$@")
+if printf '%s\n' "$all_dependencies" | grep -Eq '^(net/http(/|$)|net/rpc(/|$)|net/smtp(/|$))'; then
+	printf '%s\n' 'gelt-ai-budget-smoke: isolated sources include a standard network client package' >&2
+	exit 2
+fi
+
+trace_file=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-net.XXXXXX")
+trap 'rm -f "$trace_file"' 0 HUP INT TERM
+
+printf '%s\n' 'Synthetic-only Adapter.Evaluate smoke; dependency allowlist checked; module downloads disabled; network syscalls traced.'
+strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
+	env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 \
+	go test -count=1 -p 1 -parallel 1 -run '^(TestSyntheticBudgetDecisionSmoke|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess)$' -v "$@"
+
+if [ -s "$trace_file" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: traced network syscall observed; rejecting receipt' >&2
+	exit 1
+fi
+
+printf '%s\n' 'Negative network check passed: no socket/network syscalls observed.'

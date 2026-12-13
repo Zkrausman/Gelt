@@ -43,6 +43,10 @@ func NewStore(dsn string) (*Store, error) {
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("failed to ping sqlite database: %w", err)
 	}
+	if _, err := db.Exec(`PRAGMA busy_timeout = 5000`); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to configure sqlite busy timeout: %w", err)
+	}
 
 	store := &Store{db: db}
 
@@ -97,11 +101,6 @@ func (s *Store) migrate() error {
 	`
 	_, err := s.db.Exec(query)
 	return err
-}
-
-// DB exposes the underlying database connection for caching and direct queries.
-func (s *Store) DB() *sql.DB {
-	return s.db
 }
 
 // InsertTrade asynchronously logs a completed trade into the database.

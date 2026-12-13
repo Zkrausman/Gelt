@@ -1,9 +1,10 @@
 package robinhood
 
 import (
+	"database/sql"
+	"gelt/pkg/store"
 	"testing"
 	"time"
-	"gelt/pkg/store"
 )
 
 func TestExecuteSandboxOrder(t *testing.T) {
@@ -17,6 +18,16 @@ func TestExecuteSandboxOrder(t *testing.T) {
 			t.Errorf("failed to close memory store: %v", err)
 		}
 	}()
+	testDB, err := sql.Open("sqlite", "file::memory:?cache=shared")
+	if err != nil {
+		t.Fatalf("open sandbox test database: %v", err)
+	}
+	testDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		if err := testDB.Close(); err != nil {
+			t.Errorf("close sandbox test database: %v", err)
+		}
+	})
 
 	cfg := &MCPConfig{
 		ServerURL: "https://agent.robinhood.com/mcp/trading",
@@ -40,7 +51,7 @@ func TestExecuteSandboxOrder(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 
 	// Query the DB directly to verify the payload was written
-	rows, err := journal.DB().Query("SELECT symbol, side, quantity, execution_price FROM trades")
+	rows, err := testDB.Query("SELECT symbol, side, quantity, execution_price FROM trades")
 	if err != nil {
 		t.Fatalf("failed to query trades: %v", err)
 	}

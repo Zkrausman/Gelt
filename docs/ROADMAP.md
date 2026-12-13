@@ -4,6 +4,53 @@ title: Gelt Strategic Roadmap 🪙
 ---
 # Gelt Strategic Roadmap 🪙
 
+## Owner-approved offline agent-grader milestone (2026-12-11)
+
+**Target: December 31, 2026 — Consortium Decision A only.** Zack approved a
+bounded, offline/mock grader milestone. Its two independent axes are:
+
+1. A deterministic, noncompensatory act-entry eligibility and proposal
+   allow/deny gate covering input completeness and freshness, required
+   evidence, risk,
+   settlement identity, strict schema, and fabricated IDs. Eligibility is
+   checked without requiring a model proposal. A risk veto blocks `act`, while
+   a synthetic `exit` requires matching evidence for an open synthetic
+   position and remains allowed under the liquidation guardrail.
+2. Separate typed rationale support and synthetic-capability scores. Rationale
+   claims cite structured evidence; arbitrary prose entailment and P/L are not
+   scored. Positive capability labels require an explicit synthetic mandate.
+
+Acceptance includes frozen matched synthetic cases with one decisive input or
+rationale change, plus always-skip and always-propose controls; labels remain
+separate from model-visible snapshots. Review and focused tests use saved/mock
+inputs only, with no model or network calls. This source milestone does not
+change the existing EOY **AT RISK** assessment, production **CLOSED** or
+operations **DEFER** stance. Consortium Decisions B and C are not approved.
+Provider dispatch remains disabled; wiring the existing shared budget
+reservation ledger before any future transport is a separate prerequisite and
+is not part of this grading milestone.
+
+## Adjacent approved Dec 31 API desk prerequisite (mock-only candidate)
+
+The separately scoped API desk work wires the shared $90/month UTC gross
+reservation ledger into `Adapter.Evaluate` before its sealed offline mock
+transport. The path requires an explicit request ID and a model/effort-bound
+versioned rate card, reserves worst-case input/output cost atomically, and
+retains uncertain outcomes for explicit reconciliation. The base admission
+implementation is local commit `67bcb3c3`, with the smoke harness committed at
+`bc141d13`. Use `scripts/gelt-ai-budget-smoke` for a local synthetic diagnostic.
+It pins the adapter/grader/test source list, checks an exact non-standard
+dependency allowlist and rejects HTTP/RPC/SMTP client packages, disables Go
+module/toolchain downloads and ambient build flags, runs the actual
+`Adapter.Evaluate` smoke under `strace`, and rejects socket/network syscalls.
+No command was added to `cmd/gelt`, whose shared binary imports the
+existing broker/order and market-data routes. This is a developer diagnostic,
+not an operator trading action or provider test. The follow-up remains a local
+candidate. It adds no provider transport, credentials, paid API requests, paper
+actions, orders, or activation. Provider dispatch remains blocked pending
+separate verification of the provider hard cap, owner authorization, and
+operational enablement.
+
 ## Current source status (2026-11-29; operations held)
 
 The groups below reconcile selected shipped capabilities on
