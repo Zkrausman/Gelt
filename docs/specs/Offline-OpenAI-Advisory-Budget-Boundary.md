@@ -188,6 +188,8 @@ with module resolution disabled and an isolated network namespace:
 - `scripts/gelt-ai-budget-smoke` passed. It ran the synthetic acceptance smoke and both regressions; its `strace` network check found no network syscalls. The script's source and dependency inventories passed.
 - `git diff --check` passed. No full suite, race build, provider, broker, account, or paid call was used.
 
+The first hosted `build-and-test` run on PR head `e22a184c32b01e191a092c3e3e4c509edb8b4ace` reported staticcheck `QF1003` in the freshness-claim grader. The grader now uses a tagged switch and rejects an unrecognized freshness value by default. After this correction, the full `pkg/ai` test package and `go vet -p 2 ./pkg/ai` passed with module downloads disabled. The local `golangci-lint` binary is unavailable; the corrected exact-head hosted run is the lint verification.
+
 ## Independent runtime acceptance gates
 
 This offline boundary can be reviewed and delivered independently; it does not

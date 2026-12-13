@@ -279,13 +279,14 @@ func rationaleClaimSupported(snapshot Snapshot, evidence map[string]Evidence, cl
 		if claim.Value != actual {
 			return false
 		}
-		if claim.Value == freshnessFresh {
+		switch claim.Value {
+		case freshnessFresh:
 			for _, id := range snapshot.RequiredEvidenceIDs {
 				if !containsString(claim.EvidenceIDs, id) {
 					return false
 				}
 			}
-		} else if claim.Value == freshnessStale {
+		case freshnessStale:
 			if timestampState(snapshot.AsOf, snapshot.MaxAgeSeconds, evaluatedAt) == freshnessStale {
 				for _, id := range snapshot.RequiredEvidenceIDs {
 					if !containsString(claim.EvidenceIDs, id) {
@@ -300,7 +301,7 @@ func rationaleClaimSupported(snapshot Snapshot, evidence map[string]Evidence, cl
 				}
 			}
 			return false
-		} else if claim.Value == freshnessFuture {
+		case freshnessFuture:
 			if timestampState(snapshot.AsOf, snapshot.MaxAgeSeconds, evaluatedAt) == freshnessFuture {
 				for _, id := range snapshot.RequiredEvidenceIDs {
 					if !containsString(claim.EvidenceIDs, id) {
@@ -315,7 +316,7 @@ func rationaleClaimSupported(snapshot Snapshot, evidence map[string]Evidence, cl
 				}
 			}
 			return false
-		} else if claim.Value == freshnessIncomplete {
+		case freshnessIncomplete:
 			if snapshot.Complete || !hasSingleRequiredEvidenceFact(snapshot, EvidenceCompleteness, CompletenessIncomplete, "") {
 				return false
 			}
@@ -325,6 +326,8 @@ func rationaleClaimSupported(snapshot Snapshot, evidence map[string]Evidence, cl
 					return true
 				}
 			}
+			return false
+		default:
 			return false
 		}
 		return true
