@@ -168,7 +168,7 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := verifyKnownOverrunChildFixture(ctx, path); err != nil {
+	if err := verifyKnownOverrunChildFixtureReadOnly(ctx, path); err != nil {
 		t.Fatalf("cold child rejected synthetic fixture identity before mutation: %v", err)
 	}
 	db, err := NewBudgetStore(path)
@@ -180,6 +180,9 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 			t.Errorf("cold child could not close synthetic budget store: %v", err)
 		}
 	}()
+	if err := verifyKnownOverrunChildFixture(ctx, db.db); err != nil {
+		t.Fatalf("cold child opened a different or invalid migrated fixture: %v", err)
+	}
 	jan := time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
 	if err := db.reserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
 		t.Fatalf("cold January admission error=%v, want durable unresolved-overrun denial", err)
@@ -253,14 +256,14 @@ func writeKnownOverrunFixtureIdentity(t *testing.T, directory string) string {
 
 func newKnownOverrunFixtureDir(t *testing.T) string {
 	t.Helper()
-	directory := t.TempDir()
-	if err := os.Chmod(directory, 0o700); err != nil {
-		t.Fatalf("could not restrict synthetic fixture directory: %v", err)
+	directory, err := os.MkdirTemp(t.TempDir(), "known-overrun-")
+	if err != nil {
+		t.Fatalf("could not create private synthetic fixture directory: %v", err)
 	}
 	return directory
 }
 
-func validateKnownOverrunChildFixture(directory, identity string) (string, error) {
+func validateKnownOverrunChildFixture(directory, identity string) (path string, resultErr error) {
 	if len(identity) != 64 {
 		return "", errors.New("invalid synthetic fixture identity")
 	}
@@ -290,17 +293,26 @@ func validateKnownOverrunChildFixture(directory, identity string) (string, error
 	if err != nil {
 		return "", fmt.Errorf("resolve test temporary root: %w", err)
 	}
+	if filepath.Clean(resolvedRoot) != tempRoot {
+		return "", errors.New("test temporary root contains a symlink")
+	}
 	resolvedDirectory, err := filepath.EvalSymlinks(directory)
 	if err != nil {
 		return "", fmt.Errorf("resolve fixture directory: %w", err)
+	}
+	if filepath.Clean(resolvedDirectory) != directory {
+		return "", errors.New("fixture directory path contains a symlink")
 	}
 	resolvedRelative, err := filepath.Rel(resolvedRoot, resolvedDirectory)
 	if err != nil || resolvedRelative == "." || resolvedRelative == ".." || strings.HasPrefix(resolvedRelative, ".."+string(filepath.Separator)) {
 		return "", errors.New("resolved fixture directory escaped the parent test temporary root")
 	}
 	current := tempRoot
-	for _, part := range strings.Split(relative, string(filepath.Separator)) {
+	parts := strings.Split(relative, string(filepath.Separator))
+	var directoryInfo os.FileInfo
+	for index, part := range parts {
 		current = filepath.Join(current, part)
+		// #nosec G703 -- each component is beneath the checked temp root; this lstat rejects symlinks before opening the fixture root.
 		info, err := os.Lstat(current)
 		if err != nil {
 			return "", fmt.Errorf("inspect fixture directory path: %w", err)
@@ -311,32 +323,46 @@ func validateKnownOverrunChildFixture(directory, identity string) (string, error
 		if !info.IsDir() {
 			return "", errors.New("fixture directory path contains a non-directory component")
 		}
+		if index == len(parts)-1 {
+			directoryInfo = info
+		}
 	}
-	info, err := os.Lstat(directory)
+	if directoryInfo == nil || directoryInfo.Mode().Perm()&0o077 != 0 {
+		return "", errors.New("fixture directory is not a private real directory")
+	}
+	// #nosec G703 -- directory is an absolute, temp-root-contained path whose components were checked above.
+	root, err := os.OpenRoot(directory)
 	if err != nil {
-		return "", fmt.Errorf("inspect fixture directory: %w", err)
+		return "", fmt.Errorf("open validated fixture directory: %w", err)
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0o077 != 0 {
-		return "", fmt.Errorf("fixture directory is not a private real directory (mode=%s)", info.Mode())
+	defer func() {
+		if closeErr := root.Close(); closeErr != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close validated fixture directory: %w", closeErr))
+		}
+	}()
+	openedDirectoryInfo, err := root.Stat(".")
+	if err != nil {
+		return "", fmt.Errorf("inspect opened fixture directory: %w", err)
 	}
-	markerPath := filepath.Join(directory, knownOverrunFixtureMarker)
-	markerInfo, err := os.Lstat(markerPath)
+	if !os.SameFile(directoryInfo, openedDirectoryInfo) {
+		return "", errors.New("fixture directory changed after symlink validation")
+	}
+	markerInfo, err := root.Lstat(knownOverrunFixtureMarker)
 	if err != nil || !markerInfo.Mode().IsRegular() || markerInfo.Mode()&os.ModeSymlink != 0 || markerInfo.Mode().Perm()&0o077 != 0 {
 		return "", errors.New("fixture identity marker is missing or unsafe")
 	}
-	marker, err := os.ReadFile(markerPath)
+	marker, err := root.ReadFile(knownOverrunFixtureMarker)
 	if err != nil || string(marker) != identity {
 		return "", errors.New("fixture identity marker does not match the parent")
 	}
-	path := filepath.Join(directory, knownOverrunChildDatabase)
-	databaseInfo, err := os.Lstat(path)
+	databaseInfo, err := root.Lstat(knownOverrunChildDatabase)
 	if err != nil || !databaseInfo.Mode().IsRegular() || databaseInfo.Mode()&os.ModeSymlink != 0 {
 		return "", errors.New("fixture database is missing or unsafe")
 	}
-	return path, nil
+	return filepath.Join(directory, knownOverrunChildDatabase), nil
 }
 
-func verifyKnownOverrunChildFixture(ctx context.Context, path string) (resultErr error) {
+func verifyKnownOverrunChildFixtureReadOnly(ctx context.Context, path string) (resultErr error) {
 	db, err := sql.Open("sqlite", knownOverrunReadOnlyDSN(path))
 	if err != nil {
 		return fmt.Errorf("open fixture read-only: %w", err)
@@ -346,6 +372,13 @@ func verifyKnownOverrunChildFixture(ctx context.Context, path string) (resultErr
 			resultErr = errors.Join(resultErr, fmt.Errorf("close fixture preflight: %w", closeErr))
 		}
 	}()
+	if err := verifyKnownOverrunChildFixture(ctx, db); err != nil {
+		return fmt.Errorf("read-only fixture identity: %w", err)
+	}
+	return nil
+}
+
+func verifyKnownOverrunChildFixture(ctx context.Context, db *sql.DB) error {
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("read fixture identity: %w", err)
 	}

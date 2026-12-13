@@ -40,9 +40,10 @@ provider path.
   rejects paths outside the test temp root, symlinks, and unmarked fixtures.
   Before opening the migrating store, it opens the fixed database read-only and
   verifies the reserved row, 120/121 micro-USD latch, and absence of a January
-  budget row. A negative test confirms an unmarked SQLite file is not migrated.
-  The cold process then denies January without a pause flag, actual amount, or
-  in-memory state passed from the parent.
+  budget row. It verifies the same fixture again through the migrated store
+  connection before admission. A negative test confirms an unmarked SQLite file
+  is not migrated. The cold process then denies January without a pause flag,
+  actual amount, or in-memory state passed from the parent.
 - A second offline fault case makes both the reservation update and fallback
   latch write fail. It checks that the process-local guard denies further work
   and the returned error does not claim restart protection.
@@ -57,20 +58,20 @@ provider path.
 
 The pre-fix B02 subprocess regression failed as expected: a fresh January
 request was admitted (`error=<nil>`) after the reservation-marker write failed.
-After the atomic latch write and child-fixture hardening, the focused selector
-passed (exit 0) in one package on the host's cached Go 1.26.8 toolchain, with
-module downloads and checksum lookup disabled:
+After the atomic latch write and child-fixture hardening, including the lint
+correction and validation on both database opens, the focused selector passed
+(exit 0) in one package on the host's cached Go 1.26.8 toolchain, with module
+downloads and checksum lookup disabled:
 
 ```sh
 GOTOOLCHAIN=local GOENV=off GOPROXY=off GOSUMDB=off TMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp GOTMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp go test -p 2 -count=1 -run '^(TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestUnpersistedKnownOverrunColdStartChild|TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture|TestUnpersistedKnownOverrunLatchFailureWarnsRestart|TestKnownOverrunLatchRequiresMatchingReservation|TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause|TestAIBudgetOverrunBlocksFreshAndReopenedStores|TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen)$' -v ./pkg/ai
 ```
 
 `gofmt` and `git diff --check` also passed. The pinned Go 1.26.12 full race
-suite passed once on initial candidate `0c7e10c47f77137bcd1579eda2ec4c1753c7967f`
-before these review corrections; it is not evidence for this corrected head.
-Exact-source PR CI must pass on the corrected head before merge. The prior
-green CI run 49167437621 is likewise bound to the initial candidate, not the
-corrected head.
+suite passed on candidate `2297b0e53a40c4098862a912bfa287912afffa96` before the
+latest linter correction; it is not evidence for the corrected head. The prior
+green CI run 49167437621 and failing lint run 49169440420 also apply to earlier
+heads. Exact-source CI must pass on the current corrected head before merge.
 
 ## Limits
 
