@@ -23,7 +23,8 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	ctx := context.Background()
 	dec := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
 	jan := dec.Add(2 * time.Second)
-	path := filepath.Join(t.TempDir(), "double-failure.db")
+	fixtureDir := newKnownOverrunFixtureDir(t)
+	path := filepath.Join(fixtureDir, knownOverrunChildDatabase)
 	original, closeOriginal := openKnownOverrunStore(t, path)
 	for _, q := range []string{
 		"CREATE TRIGGER fail_receipt BEFORE INSERT ON main.ai_usage_receipts BEGIN SELECT RAISE(ABORT,'mock receipt failed'); END",
@@ -64,19 +65,29 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	if err := closeOriginal(); err != nil {
 		t.Fatal(err)
 	}
-	db, _ := openKnownOverrunStore(t, path)
-	fresh := graderSnapshot(jan)
-	next := budgetTestTransport(t, fresh, jan)
-	b := newMockAdapter(next, db, rate)
-	b.now = func() time.Time { return jan }
-	if _, err := b.Evaluate(ctx, session, fresh, "january-check"); !errors.Is(err, errAIBudgetPaused) || next.calls.Load() != 0 {
-		t.Errorf("expected January admission to stop before mock transport, calls=%d err=%v", next.calls.Load(), err)
-	}
-	assertKnownOverrunLiability(t, db, "unknown", 121, 120, 0, 0)
-	if err := db.reconcileAIUsage(ctx, "first", 121, jan); !errors.Is(err, errAIUsageOverrun) {
+	fixtureIdentity := writeKnownOverrunFixtureIdentity(t, fixtureDir)
+	runKnownOverrunColdStartChild(t, fixtureDir, fixtureIdentity, knownOverrunChildScenarioB01)
+	recovered, closeRecovered := openKnownOverrunStore(t, path)
+	t.Cleanup(func() {
+		if err := closeRecovered(); err != nil {
+			t.Errorf("close recovered B01 store: %v", err)
+		}
+	})
+	if err := recovered.reconcileAIUsage(ctx, "first", 121, jan); !errors.Is(err, errAIUsageOverrun) {
 		t.Fatalf("explicit settlement did not record the known overrun: %v", err)
 	}
-	assertKnownOverrunLiability(t, db, "reconciled", 121, 0, 121, 1)
+	assertKnownOverrunLiability(t, recovered, "reconciled", 121, 0, 121, 1)
+	if err := recovered.reconcileAIUsage(ctx, "first", 121, jan.Add(time.Second)); err != nil {
+		t.Fatalf("same-evidence recovery replay was not idempotent: %v", err)
+	}
+	assertKnownOverrunLiability(t, recovered, "reconciled", 121, 0, 121, 1)
+	if err := recovered.reserveAIUsage(ctx, "january-after-recovery", 1, jan); !errors.Is(err, errAIBudgetPaused) {
+		t.Fatalf("admission after recovered overrun error=%v, want durable pause", err)
+	}
+	var januaryRows int
+	if err := recovered.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
+		t.Fatalf("B01 cold denial or recovery left %d January budget rows: %v", januaryRows, err)
+	}
 }
 
 // If the liability marker also cannot be written, a cold process must still
@@ -121,7 +132,7 @@ func TestUnpersistedKnownOverrunBlocksColdProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixtureIdentity := writeKnownOverrunFixtureIdentity(t, fixtureDir)
-	runKnownOverrunColdStartChild(t, fixtureDir, fixtureIdentity)
+	runKnownOverrunColdStartChild(t, fixtureDir, fixtureIdentity, knownOverrunChildScenarioB02)
 	db, _ := openKnownOverrunStore(t, path)
 	var januaryRows int
 	if err := db.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
@@ -157,9 +168,20 @@ const (
 	knownOverrunURIDecoyName  = "known-overrun-"
 )
 
+type knownOverrunChildScenario string
+
+const (
+	knownOverrunChildScenarioB01 knownOverrunChildScenario = "run-fixed-b01-check"
+	knownOverrunChildScenarioB02 knownOverrunChildScenario = "run-fixed-b02-check"
+)
+
 func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
-	if os.Getenv(knownOverrunChildMode) != "run-fixed-b02-check" {
+	scenario := knownOverrunChildScenario(os.Getenv(knownOverrunChildMode))
+	if scenario == "" {
 		return
+	}
+	if scenario != knownOverrunChildScenarioB01 && scenario != knownOverrunChildScenarioB02 {
+		t.Fatalf("unsupported fixed cold-start scenario %q", scenario)
 	}
 	directory := os.Getenv(knownOverrunChildDir)
 	identity := os.Getenv(knownOverrunChildIdentity)
@@ -169,7 +191,7 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := verifyKnownOverrunChildFixtureReadOnly(ctx, path); err != nil {
+	if err := verifyKnownOverrunChildFixtureReadOnly(ctx, path, scenario); err != nil {
 		t.Fatalf("cold child rejected synthetic fixture identity before mutation: %v", err)
 	}
 	dsn, err := knownOverrunSQLiteDSN(path, "rw")
@@ -185,25 +207,48 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 			t.Errorf("cold child could not close synthetic budget store: %v", err)
 		}
 	}()
-	if err := verifyKnownOverrunChildFixture(ctx, db.db); err != nil {
+	if err := verifyKnownOverrunChildFixture(ctx, db.db, scenario); err != nil {
 		t.Fatalf("cold child opened a different or invalid migrated fixture: %v", err)
 	}
 	jan := time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
-	if err := db.reserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
-		t.Fatalf("cold January admission error=%v, want durable unresolved-overrun denial", err)
-	}
-	var reservationID string
-	var reserved, actual int64
-	if err := db.db.QueryRow(`SELECT reservation_id, reserved_microusd, actual_microusd FROM ai_budget_overrun_latches`).Scan(&reservationID, &reserved, &actual); err != nil {
-		t.Fatalf("cold child could not recover durable overrun latch: %v", err)
-	}
-	if reservationID != "first" || reserved != 120 || actual != 121 {
-		t.Fatalf("cold child found overrun latch=%s/%d/%d, want first/120/121", reservationID, reserved, actual)
+	switch scenario {
+	case knownOverrunChildScenarioB01:
+		fresh := graderSnapshot(jan)
+		session, err := NewSession(fresh.PinnedModel, fresh.PinnedEffort)
+		if err != nil {
+			t.Fatalf("cold child could not create synthetic B01 session: %v", err)
+		}
+		transport := budgetTestTransport(t, fresh, jan)
+		adapter := newMockAdapter(transport, db, budgetTestRateCard())
+		adapter.now = func() time.Time { return jan }
+		result, err := adapter.Evaluate(ctx, session, fresh, "january-check")
+		if !errors.Is(err, errAIBudgetPaused) || transport.calls.Load() != 0 || result.Proposal.Action != "" {
+			t.Fatalf("B01 cold admission err=%v calls=%d proposal=%q; want pause before transport", err, transport.calls.Load(), result.Proposal.Action)
+		}
+	case knownOverrunChildScenarioB02:
+		if err := db.reserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
+			t.Fatalf("cold January admission error=%v, want durable unresolved-overrun denial", err)
+		}
+		var reservationID string
+		var reserved, actual int64
+		if err := db.db.QueryRow(`SELECT reservation_id, reserved_microusd, actual_microusd FROM ai_budget_overrun_latches`).Scan(&reservationID, &reserved, &actual); err != nil {
+			t.Fatalf("cold child could not recover durable overrun latch: %v", err)
+		}
+		if reservationID != "first" || reserved != 120 || actual != 121 {
+			t.Fatalf("cold child found overrun latch=%s/%d/%d, want first/120/121", reservationID, reserved, actual)
+		}
+	default:
+		t.Fatalf("unsupported fixed cold-start scenario %q", scenario)
 	}
 	var januaryRows int
 	if err := db.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil || januaryRows != 0 {
 		t.Fatalf("cold-start rejection left a January budget row: rows=%d err=%v", januaryRows, err)
 	}
+	var januaryReservations int
+	if err := db.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE month = '2027-01'`).Scan(&januaryReservations); err != nil || januaryReservations != 0 {
+		t.Fatalf("cold-start rejection left %d January reservations: %v", januaryReservations, err)
+	}
+	t.Logf("fixed cold-start child scenario %s completed", scenario)
 }
 
 func TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture(t *testing.T) {
@@ -224,7 +269,7 @@ func TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	output, err := invokeKnownOverrunColdStartChild(t, directory, strings.Repeat("0", 64))
+	output, err := invokeKnownOverrunColdStartChild(t, directory, strings.Repeat("0", 64), knownOverrunChildScenarioB02)
 	if err == nil || !bytes.Contains(output, []byte("fixture identity")) {
 		t.Fatalf("unmarked fixture child result err=%v output=%s, want fail-closed identity rejection", err, output)
 	}
@@ -322,7 +367,7 @@ func TestUnpersistedKnownOverrunColdChildRejectsURISensitivePathWithoutWrites(t 
 		t.Fatal(err)
 	}
 
-	output, err := invokeKnownOverrunColdStartChild(t, directory, identity)
+	output, err := invokeKnownOverrunColdStartChild(t, directory, identity, knownOverrunChildScenarioB02)
 	if err == nil || !bytes.Contains(output, []byte("URI-sensitive")) {
 		t.Fatalf("URI-sensitive child result err=%v output=%s, want fail-closed path rejection", err, output)
 	}
@@ -482,7 +527,7 @@ func validateKnownOverrunChildFixture(directory, identity string) (path string, 
 	return filepath.Join(directory, knownOverrunChildDatabase), nil
 }
 
-func verifyKnownOverrunChildFixtureReadOnly(ctx context.Context, path string) (resultErr error) {
+func verifyKnownOverrunChildFixtureReadOnly(ctx context.Context, path string, scenario knownOverrunChildScenario) (resultErr error) {
 	dsn, err := knownOverrunSQLiteDSN(path, "ro")
 	if err != nil {
 		return fmt.Errorf("build read-only fixture URI: %w", err)
@@ -496,16 +541,49 @@ func verifyKnownOverrunChildFixtureReadOnly(ctx context.Context, path string) (r
 			resultErr = errors.Join(resultErr, fmt.Errorf("close fixture preflight: %w", closeErr))
 		}
 	}()
-	if err := verifyKnownOverrunChildFixture(ctx, db); err != nil {
+	if err := verifyKnownOverrunChildFixture(ctx, db, scenario); err != nil {
 		return fmt.Errorf("read-only fixture identity: %w", err)
 	}
 	return nil
 }
 
-func verifyKnownOverrunChildFixture(ctx context.Context, db *sql.DB) error {
+func verifyKnownOverrunChildFixture(ctx context.Context, db *sql.DB, scenario knownOverrunChildScenario) error {
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("read fixture identity: %w", err)
 	}
+	switch scenario {
+	case knownOverrunChildScenarioB01:
+		return verifyKnownOverrunB01Fixture(ctx, db)
+	case knownOverrunChildScenarioB02:
+		return verifyKnownOverrunB02Fixture(ctx, db)
+	default:
+		return fmt.Errorf("unsupported fixed cold-start scenario %q", scenario)
+	}
+}
+
+func verifyKnownOverrunB01Fixture(ctx context.Context, db *sql.DB) error {
+	var month, status string
+	var actual sql.NullInt64
+	var reserved, held, spent, paused, receipts, latches, januaryRows int64
+	err := db.QueryRowContext(ctx, `SELECT r.month, r.status, r.reserved_microusd, r.actual_microusd,
+		b.reserved_microusd, b.spent_microusd, state.paused,
+		(SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = r.id),
+		(SELECT COUNT(*) FROM ai_budget_overrun_latches WHERE reservation_id = r.id),
+		(SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01')
+		FROM ai_budget_reservations r
+		JOIN ai_monthly_budget b ON b.month = r.month
+		JOIN ai_budget_admission_state state ON state.singleton = 1
+		WHERE r.id = 'first'`).Scan(&month, &status, &reserved, &actual, &held, &spent, &paused, &receipts, &latches, &januaryRows)
+	if err != nil {
+		return fmt.Errorf("read synthetic B01 liability: %w", err)
+	}
+	if month != "2026-12" || status != "unknown" || reserved != 120 || !actual.Valid || actual.Int64 != 121 || held != 120 || spent != 0 || paused != 0 || receipts != 0 || latches != 0 || januaryRows != 0 {
+		return fmt.Errorf("unexpected B01 cold fixture: month=%s status=%s reserved=%d actual=%v held=%d spent=%d paused=%d receipts=%d latches=%d januaryRows=%d", month, status, reserved, actual, held, spent, paused, receipts, latches, januaryRows)
+	}
+	return nil
+}
+
+func verifyKnownOverrunB02Fixture(ctx context.Context, db *sql.DB) error {
 	var reservations, latches, januaryRows int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_budget_reservations WHERE id = 'first' AND reserved_microusd = 120 AND status = 'reserved' AND actual_microusd IS NULL`).Scan(&reservations); err != nil {
 		return fmt.Errorf("read synthetic reservation identity: %w", err)
@@ -539,16 +617,23 @@ func knownOverrunSQLiteDSN(path, mode string) (string, error) {
 	return u.String(), nil
 }
 
-func runKnownOverrunColdStartChild(t *testing.T, directory, identity string) {
+func runKnownOverrunColdStartChild(t *testing.T, directory, identity string, scenario knownOverrunChildScenario) {
 	t.Helper()
-	output, err := invokeKnownOverrunColdStartChild(t, directory, identity)
+	output, err := invokeKnownOverrunColdStartChild(t, directory, identity, scenario)
 	if err != nil {
 		t.Fatalf("cold recovery child rejected the expected durable fence: %v\n%s", err, output)
 	}
+	completion := []byte("fixed cold-start child scenario " + string(scenario) + " completed")
+	if !bytes.Contains(output, completion) {
+		t.Fatalf("cold recovery child did not execute scenario %q:\n%s", scenario, output)
+	}
 }
 
-func invokeKnownOverrunColdStartChild(t *testing.T, directory, identity string) ([]byte, error) {
+func invokeKnownOverrunColdStartChild(t *testing.T, directory, identity string, scenario knownOverrunChildScenario) ([]byte, error) {
 	t.Helper()
+	if scenario != knownOverrunChildScenarioB01 && scenario != knownOverrunChildScenarioB02 {
+		t.Fatalf("unsupported fixed cold-start scenario %q", scenario)
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatalf("could not resolve test executable for cold recovery: %v", err)
@@ -556,9 +641,9 @@ func invokeKnownOverrunColdStartChild(t *testing.T, directory, identity string) 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// #nosec G204 -- executable is this test binary and the test selector is fixed.
-	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestUnpersistedKnownOverrunColdStartChild$")
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestUnpersistedKnownOverrunColdStartChild$", "-test.v")
 	cmd.Env = []string{
-		knownOverrunChildMode + "=run-fixed-b02-check",
+		knownOverrunChildMode + "=" + string(scenario),
 		knownOverrunChildDir + "=" + directory,
 		knownOverrunChildIdentity + "=" + identity,
 		"TMPDIR=" + os.TempDir(),
