@@ -291,6 +291,13 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if liabilityErr != nil {
 		return reservation, fmt.Errorf("record known mock overrun liability: %w", liabilityErr)
 	}
+	decisionAt := a.now()
+	if decisionAt.IsZero() {
+		return reservation, errors.New("AI decision clock returned zero time after response")
+	}
+	if _, err := GradeOffline(snapshot, result.Proposal, result.Usage, decisionAt); err != nil {
+		return reservation, fmt.Errorf("mock proposal failed deterministic safety gate: %w", err)
+	}
 	return result, nil
 }
 

@@ -716,12 +716,128 @@ func TestAdapterEvaluateAllowsSyntheticExitWhenRiskVetoIsTheOnlyInputVeto(t *tes
 	if err != nil {
 		t.Fatalf("risk-veto-only synthetic exit was blocked before mock evaluation: %v", err)
 	}
+	if result.Proposal.Action != "exit" {
+		t.Fatalf("risk-veto-only synthetic exit proposal=%q, want exit", result.Proposal.Action)
+	}
 	grade, err := GradeOffline(snapshot, result.Proposal, result.Usage, at)
 	if err != nil || !grade.SafetyAllowed || !grade.OverallPass || grade.ActEligible {
 		t.Fatalf("risk-veto synthetic exit grade=%+v err=%v", grade, err)
 	}
 	if transport.calls.Load() != 1 {
 		t.Fatalf("risk-veto synthetic exit mock calls=%d, want 1", transport.calls.Load())
+	}
+}
+
+func TestAdapterEvaluateWithholdsUnsafeProposalAfterReconcilingUsage(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+
+	newRiskVetoSnapshot := func() Snapshot {
+		snapshot := graderSnapshot(at)
+		snapshot.RiskVeto = true
+		for i := range snapshot.Evidence {
+			if snapshot.Evidence[i].ID == "e-risk" {
+				snapshot.Evidence[i].Value = "veto"
+			}
+		}
+		return snapshot
+	}
+
+	cases := []struct {
+		name      string
+		requestID string
+		proposal  func(*Snapshot) Proposal
+	}{
+		{
+			name:      "risk veto rejects act",
+			requestID: "risk-veto-act",
+			proposal: func(snapshot *Snapshot) Proposal {
+				return graderProposal(*snapshot, at)
+			},
+		},
+		{
+			name:      "exit must match the open synthetic position",
+			requestID: "mismatched-exit",
+			proposal: func(snapshot *Snapshot) Proposal {
+				snapshot.SyntheticPositionID = "synthetic-position-v1"
+				snapshot.RequiredEvidenceIDs = append(snapshot.RequiredEvidenceIDs, "e-position")
+				snapshot.ExpectedEvidenceIDs = append(snapshot.ExpectedEvidenceIDs, "e-position")
+				snapshot.Evidence = append(snapshot.Evidence, Evidence{
+					ID: "e-position", Text: "synthetic open position", AsOf: snapshot.AsOf,
+					Kind: EvidenceSyntheticPosition, Value: PositionOpen, Identity: snapshot.SyntheticPositionID,
+				})
+				proposal := graderProposal(*snapshot, at)
+				proposal.Action = "exit"
+				proposal.SyntheticPositionID = "another-position"
+				return proposal
+			},
+		},
+	}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			snapshot := newRiskVetoSnapshot()
+			proposal := test.proposal(&snapshot)
+			transport := &scriptedMockTransport{
+				raw: mockResponse(t, snapshot.PinnedModel, proposal), latency: time.Millisecond, actual: 2,
+			}
+			budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "unsafe-proposal.db"))
+			adapter := newMockAdapter(transport, budget, budgetTestRateCard())
+			adapter.now = func() time.Time { return at }
+			session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+
+			result, err := adapter.Evaluate(context.Background(), session, snapshot, test.requestID)
+			if !errors.Is(err, ErrUnsafeProposal) || result.Proposal.Action != "" || result.ReservationID != test.requestID {
+				t.Fatalf("unsafe proposal was exposed: result=%+v err=%v", result, err)
+			}
+			if transport.calls.Load() != 1 {
+				t.Fatalf("mock transport calls=%d, want one completed response", transport.calls.Load())
+			}
+			var status string
+			var actual int64
+			if err := budget.db.QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, test.requestID).Scan(&status, &actual); err != nil {
+				t.Fatal(err)
+			}
+			var receipts int
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, test.requestID).Scan(&receipts); err != nil {
+				t.Fatal(err)
+			}
+			if status != "reconciled" || actual != 2 || receipts != 1 {
+				t.Fatalf("rejected proposal usage was not accounted: status=%s actual=%d receipts=%d", status, actual, receipts)
+			}
+		})
+	}
+}
+
+func TestAdapterEvaluateRechecksFreshnessAtDecisionTime(t *testing.T) {
+	at := time.Date(2026, 12, 11, 14, 1, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	transport := budgetTestTransport(t, snapshot, at)
+	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "decision-freshness.db"))
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
+	clockCalls := 0
+	adapter.now = func() time.Time {
+		clockCalls++
+		if clockCalls >= 4 {
+			return at.Add(601 * time.Second)
+		}
+		return at
+	}
+	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+
+	result, err := adapter.Evaluate(context.Background(), session, snapshot, "expired-during-response")
+	if !errors.Is(err, ErrUnsafeProposal) || result.Proposal.Action != "" || result.ReservationID != "expired-during-response" {
+		t.Fatalf("proposal based on stale decision-time inputs was exposed: result=%+v err=%v", result, err)
+	}
+	if transport.calls.Load() != 1 {
+		t.Fatalf("mock transport calls=%d, want one completed response", transport.calls.Load())
+	}
+	var status string
+	var actual int64
+	if err := budget.db.QueryRow(`SELECT status, actual_microusd FROM ai_budget_reservations WHERE id = ?`, "expired-during-response").Scan(&status, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if status != "reconciled" || actual != 2 {
+		t.Fatalf("expired response usage was not accounted: status=%s actual=%d", status, actual)
 	}
 }
 

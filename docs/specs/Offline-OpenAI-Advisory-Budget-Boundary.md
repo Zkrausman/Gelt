@@ -53,12 +53,16 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   explicit retry requires a separate reservation.
   There is no provider transport implementation or user-configurable transport
   hook, and API dispatch remains disabled.
-- `Adapter.Evaluate` applies `CheckInputEligibility` using the same timestamp
-  used to reserve the request. Ineligible snapshots return `ErrUnsafeProposal`
+- `Adapter.Evaluate` applies `CheckInputEligibility` before request construction,
+  using the reservation time. Ineligible snapshots return `ErrUnsafeProposal`
   before request construction, budget reservation, or mock transport, except
   when risk veto is the sole failed act-entry input gate. That exception
-  preserves a possible synthetic exit; `GradeOffline` still rejects `act` and
-  permits `exit` only with matching evidence for an open synthetic position.
+  preserves a possible synthetic exit. After decoding and accounting for a
+  completed response, the adapter applies `GradeOffline` again at decision
+  time; it withholds proposals that fail the deterministic safety gate while
+  retaining the usage receipt and reconciliation. `GradeOffline` rejects `act`
+  under a risk veto and permits `exit` only with matching evidence for an open
+  synthetic position.
 - The package-private AI `BudgetStore` persists conservative gross reservations
   in integer microUSD under a fixed $90/month UTC calendar cap. Reservation
   admission is atomic across independent `BudgetStore` instances, and receipt
