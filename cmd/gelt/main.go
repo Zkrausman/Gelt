@@ -41,6 +41,7 @@ import (
 const Version = "v0.1.0"
 
 func tier3LockedOrderDenial(_ []string, stderr io.Writer) int {
+	//nolint:errcheck // A failed diagnostic write cannot permit the locked order path to execute.
 	fmt.Fprintln(stderr, robinhood.ErrTier3Locked)
 	return 1
 }

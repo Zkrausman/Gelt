@@ -23,8 +23,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"gelt/pkg/robinhood"
 )
 
 const (
@@ -72,10 +70,9 @@ func TestTier3LockedCLI(t *testing.T) {
 					t.Fatal("could not create isolated config directory")
 				}
 				originalConfig = []byte("{}\n")
-				mcpConfig := robinhood.MCPConfig{
-					ServerURL: decoyServer.URL,
-					AccountID: "synthetic-account",
-					AuthToken: "synthetic-token",
+				mcpConfig := map[string]string{
+					"server_url": decoyServer.URL,
+					"account_id": "synthetic-account",
 				}
 				var err error
 				originalMCP, err = json.Marshal(mcpConfig)
@@ -205,6 +202,7 @@ func runTier3LockedCLIChild(t *testing.T, home, proxyURL, command string) (int, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// #nosec G204 -- executable is this test binary and helperTest is selected from two fixed synthetic helpers above.
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^"+helperTest+"$")
 	cmd.Dir = home
 	cmd.Env = []string{
@@ -277,6 +275,7 @@ func requireTier3LockedHomeFiles(t *testing.T, home string, expected []string) {
 
 func requireTier3LockedFileBytes(t *testing.T, path string, expected []byte) {
 	t.Helper()
+	// #nosec G304 -- callers pass only fixed fixture names under this test's t.TempDir.
 	actual, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(actual, expected) {
 		t.Fatal("locked command read or changed the synthetic config fixture")

@@ -67,9 +67,10 @@ Remove legacy Robinhood order reachability from the general `gelt buy` and
 - The independent review and Astra adversarial review each returned explicit
   CLEAN with no blocker or high-severity findings for candidate patch SHA-256
   `86ad4218f61b69957a57be62f1882c7914a3a972e79000d6358c0056bfeb284b`.
-- That checksum identifies the reviewed packet before this receipt was added.
-  The updated complete diff requires exact-head review and verification before
-  merge.
+- A later exact review also returned CLEAN on updated packet SHA-256
+  `240bb13c7eb5c56fa99cb5f5ab5e715f01a63082097ca0aae285844caf598bf6`.
+  Both reviews predate the CI lint corrections below; the current complete diff
+  requires a fresh exact-head review before merge.
 
 ## Changed files
 
@@ -94,8 +95,19 @@ Remove legacy Robinhood order reachability from the general `gelt buy` and
 
 - The first focused attempt found one build error, an unused `telemetry` import
   left after deleting the old CLI branches. The import was removed, then the
-  exact selector above passed. Full race, vet, build, lint and vulnerability
-  checks remain pending.
+  exact selector above passed. The same selector passed again after the CI lint
+  corrections.
+- Full `go test -p 2 -v -race ./...` passed on candidate commit
+  `781758dea0b47f319cc7747392f7a4fab1805bbf`.
+- Exact-head CI run `49163203862` on that commit failed at lint with four
+  findings: unchecked denial-diagnostic output (`errcheck`), a synthetic
+  `auth_token` fixture field (`G117`), and the test-owned subprocess and
+  `t.TempDir` fixture path (`G204`, `G304`). Remaining CI steps were skipped.
+  The fixture no longer includes an auth-token field; the two test-only
+  gosec findings have narrow rationale comments, and the best-effort denial
+  diagnostic has a specific `errcheck` suppression because its write result
+  cannot change the unconditional nonzero exit. The exact-head CI rerun and
+  fresh exact-diff reviews remain pending.
 
 ## Limits
 
