@@ -231,8 +231,9 @@ The AI budget ledger now lives in `pkg/ai` beside `Adapter.Evaluate`. Its
 reservation, unknown-state, overrun, reconciliation, and receipt-write methods
 are unexported to other Go packages. Exported `NewBudgetStore` returns a handle
 with only `Close`; the general `pkg/store.Store` no longer creates these AI
-tables or exposes a writable database handle. The sealed `MockTransport`
-interface prevents external transport implementations. This keeps
+tables or exposes a writable database handle. The mock transport interface and
+adapter constructor are both unexported, so external packages cannot inject a
+custom `RoundTrip` implementation. This keeps
 completed-response persistence within the package that decodes and validates
 the response, without an exported evidence constructor or writer.
 
@@ -241,6 +242,10 @@ On the pinned local candidate, this focused package command passed:
 `GOPROXY=off GOSUMDB=off GOENV=off GOTOOLCHAIN=local TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache go test -p 2 -parallel 2 -count=1 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood`
 
 The same environment with `go vet -p 2 ./pkg/ai ./pkg/store ./pkg/portfolio ./pkg/robinhood` passed. `TMPDIR=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-tmp GOCACHE=/home/zack/.cache/dev-tmp/gelt-ai-budget-pr-cache scripts/gelt-ai-budget-smoke` passed its exact source/dependency inventory and synthetic `Adapter.Evaluate` receipt; `strace` observed no network syscalls. `git diff --check` passed. The full race suite, repository-wide vet/build/lint, and hosted exact-head CI have not run on this local candidate. No provider-side cap, account, paper order, or live operation was tested.
+
+An external-module compile probe that attempted to embed `ai.MockTransport`
+and reference `ai.NewMockAdapter` failed with the expected undefined-symbol
+errors after both declarations were made package-private.
 
 ## Independent runtime acceptance gates
 

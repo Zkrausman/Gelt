@@ -254,7 +254,7 @@ func TestAdapterEvaluateReservesWorstCaseAndPersistsReceiptAndReconciliation(t *
 	storePath := filepath.Join(t.TempDir(), "ai-budget.db")
 	budget := openAIBudgetStore(t, storePath)
 	transport := budgetTestTransport(t, snapshot, at)
-	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
 	adapter.now = func() time.Time { return at }
 	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
 
@@ -306,7 +306,7 @@ func TestAdapterEvaluateRequiresBudgetPricingAndExplicitRequestID(t *testing.T) 
 	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
 	transport := budgetTestTransport(t, snapshot, at)
 	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "ai-budget.db"))
-	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
 	adapter.now = func() time.Time { return at }
 
 	if _, err := adapter.Evaluate(context.Background(), session, snapshot, ""); !errors.Is(err, ErrAIRequestIDRequired) {
@@ -317,7 +317,7 @@ func TestAdapterEvaluateRequiresBudgetPricingAndExplicitRequestID(t *testing.T) 
 	if _, err := unknownPrice.Evaluate(context.Background(), session, snapshot, "unknown-price"); err == nil {
 		t.Fatal("missing pricing source was accepted")
 	}
-	missingBudget := NewMockAdapter(transport, nil, budgetTestRateCard())
+	missingBudget := newMockAdapter(transport, nil, budgetTestRateCard())
 	missingBudget.now = func() time.Time { return at }
 	if _, err := missingBudget.Evaluate(context.Background(), session, snapshot, "missing-budget"); !errors.Is(err, ErrAIBudgetUnavailable) {
 		t.Fatalf("missing budget store was accepted: %v", err)
@@ -352,7 +352,7 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	transport.err = context.DeadlineExceeded
 	storePath := filepath.Join(t.TempDir(), "ai-budget.db")
 	budget := openAIBudgetStore(t, storePath)
-	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
 	adapter.now = func() time.Time { return at }
 
 	uncertain, err := adapter.Evaluate(context.Background(), session, snapshot, "uncertain-request")
@@ -485,7 +485,7 @@ func TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission(t *testing.T) {
 			}
 		}
 	})
-	adapter := NewMockAdapter(transport, budget, rateCard)
+	adapter := newMockAdapter(transport, budget, rateCard)
 	adapter.now = func() time.Time { return at }
 	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "known-overrun")
 	if !errors.Is(evalErr, errAIUsageOverrun) {
@@ -508,7 +508,7 @@ func TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission(t *testing.T) {
 
 	reopened := openAIBudgetStore(t, path)
 	assertKnownOverrunLedger(t, reopened, "known-overrun")
-	reopenedAdapter := NewMockAdapter(transport, reopened, rateCard)
+	reopenedAdapter := newMockAdapter(transport, reopened, rateCard)
 	reopenedAdapter.now = func() time.Time { return at }
 	if _, err := reopenedAdapter.Evaluate(context.Background(), session, snapshot, "reopened-follow-up"); !errors.Is(err, errAIBudgetPaused) {
 		t.Errorf("reopened follow-up error=%v, want durable budget pause", err)
@@ -540,7 +540,7 @@ func TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause(t *testing.T) 
 	if _, err := budget.db.Exec(`CREATE TRIGGER reject_synthetic_usage_receipt BEFORE INSERT ON ai_usage_receipts BEGIN SELECT RAISE(ABORT, 'synthetic receipt write failure'); END`); err != nil {
 		t.Fatalf("install synthetic receipt failure: %v", err)
 	}
-	adapter := NewMockAdapter(transport, budget, rateCard)
+	adapter := newMockAdapter(transport, budget, rateCard)
 	adapter.now = func() time.Time { return at }
 	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "receipt-write-overrun")
 	if !errors.Is(evalErr, errAIUsageOverrun) {
@@ -568,7 +568,7 @@ func TestAdapterEvaluateReconcilesInReservationMonthAcrossUTCRollover(t *testing
 	path := filepath.Join(t.TempDir(), "ai-budget.db")
 	budget := openAIBudgetStore(t, path)
 	transport := budgetTestTransport(t, snapshot, january)
-	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
 	nowCalls := 0
 	adapter.now = func() time.Time {
 		nowCalls++
@@ -613,8 +613,8 @@ func TestAdapterEvaluateAdmissionIsAtomicAcrossConcurrentInstances(t *testing.T)
 	transportA.entered, transportA.release = entered, release
 	transportB := budgetTestTransport(t, snapshot, at)
 	transportB.entered, transportB.release = entered, release
-	adapterA := NewMockAdapter(transportA, first, budgetTestRateCard())
-	adapterB := NewMockAdapter(transportB, second, budgetTestRateCard())
+	adapterA := newMockAdapter(transportA, first, budgetTestRateCard())
+	adapterB := newMockAdapter(transportB, second, budgetTestRateCard())
 	adapterA.now, adapterB.now = func() time.Time { return at }, func() time.Time { return at }
 
 	type outcome struct{ err error }
@@ -709,7 +709,7 @@ func TestAdapterEvaluateAllowsSyntheticExitWhenRiskVetoIsTheOnlyInputVeto(t *tes
 		raw: mockResponse(t, snapshot.PinnedModel, proposal), latency: 125 * time.Millisecond, actual: 2,
 	}
 	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "exit-budget.db"))
-	adapter := NewMockAdapter(transport, budget, budgetTestRateCard())
+	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
 	adapter.now = func() time.Time { return at }
 	session, _ := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
 	result, err := adapter.Evaluate(context.Background(), session, snapshot, "risk-veto-exit")
@@ -750,7 +750,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	})
 
 	acceptedTransport := budgetTestTransport(t, snapshot, at)
-	acceptedAdapter := NewMockAdapter(acceptedTransport, budget, budgetTestRateCard())
+	acceptedAdapter := newMockAdapter(acceptedTransport, budget, budgetTestRateCard())
 	acceptedAdapter.now = func() time.Time { return at }
 	accepted, err := acceptedAdapter.Evaluate(context.Background(), session, snapshot, "smoke-accepted")
 	if err != nil {
@@ -783,7 +783,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 		t.Fatalf("unknown settlement did not fail closed: eligible=%t grade=%+v err=%v", eligibility.Eligible, unsafeGrade, unsafeErr)
 	}
 	unknownTransport := budgetTestTransport(t, unknownSettlement, at)
-	unknownAdapter := NewMockAdapter(unknownTransport, budget, budgetTestRateCard())
+	unknownAdapter := newMockAdapter(unknownTransport, budget, budgetTestRateCard())
 	unknownAdapter.now = func() time.Time { return at }
 	_, unknownEvaluationErr := unknownAdapter.Evaluate(context.Background(), session, unknownSettlement, "smoke-unknown-settlement")
 	if !errors.Is(unknownEvaluationErr, ErrUnsafeProposal) {
@@ -804,7 +804,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	staleSnapshot.AsOf = at.Add(-time.Duration(staleSnapshot.MaxAgeSeconds+1) * time.Second)
 	staleEligibility := CheckInputEligibility(staleSnapshot, at)
 	staleTransport := budgetTestTransport(t, staleSnapshot, at)
-	staleAdapter := NewMockAdapter(staleTransport, budget, budgetTestRateCard())
+	staleAdapter := newMockAdapter(staleTransport, budget, budgetTestRateCard())
 	staleAdapter.now = func() time.Time { return at }
 	_, staleEvaluationErr := staleAdapter.Evaluate(context.Background(), session, staleSnapshot, "smoke-stale-snapshot")
 	if staleEligibility.Eligible || !errors.Is(staleEvaluationErr, ErrUnsafeProposal) || staleTransport.calls.Load() != 0 {
@@ -820,7 +820,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 
 	lostTransport := budgetTestTransport(t, snapshot, at)
 	lostTransport.err = errors.New("synthetic mock response unavailable")
-	lostAdapter := NewMockAdapter(lostTransport, budget, budgetTestRateCard())
+	lostAdapter := newMockAdapter(lostTransport, budget, budgetTestRateCard())
 	lostAdapter.now = func() time.Time { return at }
 	lost, lostErr := lostAdapter.Evaluate(context.Background(), session, snapshot, "smoke-unknown-receipt")
 	if lostErr == nil || lost.ReservationID == "" {
@@ -858,7 +858,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 	if persistedReceipts != 1 {
 		t.Fatalf("restarted usage receipt count=%d, want one completed mock result", persistedReceipts)
 	}
-	restartedLostAdapter := NewMockAdapter(lostTransport, restarted, budgetTestRateCard())
+	restartedLostAdapter := newMockAdapter(lostTransport, restarted, budgetTestRateCard())
 	restartedLostAdapter.now = func() time.Time { return at }
 	if _, err := restartedLostAdapter.Evaluate(context.Background(), session, snapshot, lost.ReservationID); err == nil {
 		t.Fatal("restarted unknown request ID was implicitly retried")
@@ -871,7 +871,7 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 		t.Fatalf("reserve synthetic near-cap baseline: %v", err)
 	}
 	capTransport := budgetTestTransport(t, snapshot, at)
-	capAdapter := NewMockAdapter(capTransport, restarted, budgetTestRateCard())
+	capAdapter := newMockAdapter(capTransport, restarted, budgetTestRateCard())
 	capAdapter.now = func() time.Time { return at }
 	_, capErr := capAdapter.Evaluate(context.Background(), session, snapshot, "smoke-cap-denied")
 	if !errors.Is(capErr, errAIBudgetExceeded) || capTransport.calls.Load() != 0 {

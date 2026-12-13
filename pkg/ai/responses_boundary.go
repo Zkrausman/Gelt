@@ -187,9 +187,9 @@ type responseEnvelope struct {
 	} `json:"usage"`
 }
 
-// MockTransport is sealed to this package so an external caller cannot attach a
-// provider/network transport to the offline evaluation adapter.
-type MockTransport interface {
+// mockTransport is unexported and package-owned; external callers cannot attach
+// a provider/network transport to the offline evaluation adapter.
+type mockTransport interface {
 	RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error)
 	mockTransport()
 }
@@ -199,17 +199,17 @@ type providerTransport interface {
 }
 
 type Adapter struct {
-	transport MockTransport
+	transport mockTransport
 	provider  providerTransport
 	budget    *BudgetStore
 	rateCard  RateCard
 	now       func() time.Time
 }
 
-// NewMockAdapter creates an offline adapter. It cannot be configured with an
-// external transport; each evaluation requires a durable budget store and a
-// versioned rate card before the sealed mock transport can be called.
-func NewMockAdapter(transport MockTransport, budget *BudgetStore, rateCard RateCard) Adapter {
+// newMockAdapter creates an offline adapter with the package-owned mock
+// transport. Each evaluation requires a durable budget store and a versioned
+// rate card before the mock transport can be called.
+func newMockAdapter(transport mockTransport, budget *BudgetStore, rateCard RateCard) Adapter {
 	return Adapter{transport: transport, budget: budget, rateCard: rateCard, now: time.Now}
 }
 

@@ -38,7 +38,7 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	}
 	first := budgetTestTransport(t, snap, dec)
 	first.actual = 121
-	a := NewMockAdapter(first, original, rate)
+	a := newMockAdapter(first, original, rate)
 	a.now = func() time.Time { return dec }
 	result, err := a.Evaluate(ctx, session, snap, "first")
 	if err == nil || !strings.Contains(err.Error(), "mock receipt failed") || !strings.Contains(err.Error(), "mock settlement failed") || errors.Is(err, errAIUsageOverrun) || first.calls.Load() != 1 || result.Proposal.Action != "" {
@@ -60,7 +60,7 @@ func TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen(t *testing.T) 
 	db, _ := openKnownOverrunStore(t, path)
 	fresh := graderSnapshot(jan)
 	next := budgetTestTransport(t, fresh, jan)
-	b := NewMockAdapter(next, db, rate)
+	b := newMockAdapter(next, db, rate)
 	b.now = func() time.Time { return jan }
 	if _, err := b.Evaluate(ctx, session, fresh, "january-check"); !errors.Is(err, errAIBudgetPaused) || next.calls.Load() != 0 {
 		t.Errorf("expected January admission to stop before mock transport, calls=%d err=%v", next.calls.Load(), err)
@@ -99,7 +99,7 @@ func TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess(t *testing.T) {
 	rate.MaxInputTokens, rate.MaxOutputTokens = 100, 20
 	first := budgetTestTransport(t, snap, dec)
 	first.actual = 121
-	a := NewMockAdapter(first, original, rate)
+	a := newMockAdapter(first, original, rate)
 	a.now = func() time.Time { return dec }
 	result, err := a.Evaluate(ctx, session, snap, "first")
 	if err == nil || !strings.Contains(err.Error(), "mock liability write failed") || !strings.Contains(err.Error(), "process restart cannot be guaranteed") || !errors.Is(err, errAIUsageEvidenceUnavailable) || strings.Contains(err.Error(), "mock settlement failed") || first.calls.Load() != 1 || result.Proposal.Action != "" {
