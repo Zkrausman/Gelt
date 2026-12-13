@@ -171,7 +171,11 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 	if err := verifyKnownOverrunChildFixtureReadOnly(ctx, path); err != nil {
 		t.Fatalf("cold child rejected synthetic fixture identity before mutation: %v", err)
 	}
-	db, err := NewBudgetStore(path)
+	dsn, err := knownOverrunSQLiteDSN(path, "rw")
+	if err != nil {
+		t.Fatalf("cold child could not build the fixed writable fixture URI: %v", err)
+	}
+	db, err := NewBudgetStore(dsn)
 	if err != nil {
 		t.Fatalf("cold child could not open synthetic budget store: %v", err)
 	}
@@ -204,7 +208,11 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 func TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture(t *testing.T) {
 	directory := newKnownOverrunFixtureDir(t)
 	path := filepath.Join(directory, knownOverrunChildDatabase)
-	db, err := sql.Open("sqlite", path)
+	dsn, err := knownOverrunSQLiteDSN(path, "rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +227,11 @@ func TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture(t *testing.T) {
 	if err == nil || !bytes.Contains(output, []byte("fixture identity")) {
 		t.Fatalf("unmarked fixture child result err=%v output=%s, want fail-closed identity rejection", err, output)
 	}
-	readOnly, err := sql.Open("sqlite", knownOverrunReadOnlyDSN(path))
+	readOnlyDSN, err := knownOverrunSQLiteDSN(path, "ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly, err := sql.Open("sqlite", readOnlyDSN)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,6 +249,92 @@ func TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture(t *testing.T) {
 	}
 	if sentinelTables != 1 || budgetTables != 0 {
 		t.Fatalf("unmarked child changed fixture before identity validation: sentinelTables=%d budgetTables=%d", sentinelTables, budgetTables)
+	}
+}
+
+func TestUnpersistedKnownOverrunColdChildRejectsURISensitivePathWithoutWrites(t *testing.T) {
+	parent := t.TempDir()
+	directory, err := os.MkdirTemp(parent, "known-overrun-?unsafe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(directory, knownOverrunChildDatabase)
+	fixtureURL := &url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	fixtureQuery := url.Values{}
+	fixtureQuery.Set("mode", "rwc")
+	fixtureURL.RawQuery = fixtureQuery.Encode()
+	fixture, err := NewBudgetStore(fixtureURL.String())
+	if err != nil {
+		t.Fatalf("create escaped synthetic URI fixture: %v", err)
+	}
+	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	if err := fixture.reserveAIUsage(context.Background(), "first", 120, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.persistKnownAIUsageOverrunLatch(context.Background(), "first", 120, 121); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixture.Close(); err != nil {
+		t.Fatal(err)
+	}
+	identity := writeKnownOverrunFixtureIdentity(t, directory)
+	if _, err := knownOverrunSQLiteDSN(path, "rw"); err == nil {
+		t.Fatal("URI-sensitive fixture path was accepted by the shared SQLite DSN builder")
+	}
+
+	decoyPath := strings.SplitN(directory, "?", 2)[0]
+	if filepath.Dir(decoyPath) != parent {
+		t.Fatalf("unexpected URI-decoy location %q", decoyPath)
+	}
+	decoyBefore := []byte("synthetic decoy must remain untouched")
+	if err := os.WriteFile(decoyPath, decoyBefore, 0o600); err != nil {
+		t.Fatalf("create SQLite URI decoy: %v", err)
+	}
+	databaseBefore, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentEntriesBefore, err := os.ReadDir(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureEntriesBefore, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	output, err := invokeKnownOverrunColdStartChild(t, directory, identity)
+	if err == nil || !bytes.Contains(output, []byte("URI-sensitive")) {
+		t.Fatalf("URI-sensitive child result err=%v output=%s, want fail-closed path rejection", err, output)
+	}
+	assertKnownOverrunDirectoryEntries(t, parent, parentEntriesBefore)
+	assertKnownOverrunDirectoryEntries(t, directory, fixtureEntriesBefore)
+	databaseAfter, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoyAfter, err := os.ReadFile(decoyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(databaseBefore, databaseAfter) || !bytes.Equal(decoyBefore, decoyAfter) {
+		t.Fatal("URI-sensitive child changed the fixture database or alternate destination")
+	}
+}
+
+func assertKnownOverrunDirectoryEntries(t *testing.T, directory string, before []os.DirEntry) {
+	t.Helper()
+	after, err := os.ReadDir(directory)
+	if err != nil {
+		t.Fatalf("read synthetic fixture directory: %v", err)
+	}
+	if len(after) != len(before) {
+		t.Fatalf("synthetic fixture directory changed: entries=%d want=%d", len(after), len(before))
+	}
+	for i := range before {
+		if after[i].Name() != before[i].Name() {
+			t.Fatalf("synthetic fixture directory entry %d changed: got=%q want=%q", i, after[i].Name(), before[i].Name())
+		}
 	}
 }
 
@@ -272,6 +370,9 @@ func validateKnownOverrunChildFixture(directory, identity string) (path string, 
 	}
 	if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {
 		return "", errors.New("fixture directory must be an absolute clean path")
+	}
+	if strings.ContainsAny(directory, "?#%") {
+		return "", errors.New("fixture directory contains SQLite URI-sensitive characters")
 	}
 	tempRoot := os.Getenv("TMPDIR")
 	if tempRoot == "" {
@@ -363,7 +464,11 @@ func validateKnownOverrunChildFixture(directory, identity string) (path string, 
 }
 
 func verifyKnownOverrunChildFixtureReadOnly(ctx context.Context, path string) (resultErr error) {
-	db, err := sql.Open("sqlite", knownOverrunReadOnlyDSN(path))
+	dsn, err := knownOverrunSQLiteDSN(path, "ro")
+	if err != nil {
+		return fmt.Errorf("build read-only fixture URI: %w", err)
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return fmt.Errorf("open fixture read-only: %w", err)
 	}
@@ -398,12 +503,21 @@ func verifyKnownOverrunChildFixture(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func knownOverrunReadOnlyDSN(path string) string {
+func knownOverrunSQLiteDSN(path, mode string) (string, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return "", errors.New("SQLite fixture path must be absolute and clean")
+	}
+	if strings.ContainsAny(path, "?#%") {
+		return "", errors.New("SQLite fixture path contains URI-sensitive characters")
+	}
+	if mode != "ro" && mode != "rw" && mode != "rwc" {
+		return "", errors.New("unsupported SQLite fixture mode")
+	}
 	u := &url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
 	query := url.Values{}
-	query.Set("mode", "ro")
+	query.Set("mode", mode)
 	u.RawQuery = query.Encode()
-	return u.String()
+	return u.String(), nil
 }
 
 func runKnownOverrunColdStartChild(t *testing.T, directory, identity string) {
@@ -492,7 +606,11 @@ func assertKnownOverrunLiability(t *testing.T, db *BudgetStore, status string, a
 
 func openKnownOverrunStore(t *testing.T, path string) (*BudgetStore, func() error) {
 	t.Helper()
-	db, err := NewBudgetStore("file:" + path)
+	dsn, err := knownOverrunSQLiteDSN(path, "rwc")
+	if err != nil {
+		t.Fatalf("build known-overrun SQLite fixture URI: %v", err)
+	}
+	db, err := NewBudgetStore(dsn)
 	if err != nil {
 		t.Fatalf("open known-overrun test store: %v", err)
 	}

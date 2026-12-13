@@ -37,13 +37,16 @@ provider path.
   private temporary fixture directory, fixed database filename, and random
   identity marker. The child accepts only that directory, marker, and fixed
   helper mode; it does not accept a database path or SQLite URI parameters and
-  rejects paths outside the test temp root, symlinks, and unmarked fixtures.
-  Before opening the migrating store, it opens the fixed database read-only and
-  verifies the reserved row, 120/121 micro-USD latch, and absence of a January
-  budget row. It verifies the same fixture again through the migrated store
-  connection before admission. A negative test confirms an unmarked SQLite file
-  is not migrated. The cold process then denies January without a pause flag,
-  actual amount, or in-memory state passed from the parent.
+  rejects paths outside the test temp root, symlinks, unmarked fixtures, and
+  `?`, `#`, or `%` in fixture paths. One validated DSN builder produces the
+  escaped SQLite path for both explicit read-only and existing-file read/write
+  opens. Before opening the migrating store, the child verifies the reserved
+  row, 120/121 micro-USD latch, and absence of a January budget row using a
+  read-only connection. It verifies the same fixture again through the migrated
+  store connection before admission. Negative tests confirm unmarked fixtures
+  are not migrated and URI-sensitive paths leave both the fixture database and
+  a decoy destination unchanged. The cold process then denies January without a
+  pause flag, actual amount, or in-memory state passed from the parent.
 - A second offline fault case makes both the reservation update and fallback
   latch write fail. It checks that the process-local guard denies further work
   and the returned error does not claim restart protection.
@@ -64,14 +67,15 @@ correction and validation on both database opens, the focused selector passed
 downloads and checksum lookup disabled:
 
 ```sh
-GOTOOLCHAIN=local GOENV=off GOPROXY=off GOSUMDB=off TMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp GOTMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp go test -p 2 -count=1 -run '^(TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestUnpersistedKnownOverrunColdStartChild|TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture|TestUnpersistedKnownOverrunLatchFailureWarnsRestart|TestKnownOverrunLatchRequiresMatchingReservation|TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause|TestAIBudgetOverrunBlocksFreshAndReopenedStores|TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen)$' -v ./pkg/ai
+GOTOOLCHAIN=local GOENV=off GOPROXY=off GOSUMDB=off TMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp GOTMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp go test -p 2 -count=1 -run '^(TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestUnpersistedKnownOverrunColdStartChild|TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture|TestUnpersistedKnownOverrunColdChildRejectsURISensitivePathWithoutWrites|TestUnpersistedKnownOverrunLatchFailureWarnsRestart|TestKnownOverrunLatchRequiresMatchingReservation|TestAdapterKnownOverrunBeyondRateCardBoundsPausesAdmission|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestAdapterReceiptWriteFailureDoesNotBypassKnownOverrunPause|TestAIBudgetOverrunBlocksFreshAndReopenedStores|TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen)$' -v ./pkg/ai
 ```
 
 `gofmt` and `git diff --check` also passed. The pinned Go 1.26.12 full race
-suite passed on candidate `2297b0e53a40c4098862a912bfa287912afffa96` before the
-latest linter correction; it is not evidence for the corrected head. The prior
-green CI run 49167437621 and failing lint run 49169440420 also apply to earlier
-heads. Exact-source CI must pass on the current corrected head before merge.
+suite passed on candidate `892c699d0fd2d4666ba04d9376cec79458ed3546` before
+the SQLite URI-path correction; it is not evidence for this head. That run
+must not be counted for the revised candidate. The previous green and failing
+CI runs were also on earlier heads. Exact-head review, hosted lint/CI, and owner
+release of the local heavy slot are required before final race verification.
 
 ## Limits
 
