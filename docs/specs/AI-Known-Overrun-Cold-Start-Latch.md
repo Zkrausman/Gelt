@@ -82,17 +82,21 @@ independent review was CLEAN, and the pinned Go 1.26.12 full race suite exited
 0 on that same head. B02 merged as `5fe1e1c24909c59b79c335fac587fa27530ea73e`;
 post-merge master CI run 49174178078 passed.
 
-The B01 focused selector passed on the candidate working tree with Go 1.26.12
-and module downloads disabled:
+The B01 focused selector passed after exact-review corrections, with Go 1.26.12
+and module downloads disabled. The fixed January child uses the same 100/20
+token limits and 120 micro-USD bound as the December reservation. Immediately
+after denied admission, the child rechecks the unknown December liability before
+reporting success; it also checks that no January reservation exists.
 
 ```sh
 GOTOOLCHAIN=go1.26.12 GOENV=off GOPROXY=off GOFLAGS= TMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp GOTMPDIR=/home/zack/.cache/dev-tmp/gelt-pr02-focused-tmp go test -p 2 -count=1 -run '^(TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestUnpersistedKnownOverrunColdChildRejectsUnmarkedFixture|TestUnpersistedKnownOverrunColdChildRejectsURISensitivePathWithoutWrites|TestKnownOverrunLatchRequiresMatchingReservation|TestUnpersistedKnownOverrunLatchFailureWarnsRestart)$' -v ./pkg/ai
 ```
 
-The B01 selector exited 0 with all six top-level tests passing. `gofmt` passed.
-Exact-head independent review and hosted lint/CI are still pending for B01. No
-full or race suite has been run on this candidate; the B02 race receipt does not
-qualify the changed B01 source.
+The B01 selector exited 0 with all six top-level tests passing after those
+corrections. `gofmt` and `git diff --check` passed. Exact-head independent
+review and hosted lint/CI are still pending for B01. No full or race suite has
+been run on this candidate; the B02 race receipt does not qualify the changed
+B01 source.
 
 ## Limits
 

@@ -219,11 +219,19 @@ func TestUnpersistedKnownOverrunColdStartChild(t *testing.T) {
 			t.Fatalf("cold child could not create synthetic B01 session: %v", err)
 		}
 		transport := budgetTestTransport(t, fresh, jan)
-		adapter := newMockAdapter(transport, db, budgetTestRateCard())
+		rate := budgetTestRateCard()
+		rate.MaxInputTokens, rate.MaxOutputTokens = 100, 20
+		if bound, err := EstimateMaxCost(rate); err != nil || bound != 120 {
+			t.Fatalf("B01 cold child hold=%d err=%v; want 120 micro-USD", bound, err)
+		}
+		adapter := newMockAdapter(transport, db, rate)
 		adapter.now = func() time.Time { return jan }
 		result, err := adapter.Evaluate(ctx, session, fresh, "january-check")
 		if !errors.Is(err, errAIBudgetPaused) || transport.calls.Load() != 0 || result.Proposal.Action != "" {
 			t.Fatalf("B01 cold admission err=%v calls=%d proposal=%q; want pause before transport", err, transport.calls.Load(), result.Proposal.Action)
+		}
+		if err := verifyKnownOverrunB01Fixture(ctx, db.db); err != nil {
+			t.Fatalf("B01 denial changed the unresolved December liability: %v", err)
 		}
 	case knownOverrunChildScenarioB02:
 		if err := db.reserveAIUsage(ctx, "january-check", 1, jan); !errors.Is(err, errAIBudgetPaused) {
