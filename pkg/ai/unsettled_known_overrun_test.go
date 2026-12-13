@@ -99,7 +99,7 @@ func TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess(t *testing.T) {
 	a := NewMockAdapter(first, original, rate)
 	a.now = func() time.Time { return dec }
 	result, err := a.Evaluate(ctx, session, snap, "first")
-	if err == nil || !strings.Contains(err.Error(), "mock receipt failed") || !strings.Contains(err.Error(), "mock settlement failed") || !strings.Contains(err.Error(), "process restart cannot be guaranteed") || first.calls.Load() != 1 || result.Proposal.Action != "" {
+	if err == nil || !strings.Contains(err.Error(), "mock liability write failed") || !strings.Contains(err.Error(), "process restart cannot be guaranteed") || !errors.Is(err, store.ErrAIUsageEvidenceUnavailable) || strings.Contains(err.Error(), "mock settlement failed") || first.calls.Load() != 1 || result.Proposal.Action != "" {
 		t.Fatalf("expected explicit nondurable fallback warning with no proposal, got %v", err)
 	}
 	assertKnownOverrunLiability(t, original, "reserved", -1, 120, 0, 0)

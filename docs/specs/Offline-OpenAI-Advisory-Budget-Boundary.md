@@ -63,12 +63,14 @@ shadow mode, broker access, orders, credential use, or paid API calls.
   fixed $90/month UTC calendar cap. Reservation admission is atomic across
   independent Store instances, and receipt insertion is unique per reservation.
   Retries use distinct IDs;
-  unknown outcomes retain reservations until explicit reconciliation. The
+  unknown outcomes retain reservations until known actual usage is persisted
+  and explicitly reconciled. The
   adapter-level tests hold an in-flight reservation open while a second
   independent Store instance attempts admission near the cap, proving rejected
   work cannot reach the mock transport. Explicit reconciliation can account for
-  a caller-supplied actual amount after a missing usage receipt; this offline
-  adapter does not establish or persist that value's provenance. No current
+  only an actual amount persisted with a completed usage receipt or a known
+  overrun marker. An amount alone cannot clear a missing or untrusted usage hold;
+  no operator-supplied recovery evidence format is implemented. No current
   API-backed execution path is included.
 - Mock response receipts preserve returned model, pinned effort, latency,
   estimated/actual microUSD, input/output, cached-input and reasoning tokens,
@@ -189,6 +191,31 @@ with module resolution disabled and an isolated network namespace:
 - `git diff --check` passed. No full suite, race build, provider, broker, account, or paid call was used.
 
 The first hosted `build-and-test` run on PR head `e22a184c32b01e191a092c3e3e4c509edb8b4ace` reported staticcheck `QF1003` in the freshness-claim grader. The grader now uses a tagged switch and rejects an unrecognized freshness value by default. After this correction, the full `pkg/ai` test package and `go vet -p 2 ./pkg/ai` passed with module downloads disabled. The local `golangci-lint` binary is unavailable; the corrected exact-head hosted run is the lint verification.
+
+## Reconciliation evidence correction
+
+Reconciliation now requires the exact actual amount already persisted with a
+completed usage receipt, or on the known-overrun liability marker. The ordinary
+receipt and reservation amount are committed together. An unknown transport
+outcome with no persisted actual amount rejects caller-supplied amounts and
+newly supplied receipts, including zero; its original hold remains across
+reopen. Only a completed receipt already persisted before the unknown
+transition, or a known-overrun marker, can authorize settlement. The overrun
+marker path still lets the adapter retain a known amount when detailed receipt
+insertion fails, while a failed marker write prevents settlement and reports
+that a later process restart cannot be guaranteed to remain blocked.
+
+The regression was first reproduced on the prior candidate: reconciling an
+unknown reservation with actual zero returned success, stored zero as actual,
+and released the hold. After correction, these focused checks passed with module
+resolution disabled:
+
+- `go test -p 2 -parallel 2 -count=1 ./pkg/store ./pkg/ai` passed both packages.
+- `go vet -p 2 ./pkg/store ./pkg/ai` passed.
+- `scripts/gelt-ai-budget-smoke` passed its mock receipt and known-overrun cases;
+  `strace` observed no socket/network syscalls.
+- `git diff --check` passed. No repository-wide race/build/fuzz suite or actual
+  provider, account, broker, or order action was run.
 
 ## Independent runtime acceptance gates
 

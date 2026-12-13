@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -24,7 +25,7 @@ func openBudgetStore(t *testing.T, path string) *Store {
 	return s
 }
 
-func TestAIBudgetPersistentUnknownAndReconcile(t *testing.T) {
+func TestAIBudgetPersistentUnknownRequiresEvidence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "budget.db")
 	now := time.Date(2026, 12, 11, 1, 0, 0, 0, time.FixedZone("local", -5*60*60))
 	s, err := NewStore("file:" + path)
@@ -48,7 +49,7 @@ func TestAIBudgetPersistentUnknownAndReconcile(t *testing.T) {
 	if err := s.ReserveAIUsage(context.Background(), "complete-1", 1_000_000, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordAIUsage(context.Background(), AIUsageReceipt{ReservationID: "complete-1", SnapshotVersion: "fixture-v1", Model: "gpt-6-luna", Effort: "medium", LatencyMillis: 125, InputTokens: 100, OutputTokens: 20, CachedInputTokens: 10, ReasoningTokens: 5, BilledInputTokens: 90, BilledOutputTokens: 20, EstimatedMicroUSD: 500}, now); err != nil {
+	if err := s.RecordAIUsage(context.Background(), AIUsageReceipt{ReservationID: "complete-1", SnapshotVersion: "fixture-v1", Model: "gpt-6-luna", Effort: "medium", LatencyMillis: 125, InputTokens: 100, OutputTokens: 20, CachedInputTokens: 10, ReasoningTokens: 5, BilledInputTokens: 90, BilledOutputTokens: 20, EstimatedMicroUSD: 500, ActualMicroUSD: 0}, now); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -80,23 +81,63 @@ func TestAIBudgetPersistentUnknownAndReconcile(t *testing.T) {
 	if model != "gpt-6-luna" || effort != "medium" || version != "fixture-v1" || latency != 125 || billedInput != 90 || billedOutput != 20 || estimate != 500 {
 		t.Fatalf("persistent AI usage receipt mismatch: %s/%s %s latency=%d billed=%d/%d estimate=%d", model, effort, version, latency, billedInput, billedOutput, estimate)
 	}
-	if err := reopened.ReserveAIUsage(context.Background(), "retry-1", 80_000_001, now); !errors.Is(err, ErrAIBudgetExceeded) {
-		t.Fatalf("expected retained reservation to block admission, got %v", err)
+	for _, actual := range []int64{0, 2_000_000} {
+		if err := reopened.ReconcileAIUsage(context.Background(), "req-1", actual, now.Add(time.Minute)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
+			t.Fatalf("unverified actual %d reconciliation error=%v, want evidence rejection", actual, err)
+		}
 	}
-	if err := reopened.ReconcileAIUsage(context.Background(), "req-1", 2_000_000, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
+	if err := reopened.ReconcileAIUsage(context.Background(), "complete-1", 1, now.Add(time.Minute)); !errors.Is(err, ErrAIReservation) {
+		t.Fatalf("caller amount differing from persisted receipt was accepted: %v", err)
 	}
-	if err := reopened.ReconcileAIUsage(context.Background(), "req-1", 2_000_000, now.Add(2*time.Minute)); err != nil {
+	if err := reopened.ReconcileAIUsage(context.Background(), "complete-1", 0, now.Add(time.Minute)); err != nil {
+		t.Fatalf("persisted receipt actual should reconcile: %v", err)
+	}
+	if err := reopened.ReconcileAIUsage(context.Background(), "complete-1", 0, now.Add(2*time.Minute)); err != nil {
 		t.Fatalf("same reconciliation should be idempotent: %v", err)
 	}
-	if err := reopened.ReserveAIUsage(context.Background(), "retry-1", 80_000_001, now); err != nil {
-		t.Fatalf("reconciled actual gross should release unused estimate: %v", err)
+	if err := reopened.ReserveAIUsage(context.Background(), "retry-1", 80_000_001, now); !errors.Is(err, ErrAIBudgetExceeded) {
+		t.Fatalf("unresolved request hold should continue blocking admission: %v", err)
 	}
 	if err := reopened.ReserveAIUsage(context.Background(), "overrun-1", 1_000_000, now); err != nil {
 		t.Fatal(err)
 	}
+	if err := reopened.RecordKnownAIUsageOverrun(context.Background(), "overrun-1", 1_000_000, 2_000_000); err != nil {
+		t.Fatalf("persist known overrun evidence: %v", err)
+	}
 	if err := reopened.ReconcileAIUsage(context.Background(), "overrun-1", 2_000_000, now.Add(3*time.Minute)); !errors.Is(err, ErrAIUsageOverrun) {
 		t.Fatalf("over-reservation should be reported after truthful reconciliation: %v", err)
+	}
+}
+
+func TestReconcileAIUsageRejectsUnverifiedUnknownUsage(t *testing.T) {
+	s := openBudgetStore(t, filepath.Join(t.TempDir(), "budget.db"))
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	if err := s.ReserveAIUsage(context.Background(), "lost-response", 500_000, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkAIUsageUnknown(context.Background(), "lost-response"); err != nil {
+		t.Fatal(err)
+	}
+	unverifiedReceipt := AIUsageReceipt{ReservationID: "lost-response", SnapshotVersion: "unverified", Model: "gpt-6-luna", Effort: "low"}
+	if err := s.RecordAIUsage(context.Background(), unverifiedReceipt, now.Add(time.Second)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
+		t.Fatalf("unverified receipt after unknown outcome error=%v, want evidence rejection", err)
+	}
+	for _, actual := range []int64{0, 2} {
+		if err := s.ReconcileAIUsage(context.Background(), "lost-response", actual, now.Add(time.Minute)); !errors.Is(err, ErrAIUsageEvidenceUnavailable) {
+			t.Errorf("caller-supplied actual %d reconciliation error=%v, want evidence rejection", actual, err)
+		}
+	}
+	var status string
+	var actual sql.NullInt64
+	var spent, reserved int64
+	if err := s.DB().QueryRow(`SELECT r.status, r.actual_microusd, b.spent_microusd, b.reserved_microusd FROM ai_budget_reservations r JOIN ai_monthly_budget b ON r.month = b.month WHERE r.id = ?`, "lost-response").Scan(&status, &actual, &spent, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if status != "unknown" || actual.Valid || spent != 0 || reserved != 500_000 {
+		t.Fatalf("unverified reconciliation changed ledger: status=%s actual=%v spent=%d reserved=%d", status, actual, spent, reserved)
+	}
+	if err := s.ReserveAIUsage(context.Background(), "near-cap", 89_600_000, now); !errors.Is(err, ErrAIBudgetExceeded) {
+		t.Fatalf("unverified reconciliation released the retained hold: %v", err)
 	}
 }
 
@@ -182,6 +223,9 @@ func TestAIBudgetNearCapConcurrentAdmissionsRespectSpentAndReserved(t *testing.T
 				t.Fatal(err)
 			}
 			if tc.markSpent {
+				if err := a.RecordAIUsage(context.Background(), AIUsageReceipt{ReservationID: "baseline", SnapshotVersion: "synthetic-baseline", Model: "gpt-6-luna", Effort: "low", EstimatedMicroUSD: baseline, ActualMicroUSD: baseline}, now); err != nil {
+					t.Fatalf("record synthetic baseline evidence: %v", err)
+				}
 				if err := a.ReconcileAIUsage(context.Background(), "baseline", baseline, now.Add(time.Second)); err != nil {
 					t.Fatalf("reconcile baseline spend: %v", err)
 				}
@@ -301,6 +345,9 @@ func TestAIBudgetOverrunBlocksFreshAndReopenedStores(t *testing.T) {
 	})
 	if err := first.ReserveAIUsage(context.Background(), "overrun-request", 1_000_000, now); err != nil {
 		t.Fatalf("reserve synthetic $1: %v", err)
+	}
+	if err := first.RecordKnownAIUsageOverrun(context.Background(), "overrun-request", 1_000_000, 2_000_000); err != nil {
+		t.Fatalf("persist synthetic overrun evidence: %v", err)
 	}
 	if err := first.ReconcileAIUsage(context.Background(), "overrun-request", 2_000_000, now.Add(time.Second)); !errors.Is(err, ErrAIUsageOverrun) {
 		t.Fatalf("synthetic $2 settlement error=%v, want reservation overrun", err)
@@ -433,6 +480,9 @@ func TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen(t *testing.T) {
 	}
 	if err := first.ReserveAIUsage(context.Background(), "overrun-december", 1_000_000, december.Add(time.Second)); err != nil {
 		t.Fatalf("reserve December overrun request: %v", err)
+	}
+	if err := first.RecordKnownAIUsageOverrun(context.Background(), "overrun-december", 1_000_000, 2_000_000); err != nil {
+		t.Fatalf("persist December overrun evidence: %v", err)
 	}
 	if err := first.ReconcileAIUsage(context.Background(), "overrun-december", 2_000_000, january); !errors.Is(err, ErrAIUsageOverrun) {
 		t.Fatalf("January settlement error=%v, want recorded overrun", err)

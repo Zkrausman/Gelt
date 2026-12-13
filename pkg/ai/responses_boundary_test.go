@@ -383,7 +383,8 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 		t.Fatalf("duplicate request ID reached transport: calls=%d", transport.calls.Load())
 	}
 	transport.err = nil
-	if _, err := adapter.Evaluate(context.Background(), session, snapshot, "explicit-retry-1"); err != nil {
+	accepted, err := adapter.Evaluate(context.Background(), session, snapshot, "explicit-retry-1")
+	if err != nil {
 		t.Fatalf("explicit new retry ID failed: %v", err)
 	}
 	if transport.calls.Load() != 2 {
@@ -396,25 +397,26 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 		t.Fatalf("retry ID reuse reached transport: calls=%d", transport.calls.Load())
 	}
 
-	// A later explicit reconciliation can release an unknown reservation even
-	// when the lost response did not persist a usage receipt.
+	// A caller-supplied amount cannot release a lost response with no receipt.
 	restarted := openAIBudgetStore(t, storePath)
-	if err := restarted.ReconcileAIUsage(context.Background(), uncertain.ReservationID, 2, at.Add(time.Minute)); err != nil {
-		t.Fatalf("explicit reconciliation of missing mock receipt failed: %v", err)
+	for _, actual := range []int64{0, 2} {
+		if err := restarted.ReconcileAIUsage(context.Background(), uncertain.ReservationID, actual, at.Add(time.Minute)); !errors.Is(err, store.ErrAIUsageEvidenceUnavailable) {
+			t.Fatalf("unverified reconciliation actual=%d error=%v, want evidence rejection", actual, err)
+		}
 	}
-	var actual int64
+	var actual any
 	if err := restarted.DB().QueryRow(`SELECT status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, uncertain.ReservationID).Scan(&status, &reserved, &actual); err != nil {
 		t.Fatal(err)
 	}
-	if status != "reconciled" || reserved != 500_000 || actual != 2 {
-		t.Fatalf("missing-receipt reconciliation state=%s reserved=%d actual=%d", status, reserved, actual)
+	if status != "unknown" || reserved != 500_000 || actual != nil {
+		t.Fatalf("missing-receipt reservation changed: status=%s reserved=%d actual=%v", status, reserved, actual)
 	}
 	var monthSpent, monthReserved int64
 	if err := restarted.DB().QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&monthSpent, &monthReserved); err != nil {
 		t.Fatal(err)
 	}
-	if monthSpent != 4 || monthReserved != 0 {
-		t.Fatalf("reconciled month totals spent=%d reserved=%d, want 4/0", monthSpent, monthReserved)
+	if monthSpent != accepted.Usage.ActualMicroUSD || monthReserved != 500_000 {
+		t.Fatalf("unknown usage changed month totals: spent=%d reserved=%d, want %d/500000", monthSpent, monthReserved, accepted.Usage.ActualMicroUSD)
 	}
 }
 
