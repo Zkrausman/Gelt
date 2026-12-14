@@ -100,6 +100,32 @@ func TestCompletedResponseSettlesPairedControl(t *testing.T) {
 	}
 }
 
+func TestCompletedStatusWithIncompleteReasonRetainsHold(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)
+	store := newRunnerStore(t)
+	calls := 0
+	outcome, err := Run(ctx, store, "contradictory-status", 500_000, at, func(context.Context) ([]byte, error) {
+		calls++
+		return []byte(`{"status":"completed","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":125,"output_tokens":25}}`), nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation, err := store.Reservation(ctx, "contradictory-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.Snapshot(ctx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcome.Disposition != DispositionPending || outcome.DispatchCount != 1 || !outcome.UsageKnown || outcome.ProposalReturned || calls != 1 ||
+		reservation.Status != "reserved" || reservation.ActualMicroUSD != nil || snapshot.MonthlySpentMicroUSD != 0 || snapshot.MonthlyHeldMicroUSD != 500_000 {
+		t.Fatalf("contradictory status outcome=%+v reservation=%+v snapshot=%+v calls=%d", outcome, reservation, snapshot, calls)
+	}
+}
+
 func TestExchangeFailureRetainsUnknownReservation(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)

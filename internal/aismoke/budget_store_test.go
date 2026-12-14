@@ -124,7 +124,11 @@ func TestSettlementCannotInventOverReservationUsage(t *testing.T) {
 func TestOpenStoreEscapesQuestionMarkInPath(t *testing.T) {
 	root := t.TempDir()
 	sentinelPath := filepath.Join(root, "ledger")
-	sentinel, err := sql.Open("sqlite", sentinelPath)
+	sentinelURI, err := sqliteURIForPath(sentinelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentinel, err := sql.Open("sqlite", sentinelURI)
 	if err != nil {
 		t.Fatal(err)
 	}

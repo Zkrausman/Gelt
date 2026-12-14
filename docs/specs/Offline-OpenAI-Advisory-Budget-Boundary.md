@@ -968,6 +968,12 @@ sentinel when the requested parent contains `?`, and prove ambiguous usage
 does not release the reservation. A monthly-cap denial control also proves
 the campaign reservation rolls back when the separate monthly guard rejects.
 
+Fresh review of successor `7b9dd44` found that the sentinel fixture itself
+used a raw SQLite path. It now opens that fixture through the same escaped URI
+helper. The command also asserts its fake exchange was called exactly once,
+and a completed status paired with a nonempty incomplete reason remains
+pending with its reservation held.
+
 Changed files in this increment:
 
 - `internal/aismoke/budget_store.go`

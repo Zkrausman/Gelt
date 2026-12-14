@@ -52,7 +52,7 @@ func execute(stdout io.Writer, args []string) error {
 	at := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)
 	fake := &fakeResponses{body: []byte(`{"status":"completed","usage":{"input_tokens":2000000,"output_tokens":0}}`)}
 	outcome, err := aismoke.Run(context.Background(), store, "synthetic-boundary", aismoke.CampaignCapMicroUSD, at, fake.exchange)
-	if err != nil || outcome.Disposition != aismoke.DispositionSettled || outcome.DispatchCount != 1 || outcome.ProposalReturned {
+	if err != nil || outcome.Disposition != aismoke.DispositionSettled || outcome.DispatchCount != 1 || outcome.ProposalReturned || fake.calls != 1 {
 		return errors.New("synthetic campaign execution failed")
 	}
 	secondCalls := 0

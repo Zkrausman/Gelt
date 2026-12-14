@@ -41,7 +41,7 @@ func Run(ctx context.Context, store *Store, reservationID string, reserveMicroUS
 		return outcome, nil
 	}
 	outcome.UsageKnown = evidence.UsageKnown
-	if evidence.Status != "completed" || !evidence.UsageKnown || evidence.ReportedCostMicroUSD > reserveMicroUSD {
+	if evidence.Status != "completed" || evidence.IncompleteReason != "" || !evidence.UsageKnown || evidence.ReportedCostMicroUSD > reserveMicroUSD {
 		return outcome, nil
 	}
 	if err := store.Settle(ctx, reservationID, evidence.ReportedCostMicroUSD); err != nil {
