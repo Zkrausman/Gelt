@@ -1,7 +1,7 @@
 ---
 type: Specification
-title: Offline synthetic option fixture validation and single-leg observation
-timestamp: 2026-12-14T01:46:00Z
+title: Offline synthetic option validation, single-leg observation and protected put-credit fixture
+timestamp: 2026-12-14T02:15:00Z
 status: offline-fixture-candidate
 execution_enabled: false
 ---
@@ -150,13 +150,58 @@ read-only reviews found no blocker or high-severity issue on that revision.
 [Gelt CI run 49192891089](https://github.com/Zkrausman/Gelt/actions/runs/49192891089)
 passed on that prior head only.
 
-**Revision including this specification.** On Linux with Go 1.26.8,
+**PR #254 with its specification.** On Linux with Go 1.26.8,
 `GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture`
 and `git diff --check aa54d4d61947cf54f64e275ef78678598ccb67ce` passed.
 PyYAML 6.0.3 parsed the frontmatter and confirmed `execution_enabled: false`.
-The [draft PR checks](https://github.com/Zkrausman/Gelt/pull/254/checks)
-and fresh reviews must cover the full revision including this file before
-coordinator approval. Broad suites are reserved for hosted CI.
+[PR #254](https://github.com/Zkrausman/Gelt/pull/254) landed as
+`e115714e66abc1e7c981f6bf545a0b9176a3ff2e` and its
+[master CI](https://github.com/Zkrausman/Gelt/actions/runs/49195588952) passed.
+
+## Market Lane V — protected put-credit vertical fixture
+
+This test-only observation checks one fictional pair. It leaves V inactive.
+It adds no strategy registration, entry signal, provider, account or order
+path. It does not change the existing debit-spread strategy. L, C and the
+BTC/ETH five-minute bar checks remain open.
+
+Both legs pass `ObserveOption` at the same explicit as-of instant with the
+same fictional limits. Their quote times must represent the same instant.
+The positive fixture uses two zone offsets for that instant. A one-nanosecond
+difference fails even within one five-minute slot. The fixture reads the
+root, expiry, put flag and strike from the validated symbols. The lower
+strike must be long, the higher strike short, with the same root, expiry,
+absolute quantity and positive multiplier.
+
+| Synthetic leg | Signed quantity | Multiplier | Premium per unit |
+| --- | ---: | ---: | ---: |
+| `FICT260918P00090000` | +2 | 10 | $1 |
+| `FICT260918P00095000` | −2 | 10 | $3 |
+
+The premiums are separately supplied positive cents. Quotes and model
+prices do not set them. The short premium must exceed the long premium.
+For these 20 units the $2 credit gives a maximum expiration P&L of +$40.
+Subtracting the $5 strike width from the credit gives a minimum of −$60
+across the position. The sole break-even is $93. The test checks both
+finite bounds and the break-even against `pricing.AnalyzeExpirationPayoff`.
+These are constructed payoff checks only. No fills, costs, realized
+performance, contract selection or strategy eligibility are established.
+
+### V changed files and verification
+
+Relative to `2a5822e67b567c57b3224bb6ced5c929e2479fd5`, only
+`pkg/options/offlinefixture/put_credit_vertical_test.go` and
+`docs/specs/Offline-Synthetic-Options-Validation.md` change.
+
+On Linux with Go 1.26.8, `GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture -run '^TestSyntheticV' -v`
+passed the positive fixture and 27 rejection cases. Each rejection requires
+the expected reason and no payoff. Cases cover missing or reversed legs,
+identity and size mismatches, invalid premiums, nonpositive credit, pricing
+limits, quote timing, price quality and unavailable or nonfinite analytics.
+The same package command without the test filter or verbose flag passed.
+PyYAML parsed the frontmatter with execution disabled and
+`git diff --check 2a5822e67b567c57b3224bb6ced5c929e2479fd5` passed.
+Hosted CI and fresh review apply separately to the complete V change.
 
 ## Remaining gaps
 
