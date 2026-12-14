@@ -26,17 +26,21 @@ func (c *countingTransport) RoundTrip(context.Context, []byte) ([]byte, time.Dur
 func (*countingTransport) mockTransport() {}
 
 type scriptedMockTransport struct {
-	raw     []byte
-	latency time.Duration
-	actual  int64
-	err     error
-	calls   atomic.Int32
-	entered chan<- struct{}
-	release <-chan struct{}
+	raw        []byte
+	latency    time.Duration
+	actual     int64
+	err        error
+	calls      atomic.Int32
+	beforeCall func()
+	entered    chan<- struct{}
+	release    <-chan struct{}
 }
 
 func (s *scriptedMockTransport) RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error) {
 	s.calls.Add(1)
+	if s.beforeCall != nil {
+		s.beforeCall()
+	}
 	if s.entered != nil {
 		s.entered <- struct{}{}
 		<-s.release
@@ -765,7 +769,7 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	adapter.now = func() time.Time { return at }
 
 	uncertain, err := adapter.Evaluate(context.Background(), session, snapshot, "uncertain-request")
-	if !errors.Is(err, context.DeadlineExceeded) || uncertain.ReservationID != "uncertain-request" {
+	if !errors.Is(err, context.DeadlineExceeded) || uncertain.ReservationID != "uncertain-request" || uncertain.Proposal.Action != "" {
 		t.Fatalf("mock timeout did not return its retained reservation: result=%+v err=%v", uncertain, err)
 	}
 	var status string
@@ -1620,6 +1624,138 @@ func TestSyntheticBudgetDecisionSmoke(t *testing.T) {
 		}
 	}
 	t.Logf("GELT_AI_BUDGET_SMOKE_RECEIPT %s", rawReceipt)
+}
+
+func TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage(t *testing.T) {
+	const (
+		monthStartSpent = int64(88_000_000)
+		campaignLimit   = int64(2_000_000)
+	)
+	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	snapshot.CostBudgetMicroUS = campaignLimit
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rate := budgetTestRateCard()
+	rate.MaxInputTokens = 1_000_000
+	rate.MaxOutputTokens = 1_000_000
+	if got, err := EstimateMaxCost(rate); err != nil || got != campaignLimit {
+		t.Fatalf("synthetic campaign reservation=%d err=%v, want $2 test allowance", got, err)
+	}
+
+	exactFitComplete := false
+	exactFitPassed := t.Run("exact fit then cap trip", func(t *testing.T) {
+		budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "exact-fit.db"))
+		seedSettledAIBudgetAmount(t, budget, "campaign-baseline", monthStartSpent, at)
+		const requestID = "synthetic-two-dollar-exact-fit"
+		preDispatchCalls := 0
+		preDispatchValid := false
+		transport := &scriptedMockTransport{
+			raw:     mockResponseWithTokenUsage(t, snapshot.PinnedModel, graderProposal(snapshot, at), 1_000_000, 0, 1_000_000, 0),
+			actual:  campaignLimit,
+			latency: 125 * time.Millisecond,
+			beforeCall: func() {
+				preDispatchCalls++
+				var status string
+				var reservedAmount, spent, held int64
+				err := budget.db.QueryRow(`SELECT r.status, r.reserved_microusd, b.spent_microusd, b.reserved_microusd FROM ai_budget_reservations r JOIN ai_monthly_budget b ON b.month = r.month WHERE r.id = ?`, requestID).Scan(&status, &reservedAmount, &spent, &held)
+				if err != nil {
+					t.Errorf("read pre-dispatch synthetic reservation: %v", err)
+					return
+				}
+				preDispatchValid = status == "reserved" && reservedAmount == campaignLimit && spent == monthStartSpent && held == campaignLimit
+			},
+		}
+		adapter := newMockAdapter(transport, budget, rate)
+		adapter.now = func() time.Time { return at }
+
+		accepted, err := adapter.Evaluate(context.Background(), session, snapshot, requestID)
+		if err != nil || accepted.Proposal.Action != "act" || accepted.Usage.EstimatedMicroUSD != campaignLimit || accepted.Usage.ActualMicroUSD != campaignLimit {
+			t.Fatalf("synthetic exact-fit result=%+v err=%v", accepted, err)
+		}
+		if transport.calls.Load() != 1 || preDispatchCalls != 1 || !preDispatchValid {
+			t.Fatalf("exact-fit mock calls=%d pre-dispatch observations=%d valid=%t, want one accounted call", transport.calls.Load(), preDispatchCalls, preDispatchValid)
+		}
+
+		denied, err := adapter.Evaluate(context.Background(), session, snapshot, "synthetic-two-dollar-cap-trip")
+		if !errors.Is(err, errAIBudgetExceeded) || denied.Proposal.Action != "" || transport.calls.Load() != 1 || preDispatchCalls != 1 {
+			t.Fatalf("synthetic exact-cap trip result=%+v err=%v calls=%d pre-dispatch observations=%d, want rejection before another mock call", denied, err, transport.calls.Load(), preDispatchCalls)
+		}
+		var spent, held, deniedRows int64
+		if err := budget.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &held); err != nil {
+			t.Fatal(err)
+		}
+		if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = 'synthetic-two-dollar-cap-trip'`).Scan(&deniedRows); err != nil {
+			t.Fatal(err)
+		}
+		if spent != aiGrossMonthlyLimitMicroUSD || held != 0 || deniedRows != 0 {
+			t.Fatalf("post-cap ledger spent/held/denied=%d/%d/%d, want %d/0/0", spent, held, deniedRows, aiGrossMonthlyLimitMicroUSD)
+		}
+		exactFitComplete = true
+	})
+
+	missingUsageComplete := false
+	missingUsagePassed := t.Run("missing usage retains unknown reservation", func(t *testing.T) {
+		budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "missing-usage.db"))
+		seedSettledAIBudgetAmount(t, budget, "campaign-baseline", monthStartSpent, at)
+		const requestID = "synthetic-two-dollar-missing-usage"
+		validEnvelope := mockResponse(t, snapshot.PinnedModel, graderProposal(snapshot, at))
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(validEnvelope, &fields); err != nil {
+			t.Fatal(err)
+		}
+		delete(fields, "usage")
+		missingUsageEnvelope, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preDispatchCalls := 0
+		preDispatchValid := false
+		transport := &scriptedMockTransport{
+			raw:     missingUsageEnvelope,
+			latency: 125 * time.Millisecond,
+			beforeCall: func() {
+				preDispatchCalls++
+				var status string
+				var reservedAmount, spent, held int64
+				err := budget.db.QueryRow(`SELECT r.status, r.reserved_microusd, b.spent_microusd, b.reserved_microusd FROM ai_budget_reservations r JOIN ai_monthly_budget b ON b.month = r.month WHERE r.id = ?`, requestID).Scan(&status, &reservedAmount, &spent, &held)
+				if err != nil {
+					t.Errorf("read pre-dispatch ambiguous reservation: %v", err)
+					return
+				}
+				preDispatchValid = status == "reserved" && reservedAmount == campaignLimit && spent == monthStartSpent && held == campaignLimit
+			},
+		}
+		adapter := newMockAdapter(transport, budget, rate)
+		adapter.now = func() time.Time { return at }
+
+		ambiguous, err := adapter.Evaluate(context.Background(), session, snapshot, requestID)
+		if err == nil || ambiguous.Proposal.Action != "" || ambiguous.ReservationID != requestID {
+			t.Fatalf("missing-usage result=%+v err=%v, want no proposal and retained reservation identity", ambiguous, err)
+		}
+		var status string
+		var reservedAmount int64
+		var actual sql.NullInt64
+		var spent, held int64
+		if err := budget.db.QueryRow(`SELECT r.status, r.reserved_microusd, r.actual_microusd, b.spent_microusd, b.reserved_microusd FROM ai_budget_reservations r JOIN ai_monthly_budget b ON b.month = r.month WHERE r.id = ?`, requestID).Scan(&status, &reservedAmount, &actual, &spent, &held); err != nil {
+			t.Fatal(err)
+		}
+		var receipts int
+		if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, requestID).Scan(&receipts); err != nil {
+			t.Fatal(err)
+		}
+		if status != "unknown" || reservedAmount != campaignLimit || actual.Valid || spent != monthStartSpent || held != campaignLimit || receipts != 0 || transport.calls.Load() != 1 || preDispatchCalls != 1 || !preDispatchValid {
+			t.Fatalf("ambiguous ledger status/reserved/actual/spent/held/receipts/calls/pre-dispatch=%s/%d/%v/%d/%d/%d/%d/%d valid=%t", status, reservedAmount, actual, spent, held, receipts, transport.calls.Load(), preDispatchCalls, preDispatchValid)
+		}
+
+		missingUsageComplete = true
+	})
+
+	if exactFitPassed && exactFitComplete && missingUsagePassed && missingUsageComplete && !t.Failed() {
+		t.Log(`GELT_AI_TWO_DOLLAR_CAMPAIGN_TEST_RECEIPT {"synthetic_only":true,"test_only_remaining_allowance_micro_usd":2000000,"fixed_local_monthly_cap_micro_usd":90000000,"exact_fit_pre_dispatch_reservation":true,"exact_fit_mock_calls":1,"cap_trip_extra_mock_calls":0,"missing_usage_status":"unknown","missing_usage_reservation_micro_usd":2000000,"missing_usage_receipts":0,"missing_usage_mock_calls":1,"missing_usage_proposal":"withheld","provider_hard_cap_verified":false,"product_specific_two_dollar_guard_verified":false}`)
+	}
 }
 
 func TestResponsesRequestIsStrictAndToolFree(t *testing.T) {

@@ -2,7 +2,7 @@
 title: Offline OpenAI Advisory Boundary and Gross Budget
 status: implementation-candidate
 created: 2026-12-11
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Offline OpenAI Advisory Boundary and Gross Budget
@@ -346,6 +346,53 @@ not verify the full package suite, product CLI integration,
 provider dispatch, account pricing, billing, or the provider hard cap. No
 credentials, provider/broker clients, live account data, orders, hosted CI, or
 deployment were used.
+
+## Synthetic campaign smoke prep (December 14, 2026)
+
+The isolated `scripts/gelt-ai-budget-smoke` test inventory now includes
+`decision_input_timestamp_test.go` and requires its recreated timestamp fixture
+to exist. Its explicit test source list includes that test file, and its
+selector names the current `TestUnpersistedKnownOverrunBlocksColdProcess`
+regression. The wrapper captures verbose test output and fails if any expected
+test does not emit a test-run marker. One explicit command-line source/test
+file list feeds both dependency checks and `go test`; `go list -deps -test`
+includes test-only imports in the exact non-standard dependency allowlist and
+standard network-client package check. The wrapper retains disabled
+module/toolchain downloads and the `strace` socket/network syscall check.
+
+The added test-only synthetic campaign seeds $88 of settled mock ledger usage,
+then exercises an exact $2 reservation against the existing fixed $90 local
+monthly gross cap. It verifies that the $2 reservation is present before the
+single mock dispatch, that settlement reaches the $90 local limit, and that a
+subsequent request is rejected without another dispatch. A paired missing-usage
+case verifies that the $2 reservation remains unknown, no usage receipt or
+proposal is produced, and only one mock call occurs. The selected existing
+`TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID` regression also
+verifies that an ambiguous transport result returns no proposal and rejects
+same-ID retry without another mock call. The sanitized campaign receipt is
+emitted only after both new subtests pass and labels its allowance as test-only;
+it states that neither a separate product $2 guard nor the provider hard cap
+has been verified.
+
+Changed files in this follow-up:
+
+- `scripts/gelt-ai-budget-smoke`
+- `pkg/ai/responses_boundary_test.go`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
+Focused verification on the working tree based on `c2caabc10dcef076b55497f8442f5dcea3399bca` used Go 1.26.8:
+
+- `gofmt -w pkg/ai/responses_boundary_test.go` completed.
+- `sh -n scripts/gelt-ai-budget-smoke` passed.
+- `git diff --check` passed.
+- `scripts/gelt-ai-budget-smoke` passed the selected synthetic smoke, campaign,
+  unknown-outcome retry, known-overrun, cold-process, and timestamp-recreation tests. All eight
+  expected test names were observed in verbose output, the exact dependency and
+  test inventories passed, and `strace` observed no socket/network syscalls.
+- No full-package or repository-wide race suite, CI workflow, provider call,
+  paid call, account access, order action, service activation, or deployment was
+  run. This synthetic campaign does not establish a separate $2 product guard,
+  provider $100 hard-cap enforcement, or real billing behavior.
 
 ## Known-overrun follow-up (local successor)
 
