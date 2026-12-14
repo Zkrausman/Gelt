@@ -65,23 +65,31 @@ func parseFixtureDate(raw string) (time.Time, error) {
 	return date, nil
 }
 
-func validateInput(input Input, limits Limits) (string, error) {
-	if !validLimits(limits) {
-		return "", ErrLimits
-	}
+func validateIdentity(symbol, asOfDate string) (string, error) {
 	// The unpadded ASCII symbol example is a local subset only; it does not
 	// identify an actual listed contract or define complete OCC symbology.
-	if len(input.Symbol) < 16 || len(input.Symbol) > 21 {
+	if len(symbol) < 16 || len(symbol) > 21 {
 		return "", ErrSymbol
 	}
-	match := symbolPattern.FindStringSubmatch(input.Symbol)
+	match := symbolPattern.FindStringSubmatch(symbol)
 	if match == nil || match[3] == "00000000" {
 		return "", ErrSymbol
 	}
 	expiry, expiryErr := time.Parse("20060102", "20"+match[2])
-	asOf, asOfErr := parseFixtureDate(input.AsOfDate)
+	asOf, asOfErr := parseFixtureDate(asOfDate)
 	if expiryErr != nil || asOfErr != nil || !expiry.After(asOf) {
 		return "", ErrDate
+	}
+	return match[1], nil
+}
+
+func validateInput(input Input, limits Limits) (string, error) {
+	if !validLimits(limits) {
+		return "", ErrLimits
+	}
+	root, err := validateIdentity(input.Symbol, input.AsOfDate)
+	if err != nil {
+		return "", err
 	}
 	if input.BidCents < 0 || input.AskCents <= 0 ||
 		input.BidCents > input.AskCents || input.AskCents > limits.MaxQuoteCents {
@@ -94,7 +102,7 @@ func validateInput(input Input, limits Limits) (string, error) {
 		math.Trunc(input.Quantity) != input.Quantity {
 		return "", ErrQuantity
 	}
-	return match[1], nil
+	return root, nil
 }
 
 // ValidateInput checks one synthetic fixture against caller-supplied limits.

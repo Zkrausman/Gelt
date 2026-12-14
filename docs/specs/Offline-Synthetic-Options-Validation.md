@@ -1,7 +1,7 @@
 ---
 type: Specification
-title: Pure offline synthetic option fixture validation
-timestamp: 2026-12-05T00:00:00Z
+title: Offline synthetic option fixture validation and single-leg observation
+timestamp: 2026-12-14T01:46:00Z
 status: offline-fixture-candidate
 execution_enabled: false
 ---
@@ -45,10 +45,10 @@ strategy coverage, ratio, order direction, price semantics or actual
 account policy. Published restrictions and synthetic fixtures do not prove
 runtime acceptance, actual entitlements, fills or comparable live results.
 
-## Implemented pure fixture checks
+## M9 structural fixture checks
 
-All validators return only success or a fixed local `fixture-*` error;
-the error contains no supplied value. They use no time.Now, environment,
+The structural validators return success or a fixed local `fixture-*`
+error without supplied values. They use no time.Now, environment,
 network, disk, database, broker or telemetry dependencies. There are no
 implicit limits or account configuration defaults.
 
@@ -77,7 +77,7 @@ side, net quantity, ratio, position, capital, notional, fee or combined
 exposure is inferred. A common root is a fictional identity convention,
 not evidence that adjusted or real contracts share an underlying.
 
-## Changed files and verification
+## M9 changed files and historical verification
 
 - `pkg/options/offlinefixture/validation.go`: pure input/group checks.
 - `pkg/options/offlinefixture/validation_test.go`: fictional boundary and
@@ -101,6 +101,62 @@ regression passed three runs and preserved its golden bytes. The five-second
 two-worker fuzz run passed (353,241 executions), as did the full Go race
 suite, vet and compilation. Independent exact-head review and release gates
 remain separate. No operational source wiring is added.
+
+## Market Lane PR 1 — single-leg observation
+
+`ObserveOption` evaluates one constructed `OptionSample` by value. The caller
+supplies both timestamps, integral quote cents, analytics and fictional limits.
+The result carries the exact UTC as-of and quote times, the start of the
+five-minute UTC interval containing the as-of instant, and the first failure
+reason or `usable`. Only `usable` makes `Usable()` true. The zero result fails
+closed. No clock, provider, account, order or persistence path is involved.
+
+Checks run in this order.
+
+1. Require a nonzero as-of time, a maximum age greater than zero and at most
+   24 hours, and a positive maximum spread in cents. Apply the existing fixture
+   symbol rule and require expiry after the UTC as-of date.
+2. Reject a missing, future or stale quote timestamp before examining prices.
+   Age uses the exact instants across slot boundaries. An age equal to the
+   limit passes. One nanosecond beyond it returns `stale_quote`.
+3. Require both `BidPresent` and `AskPresent`. An absent side returns
+   `missing_quote` even if its cents are positive. With both sides present,
+   zero or negative cents return `invalid_quote`. Reject crossed and locked
+   quotes, then reject a spread above the inclusive limit. The M9 structural
+   checks still allow zero bids and locked quotes.
+4. Require available Greeks and finite annualized decimal IV, model price,
+   delta, gamma, vega, theta and rho. IV must be positive and model price
+   nonnegative. The check does not compute or independently verify analytics.
+
+### PR #254 completion evidence
+
+The complete change against `aa54d4d61947cf54f64e275ef78678598ccb67ce` covers
+four files.
+
+- `pkg/options/offlinefixture/observation.go` implements the observation.
+- `pkg/options/offlinefixture/observation_test.go` covers UTC rollover,
+  time and spread boundaries, side presence, bad quotes and analytics.
+- `pkg/options/offlinefixture/validation.go` shares the symbol and expiry
+  check without changing the structural validators' acceptance rules.
+- `docs/specs/Offline-Synthetic-Options-Validation.md` records this contract
+  and separates the evidence below from the historical M9 results.
+
+**Prior code revision.** Astra found that explicit zero cents and absent
+sides produced the same reason on `95df1c551a9937f0076b40d7fec858763c141e23`.
+The zero bid and ask regressions reproduced that failure. Both passed after
+adding presence flags in `0707a81bdbec1dc24eaf80167875c2a88a373e78`. The
+focused package tests and diff check passed. Independent and adversarial
+read-only reviews found no blocker or high-severity issue on that revision.
+[Gelt CI run 49192891089](https://github.com/Zkrausman/Gelt/actions/runs/49192891089)
+passed on that prior head only.
+
+**Revision including this specification.** On Linux with Go 1.26.8,
+`GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture`
+and `git diff --check aa54d4d61947cf54f64e275ef78678598ccb67ce` passed.
+PyYAML 6.0.3 parsed the frontmatter and confirmed `execution_enabled: false`.
+The [draft PR checks](https://github.com/Zkrausman/Gelt/pull/254/checks)
+and fresh reviews must cover the full revision including this file before
+coordinator approval. Broad suites are reserved for hosted CI.
 
 ## Remaining gaps
 
