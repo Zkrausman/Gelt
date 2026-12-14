@@ -1055,5 +1055,7 @@ runner returns the generic pending-reconciliation sentinel instead of nil.
 pending on the updated head. Draft PR #278 was opened on reviewed code head
 `cc3676202ccd16bec5c1dbba475adb148f913b1f` against the same base. Its hosted
 run `49372904913` was in progress when this status note was written. This
-documentation-only status commit advances the PR head, so hosted CI for this
-exact head remains pending. No merge has occurred.
+historical status entry was added by documentation-only commit `fbd578c`.
+Later commits `8b4d87c`, `3511c6f`, and `5818b2b` advanced the PR branch with
+the overrun disclosure and lint/redaction fixes. This exact current head awaits
+its post-review push and hosted CI. No merge has occurred.
