@@ -81,9 +81,37 @@ reconciliation=unknown reason=CAP_MISSING
 
 ## Offline acceptance checklist — proposed, unexecuted
 
+### Restart evidence for a mock supervisor
+
+For each case, pair a synthetic supervisor trace through process exit with
+an independent read of the same durable fixture by a fresh process after
+supervisor restart. Verify exclusive ownership and match the build revision,
+scenario and prior generation across both sources before classifying a known
+state. Record failed reads explicitly. Use the portable note
+allowlist above. For these fixtures also record fixed source labels
+(`mock-supervisor`, `mock-store`), a case name from the table, synthetic generation numbers,
+and the expected and observed reason codes separately. Never derive the
+observed result from the scenario label.
+
+| Case | Required evidence | Expected result after restart |
+| --- | --- | --- |
+| Clean idle | Normal exit after a committed clean checkpoint. The new reader confirms no unfinished work and an explicitly inactive stop latch. | `CLEAN_IDLE` · remain idle. |
+| Recoverable crash | Inject abrupt exit before and after mock intent persistence in separate trials. Require a valid checkpoint, an explicitly inactive latch and respectively no intent or one pending intent. | `CRASH_REVIEW` · preserve any pending intent for one read-only assessment. No replay or automatic resume. |
+| Operator halt | Commit the stop before acknowledging it. Inject exit immediately after acknowledgement. The new reader must find the same halt even across session rollover and a healthy supervisor report. | `OPERATOR_HALT` · halt overrides idle or crash. Block new work until explicit authorized clearance. Always discard results from retired generations. |
+| Insufficient evidence | Remove or corrupt a record, interrupt the stop write, mismatch generations, expire evidence or introduce a second owner. | `UNKNOWN` · keep admission closed and retain the last confirmed halt separately. Acknowledged stop lost on restart fails the test. |
+
+Fail any mismatched result, missing provenance or private data in a note.
+Require zero dispatches, replays and implicit clears in every case. Reject
+systemd health alone, a synthetic UI snapshot or the [#265 local stop fence](../docs/specs/Offline-Shadow-Observer-Local-Stop-and-Recovery.md)
+as restart proof. That fence ends with the process and has no paper-runner
+integration. The [#258 child test](../docs/specs/Shadow-Paper-Runner-Reconciliation-Lockout.md)
+only proves rejection of an unresolved reconciliation clear. Passing this
+matrix grants no activation authority.
+
+### Remaining checks
+
 - [ ] Reject a second owner, a non-paper endpoint and any automatic confirmation.
-- [ ] Simulate a crash before and after intent persistence in separate processes.
-      Verify no replay, no restart loop and a halt on absent or corrupt evidence.
+- [ ] Match all restart cases above and verify no automatic restart loop.
 - [ ] Inject a failed latch, partial drain, pending reconciliation and concurrent
       breaker. Verify no implicit clear after recovery or session rollover.
 - [ ] Exercise missing, expired, wrong-window and exhausted caps, unknown holds
