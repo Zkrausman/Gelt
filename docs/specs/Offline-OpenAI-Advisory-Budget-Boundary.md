@@ -883,3 +883,46 @@ On local Go 1.26.8, the focused close-failure command from `pkg/ai` passed:
 
 The corrected successor requires fresh exact-head hosted CI and independent
 review before any merge. No provider activation is authorized.
+
+## Serialized full Linux verification (2026-12-14)
+
+The following verification was run on implementation commit
+`46f12fbb2277fa7960631bcfd07ae2573bb81221`, based on
+`b15258ec4feef1fac9ac77728488ef90ef3f8268`. The Go commands used Go 1.26.12
+and ran one at a time with `-p 2`, a sanitized empty environment, isolated
+`HOME`, cached dependencies, and a network namespace with no routes. No
+credentials, provider or broker access, orders, paid calls, or service
+activation were available.
+
+- `go test -race -p 2 ./...` passed across the repository.
+- `go vet -p 2 ./...` and `go build -p 2 ./...` passed.
+- The CI-matching risk fuzz selection,
+  `go test -p 2 -run='^$' -fuzz=FuzzPortfolioRiskDescriptiveLimits -fuzztime=3s -parallel=2 ./pkg/risk`,
+  passed with 49,085 executions.
+- Pinned golangci-lint v2.15.0's patch gate,
+  `golangci-lint run --concurrency 2 --new-from-rev=origin/master ./...`,
+  passed with zero new issues. The unrestricted local run reported 79 total
+  repository findings; it did not determine the patch-gate result.
+- Pinned govulncheck v1.10.0 text mode,
+  `govulncheck -db file:///home/zack/.cache/dev-tmp/gelt277-vulndb-20261214/db ./...`,
+  reported no vulnerabilities using the official static Go database snapshot.
+  The ZIP SHA-256 is
+  `67c6de7baab4bbcd65ab825ad0d10bb57ad2e7cca45fa7219fb84b42f568aae2`; its
+  `index/db.json` reports `modified: 2026-12-11T21:51:05Z`. The database paths,
+  member types, size bounds, and CRCs were validated before extraction.
+- `git diff --check origin/master...HEAD` passed and the implementation
+  worktree was clean at that head.
+
+The exact-head strict smoke pass is separately recorded by Astra on
+`46f12fbb2277fa7960631bcfd07ae2573bb81221`; both original mock lanes had empty
+network traces. The earlier rejected invocation remains preserved and
+unexplained. The temporary observer's detailed counters were discarded. No
+smoke rerun was performed for this verification entry.
+
+This verification entry is a documentation-only closeout after implementation
+commit `46f12fbb2277fa7960631bcfd07ae2573bb81221`; its new commit must receive
+fresh independent and distinct adversarial review, followed by exact-head
+verification under the ticket-delivery gate. The external `$100/month` provider
+cap, same-month dual-write recovery, and competing-process admission/dispatch
+fencing remain unverified or explicit pre-activation blockers. The PR remains
+a draft; no provider path was enabled.
