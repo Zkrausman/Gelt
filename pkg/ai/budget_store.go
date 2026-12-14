@@ -18,7 +18,7 @@ const aiGrossMonthlyLimitMicroUSD int64 = 90_000_000
 
 const (
 	aiUnquantifiedReasonCost       = "reported_cost_uncomputable"
-	aiUnquantifiedReasonTokenCount = "token_count_unrepresentable"
+	aiUnquantifiedReasonUsageCount = "usage_count_out_of_range"
 )
 
 var (
@@ -156,7 +156,7 @@ func (s *BudgetStore) migrate() error {
 		reservation_id TEXT PRIMARY KEY,
 		month TEXT NOT NULL,
 		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
-		reason TEXT NOT NULL CHECK (reason IN ('reported_cost_uncomputable', 'token_count_unrepresentable'))
+		reason TEXT NOT NULL CHECK (reason IN ('reported_cost_uncomputable', 'usage_count_out_of_range'))
 	);
 	CREATE TABLE IF NOT EXISTS ai_usage_receipts (
 		reservation_id TEXT PRIMARY KEY,
@@ -353,7 +353,7 @@ func (s *BudgetStore) persistKnownAIUsageOverrunLatch(ctx context.Context, id st
 // unknown and held; no estimated amount is written as actual spend.
 func (s *BudgetStore) recordUnquantifiedAIUsage(ctx context.Context, id string, reservedMicroUSD int64, reason string) error {
 	if id == "" || reservedMicroUSD <= 0 || reservedMicroUSD > aiGrossMonthlyLimitMicroUSD ||
-		(reason != aiUnquantifiedReasonCost && reason != aiUnquantifiedReasonTokenCount) {
+		(reason != aiUnquantifiedReasonCost && reason != aiUnquantifiedReasonUsageCount) {
 		return errAIReservation
 	}
 	guard := s.aiBudgetAdmission

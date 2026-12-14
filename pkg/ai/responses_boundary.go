@@ -345,7 +345,7 @@ func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, reque
 func responsesUnquantifiedUsageReason(err error) string {
 	switch {
 	case errors.Is(err, errResponsesUsageTokenUnrepresentable):
-		return aiUnquantifiedReasonTokenCount
+		return aiUnquantifiedReasonUsageCount
 	case errors.Is(err, errResponsesUsageCostUncomputable):
 		return aiUnquantifiedReasonCost
 	default:

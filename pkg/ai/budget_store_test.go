@@ -640,13 +640,13 @@ func testUnquantifiedReservationIdentity(t *testing.T) {
 	if err := conflictingReasonStore.recordUnquantifiedAIUsage(ctx, "identity-reason-conflict", 101, aiUnquantifiedReasonCost); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conflictingReasonStore.db.Exec(`UPDATE ai_budget_unquantified_latches SET reason = ? WHERE reservation_id = ?`, aiUnquantifiedReasonTokenCount, "identity-reason-conflict"); err != nil {
+	if _, err := conflictingReasonStore.db.Exec(`UPDATE ai_budget_unquantified_latches SET reason = ? WHERE reservation_id = ?`, aiUnquantifiedReasonUsageCount, "identity-reason-conflict"); err != nil {
 		t.Fatal(err)
 	}
 	if err := conflictingReasonStore.recordUnquantifiedAIUsage(ctx, "identity-reason-conflict", 101, aiUnquantifiedReasonCost); !errors.Is(err, errAIReservation) {
 		t.Fatalf("conflicting persisted reason error=%v, want reservation identity rejection", err)
 	}
-	assertPersistedUnquantifiedIdentityConflict(t, conflictingReasonStore, "identity-reason-conflict", "2026-12", aiUnquantifiedReasonTokenCount)
+	assertPersistedUnquantifiedIdentityConflict(t, conflictingReasonStore, "identity-reason-conflict", "2026-12", aiUnquantifiedReasonUsageCount)
 
 	conflictingMonthStore, _, _, _ := newUnquantifiedFixtureStore(t)
 	if err := conflictingMonthStore.reserveAIUsage(ctx, "identity-month-conflict", 101, december); err != nil {
