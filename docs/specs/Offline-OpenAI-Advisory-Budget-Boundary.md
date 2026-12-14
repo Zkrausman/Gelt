@@ -404,12 +404,19 @@ could be recorded. That exact head is not certified as a clean no-network run.
 Earlier working-tree passes and later reruns on that same head do not erase this
 failure and are not used as certification evidence.
 
-The wrapper now classifies a nonempty trace before cleanup using only syscall
-names and counts; trace arguments and payloads are never printed. Any nonempty
-trace still rejects the smoke. A nonzero `strace` exit also rejects the smoke,
-including when its trace file is empty, because collection may be incomplete.
-The diagnostic classifier was checked against synthetic `connect`, `socket`,
-and unclassified trace lines; output contained only their names and counts.
+The wrapper classifies a nonempty trace before cleanup using only syscall names
+and counts; trace arguments and payloads are never printed. It strips both
+bracketed and bare numeric PID prefixes, including padded PID fields. Any
+nonempty trace still rejects the smoke. A nonzero `strace` exit, missing or
+unreadable trace file, or `strace:` collection diagnostic also rejects the
+smoke. The trace check runs before expected-test marker validation, and test
+receipt lines are suppressed on every failure path. HUP, INT, and TERM exit
+with nonzero signal status, classify any available trace, and then clean up.
+
+An inline synthetic classifier self-check covers a leading-space numeric PID,
+a padded bracketed PID, and an unclassified line. It requires exact syscall
+name/count output, so synthetic arguments and the payload marker cannot appear
+in diagnostics.
 
 The diagnostic-enhanced commit
 `666b7dfba692c6adb6707f88d361aa84b1591ce6` was then checked on Go 1.26.8
@@ -421,6 +428,41 @@ syscalls were observed. This result is separate from the rejected `72fb5f2`
 invocation; it does not retroactively certify that earlier head. Hosted PR CI
 for `666b7df` was still in progress when this result was recorded. No full
 repository race/vet suite was run locally.
+
+## Trace completeness follow-up (December 14, 2026)
+
+The first focused rerun after the initial trace-classifier change rejected a
+nonempty trace and reported one `unclassified` record. The raw trace was not
+printed and cleanup removed it, so its provenance remains unavailable. The
+wrapper was then hardened to strip leading whitespace and padded PID fields in
+addition to bare numeric and `[pid N]` prefixes. This earlier rejection remains
+recorded as a rejected run and is not certified or erased by the later pass.
+
+The corrected wrapper removes its pre-created trace path immediately before
+invoking `strace`, then requires the resulting path to exist as a readable
+regular file. A successful child cannot be treated as a clean trace if `strace`
+failed to create its output. A nonzero `strace` status, a `strace:` collection
+diagnostic, any nonempty trace, or a signal rejects before test receipts are
+emitted. Trace classification precedes test-marker checks; the full trace
+remains available until those checks complete, then the exit trap cleans the
+private temporary files.
+
+The two synthetic campaign database opens now use the existing validated
+safe-URI fixture helper with `rwc` mode. Focused failure-path probes used only
+fixed local fake `strace` fixtures: zero-exit fakes that produced no trace file
+or a non-file trace path were rejected with status 1 and no receipt/success
+text; a zero-exit fake with a `strace:` collection warning was rejected with
+status 1; a TERM fake was rejected with status 143 and its generated temporary
+files were removed; and a nonzero fake containing one synthetic bare-PID
+`connect` record was rejected with status 1 while printing only `1 connect`.
+These fake-tool checks do not constitute a real trace pass.
+
+After the PID-prefix correction, the actual focused wrapper entrypoint passed
+again: all eight expected tests ran, the completed trace was empty, and no
+socket/network syscalls were observed. `sh -n scripts/gelt-ai-budget-smoke`
+and `git diff --check` passed. This result is distinct from both rejected
+trace runs above. No full local race/vet suite or provider, broker, account,
+paid, order, service, or deployment action was used.
 
 ## Known-overrun follow-up (local successor)
 

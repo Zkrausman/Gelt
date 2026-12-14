@@ -1647,7 +1647,7 @@ func TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage(t *testing.T) {
 
 	exactFitComplete := false
 	exactFitPassed := t.Run("exact fit then cap trip", func(t *testing.T) {
-		budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "exact-fit.db"))
+		budget := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "exact-fit.db"), "rwc")
 		seedSettledAIBudgetAmount(t, budget, "campaign-baseline", monthStartSpent, at)
 		const requestID = "synthetic-two-dollar-exact-fit"
 		preDispatchCalls := 0
@@ -1698,7 +1698,7 @@ func TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage(t *testing.T) {
 
 	missingUsageComplete := false
 	missingUsagePassed := t.Run("missing usage retains unknown reservation", func(t *testing.T) {
-		budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "missing-usage.db"))
+		budget := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "missing-usage.db"), "rwc")
 		seedSettledAIBudgetAmount(t, budget, "campaign-baseline", monthStartSpent, at)
 		const requestID = "synthetic-two-dollar-missing-usage"
 		validEnvelope := mockResponse(t, snapshot.PinnedModel, graderProposal(snapshot, at))
