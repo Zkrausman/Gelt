@@ -986,6 +986,13 @@ holds remain intact; a null `incomplete_details` value still matches the
 completed paired control. The command's snapshot reads campaign and monthly
 balances separately and is not qualified for concurrent runners.
 
+The synthetic balances count settled usage plus the original outstanding
+reservations. If reported usage exceeds its reservation, the runner leaves
+that original hold pending but does not add the excess to the ledger or set an
+overrun pause. The command therefore is not a gross cap under unexpected
+overrun; any broader or paid use requires separate fail-closed overrun
+liability handling.
+
 The adversarial follow-up also suggested a distinct-ID admission assertion
 while a prior reservation is still held. The incomplete-usage regression now
 checks campaign and monthly holds before fake dispatch, denies a new ID whose
