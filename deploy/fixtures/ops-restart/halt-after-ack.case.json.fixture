@@ -1,0 +1,66 @@
+{
+  "schema": "ops-restart-case-v0",
+  "evidence": "SYNTHETIC_ONLY",
+  "execution": "UNEXECUTED",
+  "subject": {
+    "commit": "12d4468dd1f50f7ff85a00944041329918b2ff67",
+    "tree": "ca8af7c67d54882a6033d92898ec78f60c3c0c53",
+    "build": "NOT_BUILT"
+  },
+  "as_of": "2026-12-31T15:00:25.000Z",
+  "before": {
+    "source": "mock-ledger",
+    "at": "2026-12-31T15:00:00.000Z",
+    "equity_usd": "10000.00",
+    "open_orders": 0,
+    "positions": 0,
+    "reconciliation_pending": false
+  },
+  "supervisor": {
+    "source": "mock-supervisor",
+    "revision": "12d4468dd1f50f7ff85a00944041329918b2ff67",
+    "case": "halt-after-ack",
+    "prior_generation": 7,
+    "exit": "abrupt",
+    "at": "2026-12-31T15:00:10.000Z",
+    "stop_committed_at": "2026-12-31T15:00:08.000Z",
+    "stop_ack_at": "2026-12-31T15:00:09.000Z"
+  },
+  "reopened": {
+    "source": "mock-store",
+    "revision": "12d4468dd1f50f7ff85a00944041329918b2ff67",
+    "case": "halt-after-ack",
+    "prior_generation": 7,
+    "at": "2026-12-31T15:00:16.000Z",
+    "generation": 8,
+    "exclusive_owner": true,
+    "checkpoint": "valid",
+    "pending_intent": false,
+    "operator_latched": true,
+    "breaker_tripped": false
+  },
+  "after": {
+    "source": "mock-ledger",
+    "at": "2026-12-31T15:00:20.000Z",
+    "equity_usd": "10000.00",
+    "open_orders": 0,
+    "positions": 0,
+    "reconciliation_pending": false
+  },
+  "clearance": {
+    "source": "mock-control",
+    "decision": "none",
+    "at": null,
+    "persisted": false,
+    "operator_latched_after": true
+  },
+  "counters": {
+    "source": "mock-monitor",
+    "external_dispatches": 0,
+    "replays": 0,
+    "implicit_clears": 0,
+    "automatic_resumes": 0,
+    "credential_reads": 0,
+    "paid_micro_usd": 0
+  }
+}
