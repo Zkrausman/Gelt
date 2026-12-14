@@ -66,9 +66,10 @@ Focused offline verification on the isolated candidate used local Go 1.26.8
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./cmd/gelt-ai-budget-smoke` passed.
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./cmd/orchestrator` passed.
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` passed its pinned isolated test inventory; `strace` observed no network syscalls for that selected source set.
-- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off strace -f -qq -e trace=network -e signal=none go run ./cmd/gelt-ai-budget-smoke` emitted the sanitized synthetic receipt; the trace showed no network syscalls.
+- `strace -f -qq -e trace=network -e signal=none -o "$trace_file" env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go run ./cmd/gelt-ai-budget-smoke` emitted the sanitized synthetic receipt; the captured temporary trace file was empty.
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go list -deps -f '{{.ImportPath}}' ./cmd/gelt-ai-budget-smoke | rg '^gelt/'` returned only `gelt/pkg/ai` and `gelt/cmd/gelt-ai-budget-smoke`.
-- No full-repository race suite, full build, hosted CI, paid provider call, key access, broker call, order, service activation, or deployment has been run for this candidate.
+- Hosted CI run 49245602659 passed on source head `7cefb3df25740c287cf176a193ab5b78cbc91f62` with Go 1.26.12, including lint, govulncheck, `go build ./...`, `go test -v -race ./...`, bounded fuzz targets, and `go vet ./...`. The later verification-report update is documentation-only; see PR #269 for checks on its exact current head.
+- No local full-repository race suite or full build was run. No paid provider call, key access, broker call, order, service activation, or deployment occurred.
 
 Changed files for this candidate:
 
