@@ -11,9 +11,11 @@ updated: 2026-12-14
 
 Define a small offline/mock boundary for a future advisory evaluator while
 keeping the normal adapter provider path unavailable. The package-private HTTP
-exchange is exercised only with injected fakes and has no production caller or
-standalone command in this candidate. This work does not enable LLM shadow
-mode, broker access, orders, credential use, or paid API calls.
+exchange in `pkg/ai` remains exercised only with injected fakes and has no
+production caller. A separate standalone synthetic command is described in
+the final section; it uses an isolated ledger and fake exchange only. This work
+does not enable LLM shadow mode, broker access, orders, credential use, or paid
+API calls.
 
 ## Mock Responses transport and usage liability slice (2026-12-14)
 
@@ -926,3 +928,66 @@ verification under the ticket-delivery gate. The external `$100/month` provider
 cap, same-month dual-write recovery, and competing-process admission/dispatch
 fencing remain unverified or explicit pre-activation blockers. The PR remains
 a draft; no provider path was enabled.
+
+## Standalone synthetic $2 campaign smoke (2026-12-14)
+
+This follow-up adds a deterministic mock-only command at
+`cmd/gelt-ai-smoke` backed by `internal/aismoke`. It is a local contract
+harness, not a provider command and not an adapter for the existing `pkg/ai`
+orchestrator. It has no provider constructor, endpoint selection, credential
+lookup, broker import, decision output, or real transport. It accepts no
+arguments and emits one sanitized JSON receipt after all assertions pass.
+
+The isolated ledger enforces a fixed $2 synthetic campaign ceiling separately
+from its fixed $90 synthetic UTC-month ceiling. A reservation is committed
+before the injected fake exchange runs. The command reserves and settles an
+exact $2 campaign amount while monthly usage remains far below $90, then
+proves another request is rejected before its fake exchange is called. The
+synthetic Responses fixture uses one micro-USD per token only to exercise
+integer accounting; it is not an OpenAI rate card or cost estimate.
+
+An incomplete response with `incomplete_details.reason=max_output_tokens` and
+valid positive usage is classified as pending. The reservation remains held;
+the command returns no proposal, does not reconcile the known usage, and does
+not retry. A paired completed response settles known usage and releases its
+hold. Missing, malformed, or overflowing usage and transport errors remain
+pending with the reservation held. Reusing a reservation ID is rejected before
+the fake exchange. Receipts omit response bodies, token counts, endpoint data,
+credentials, and reservation IDs.
+
+Changed files in this increment:
+
+- `internal/aismoke/budget_store.go`
+- `internal/aismoke/budget_store_test.go`
+- `internal/aismoke/responses.go`
+- `internal/aismoke/responses_test.go`
+- `internal/aismoke/runner.go`
+- `internal/aismoke/runner_test.go`
+- `cmd/gelt-ai-smoke/main.go`
+- `cmd/gelt-ai-smoke/main_test.go`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
+Focused local verification used Go 1.26.8 with module and toolchain downloads
+disabled. Repository CI is pinned to Go 1.26.12.
+
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
+- The actual command invocation
+  `strace -f -qq -e trace=network -c env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go run ./cmd/gelt-ai-smoke`
+  exited 0, emitted the sanitized receipt, and produced no network-syscall
+  summary. The command and test dependency closure contains no Gelt broker,
+  Robinhood, strategies, `pkg/ai`, or `net/http` package. The SQLite dependency
+  closure includes standard `net` and `os/exec` packages. The traced invocation
+  recorded zero network syscalls; this does not qualify every possible code
+  path in those transitive dependencies.
+
+The receipt labels the scenario `mock_only_synthetic` and
+`provider_hard_cap_verified=false`. It does not prove a $2 limit on the
+existing Gelt adapter, an external $100/month provider cap, or any provider
+behavior. The command creates a disposable per-invocation database, so it does
+not enforce a campaign budget across separate command executions. Same-month
+cross-process dispatch fencing, crash-safe dispatch ownership, and durable
+reconciliation remain pre-activation blockers; this mock-only command is not
+Stage 1 qualified. No full-repository race, vet, or build suite was run for
+this focused increment. Exact-head independent and adversarial review and
+hosted CI remain pending before any PR or merge.
