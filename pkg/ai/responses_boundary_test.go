@@ -708,10 +708,10 @@ func TestAdapterAggregateCapAllowsExactFitThenRejectsWithoutDispatch(t *testing.
 					t.Fatalf("exact aggregate fit result=%+v error=%v calls=%d", result, evalErr, transport.calls.Load())
 				}
 				_, evalErr = adapter.Evaluate(context.Background(), session, snapshot, "aggregate-excess")
-				if !errors.Is(evalErr, errAIBudgetExceeded) || transport.calls.Load() != 1 {
+				if !errors.Is(evalErr, errAIBudgetExceeded) || errors.Is(evalErr, errAIBudgetPaused) || transport.calls.Load() != 1 {
 					t.Fatalf("over-cap follow-up error=%v calls=%d, want denial before a second dispatch", evalErr, transport.calls.Load())
 				}
-			} else if !errors.Is(evalErr, errAIBudgetExceeded) || transport.calls.Load() != 0 || result.Proposal.Action != "" {
+			} else if !errors.Is(evalErr, errAIBudgetExceeded) || errors.Is(evalErr, errAIBudgetPaused) || transport.calls.Load() != 0 || result.Proposal.Action != "" {
 				t.Fatalf("one-micro aggregate excess result=%+v error=%v calls=%d, want denial before dispatch", result, evalErr, transport.calls.Load())
 			}
 			var spent, reserved int64

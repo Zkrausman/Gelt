@@ -553,7 +553,7 @@ func TestAIBudgetAggregateAdmissionAtExactCapAndOneMicroOver(t *testing.T) {
 			if tc.wantAdmission && err != nil {
 				t.Fatalf("exact aggregate fit was denied: %v", err)
 			}
-			if !tc.wantAdmission && !errors.Is(err, errAIBudgetExceeded) {
+			if !tc.wantAdmission && (!errors.Is(err, errAIBudgetExceeded) || errors.Is(err, errAIBudgetPaused)) {
 				t.Fatalf("one-micro aggregate excess error=%v, want cap rejection", err)
 			}
 			var spent, reserved int64
