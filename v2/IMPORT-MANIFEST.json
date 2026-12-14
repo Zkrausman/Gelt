@@ -5140,6 +5140,30 @@
       "path": "web/lib/paper-journal.test.ts",
       "sha256": "191f001339a65396564d6a7080dcadf384262bdd03aa3117ec304382888ac405",
       "reason": "M36 offline control schema and redaction regressions."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "docs/daemon-evidence.md",
+      "sha256": "1a1183aadc7896e1a4d9a59658c1320bfafaff8c6a0d156ddd31a6c42a8a1250",
+      "reason": "Provisional synthetic daemon observation contract."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/daemon-evidence.ts",
+      "sha256": "30ee404c0d30644579ad2d9426b62c1ad31b60b1a891ec1e7ffabf667c152258",
+      "reason": "Read-only synthetic daemon evidence parser."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/daemon-evidence.test.ts",
+      "sha256": "fa525e3b5b03ac0b91b4e0b10b8dbb225548d4eec079c76c70c35886ac6b607a",
+      "reason": "Synthetic freshness, uncertainty and redaction tests."
     }
   ],
   "retiredLocalEntries": []
