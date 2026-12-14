@@ -505,3 +505,81 @@ func TestAIBudgetOverrunPausePersistsAcrossUTCRolloverAndReopen(t *testing.T) {
 		t.Fatalf("paused January admission left %d budget rows, want none", januaryRows)
 	}
 }
+
+func seedSettledAIBudgetAmount(t *testing.T, store *BudgetStore, id string, amount int64, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	if err := store.reserveAIUsage(ctx, id, amount, at); err != nil {
+		t.Fatalf("reserve synthetic settled baseline: %v", err)
+	}
+	receipt := aiUsageReceipt{
+		ReservationID: id, SnapshotVersion: "synthetic-settled-budget-seed-v1",
+		Model: "gpt-6.1-terra", Effort: "high", InputTokens: amount,
+		BilledInputTokens: amount, EstimatedMicroUSD: amount,
+	}
+	if err := store.recordValidatedAIUsage(ctx, receipt, amount, at); err != nil {
+		t.Fatalf("persist synthetic settled baseline usage: %v", err)
+	}
+	if err := store.reconcileAIUsage(ctx, id, amount, at); err != nil {
+		t.Fatalf("settle synthetic baseline: %v", err)
+	}
+}
+
+func TestAIBudgetAggregateAdmissionAtExactCapAndOneMicroOver(t *testing.T) {
+	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	if aiGrossMonthlyLimitMicroUSD != 90_000_000 {
+		t.Fatalf("local gross monthly cap=%d micro-USD, want fixed 90,000,000", aiGrossMonthlyLimitMicroUSD)
+	}
+	for _, tc := range []struct {
+		name          string
+		spent         int64
+		priorHeld     int64
+		wantAdmission bool
+		wantHeld      int64
+	}{
+		{name: "exact fit", spent: 89_999_880, wantAdmission: true, wantHeld: 120},
+		{name: "one micro over", spent: 89_999_881, wantAdmission: false, wantHeld: 0},
+		{name: "one micro over with existing hold", spent: 89_999_880, priorHeld: 1, wantAdmission: false, wantHeld: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "budget.db"), "rwc")
+			seedSettledAIBudgetAmount(t, store, "settled-baseline", tc.spent, at)
+			if tc.priorHeld > 0 {
+				if err := store.reserveAIUsage(context.Background(), "prior-held", tc.priorHeld, at); err != nil {
+					t.Fatalf("seed synthetic outstanding hold: %v", err)
+				}
+			}
+			err := store.reserveAIUsage(context.Background(), "aggregate-attempt", 120, at)
+			if tc.wantAdmission && err != nil {
+				t.Fatalf("exact aggregate fit was denied: %v", err)
+			}
+			if !tc.wantAdmission && (!errors.Is(err, errAIBudgetExceeded) || errors.Is(err, errAIBudgetPaused)) {
+				t.Fatalf("one-micro aggregate excess error=%v, want cap rejection", err)
+			}
+			var spent, reserved int64
+			if err := store.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+				t.Fatal(err)
+			}
+			if spent != tc.spent || reserved != tc.wantHeld {
+				t.Fatalf("aggregate spend/hold=%d/%d, want %d/%d", spent, reserved, tc.spent, tc.wantHeld)
+			}
+			var attemptRows, reservationRows int
+			if err := store.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = 'aggregate-attempt'`).Scan(&attemptRows); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservationRows); err != nil {
+				t.Fatal(err)
+			}
+			wantAttemptRows, wantReservations := 0, 1
+			if tc.priorHeld > 0 {
+				wantReservations++
+			}
+			if tc.wantAdmission {
+				wantAttemptRows, wantReservations = 1, 2
+			}
+			if attemptRows != wantAttemptRows || reservationRows != wantReservations {
+				t.Fatalf("attempt/total reservation rows=%d/%d, want %d/%d", attemptRows, reservationRows, wantAttemptRows, wantReservations)
+			}
+		})
+	}
+}

@@ -456,3 +456,53 @@ Verification on the staged source:
   `--concurrency 2 --new-from-rev=HEAD` reported 0 patch findings. The
   unscoped full-repository run reported 79 existing findings (19 `errcheck`,
   25 `exhaustive`, 35 `gosec`) outside this patch.
+
+## Aggregate admission and B03 settled fresh-process control (2026-12-13)
+
+The offline mock ledger continues to enforce a fixed local gross ceiling of
+90,000,000 micro-USD per UTC month. Reservation admission now checks nonnegative
+spent and held values against the remaining cap using subtraction bounds before
+adding a reservation, avoiding an overflowing aggregate sum. This is an
+internal mock-ledger guard and does not verify a provider-side cap.
+
+The B08 synthetic boundary tests seed settled December spend of 89,999,880
+micro-USD and a maximum reservation of 120 micro-USD. Exact fit is admitted
+once; the mock reports 80 micro-USD and the reservation settles. A subsequent
+120 micro-USD attempt is denied before a second mock dispatch. Repeating from
+89,999,881 spent is denied before transport. A third case starts at 89,999,880
+spent with 1 micro-USD already held; the 120 micro-USD attempt is rejected,
+leaves the existing hold intact, and produces no mock call. Each rejection
+in the adapter boundary test asserts the ledger is not paused and has no
+overrun latch, so a pause cannot masquerade as cap enforcement.
+
+The B03 control settles a December synthetic request in child process A. A
+fresh child process B opens the same validated SQLite fixture after the UTC
+month rollover, admits one distinct January request and settles it. Each child
+makes exactly one mock call. Both months finish with 80 micro-USD spent, zero
+held, two receipts total, no pause, and no overrun latch. Reuse of the settled
+December ID is denied without dispatch. Only the parent creates the fixture;
+the parent and both children use read-only state checks before child writes,
+validated SQLite URI modes, fixed child test selection, and two fixed scenarios.
+
+This delta covers B03 and the local B08 aggregate boundary only. It does not
+verify the external $100/month provider hard cap, any provider or project-level
+liability, missing/wrong/empty ledger rejection before migration (B06), or the
+remaining cold-recovery and aggregate vectors. Provider dispatch remains
+disabled. No provider/API call, credential use, paid spend, broker/order action,
+deployment, or service activation was used.
+
+### Candidate evidence
+
+The code-only candidate at `fb67315c947b703cc36d42aaaffeb9ada624e3e1` is based
+on exact green master `68b5a4626ee32b208526c1afec7a7a2e745d8727`. On Linux with
+Go 1.26.8, the focused command passed:
+
+`go test -p 1 -parallel 1 -count=1 ./pkg/ai -run '^(TestAIBudgetAggregateAdmissionAtExactCapAndOneMicroOver|TestAdapterAggregateCapAllowsExactFitThenRejectsWithoutDispatch|TestAIBudgetSettledAcrossFreshProcessB03|TestAIBudgetSettledFreshProcessB03Child)$' -v`
+
+The changed code files are `pkg/ai/budget_store.go`,
+`pkg/ai/budget_store_test.go`, and `pkg/ai/responses_boundary_test.go`. This
+specification is the only documentation file in the cap change. The independent
+code-only adversarial review at `fb67315c947b703cc36d42aaaffeb9ada624e3e1`
+was CLEAN. The specification-inclusive final review and hosted CI for the draft
+PR remain pending. No repository-wide or full-package local suite was run for
+this delta.
