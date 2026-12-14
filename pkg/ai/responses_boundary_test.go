@@ -2,9 +2,12 @@ package ai
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -42,6 +45,27 @@ func (s *scriptedMockTransport) RoundTrip(context.Context, []byte) ([]byte, time
 }
 
 func (*scriptedMockTransport) mockTransport() {}
+
+const (
+	b03ChildModeEnv = "GELT_TEST_AI_BUDGET_B03_CHILD"
+	b03December     = "fixed-december-settlement"
+	b03January      = "fixed-january-settlement"
+)
+
+type b03MockTransport struct {
+	t        *testing.T
+	scenario string
+	raw      []byte
+	calls    atomic.Int32
+}
+
+func (s *b03MockTransport) RoundTrip(context.Context, []byte) ([]byte, time.Duration, int64, error) {
+	s.calls.Add(1)
+	s.t.Logf("B03_MOCK_CALL:%s", s.scenario)
+	return s.raw, 125 * time.Millisecond, 80, nil
+}
+
+func (*b03MockTransport) mockTransport() {}
 
 func openAIBudgetStore(t *testing.T, path string) *BudgetStore {
 	t.Helper()
@@ -341,6 +365,319 @@ func TestAdapterEvaluateRequiresBudgetPricingAndExplicitRequestID(t *testing.T) 
 	}
 	if reservations != 0 {
 		t.Fatalf("preflight failures wrote %d reservations", reservations)
+	}
+}
+
+func TestAIBudgetSettledAcrossFreshProcessB03(t *testing.T) {
+	fixtureDir := newKnownOverrunFixtureDir(t)
+	path := filepath.Join(fixtureDir, knownOverrunChildDatabase)
+	store, err := NewBudgetStore("file:" + path)
+	if err != nil {
+		t.Fatalf("create fixed B03 SQLite fixture: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close empty B03 fixture: %v", err)
+	}
+	identity := writeKnownOverrunFixtureIdentity(t, fixtureDir)
+
+	decemberOutput := runAIBudgetB03Child(t, fixtureDir, identity, b03December)
+	if strings.Count(decemberOutput, "fixed B03 child completed: "+b03December) != 1 {
+		t.Fatalf("December child did not finish its fixed scenario:\n%s", decemberOutput)
+	}
+	store, err = NewBudgetStore("file:" + path)
+	if err != nil {
+		t.Fatalf("reopen B03 fixture after December child: %v", err)
+	}
+	if err := verifyB03SettledState(context.Background(), store.db, false); err != nil {
+		t.Fatalf("December child did not durably settle its request: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close December B03 verification store: %v", err)
+	}
+
+	januaryOutput := runAIBudgetB03Child(t, fixtureDir, identity, b03January)
+	if strings.Count(januaryOutput, "fixed B03 child completed: "+b03January) != 1 {
+		t.Fatalf("January child did not finish its fixed scenario:\n%s", januaryOutput)
+	}
+	store, err = NewBudgetStore("file:" + path)
+	if err != nil {
+		t.Fatalf("reopen B03 fixture after January child: %v", err)
+	}
+	if err := verifyB03SettledState(context.Background(), store.db, true); err != nil {
+		t.Fatalf("January child did not durably settle its request: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("close parent B03 verification store: %v", err)
+	}
+}
+
+// This fixed helper test is invoked only by the parent B03 regression with one
+// of two synthetic scenarios. It never accepts a command or scenario argument.
+func TestAIBudgetSettledFreshProcessB03Child(t *testing.T) {
+	scenario := os.Getenv(b03ChildModeEnv)
+	if scenario == "" {
+		return
+	}
+	if scenario != b03December && scenario != b03January {
+		t.Fatalf("unsupported fixed B03 child scenario %q", scenario)
+	}
+	directory := os.Getenv(knownOverrunChildDir)
+	identity := os.Getenv(knownOverrunChildIdentity)
+	path, err := validateKnownOverrunChildFixture(directory, identity)
+	if err != nil {
+		t.Fatalf("validate fixed B03 temp fixture: %v", err)
+	}
+	dsn, err := knownOverrunSQLiteDSN(path, "rw")
+	if err != nil {
+		t.Fatalf("build fixed B03 writable fixture URI: %v", err)
+	}
+	store, err := NewBudgetStore(dsn)
+	if err != nil {
+		t.Fatalf("open fixed B03 synthetic store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := store.Close(); err != nil {
+			t.Errorf("close fixed B03 synthetic store: %v", err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if scenario == b03December {
+		err = verifyB03EmptyState(ctx, store.db)
+	} else {
+		err = verifyB03SettledState(ctx, store.db, false)
+	}
+	if err != nil {
+		t.Fatalf("fixed B03 %s starting ledger: %v", scenario, err)
+	}
+
+	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	requestID := "b03-december"
+	if scenario == b03January {
+		at = time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
+		requestID = "b03-january"
+	}
+	snapshot := graderSnapshot(at)
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatalf("create fixed B03 mock session: %v", err)
+	}
+	rate := budgetTestRateCard()
+	rate.MaxInputTokens, rate.MaxOutputTokens = 100, 20
+	transport := &b03MockTransport{
+		t: t, scenario: scenario,
+		raw: mockResponseWithTokenUsage(t, snapshot.PinnedModel, graderProposal(snapshot, at), 60, 0, 20, 0),
+	}
+	adapter := newMockAdapter(transport, store, rate)
+	adapter.now = func() time.Time { return at }
+	result, err := adapter.Evaluate(ctx, session, snapshot, requestID)
+	if err != nil || result.ReservationID != requestID || result.Proposal.Action != "act" || transport.calls.Load() != 1 {
+		t.Fatalf("fixed B03 %s result=%+v error=%v mock calls=%d", scenario, result, err, transport.calls.Load())
+	}
+	if scenario == b03January {
+		_, retryErr := adapter.Evaluate(ctx, session, snapshot, "b03-december")
+		if retryErr == nil || transport.calls.Load() != 1 {
+			t.Fatalf("reusing the settled December ID error=%v mock calls=%d, want denial without dispatch", retryErr, transport.calls.Load())
+		}
+	}
+	if err := verifyB03SettledState(ctx, store.db, scenario == b03January); err != nil {
+		t.Fatalf("fixed B03 %s ledger state: %v", scenario, err)
+	}
+	t.Logf("fixed B03 child completed: %s", scenario)
+}
+
+func runAIBudgetB03Child(t *testing.T, directory, identity, scenario string) string {
+	t.Helper()
+	if scenario != b03December && scenario != b03January {
+		t.Fatalf("unsupported fixed B03 child scenario %q", scenario)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("resolve test binary for fixed B03 child: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	// #nosec G204 -- executable is this test binary and the test selector is fixed.
+	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestAIBudgetSettledFreshProcessB03Child$", "-test.v")
+	cmd.Env = []string{
+		b03ChildModeEnv + "=" + scenario,
+		knownOverrunChildDir + "=" + directory,
+		knownOverrunChildIdentity + "=" + identity,
+		"TMPDIR=" + os.TempDir(),
+	}
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("fixed B03 child exceeded its timeout:\n%s", output)
+	}
+	if err != nil {
+		t.Fatalf("fixed B03 child %s failed: %v\n%s", scenario, err, output)
+	}
+	marker := "B03_MOCK_CALL:" + scenario
+	if calls := strings.Count(string(output), marker); calls != 1 {
+		t.Fatalf("fixed B03 child %s reported %d mock calls, want exactly one:\n%s", scenario, calls, output)
+	}
+	return string(output)
+}
+
+func verifyB03EmptyState(ctx context.Context, db *sql.DB) error {
+	var months, reservations, receipts, latches, states int64
+	var paused int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM ai_monthly_budget),
+		(SELECT COUNT(*) FROM ai_budget_reservations),
+		(SELECT COUNT(*) FROM ai_usage_receipts),
+		(SELECT COUNT(*) FROM ai_budget_overrun_latches),
+		(SELECT COUNT(*) FROM ai_budget_admission_state),
+		(SELECT paused FROM ai_budget_admission_state WHERE singleton = 1)`).Scan(&months, &reservations, &receipts, &latches, &states, &paused); err != nil {
+		return fmt.Errorf("read empty B03 fixture: %w", err)
+	}
+	if months != 0 || reservations != 0 || receipts != 0 || latches != 0 || states != 1 || paused != 0 {
+		return fmt.Errorf("unexpected empty B03 fixture months/reservations/receipts/latches/state/paused=%d/%d/%d/%d/%d/%d", months, reservations, receipts, latches, states, paused)
+	}
+	return nil
+}
+
+func verifyB03SettledState(ctx context.Context, db *sql.DB, includeJanuary bool) error {
+	expectedMonths := []string{"2026-12"}
+	if includeJanuary {
+		expectedMonths = append(expectedMonths, "2027-01")
+	}
+	for _, month := range expectedMonths {
+		var months, spent, reserved int64
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(spent_microusd), 0), COALESCE(SUM(reserved_microusd), 0) FROM ai_monthly_budget WHERE month = ?`, month).Scan(&months, &spent, &reserved); err != nil {
+			return fmt.Errorf("read %s B03 budget: %w", month, err)
+		}
+		if months != 1 || spent != 80 || reserved != 0 {
+			return fmt.Errorf("%s B03 spend/hold rows=%d spent=%d reserved=%d, want 1/80/0", month, months, spent, reserved)
+		}
+	}
+	var reservations, receipts, latches, states int64
+	var paused int
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM ai_budget_reservations),
+		(SELECT COUNT(*) FROM ai_usage_receipts),
+		(SELECT COUNT(*) FROM ai_budget_overrun_latches),
+		(SELECT COUNT(*) FROM ai_budget_admission_state),
+		(SELECT paused FROM ai_budget_admission_state WHERE singleton = 1)`).Scan(&reservations, &receipts, &latches, &states, &paused); err != nil {
+		return fmt.Errorf("read B03 settlement counts: %w", err)
+	}
+	want := int64(1)
+	if includeJanuary {
+		want = 2
+	}
+	if reservations != want || receipts != want || latches != 0 || states != 1 || paused != 0 {
+		return fmt.Errorf("B03 reservations/receipts/latches/state/paused=%d/%d/%d/%d/%d, want %d/%d/0/1/0", reservations, receipts, latches, states, paused, want, want)
+	}
+	var budgetRows int64
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_monthly_budget`).Scan(&budgetRows); err != nil {
+		return fmt.Errorf("read B03 budget row count: %w", err)
+	}
+	if budgetRows != want {
+		return fmt.Errorf("B03 monthly budget rows=%d, want %d", budgetRows, want)
+	}
+	reservationsToCheck := []struct {
+		id    string
+		month string
+	}{{id: "b03-december", month: "2026-12"}, {id: "b03-january", month: "2027-01"}}
+	for index, reservation := range reservationsToCheck {
+		if int64(index) >= want {
+			break
+		}
+		var count int64
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_budget_reservations WHERE id = ? AND month = ? AND reserved_microusd = 120 AND status = 'reconciled' AND actual_microusd = 80`, reservation.id, reservation.month).Scan(&count); err != nil {
+			return fmt.Errorf("read B03 reservation %s: %w", reservation.id, err)
+		}
+		if count != 1 {
+			return fmt.Errorf("B03 reservation %s row count=%d, want one settled row", reservation.id, count)
+		}
+		if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, reservation.id).Scan(&count); err != nil {
+			return fmt.Errorf("read B03 receipt %s: %w", reservation.id, err)
+		}
+		if count != 1 {
+			return fmt.Errorf("B03 receipt %s row count=%d, want one", reservation.id, count)
+		}
+	}
+	if includeJanuary {
+		return nil
+	}
+	var januaryRows int64
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+		return fmt.Errorf("read B03 January absence: %w", err)
+	}
+	if januaryRows != 0 {
+		return fmt.Errorf("B03 December child left %d January budget rows", januaryRows)
+	}
+	return nil
+}
+
+func TestAdapterAggregateCapAllowsExactFitThenRejectsWithoutDispatch(t *testing.T) {
+	at := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	if aiGrossMonthlyLimitMicroUSD != 90_000_000 {
+		t.Fatalf("local gross monthly cap=%d micro-USD, want fixed 90,000,000", aiGrossMonthlyLimitMicroUSD)
+	}
+	for _, tc := range []struct {
+		name          string
+		spent         int64
+		wantAdmission bool
+	}{
+		{name: "exact fit", spent: 89_999_880, wantAdmission: true},
+		{name: "one micro over", spent: 89_999_881, wantAdmission: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "ai-budget.db"))
+			seedSettledAIBudgetAmount(t, budget, "settled-baseline", tc.spent, at)
+			snapshot := graderSnapshot(at)
+			session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rate := budgetTestRateCard()
+			rate.MaxInputTokens, rate.MaxOutputTokens = 100, 20
+			transport := &scriptedMockTransport{
+				raw:    mockResponseWithTokenUsage(t, snapshot.PinnedModel, graderProposal(snapshot, at), 60, 0, 20, 0),
+				actual: 80,
+			}
+			adapter := newMockAdapter(transport, budget, rate)
+			adapter.now = func() time.Time { return at }
+			result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "aggregate-exact-fit")
+			if tc.wantAdmission {
+				if evalErr != nil || result.Proposal.Action != "act" || transport.calls.Load() != 1 {
+					t.Fatalf("exact aggregate fit result=%+v error=%v calls=%d", result, evalErr, transport.calls.Load())
+				}
+				_, evalErr = adapter.Evaluate(context.Background(), session, snapshot, "aggregate-excess")
+				if !errors.Is(evalErr, errAIBudgetExceeded) || transport.calls.Load() != 1 {
+					t.Fatalf("over-cap follow-up error=%v calls=%d, want denial before a second dispatch", evalErr, transport.calls.Load())
+				}
+			} else if !errors.Is(evalErr, errAIBudgetExceeded) || transport.calls.Load() != 0 || result.Proposal.Action != "" {
+				t.Fatalf("one-micro aggregate excess result=%+v error=%v calls=%d, want denial before dispatch", result, evalErr, transport.calls.Load())
+			}
+			var spent, reserved int64
+			if err := budget.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &reserved); err != nil {
+				t.Fatal(err)
+			}
+			wantSpent, wantHeld := tc.spent, int64(0)
+			wantReservations, wantReceipts := 1, 1
+			if tc.wantAdmission {
+				wantSpent, wantHeld = tc.spent+80, 0
+				wantReservations, wantReceipts = 2, 2
+			}
+			if spent != wantSpent || reserved != wantHeld {
+				t.Fatalf("aggregate post-evaluation spend/hold=%d/%d, want %d/%d", spent, reserved, wantSpent, wantHeld)
+			}
+			var reservations, receipts, excessRows int
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations`).Scan(&reservations); err != nil {
+				t.Fatal(err)
+			}
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts`).Scan(&receipts); err != nil {
+				t.Fatal(err)
+			}
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = 'aggregate-excess'`).Scan(&excessRows); err != nil {
+				t.Fatal(err)
+			}
+			if reservations != wantReservations || receipts != wantReceipts || excessRows != 0 {
+				t.Fatalf("reservation/receipt/excess rows=%d/%d/%d, want %d/%d/0", reservations, receipts, excessRows, wantReservations, wantReceipts)
+			}
+		})
 	}
 }
 

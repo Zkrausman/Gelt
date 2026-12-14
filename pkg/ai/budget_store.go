@@ -222,7 +222,16 @@ func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicro
 		guard.paused = true
 		return errAIBudgetPaused
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE ai_monthly_budget SET reserved_microusd = reserved_microusd + ? WHERE month = ? AND spent_microusd + reserved_microusd + ? <= ?`, amountMicroUSD, month, amountMicroUSD, aiGrossMonthlyLimitMicroUSD)
+	// Subtraction bounds avoid overflow in an aggregate sum and reject negative
+	// ledger components before the reservation amount is added.
+	result, err := tx.ExecContext(ctx, `UPDATE ai_monthly_budget
+		SET reserved_microusd = reserved_microusd + ?
+		WHERE month = ?
+			AND spent_microusd >= 0
+			AND reserved_microusd >= 0
+			AND spent_microusd <= ?
+			AND reserved_microusd <= ? - spent_microusd
+			AND ? <= ? - spent_microusd - reserved_microusd`, amountMicroUSD, month, aiGrossMonthlyLimitMicroUSD, aiGrossMonthlyLimitMicroUSD, amountMicroUSD, aiGrossMonthlyLimitMicroUSD)
 	if err != nil {
 		return fmt.Errorf("reserve AI monthly budget: %w", err)
 	}
