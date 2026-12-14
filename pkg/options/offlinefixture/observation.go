@@ -55,16 +55,20 @@ func ObserveOption(asOf time.Time, sample OptionSample, limits ObservationLimits
 	}
 }
 
-func observationReason(asOf, quote time.Time, s OptionSample, limits ObservationLimits) string {
+func contextRejection(asOf time.Time, symbol string, limits ObservationLimits) string {
 	if asOf.IsZero() {
 		return "missing_as_of"
 	}
 	if limits.MaxAge <= 0 || limits.MaxAge > 24*time.Hour || limits.MaxSpreadCents <= 0 {
 		return "invalid_limits"
 	}
-	if _, err := validateIdentity(s.Symbol, asOf.Format(time.DateOnly)); err != nil {
+	if _, err := validateIdentity(symbol, asOf.Format(time.DateOnly)); err != nil {
 		return err.Error()
 	}
+	return ""
+}
+
+func quoteRejection(asOf, quote time.Time, s OptionSample, limits ObservationLimits) string {
 	switch {
 	case quote.IsZero():
 		return "missing_quote_timestamp"
@@ -82,6 +86,16 @@ func observationReason(asOf, quote time.Time, s OptionSample, limits Observation
 		return "locked_market"
 	case s.AskCents-s.BidCents > limits.MaxSpreadCents:
 		return "wide_spread"
+	}
+	return ""
+}
+
+func observationReason(asOf, quote time.Time, s OptionSample, limits ObservationLimits) string {
+	if reason := contextRejection(asOf, s.Symbol, limits); reason != "" {
+		return reason
+	}
+	if reason := quoteRejection(asOf, quote, s, limits); reason != "" {
+		return reason
 	}
 	m := s.Model
 	if !m.GreeksAvailable {
