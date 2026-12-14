@@ -8,14 +8,18 @@ import (
 )
 
 // OptionSample describes one constructed leg. IV is an annualized decimal.
+// A side is absent unless its presence flag is set, regardless of its cents.
+// A present side with zero cents is invalid for observation.
 // Model and IV are supplied together with the quote, never inferred or fetched.
 type OptionSample struct {
-	Symbol   string
-	QuoteAt  time.Time
-	BidCents int64
-	AskCents int64
-	IV       float64
-	Model    pricing.Result
+	Symbol     string
+	QuoteAt    time.Time
+	BidPresent bool
+	BidCents   int64
+	AskPresent bool
+	AskCents   int64
+	IV         float64
+	Model      pricing.Result
 }
 
 // ObservationLimits are fictional, inclusive bounds. Age must be in (0, 24h].
@@ -68,9 +72,9 @@ func observationReason(asOf, quote time.Time, s OptionSample, limits Observation
 		return "future_quote"
 	case asOf.Sub(quote) > limits.MaxAge:
 		return "stale_quote"
-	case s.BidCents == 0 || s.AskCents == 0:
+	case !s.BidPresent || !s.AskPresent:
 		return "missing_quote"
-	case s.BidCents < 0 || s.AskCents < 0:
+	case s.BidCents <= 0 || s.AskCents <= 0:
 		return "invalid_quote"
 	case s.BidCents > s.AskCents:
 		return "crossed_market"

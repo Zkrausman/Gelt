@@ -14,7 +14,7 @@ func syntheticLeg() (time.Time, offlinefixture.OptionSample, offlinefixture.Obse
 	asOf := time.Date(2026, 8, 19, 20, 5, 0, 1, time.FixedZone("fixture", -4*3600))
 	return asOf, offlinefixture.OptionSample{
 		Symbol: "FICT260821C00200000", QuoteAt: asOf.Add(-30 * time.Second),
-		BidCents: 100, AskCents: 105, IV: .25,
+		BidPresent: true, BidCents: 100, AskPresent: true, AskCents: 105, IV: .25,
 		Model: pricing.Result{
 			Price: 1.02, Delta: .48, Gamma: .03, Vega: 7, Theta: -41, Rho: .2,
 			GreeksAvailable: true,
@@ -57,8 +57,12 @@ func TestObserveOptionRejections(t *testing.T) {
 		{"no time", func(s *offlinefixture.OptionSample) { s.QuoteAt = time.Time{} }, "missing_quote_timestamp"},
 		{"future", func(s *offlinefixture.OptionSample) { s.QuoteAt = s.QuoteAt.Add(30*time.Second + 1) }, "future_quote"},
 		{"stale", func(s *offlinefixture.OptionSample) { s.QuoteAt = s.QuoteAt.Add(-time.Nanosecond) }, "stale_quote"},
-		{"no bid", func(s *offlinefixture.OptionSample) { s.BidCents = 0 }, "missing_quote"},
-		{"no ask", func(s *offlinefixture.OptionSample) { s.AskCents = 0 }, "missing_quote"},
+		{"absent bid", func(s *offlinefixture.OptionSample) { s.BidPresent, s.BidCents = false, 0 }, "missing_quote"},
+		{"absent ask", func(s *offlinefixture.OptionSample) { s.AskPresent, s.AskCents = false, 0 }, "missing_quote"},
+		{"unmarked bid", func(s *offlinefixture.OptionSample) { s.BidPresent = false }, "missing_quote"},
+		{"unmarked ask", func(s *offlinefixture.OptionSample) { s.AskPresent = false }, "missing_quote"},
+		{"zero bid", func(s *offlinefixture.OptionSample) { s.BidCents = 0 }, "invalid_quote"},
+		{"zero ask", func(s *offlinefixture.OptionSample) { s.AskCents = 0 }, "invalid_quote"},
 		{"negative", func(s *offlinefixture.OptionSample) { s.BidCents = math.MinInt64 }, "invalid_quote"},
 		{"crossed", func(s *offlinefixture.OptionSample) { s.BidCents = 106 }, "crossed_market"},
 		{"locked", func(s *offlinefixture.OptionSample) { s.BidCents = 105 }, "locked_market"},
@@ -78,6 +82,22 @@ func TestObserveOptionRejections(t *testing.T) {
 				t.Fatalf("got %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+func TestObserveOptionTimePrecedesQuotePresence(t *testing.T) {
+	asOf, sample, limits := syntheticLeg()
+	sample.BidCents = 0
+	for _, present := range []bool{false, true} {
+		sample.BidPresent = present
+		sample.QuoteAt = asOf.Add(-limits.MaxAge - time.Nanosecond)
+		if got := offlinefixture.ObserveOption(asOf, sample, limits); got.Usable() || got.Reason != "stale_quote" {
+			t.Fatalf("stale, bid present=%t: %+v", present, got)
+		}
+		sample.QuoteAt = asOf.Add(time.Nanosecond)
+		if got := offlinefixture.ObserveOption(asOf, sample, limits); got.Usable() || got.Reason != "future_quote" {
+			t.Fatalf("future, bid present=%t: %+v", present, got)
+		}
 	}
 }
 
