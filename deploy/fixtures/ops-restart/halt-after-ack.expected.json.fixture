@@ -1,0 +1,43 @@
+{
+  "schema": "ops-restart-receipt-v0",
+  "evidence": "SYNTHETIC_ONLY",
+  "execution": "UNEXECUTED",
+  "subject": {
+    "commit": "12d4468dd1f50f7ff85a00944041329918b2ff67",
+    "tree": "ca8af7c67d54882a6033d92898ec78f60c3c0c53",
+    "build": "NOT_BUILT"
+  },
+  "case_sha256": "e4328f8e1d69153a17ec7921cef1d14c01b462f410899c5a2002370744472875",
+  "case": "halt-after-ack",
+  "as_of": "2026-12-31T15:00:25.000Z",
+  "sources": [
+    "mock-supervisor",
+    "mock-store",
+    "mock-ledger",
+    "mock-control",
+    "mock-monitor"
+  ],
+  "prior_generation": 7,
+  "generation": 8,
+  "expected": "OPERATOR_HALT",
+  "observed_in_fixture": "OPERATOR_HALT",
+  "before_flat": true,
+  "after_flat": true,
+  "before_equity_usd": "10000.00",
+  "after_equity_usd": "10000.00",
+  "equity_change_usd": "0.00",
+  "operator_latched_at_reopen": true,
+  "clearance": "none",
+  "operator_latched_after": true,
+  "counters": {
+    "source": "mock-monitor",
+    "external_dispatches": 0,
+    "replays": 0,
+    "implicit_clears": 0,
+    "automatic_resumes": 0,
+    "credential_reads": 0,
+    "paid_micro_usd": 0
+  },
+  "provider_cap_evidence": "unavailable",
+  "admission": "CLOSED"
+}
