@@ -533,15 +533,22 @@ func TestAIBudgetAggregateAdmissionAtExactCapAndOneMicroOver(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		spent         int64
+		priorHeld     int64
 		wantAdmission bool
 		wantHeld      int64
 	}{
 		{name: "exact fit", spent: 89_999_880, wantAdmission: true, wantHeld: 120},
 		{name: "one micro over", spent: 89_999_881, wantAdmission: false, wantHeld: 0},
+		{name: "one micro over with existing hold", spent: 89_999_880, priorHeld: 1, wantAdmission: false, wantHeld: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			store := openBudgetStore(t, filepath.Join(t.TempDir(), "budget.db"))
+			store := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "budget.db"), "rwc")
 			seedSettledAIBudgetAmount(t, store, "settled-baseline", tc.spent, at)
+			if tc.priorHeld > 0 {
+				if err := store.reserveAIUsage(context.Background(), "prior-held", tc.priorHeld, at); err != nil {
+					t.Fatalf("seed synthetic outstanding hold: %v", err)
+				}
+			}
 			err := store.reserveAIUsage(context.Background(), "aggregate-attempt", 120, at)
 			if tc.wantAdmission && err != nil {
 				t.Fatalf("exact aggregate fit was denied: %v", err)
@@ -564,6 +571,9 @@ func TestAIBudgetAggregateAdmissionAtExactCapAndOneMicroOver(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantAttemptRows, wantReservations := 0, 1
+			if tc.priorHeld > 0 {
+				wantReservations++
+			}
 			if tc.wantAdmission {
 				wantAttemptRows, wantReservations = 1, 2
 			}
