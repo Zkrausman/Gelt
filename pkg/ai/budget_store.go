@@ -16,6 +16,8 @@ import (
 
 const aiGrossMonthlyLimitMicroUSD int64 = 90_000_000
 
+const aiUnquantifiedFallbackPersistenceTimeout = 2 * time.Second
+
 const (
 	aiUnquantifiedReasonCost       = "reported_cost_uncomputable"
 	aiUnquantifiedReasonUsageCount = "usage_count_out_of_range"
@@ -413,21 +415,27 @@ func (s *BudgetStore) recordUnquantifiedAIUsage(ctx context.Context, id string, 
 		}
 	}
 
-	statusResult, statusErr := s.db.ExecContext(ctx, `UPDATE ai_budget_reservations SET status = 'unknown' WHERE id = ? AND reserved_microusd = ? AND status IN ('reserved', 'unknown') AND actual_microusd IS NULL`, id, reservedMicroUSD)
-	if statusErr == nil {
-		statusErr = requireOneAIReservation(statusResult)
-	}
-	pauseResult, pauseErr := s.db.ExecContext(ctx, `UPDATE ai_budget_admission_state SET paused = 1 WHERE singleton = 1`)
+	// The global pause must commit before the reservation marker fallback. If
+	// this process stops between writes, a cold opener still sees the pause.
+	// Do not inherit a canceled request context for this safety persistence, but
+	// keep both writes within one bounded deadline.
+	fallbackCtx, cancelFallback := context.WithTimeout(context.Background(), aiUnquantifiedFallbackPersistenceTimeout)
+	defer cancelFallback()
+	pauseResult, pauseErr := s.db.ExecContext(fallbackCtx, `UPDATE ai_budget_admission_state SET paused = 1 WHERE singleton = 1`)
 	if pauseErr == nil {
 		pauseErr = requireOneAIReservation(pauseResult)
 	}
-	if pauseErr == nil {
-		if statusErr != nil {
-			return fmt.Errorf("reservation-scoped unquantified marker failed; durable global admission pause persisted and the original hold remains: %w", errors.Join(primaryErr, statusErr))
-		}
-		return fmt.Errorf("reservation-scoped unquantified marker failed; durable global admission pause persisted: %w", primaryErr)
+	if pauseErr != nil {
+		return fmt.Errorf("could not persist durable AI admission pause; admissions remain blocked only in this process and a process restart cannot be guaranteed to stay blocked: %w", errors.Join(primaryErr, pauseErr))
 	}
-	return fmt.Errorf("could not persist unquantified AI liability; admissions remain blocked only in this process and a process restart cannot be guaranteed to stay blocked: %w", errors.Join(primaryErr, statusErr, pauseErr))
+	statusResult, statusErr := s.db.ExecContext(fallbackCtx, `UPDATE ai_budget_reservations SET status = 'unknown' WHERE id = ? AND reserved_microusd = ? AND status IN ('reserved', 'unknown') AND actual_microusd IS NULL`, id, reservedMicroUSD)
+	if statusErr == nil {
+		statusErr = requireOneAIReservation(statusResult)
+	}
+	if statusErr != nil {
+		return fmt.Errorf("reservation-scoped unquantified marker failed; durable global admission pause persisted and the original hold remains: %w", errors.Join(primaryErr, statusErr))
+	}
+	return fmt.Errorf("reservation-scoped unquantified marker failed; durable global admission pause persisted: %w", primaryErr)
 }
 
 // markAIUsageUnknown retains the reservation when a request's outcome is uncertain.

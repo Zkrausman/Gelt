@@ -44,17 +44,24 @@ mode, broker access, orders, credential use, or paid API calls.
 - Missing, quoted, malformed, fractional/exponent, and otherwise unavailable
   usage remain ordinary unknown reservations without the unquantified latch or
   durable pause. Arbitrary transport failures also remain ordinary unknown
-  outcomes. If the reservation-latch transaction fails, a separate durable
-  global admission pause is attempted. If both writes fail, the database-keyed
-  in-process guard still blocks other handles in that process and the returned
-  error states restart protection is unproven. No automatic settlement or
-  release mechanism is added.
+  outcomes. If the reservation-latch transaction fails, fallback persistence
+  first commits a durable global admission pause, then marks the reservation
+  unknown using one fresh two-second context independent of request
+  cancellation. If the process stops between fallback writes, the original
+  reservation remains held and a cold process sees the pause before migration
+  or admission; it creates no January ledger row and dispatches no fake
+  request. If the durable pause write fails, the status write is skipped; the
+  database-keyed in-process guard blocks other handles in that process and the
+  returned error states restart protection is unproven. No automatic
+  settlement or release mechanism is added.
 - Focused regressions distinguish ordinary gross-cap exhaustion from a durable
   pause, require one fake attempt, reject retries before transport, exercise
   reservation identity/idempotence and conflicting persisted fields, verify
-  primary-write fallback and simultaneous-write failure, and check fresh
-  January admission against the validated SQLite fixture. Mixed oversized plus
-  missing/quoted/malformed counts remain ordinary unknown outcomes.
+  primary-write fallback, interruption between fallback writes, canceled
+  request context, and failed fallback-pause behavior, and check fresh January
+  admission against a read-only pre-migration inspection of the validated
+  SQLite fixture. Mixed oversized plus missing/quoted/malformed counts remain
+  ordinary unknown outcomes.
 - This slice does not add a CLI or wire the HTTP adapter to the real provider
   path. The compile-time provider-cap gate remains false. The existing
   `pkg/ai.Router`, `pkg/ai.NewRouter`, and `pkg/ai.AIResponse` API and the
@@ -84,8 +91,14 @@ intervening commit changed any of the seven approved paths.
 - Before the production fix, `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestReportedUsageCostOverflowHasDistinctClassification$' -v` exited 1: mixed oversized and missing/quoted counts were classified as token-count overflow before the opposite count was validated.
 - After the fix, the same focused parser command passed. `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID$' -v` passed, including fresh-process January denial, identity conflicts, durable fallback pause, and simultaneous persistence failure. The selected HTTP/parser command `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestHTTPMockPreservesUsageOnRejectedHTTPStatus)$' -v` passed.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` passed both pinned source lanes and reported that the legacy and fake HTTP network traces were empty. The earlier historical `1 unclassified` smoke receipts remain unresolved; this later clean receipt is not a diagnosis of those failures.
-- Initial draft head `38058e55e164affc0bcbf5c56db8a30dd7fbb0f5` hosted run `49314380141` stopped at lint before tests: gosec G101 treated the fixed reason string `token_count_unrepresentable` as a possible credential. The corrected reason is `usage_count_out_of_range`; no lint suppression was added. Corrected exact-head hosted CI is pending.
+- Initial draft head `38058e55e164affc0bcbf5c56db8a30dd7fbb0f5` hosted run `49314380141` stopped at lint before tests: gosec G101 treated the fixed reason string `token_count_unrepresentable` as a possible credential. The corrected reason is `usage_count_out_of_range`; no lint suppression was added. Prior head `b809cdeb6f78bf172e45a302098217965e397f44` hosted CI run `49314935594` passed but Astra blocked its fallback write order and missing pre-migration state check; corrected-head CI remains pending.
 - `git diff --check` passed. Full package/race/vet/build checks were not run locally; exact-head hosted CI and independent review are still required.
+
+## Astra fallback repair verification (2026-12-14)
+
+- Initial reruns exposed two mismatches between test request IDs and the fixed child-fixture reservation ID. Both fixtures were corrected to use the fixed identity; no production change was needed for those test failures.
+- After the final fallback-order change, focused verification on the corrected source tree used Go 1.26.8: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause)$' -v` passed. It includes the interrupted-between-writes child, canceled-request fallback, and process-only hold when the fallback pause fails.
+- The strict smoke passed both lanes on the source revision before the final fallback-pause short-circuit, but the exact latest source attempt did not certify: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` rejected one sanitized trace event in the legacy lane (`status_source=strace`, `exit_status=0`, `trace_state=nonempty`, `unclassified_shape_other_lt32 1`). The script stopped before reporting the fake HTTP lane. No trace allowlist was changed and no clean rerun is being counted as a diagnosis. `git diff --check` passed. Corrected-head hosted CI and fresh exact-head Astra review remain pending; strict smoke certification is blocked by this unclassified event. No full local race suite was run.
 
 No provider call, key access, broker call, order, paid API, service activation,
 or deployment occurred.

@@ -62,6 +62,7 @@ const (
 	unquantifiedChildIdentityEnv = "GELT_TEST_AI_UNQUANTIFIED_FIXTURE_ID"
 	unquantifiedChildLatch       = "fixed-january-reservation-latch-check"
 	unquantifiedChildFallback    = "fixed-january-global-pause-check"
+	unquantifiedChildInterrupted = "fixed-january-pause-before-status-check"
 )
 
 type b03MockTransport struct {
@@ -767,7 +768,7 @@ func TestAdapterAggregateCapAllowsExactFitThenRejectsWithoutDispatch(t *testing.
 
 func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T) {
 	if scenario := os.Getenv(unquantifiedChildModeEnv); scenario != "" {
-		if scenario != unquantifiedChildLatch && scenario != unquantifiedChildFallback {
+		if scenario != unquantifiedChildLatch && scenario != unquantifiedChildFallback && scenario != unquantifiedChildInterrupted {
 			t.Fatal("unsupported fixed unquantified child scenario")
 		}
 		runUnquantifiedJanuaryChild(t, scenario, os.Getenv(unquantifiedChildDirEnv), os.Getenv(unquantifiedChildIdentityEnv))
@@ -854,7 +855,13 @@ func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T)
 	t.Run("primary latch failure persists global fallback pause", func(t *testing.T) {
 		testUnquantifiedPrimaryFailureFallback(t)
 	})
-	t.Run("simultaneous persistence failures hold this process and report restart uncertainty", func(t *testing.T) {
+	t.Run("fallback pause survives interruption before reservation marker", func(t *testing.T) {
+		testUnquantifiedFallbackInterruptedBetweenWrites(t)
+	})
+	t.Run("fallback persistence ignores canceled request context", func(t *testing.T) {
+		testUnquantifiedFallbackWithCanceledRequestContext(t)
+	})
+	t.Run("failed fallback pause holds this process and reports restart uncertainty", func(t *testing.T) {
 		testUnquantifiedSimultaneousPersistenceFailure(t)
 	})
 }
@@ -930,6 +937,92 @@ func testUnquantifiedPrimaryFailureFallback(t *testing.T) {
 	invokeUnquantifiedJanuaryChild(t, directory, identity, unquantifiedChildFallback)
 }
 
+func testUnquantifiedFallbackInterruptedBetweenWrites(t *testing.T) {
+	t.Helper()
+	december := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	store, closeStore, directory, _ := newUnquantifiedFixtureStore(t)
+	for _, trigger := range []string{
+		`CREATE TRIGGER fail_unquantified_latch BEFORE INSERT ON ai_budget_unquantified_latches BEGIN SELECT RAISE(ABORT, 'synthetic latch write failure'); END`,
+		`CREATE TRIGGER fail_unquantified_status_after_pause BEFORE UPDATE ON ai_budget_reservations WHEN NEW.status = 'unknown' AND (SELECT paused FROM ai_budget_admission_state WHERE singleton = 1) = 1 BEGIN SELECT RAISE(ABORT, 'synthetic interruption after global pause'); END`,
+	} {
+		if _, err := store.db.Exec(trigger); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot := graderSnapshot(december)
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &scriptedMockTransport{err: errResponsesUsageTokenUnrepresentable}
+	adapter := newMockAdapter(transport, store, unquantifiedTestRateCard())
+	adapter.now = func() time.Time { return december }
+	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "unquantified-december")
+	if !errors.Is(evalErr, errResponsesUsageTokenUnrepresentable) || !strings.Contains(evalErr.Error(), "durable global admission pause persisted") || result.Proposal.Action != "" || transport.calls.Load() != 1 {
+		t.Fatalf("interrupted fallback result=%+v calls=%d error=%v", result, transport.calls.Load(), evalErr)
+	}
+	assertUnquantifiedFallbackState(t, store, "reserved", 1)
+	if err := closeStore(); err != nil {
+		t.Fatal(err)
+	}
+	identity := writeKnownOverrunFixtureIdentity(t, directory)
+	invokeUnquantifiedJanuaryChild(t, directory, identity, unquantifiedChildInterrupted)
+}
+
+func testUnquantifiedFallbackWithCanceledRequestContext(t *testing.T) {
+	t.Helper()
+	december := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	store, closeStore, directory, _ := newUnquantifiedFixtureStore(t)
+	if _, err := store.db.Exec(`CREATE TRIGGER fail_unquantified_latch BEFORE INSERT ON ai_budget_unquantified_latches BEGIN SELECT RAISE(ABORT, 'synthetic latch write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := graderSnapshot(december)
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestCtx, cancelRequest := context.WithCancel(context.Background())
+	defer cancelRequest()
+	transport := &scriptedMockTransport{
+		err:        errResponsesUsageCostUncomputable,
+		beforeCall: cancelRequest,
+	}
+	adapter := newMockAdapter(transport, store, unquantifiedTestRateCard())
+	adapter.now = func() time.Time { return december }
+	result, evalErr := adapter.Evaluate(requestCtx, session, snapshot, "unquantified-december")
+	if requestCtx.Err() != context.Canceled {
+		t.Fatal("synthetic transport did not cancel the request context")
+	}
+	if !errors.Is(evalErr, errResponsesUsageCostUncomputable) || !strings.Contains(evalErr.Error(), "durable global admission pause persisted") || result.Proposal.Action != "" || transport.calls.Load() != 1 {
+		t.Fatalf("canceled-context fallback result=%+v calls=%d error=%v", result, transport.calls.Load(), evalErr)
+	}
+	assertUnquantifiedReservation(t, store, result.ReservationID, december, 1, "")
+	if err := closeStore(); err != nil {
+		t.Fatal(err)
+	}
+	identity := writeKnownOverrunFixtureIdentity(t, directory)
+	invokeUnquantifiedJanuaryChild(t, directory, identity, unquantifiedChildFallback)
+}
+
+func assertUnquantifiedFallbackState(t *testing.T, store *BudgetStore, wantStatus string, wantPaused int64) {
+	t.Helper()
+	var month, status string
+	var actual sql.NullInt64
+	var reserved, spent, held, paused, receipts, latchCount int64
+	err := store.db.QueryRow(`SELECT r.month, r.status, r.reserved_microusd, r.actual_microusd,
+		b.spent_microusd, b.reserved_microusd, s.paused,
+		(SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = r.id),
+		(SELECT COUNT(*) FROM ai_budget_unquantified_latches WHERE reservation_id = r.id)
+		FROM ai_budget_reservations r JOIN ai_monthly_budget b ON b.month = r.month
+		CROSS JOIN ai_budget_admission_state s WHERE r.id = 'unquantified-december'`).Scan(&month, &status, &reserved, &actual, &spent, &held, &paused, &receipts, &latchCount)
+	if err != nil {
+		t.Fatalf("read fallback state: %v", err)
+	}
+	if month != "2026-12" || status != wantStatus || reserved != 101 || actual.Valid || spent != 0 || held != 101 || paused != wantPaused || receipts != 0 || latchCount != 0 {
+		t.Fatalf("fallback state month/status/reserved/actual/spent/held/paused/receipts/latches=%s/%s/%d/%v/%d/%d/%d/%d/%d", month, status, reserved, actual, spent, held, paused, receipts, latchCount)
+	}
+}
+
 func testUnquantifiedSimultaneousPersistenceFailure(t *testing.T) {
 	t.Helper()
 	december := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
@@ -950,11 +1043,11 @@ func testUnquantifiedSimultaneousPersistenceFailure(t *testing.T) {
 	firstTransport := &scriptedMockTransport{err: errResponsesUsageCostUncomputable}
 	adapter := newMockAdapter(firstTransport, store, unquantifiedTestRateCard())
 	adapter.now = func() time.Time { return december }
-	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "unquantified-write-failure")
+	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "unquantified-december")
 	if !errors.Is(evalErr, errResponsesUsageCostUncomputable) || !strings.Contains(evalErr.Error(), "process restart cannot be guaranteed") || result.Proposal.Action != "" || firstTransport.calls.Load() != 1 {
 		t.Fatalf("simultaneous write failure result=%+v calls=%d error=%v", result, firstTransport.calls.Load(), evalErr)
 	}
-	assertUnquantifiedReservation(t, store, result.ReservationID, december, 0, "")
+	assertUnquantifiedFallbackState(t, store, "reserved", 0)
 	var latches int
 	if err := store.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_unquantified_latches`).Scan(&latches); err != nil || latches != 0 {
 		t.Fatalf("failed writes left %d durable latches: %v", latches, err)
@@ -1017,7 +1110,7 @@ func assertUnquantifiedReservation(t *testing.T, store *BudgetStore, id string, 
 
 func invokeUnquantifiedJanuaryChild(t *testing.T, directory, identity, scenario string) {
 	t.Helper()
-	if scenario != unquantifiedChildLatch && scenario != unquantifiedChildFallback {
+	if scenario != unquantifiedChildLatch && scenario != unquantifiedChildFallback && scenario != unquantifiedChildInterrupted {
 		t.Fatal("unsupported fixed January child scenario")
 	}
 	executable, err := os.Executable()
@@ -1042,9 +1135,14 @@ func invokeUnquantifiedJanuaryChild(t *testing.T, directory, identity, scenario 
 
 func runUnquantifiedJanuaryChild(t *testing.T, scenario, directory, identity string) {
 	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	path, err := validateKnownOverrunChildFixture(directory, identity)
 	if err != nil {
 		t.Fatalf("fixed January child rejected validated fixture: %v", err)
+	}
+	if err := verifyUnquantifiedJanuaryFixtureReadOnly(ctx, path, scenario); err != nil {
+		t.Fatalf("fixed January child read-only persisted-state preflight failed: %v", err)
 	}
 	dsn, err := knownOverrunSQLiteDSN(path, "rw")
 	if err != nil {
@@ -1068,7 +1166,7 @@ func runUnquantifiedJanuaryChild(t *testing.T, scenario, directory, identity str
 		t.Fatal(err)
 	}
 	wantLatchCount := 1
-	if scenario == unquantifiedChildFallback {
+	if scenario != unquantifiedChildLatch {
 		wantLatchCount = 0
 	}
 	if latchCount != wantLatchCount {
@@ -1107,10 +1205,65 @@ func runUnquantifiedJanuaryChild(t *testing.T, scenario, directory, identity str
 			t.Fatal(err)
 		}
 	}
-	if decemberStatus != "unknown" || decemberActual.Valid || decemberReserved != 101 || decemberSpent != 0 || decemberHeld != 101 || januaryBudgets != 0 || januaryReservations != 0 || receipts != 0 {
+	wantStatus := "unknown"
+	if scenario == unquantifiedChildInterrupted {
+		wantStatus = "reserved"
+	}
+	if decemberStatus != wantStatus || decemberActual.Valid || decemberReserved != 101 || decemberSpent != 0 || decemberHeld != 101 || januaryBudgets != 0 || januaryReservations != 0 || receipts != 0 {
 		t.Fatalf("January child changed ledger: December=%s/%v/%d/%d/%d January rows=%d/%d receipts=%d", decemberStatus, decemberActual, decemberReserved, decemberSpent, decemberHeld, januaryBudgets, januaryReservations, receipts)
 	}
 	t.Log("fixed January child denied admission before mock")
+}
+
+func verifyUnquantifiedJanuaryFixtureReadOnly(ctx context.Context, path, scenario string) (resultErr error) {
+	dsn, err := knownOverrunSQLiteDSN(path, "ro")
+	if err != nil {
+		return fmt.Errorf("build read-only unquantified fixture URI: %w", err)
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return fmt.Errorf("open unquantified fixture read-only: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			resultErr = errors.Join(resultErr, fmt.Errorf("close unquantified fixture preflight: %w", closeErr))
+		}
+	}()
+	if err := db.PingContext(ctx); err != nil {
+		return fmt.Errorf("read unquantified fixture: %w", err)
+	}
+	var month, status string
+	var actual sql.NullInt64
+	var reserved, spent, held, paused, receipts, latches, januaryBudgets, januaryReservations int64
+	err = db.QueryRowContext(ctx, `SELECT r.month, r.status, r.reserved_microusd, r.actual_microusd,
+		b.spent_microusd, b.reserved_microusd, state.paused,
+		(SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = r.id),
+		(SELECT COUNT(*) FROM ai_budget_unquantified_latches WHERE reservation_id = r.id),
+		(SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'),
+		(SELECT COUNT(*) FROM ai_budget_reservations WHERE month = '2027-01')
+		FROM ai_budget_reservations r
+		JOIN ai_monthly_budget b ON b.month = r.month
+		JOIN ai_budget_admission_state state ON state.singleton = 1
+		WHERE r.id = 'unquantified-december'`).Scan(&month, &status, &reserved, &actual, &spent, &held, &paused, &receipts, &latches, &januaryBudgets, &januaryReservations)
+	if err != nil {
+		return fmt.Errorf("read persisted unquantified fixture state: %w", err)
+	}
+	wantStatus := "unknown"
+	if scenario == unquantifiedChildInterrupted {
+		wantStatus = "reserved"
+	}
+	wantLatches := int64(0)
+	if scenario == unquantifiedChildLatch {
+		wantLatches = 1
+	}
+	if scenario != unquantifiedChildLatch && scenario != unquantifiedChildFallback && scenario != unquantifiedChildInterrupted {
+		return errors.New("unsupported fixed January child scenario")
+	}
+	if month != "2026-12" || status != wantStatus || reserved != 101 || actual.Valid || spent != 0 || held != 101 || paused != 1 || receipts != 0 || latches != wantLatches || januaryBudgets != 0 || januaryReservations != 0 {
+		return fmt.Errorf("unexpected pre-migration liability: month=%s status=%s reserved=%d actual=%v spent=%d held=%d paused=%d receipts=%d latches=%d january=%d/%d", month, status, reserved, actual, spent, held, paused, receipts, latches, januaryBudgets, januaryReservations)
+	}
+	return nil
 }
 
 func mustKnownOverrunSQLiteDSN(t *testing.T, path, mode string) string {
