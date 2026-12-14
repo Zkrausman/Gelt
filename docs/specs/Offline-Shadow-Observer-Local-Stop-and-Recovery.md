@@ -24,6 +24,8 @@ deployment.
 - Completion compares its captured generation and publishes synthetic evidence
   in one critical section. A completion from an older generation, or any
   completion after stop, is rejected without publication.
+- A completion presented with the stopped generation is rejected as well, so
+  the stop latch is tested independently of the generation mismatch.
 - Once stopped, new reads are rejected and late completion cannot clear the
   stopped state.
 - The tests use an in-memory control and fixed synthetic strings. The fake read
@@ -64,3 +66,7 @@ deployment.
   independent reviewer also requested explicit regressions for generation
   advancement and mismatched-generation rejection. This revision uses
   `sync.RWMutex`, asserts both cases, and requires fresh exact-head reviews.
+- Independent and adversarial reviews of the rebased candidate were CLEAN with
+  no blocker/high findings. The adversarial review suggested one extra
+  regression for a completion presenting the stopped generation; this revision
+  adds that assertion and requires fresh exact-head reviews.

@@ -33,6 +33,9 @@ func TestLateReadCompletionAfterStopIsNotPublished(t *testing.T) {
 	if stopAck <= readGeneration {
 		t.Fatalf("stop did not advance the read generation: read=%d ack=%d", readGeneration, stopAck)
 	}
+	if c.complete(stopAck, "stopped-generation evidence") {
+		t.Fatal("completion using the stopped generation was accepted")
+	}
 	if len(committed.publications) != 0 {
 		t.Fatalf("read published before its held completion was released: %#v", committed.publications)
 	}
