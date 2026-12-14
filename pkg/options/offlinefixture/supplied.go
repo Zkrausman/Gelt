@@ -17,11 +17,13 @@ type OptionSelection struct {
 
 // SuppliedOption repeats the selection independently, even for a missing
 // symbol. Empty Bid or Ask means absent. "0" is a present price.
+// ReceivedAt is when the caller received the snapshot. TradeAt is optional
+// context from that snapshot and never substitutes for QuoteAt.
 type SuppliedOption struct {
-	Selection              OptionSelection
-	Returned, QuotePresent bool
-	QuoteAt                time.Time
-	Bid, Ask               string
+	Selection                    OptionSelection
+	Returned, QuotePresent       bool
+	QuoteAt, TradeAt, ReceivedAt time.Time
+	Bid, Ask                     string
 }
 
 // PriceEvidence preserves a bounded USD-per-share number and its exact cents.
@@ -37,6 +39,7 @@ type PriceEvidence struct {
 type QuoteEvidence struct {
 	Selection                   OptionSelection
 	SlotUTC, QuoteUTC           time.Time
+	TradeUTC, ReceivedUTC       time.Time
 	Bid, Ask                    PriceEvidence
 	Rights, Calendar, Analytics string
 	Reason                      string
@@ -67,6 +70,8 @@ func AdaptSuppliedOption(want OptionSelection, row SuppliedOption, limits Observ
 		out.Reason = "missing_quote"
 	default:
 		out.QuoteUTC = row.QuoteAt.UTC()
+		out.TradeUTC = row.TradeAt.UTC()
+		out.ReceivedUTC = row.ReceivedAt.UTC()
 		bid, bidOK := exactPrice(row.Bid)
 		ask, askOK := exactPrice(row.Ask)
 		if !bidOK || !askOK {
@@ -78,7 +83,21 @@ func AdaptSuppliedOption(want OptionSelection, row SuppliedOption, limits Observ
 			BidPresent: bid.Lexeme != "", BidCents: bid.Cents,
 			AskPresent: ask.Lexeme != "", AskCents: ask.Cents,
 		}, limits)
-		if out.Reason == "" {
+		if out.Reason != "" {
+			return out
+		}
+		// The quote event sets age. The receipt only bounds what could
+		// have been known at the selected instant.
+		switch {
+		case out.ReceivedUTC.IsZero():
+			out.Reason = "missing_receipt"
+		case out.ReceivedUTC.After(want.AsOf):
+			out.Reason = "future_receipt"
+		case out.QuoteUTC.After(out.ReceivedUTC):
+			out.Reason = "quote_after_receipt"
+		case !out.TradeUTC.IsZero() && out.TradeUTC.After(out.ReceivedUTC):
+			out.Reason = "trade_after_receipt"
+		default:
 			out.Reason = "quote_only"
 		}
 	}

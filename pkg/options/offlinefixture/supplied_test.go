@@ -12,7 +12,7 @@ import (
 func suppliedVLeg(leg vLeg, asOf time.Time, bid, ask string) offlinefixture.SuppliedOption {
 	return offlinefixture.SuppliedOption{
 		Selection: offlinefixture.OptionSelection{Symbol: leg.Symbol, Source: "synthetic", AsOf: asOf},
-		Returned:  true, QuotePresent: true, QuoteAt: leg.QuoteAt, Bid: bid, Ask: ask,
+		Returned:  true, QuotePresent: true, QuoteAt: leg.QuoteAt, ReceivedAt: asOf, Bid: bid, Ask: ask,
 	}
 }
 
@@ -32,6 +32,7 @@ func TestSuppliedOptionSyntheticV(t *testing.T) {
 		row := suppliedVLeg(*leg, v.asOf.In(time.FixedZone("fixture", -4*3600)), tc.bid, tc.ask)
 		got := offlinefixture.AdaptSuppliedOption(want, row, v.limits)
 		if got.Reason != "quote_only" || got.Selection != want || got.QuoteUTC != leg.QuoteAt.UTC() ||
+			got.ReceivedUTC != v.asOf || !got.TradeUTC.IsZero() ||
 			got.SlotUTC != v.asOf.Truncate(5*time.Minute) || got.Rights != "unknown" ||
 			got.Calendar != "unknown" || got.Analytics != "unknown" ||
 			got.Bid.Lexeme != tc.bid || got.Ask.Lexeme != tc.ask ||
@@ -116,6 +117,52 @@ func TestSuppliedOptionBindings(t *testing.T) {
 				t.Fatalf("lost side presence: %+v", got)
 			}
 		})
+	}
+}
+
+func TestSuppliedOptionSnapshotTiming(t *testing.T) {
+	v := syntheticV()
+	base := suppliedVLeg(v.long, v.asOf, "0.98", "1.03")
+	base.Selection.Source = "opra"
+	base.TradeAt = v.asOf.In(time.FixedZone("fixture", -4*3600))
+	for _, tc := range []struct {
+		name string
+		edit func(*offlinefixture.SuppliedOption)
+		want string
+	}{
+		{"trade at receipt", func(r *offlinefixture.SuppliedOption) { r.ReceivedAt = r.TradeAt }, "quote_only"},
+		{"fresh trade stale quote", func(r *offlinefixture.SuppliedOption) { r.QuoteAt = r.QuoteAt.Add(-time.Nanosecond) }, "stale_quote"},
+		{"trade without quote time", func(r *offlinefixture.SuppliedOption) { r.QuoteAt = time.Time{} }, "missing_quote_timestamp"},
+		{"missing receipt", func(r *offlinefixture.SuppliedOption) { r.ReceivedAt = time.Time{} }, "missing_receipt"},
+		{"future receipt", func(r *offlinefixture.SuppliedOption) { r.ReceivedAt = v.asOf.Add(time.Nanosecond) }, "future_receipt"},
+		{"quote after receipt", func(r *offlinefixture.SuppliedOption) {
+			r.TradeAt = time.Time{}
+			r.ReceivedAt = r.QuoteAt.Add(-time.Nanosecond)
+		}, "quote_after_receipt"},
+		{"trade after receipt", func(r *offlinefixture.SuppliedOption) { r.ReceivedAt = v.asOf.Add(-time.Nanosecond) }, "trade_after_receipt"},
+		{"old trade timely quote", func(r *offlinefixture.SuppliedOption) {
+			r.TradeAt = r.QuoteAt.Add(-time.Hour)
+			r.ReceivedAt = r.QuoteAt
+		}, "quote_only"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := base
+			tc.edit(&row)
+			got := offlinefixture.AdaptSuppliedOption(base.Selection, row, v.limits)
+			if got.Reason != tc.want || got.QuoteUTC != row.QuoteAt.UTC() ||
+				got.TradeUTC != row.TradeAt.UTC() || got.ReceivedUTC != row.ReceivedAt.UTC() ||
+				got.Rights != "unknown" || got.Calendar != "unknown" || got.Analytics != "unknown" {
+				t.Fatalf("got %+v, want %s with separate snapshot times", got, tc.want)
+			}
+		})
+	}
+
+	indicative := base
+	indicative.Selection.Source = "indicative"
+	got := offlinefixture.AdaptSuppliedOption(base.Selection, indicative, v.limits)
+	if got.Reason != "selection_mismatch" || got.Rights != "unknown" || !got.QuoteUTC.IsZero() ||
+		!got.TradeUTC.IsZero() || !got.ReceivedUTC.IsZero() || got.Bid.Lexeme != "" || got.Ask.Lexeme != "" {
+		t.Fatalf("indicative snapshot leaked into OPRA evidence: %+v", got)
 	}
 }
 

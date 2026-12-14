@@ -1,7 +1,7 @@
 ---
 type: Specification
 title: Offline option fixtures, supplied quote evidence and protected put-credit checks
-timestamp: 2026-12-14T03:23:00Z
+timestamp: 2026-12-14T07:23:24Z
 status: offline-fixture-candidate
 execution_enabled: false
 ---
@@ -218,17 +218,25 @@ state and supplies no quote size, IV, Greeks, fill or premium.
    slots alone is insufficient.
 2. A selection mismatch, unreturned symbol or absent quote yields
    `selection_mismatch`, `missing_symbol` or `missing_quote`, respectively.
-   None carries prices or a quote timestamp from the rejected row.
+   None carries prices or timestamps from the rejected row.
 3. Empty side strings denote absence. A supplied zero retains its spelling
    and fails the positive-price check. Nonempty strings must be JSON numbers
    of at most 48 bytes with exponents in [−32, 32]. Exact rational conversion
    must produce nonnegative whole cents fitting a signed 64-bit integer.
    Invalid syntax, overflow or fractional cents reject the pair as
    `invalid_price` without retaining either price. No rounding occurs.
-4. For a parsed pair, preserve the original price strings and cents, exact
-   UTC quote time, expected selection in UTC and UTC slot. Apply the same
+4. For a bound, present quote, record the quote, optional trade and receipt
+   times in UTC before parsing prices. For a parsed pair, preserve the price
+   strings and cents, expected selection in UTC and UTC slot. Apply the same
    timestamp, presence, price and spread checks as `ObserveOption`. Retained
    values can accompany a rejection, so consumers must inspect the reason.
+5. Only after the quote passes, require `QuoteAt <= ReceivedAt <= AsOf`.
+   A missing receipt gives `missing_receipt`, a later-than-as-of receipt
+   gives `future_receipt`, and a quote later than receipt gives
+   `quote_after_receipt`. A zero `TradeAt` denotes no trade timestamp.
+   A supplied trade later than receipt gives `trade_after_receipt`.
+   Age is measured from the quote event alone. Neither a new trade nor
+   a new receipt can refresh the quote. No independent trade age is required.
 
 The synthetic V test adapts both requested puts independently. Quote values
 alone fail `ObserveOption` with `missing_greeks`. Only the test supplies the
@@ -236,7 +244,7 @@ existing fictional IV and model values separately, then checks the original
 V payoff bounds using its separate premiums. V remains inactive. No strategy,
 provider client, journal or order path consumes these results.
 
-### Adapter completion evidence
+### Historical adapter completion evidence for #261
 
 Relative to `34a786ed946d0aa90ff8ad8bdcebb4f84f695370`, the changes are
 confined to four files.
@@ -259,6 +267,35 @@ GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture
 
 The frontmatter parsed with execution disabled. The diff check against
 the base above passed. Exact-source CI and review are separate gates.
+
+### Snapshot timing completion report
+
+Relative to `c2caabc10dcef076b55497f8442f5dcea3399bca`, the change covers
+three files.
+
+- `pkg/options/offlinefixture/supplied.go` adds required receipt and optional
+  trade timestamps to the supplied quote contract and UTC evidence. Callers
+  omitting receipt can no longer obtain `quote_only`. The selection source
+  is the requested feed. An indicative row cannot satisfy an OPRA request,
+  and even a matching OPRA declaration leaves rights unknown.
+- `pkg/options/offlinefixture/supplied_test.go` reuses the synthetic V leg
+  and tests receipt ordering, missing and stale quotes with a fresh trade,
+  a timely quote with an old trade, and indicative substitution.
+- `docs/specs/Offline-Synthetic-Options-Validation.md` records these limits.
+
+With only the new fields and regression in place, invalid receipt ordering
+still returned `quote_only`. After the checks were added, both commands
+passed on Linux with Go 1.26.8.
+
+```sh
+GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture -run '^TestSuppliedOptionSnapshotTiming$' -v
+GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture
+```
+
+PyYAML parsed the frontmatter with execution disabled. The base diff
+passed `git diff --check`. These checks establish only the consistency of
+injected times. They cannot verify provenance, detect replay across calls
+or establish real feed access. Hosted CI and independent review are separate.
 
 ## Remaining gaps
 
