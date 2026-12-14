@@ -14,14 +14,14 @@ fi
 repo_root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 cd "$repo_root/pkg/ai"
 
-expected_go_files='budget_store.go decision_grade.go evaluation.go orchestrator.go responses_boundary.go strict_json.go usage_evidence.go'
+expected_go_files='budget_store.go decision_grade.go evaluation.go orchestrator.go responses_boundary.go responses_http_transport.go strict_json.go usage_evidence.go'
 actual_go_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .GoFiles " "}}' .)
 if [ "$actual_go_files" != "$expected_go_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai source inventory changed; review the isolated source list' >&2
 	exit 2
 fi
 
-expected_test_files='budget_store_test.go decision_input_timestamp_test.go responses_boundary_test.go unsettled_known_overrun_test.go'
+expected_test_files='budget_store_test.go decision_input_timestamp_test.go responses_boundary_test.go responses_http_transport_test.go unsettled_known_overrun_test.go'
 actual_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .TestGoFiles " "}}' .)
 if [ "$actual_test_files" != "$expected_test_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai test inventory changed; review the isolated source list' >&2
@@ -35,6 +35,9 @@ if [ "$actual_external_test_files" != "$expected_external_test_files" ]; then
 	exit 2
 fi
 
+# The Responses HTTP transport and its fake-only tests are inventoried above
+# but stay outside this legacy no-network source set. Their focused tests run
+# separately and inject fake RoundTrippers.
 set -- \
 	budget_store.go \
 	responses_boundary.go \
