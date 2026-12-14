@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -45,9 +47,10 @@ type Snapshot struct {
 	CampaignHeldMicroUSD  int64
 }
 
-func OpenStore(dsn string) (*Store, error) {
-	if strings.TrimSpace(dsn) == "" {
-		return nil, errors.New("synthetic ledger path is required")
+func OpenStore(path string) (*Store, error) {
+	dsn, err := sqliteURIForPath(path)
+	if err != nil {
+		return nil, err
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -68,6 +71,18 @@ func OpenStore(dsn string) (*Store, error) {
 		return nil, fmt.Errorf("initialize synthetic ledger: %w", err)
 	}
 	return store, nil
+}
+
+func sqliteURIForPath(path string) (string, error) {
+	if strings.TrimSpace(path) == "" {
+		return "", errors.New("synthetic ledger path is required")
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", fmt.Errorf("resolve synthetic ledger path: %w", err)
+	}
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(absolute), RawQuery: "mode=rwc"}
+	return uri.String(), nil
 }
 
 func (s *Store) migrate() error {

@@ -1,9 +1,13 @@
 package aismoke
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -114,5 +118,81 @@ func TestSettlementCannotInventOverReservationUsage(t *testing.T) {
 	if reservation.Status != "reserved" || reservation.ActualMicroUSD != nil ||
 		snapshot.MonthlySpentMicroUSD != 0 || snapshot.MonthlyHeldMicroUSD != 100 {
 		t.Fatalf("over-reservation liability state=%+v snapshot=%+v", reservation, snapshot)
+	}
+}
+
+func TestOpenStoreEscapesQuestionMarkInPath(t *testing.T) {
+	root := t.TempDir()
+	sentinelPath := filepath.Join(root, "ledger")
+	sentinel, err := sql.Open("sqlite", sentinelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sentinel.Exec(`CREATE TABLE sentinel (value TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sentinel.Exec(`INSERT INTO sentinel(value) VALUES ('unchanged')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := sentinel.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(sentinelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateDir := filepath.Join(root, "ledger?private")
+	if err := os.Mkdir(privateDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ledgerPath := filepath.Join(privateDir, "smoke.sqlite")
+	uri, err := sqliteURIForPath(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(uri, "%3F") {
+		t.Fatalf("SQLite URI did not escape path query marker")
+	}
+	store, err := OpenStore(ledgerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(ledgerPath); err != nil {
+		t.Fatalf("intended ledger was not created: %v", err)
+	}
+	after, err := os.ReadFile(sentinelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("sibling sentinel database changed while opening question-mark path")
+	}
+}
+
+func TestMonthlyLimitDenialRollsBackCampaignReservation(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)
+	store, _ := openTestStore(t)
+	month := at.UTC().Format("2006-01")
+	if _, err := store.db.Exec(`INSERT INTO smoke_monthly_budget(month, spent_microusd, held_microusd)
+		VALUES (?, ?, 0)`, month, MonthlyCapMicroUSD); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Reserve(ctx, "over-monthly-cap", 1, at); !errors.Is(err, ErrMonthlyCapExceeded) {
+		t.Fatalf("monthly cap error=%v", err)
+	}
+	snapshot, err := store.Snapshot(ctx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.MonthlySpentMicroUSD != MonthlyCapMicroUSD || snapshot.MonthlyHeldMicroUSD != 0 ||
+		snapshot.CampaignSpentMicroUSD != 0 || snapshot.CampaignHeldMicroUSD != 0 {
+		t.Fatalf("monthly denial did not roll back campaign hold: %+v", snapshot)
+	}
+	if _, err := store.Reservation(ctx, "over-monthly-cap"); !errors.Is(err, ErrReservationNotFound) {
+		t.Fatalf("denied monthly reservation lookup error=%v", err)
 	}
 }

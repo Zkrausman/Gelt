@@ -29,6 +29,9 @@ func ParseResponsesResponse(body []byte) (ResponseEvidence, error) {
 	if len(body) == 0 || len(body) > maxSyntheticResponseBytes {
 		return ResponseEvidence{}, ErrUsageEvidenceUnavailable
 	}
+	if err := rejectAmbiguousResponseKeys(body); err != nil {
+		return ResponseEvidence{}, ErrUsageEvidenceUnavailable
+	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	var envelope struct {
 		Status            string `json:"status"`
@@ -74,6 +77,83 @@ func ParseResponsesResponse(body []byte) (ResponseEvidence, error) {
 	evidence.UsageKnown = true
 	evidence.ReportedCostMicroUSD = inputCost + outputCost
 	return evidence, nil
+}
+
+func rejectAmbiguousResponseKeys(body []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	if err := scanJSONValue(decoder, 0); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return ErrUsageEvidenceUnavailable
+	}
+	return nil
+}
+
+func scanJSONValue(decoder *json.Decoder, depth int) error {
+	if depth > 64 {
+		return ErrUsageEvidenceUnavailable
+	}
+	token, err := decoder.Token()
+	if err != nil {
+		return ErrUsageEvidenceUnavailable
+	}
+	delimiter, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	switch delimiter {
+	case '{':
+		seen := make(map[string]struct{})
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return ErrUsageEvidenceUnavailable
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return ErrUsageEvidenceUnavailable
+			}
+			folded := strings.ToLower(key)
+			if canonical, known := canonicalResponseKey(key); known && key != canonical {
+				return ErrUsageEvidenceUnavailable
+			}
+			if _, duplicate := seen[folded]; duplicate {
+				return ErrUsageEvidenceUnavailable
+			}
+			seen[folded] = struct{}{}
+			if err := scanJSONValue(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim('}') {
+			return ErrUsageEvidenceUnavailable
+		}
+	case '[':
+		for decoder.More() {
+			if err := scanJSONValue(decoder, depth+1); err != nil {
+				return err
+			}
+		}
+		closing, err := decoder.Token()
+		if err != nil || closing != json.Delim(']') {
+			return ErrUsageEvidenceUnavailable
+		}
+	default:
+		return ErrUsageEvidenceUnavailable
+	}
+	return nil
+}
+
+func canonicalResponseKey(key string) (string, bool) {
+	for _, canonical := range []string{"status", "incomplete_details", "reason", "usage", "input_tokens", "output_tokens"} {
+		if strings.EqualFold(key, canonical) {
+			return canonical, true
+		}
+	}
+	return "", false
 }
 
 func parseTokenInteger(raw json.RawMessage) (int64, error) {

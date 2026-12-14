@@ -151,3 +151,61 @@ func TestKnownUsageAboveReservationRetainsLiability(t *testing.T) {
 		t.Fatalf("over-reservation liability=%+v reservation=%+v snapshot=%+v calls=%d", outcome, reservation, snapshot, calls)
 	}
 }
+
+func TestAmbiguousAccountingFieldsRetainHoldWithoutRelease(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name string
+		body string
+	}{
+		{
+			name: "duplicate token count",
+			body: `{"status":"completed","usage":{"input_tokens":2000001,"input_tokens":1,"output_tokens":0}}`,
+		},
+		{
+			name: "case-folded token count",
+			body: `{"status":"completed","usage":{"input_tokens":2000001,"INPUT_TOKENS":1,"output_tokens":0}}`,
+		},
+		{
+			name: "case-folded output count",
+			body: `{"status":"completed","usage":{"input_tokens":1,"output_tokens":2000001,"OUTPUT_TOKENS":0}}`,
+		},
+		{
+			name: "duplicate status",
+			body: `{"status":"incomplete","status":"completed","usage":{"input_tokens":1,"output_tokens":0}}`,
+		},
+		{
+			name: "duplicate usage object",
+			body: `{"status":"completed","usage":{"input_tokens":2000001,"output_tokens":0},"usage":{"input_tokens":1,"output_tokens":0}}`,
+		},
+		{
+			name: "case-folded usage object",
+			body: `{"status":"completed","usage":{"input_tokens":2000001,"output_tokens":0},"USAGE":{"input_tokens":1,"output_tokens":0}}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newRunnerStore(t)
+			calls := 0
+			outcome, err := Run(ctx, store, "ambiguous", 500_000, at, func(context.Context) ([]byte, error) {
+				calls++
+				return []byte(test.body), nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reservation, err := store.Reservation(ctx, "ambiguous")
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot, err := store.Snapshot(ctx, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome.Disposition != DispositionPending || outcome.DispatchCount != 1 || outcome.UsageKnown || outcome.ProposalReturned || calls != 1 ||
+				reservation.Status != "reserved" || reservation.ActualMicroUSD != nil || snapshot.MonthlySpentMicroUSD != 0 || snapshot.MonthlyHeldMicroUSD != 500_000 {
+				t.Fatalf("ambiguous outcome=%+v reservation=%+v snapshot=%+v calls=%d", outcome, reservation, snapshot, calls)
+			}
+		})
+	}
+}

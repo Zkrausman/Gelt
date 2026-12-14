@@ -955,6 +955,19 @@ pending with the reservation held. Reusing a reservation ID is rejected before
 the fake exchange. Receipts omit response bodies, token counts, endpoint data,
 credentials, and reservation IDs.
 
+The first independent and adversarial exact-diff reviews found two high issues
+on commit `550f904`: filesystem paths containing `?` could be parsed as
+SQLite DSN options, and duplicate or case-variant JSON fields could override
+larger usage counts.
+`OpenStore` now accepts a filesystem path, resolves it to an absolute path,
+and constructs a `file:` URI with path escaping and fixed `mode=rwc`. The
+Responses parser scans JSON objects before struct decoding, rejects duplicate
+keys and noncanonical case variants of accounting fields, and leaves an
+ambiguous response pending. Regression tests preserve a valid sibling SQLite
+sentinel when the requested parent contains `?`, and prove ambiguous usage
+does not release the reservation. A monthly-cap denial control also proves
+the campaign reservation rolls back when the separate monthly guard rejects.
+
 Changed files in this increment:
 
 - `internal/aismoke/budget_store.go`
@@ -968,7 +981,8 @@ Changed files in this increment:
 - `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
 
 Focused local verification used Go 1.26.8 with module and toolchain downloads
-disabled. Repository CI is pinned to Go 1.26.12.
+disabled. Repository CI is pinned to Go 1.26.12. The successor head's exact
+review, hosted CI, and merge remain pending.
 
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
