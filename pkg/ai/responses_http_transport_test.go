@@ -304,6 +304,27 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	quotedUsageResponse := func(field, token string) []byte {
+		t.Helper()
+		var root map[string]json.RawMessage
+		if err := json.Unmarshal(valid, &root); err != nil {
+			t.Fatal(err)
+		}
+		var usage map[string]json.RawMessage
+		if err := json.Unmarshal(root["usage"], &usage); err != nil {
+			t.Fatal(err)
+		}
+		usage[field] = json.RawMessage("\"" + token + "\"")
+		root["usage"], err = json.Marshal(usage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := json.Marshal(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
 
 	for _, test := range []struct {
 		name             string
@@ -312,6 +333,8 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 		wantMissingUsage bool
 	}{
 		{name: "missing usage", response: missingUsage, wantMissingUsage: true},
+		{name: "quoted input token retains unknown reservation", response: quotedUsageResponse("input_tokens", "200"), wantMissingUsage: true},
+		{name: "quoted output token retains unknown reservation", response: quotedUsageResponse("output_tokens", "200"), wantMissingUsage: true},
 		{name: "transport error", transportErr: errors.New("synthetic injected transport failure")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -336,6 +359,31 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 			result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "usage-evidence")
 			if evalErr == nil || result.Proposal.Action != "" || result.ReservationID != "usage-evidence" || errors.Is(evalErr, errResponsesUsageUnavailable) != test.wantMissingUsage || calls.Load() != 1 {
 				t.Fatalf("usage evidence result=%+v calls=%d error=%v", result, calls.Load(), evalErr)
+			}
+			var status string
+			var reserved, actual, spent, held int64
+			if err := budget.db.QueryRow(`SELECT status, reserved_microusd, COALESCE(actual_microusd, -1) FROM ai_budget_reservations WHERE id = ?`, result.ReservationID).Scan(&status, &reserved, &actual); err != nil {
+				t.Fatalf("read unknown-usage reservation: %v", err)
+			}
+			wantReservation, err := EstimateMaxCost(rateCard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := budget.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &held); err != nil {
+				t.Fatalf("read unknown-usage monthly ledger: %v", err)
+			}
+			var paused, receipts, latches int
+			if err := budget.db.QueryRow(`SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
+				t.Fatalf("read unknown-usage pause state: %v", err)
+			}
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_usage_receipts WHERE reservation_id = ?`, result.ReservationID).Scan(&receipts); err != nil {
+				t.Fatalf("count unknown-usage receipts: %v", err)
+			}
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_overrun_latches WHERE reservation_id = ?`, result.ReservationID).Scan(&latches); err != nil {
+				t.Fatalf("count unknown-usage overrun latches: %v", err)
+			}
+			if status != "unknown" || reserved != wantReservation || actual != -1 || spent != 0 || held != wantReservation || paused != 0 || receipts != 0 || latches != 0 {
+				t.Fatalf("unknown usage status/reserved/actual/spent/held/paused/receipts/latches=%s/%d/%d/%d/%d/%d/%d/%d, want unknown/%d/-1/0/%d/0/0/0", status, reserved, actual, spent, held, paused, receipts, latches, wantReservation, wantReservation)
 			}
 		})
 	}
@@ -392,6 +440,8 @@ func TestReportedUsageCostOverflowHasDistinctClassification(t *testing.T) {
 		inputTokens    int64
 		outputTokens   int64
 		oversizedInput string
+		quotedInput    bool
+		quotedOutput   bool
 		missingUsage   bool
 		wantCost       int64
 		wantError      error
@@ -399,6 +449,8 @@ func TestReportedUsageCostOverflowHasDistinctClassification(t *testing.T) {
 		{name: "intermediate multiplication overflow with representable final cost", inputTokens: maxInt64, wantCost: maxInt64},
 		{name: "genuine final cost overflow", inputTokens: maxInt64, outputTokens: 1, wantError: errResponsesUsageCostUncomputable},
 		{name: "token count outside int64", oversizedInput: "9223372036854775808", wantError: errResponsesUsageTokenUnrepresentable},
+		{name: "quoted input token is missing usage", quotedInput: true, wantError: errResponsesUsageUnavailable},
+		{name: "quoted output token is missing usage", quotedOutput: true, wantError: errResponsesUsageUnavailable},
 		{name: "missing usage", inputTokens: 1, missingUsage: true, wantError: errResponsesUsageUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -407,12 +459,20 @@ func TestReportedUsageCostOverflowHasDistinctClassification(t *testing.T) {
 			if err := json.Unmarshal(raw, &root); err != nil {
 				t.Fatal(err)
 			}
-			if test.oversizedInput != "" {
+			if test.oversizedInput != "" || test.quotedInput || test.quotedOutput {
 				var usage map[string]json.RawMessage
 				if err := json.Unmarshal(root["usage"], &usage); err != nil {
 					t.Fatal(err)
 				}
-				usage["input_tokens"] = json.RawMessage(test.oversizedInput)
+				if test.oversizedInput != "" {
+					usage["input_tokens"] = json.RawMessage(test.oversizedInput)
+				}
+				if test.quotedInput {
+					usage["input_tokens"] = json.RawMessage("\"200\"")
+				}
+				if test.quotedOutput {
+					usage["output_tokens"] = json.RawMessage("\"1\"")
+				}
 				root["usage"], err = json.Marshal(usage)
 				if err != nil {
 					t.Fatal(err)

@@ -241,8 +241,13 @@ func estimateReportedResponsesUsageCost(raw []byte, session Session, card RateCa
 }
 
 func parseReportedResponsesTokenCount(raw []byte) (int64, error) {
+	trimmed := bytes.TrimSpace(raw)
+	// json.Unmarshal into json.Number also accepts quoted number strings.
+	if len(trimmed) == 0 || (trimmed[0] != '-' && (trimmed[0] < '0' || trimmed[0] > '9')) {
+		return 0, errResponsesUsageUnavailable
+	}
 	var number json.Number
-	if err := json.Unmarshal(raw, &number); err != nil {
+	if err := json.Unmarshal(trimmed, &number); err != nil {
 		return 0, errResponsesUsageUnavailable
 	}
 	text := number.String()

@@ -100,13 +100,20 @@ modernc.org/memory
 modernc.org/sqlite
 modernc.org/sqlite/lib
 modernc.org/sqlite/vtab'
-dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
+if ! dependency_output=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect the legacy isolated source graph' >&2
+	exit 2
+fi
+dependencies=$(printf '%s\n' "$dependency_output" | sed '/^$/d' | sort)
 if [ "$dependencies" != "$expected_dependencies" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: non-standard dependency set changed; review the isolated source graph' >&2
 	exit 2
 fi
 
-all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@")
+if ! all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect legacy standard dependencies' >&2
+	exit 2
+fi
 if printf '%s\n' "$all_dependencies" | grep -Eq '^(net/http(/|$)|net/rpc(/|$)|net/smtp(/|$))'; then
 	printf '%s\n' 'gelt-ai-budget-smoke: isolated sources include a standard network client package' >&2
 	exit 2
@@ -127,12 +134,20 @@ set -- \
 	responses_boundary_test.go \
 	responses_http_transport_test.go \
 	unsettled_known_overrun_test.go
-http_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
+if ! http_dependency_output=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect the focused HTTP source graph' >&2
+	exit 2
+fi
+http_dependencies=$(printf '%s\n' "$http_dependency_output" | sed '/^$/d' | sort)
 if [ "$http_dependencies" != "$http_expected_dependencies" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP non-standard dependency set changed; review the isolated source graph' >&2
 	exit 2
 fi
-http_all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@" | sed '/^$/d' | sort)
+if ! http_all_dependency_output=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect focused HTTP standard dependencies' >&2
+	exit 2
+fi
+http_all_dependencies=$(printf '%s\n' "$http_all_dependency_output" | sed '/^$/d' | sort)
 http_network_dependencies=$(printf '%s\n' "$http_all_dependencies" | awk '$0 == "net" || index($0, "net/") == 1' | sort)
 if [ "$http_network_dependencies" != "$http_expected_network_dependencies" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP network-package set changed; review the isolated source graph' >&2

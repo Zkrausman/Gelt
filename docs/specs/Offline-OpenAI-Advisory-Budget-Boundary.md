@@ -736,3 +736,29 @@ the product-specific campaign guard, paid-call behavior, and a durable latch
 for unquantified usage remain unverified. The unquantified-liability case
 remains a provider-activation blocker. No key, provider, broker, order, paid
 call, service, or deployment path was exercised.
+
+## Post-review parser and inventory fail-closed correction (December 14, 2026)
+
+The independent read-only review of `21ead3ee8c49b75675547aa14c3b57aa3923a8ef`
+identified two issues. First, unmarshalling into `json.Number` alone accepts a
+quoted numeric string. The usage parser now requires a JSON number token before
+range parsing; focused cases for quoted input and quoted output token values
+require the unavailable-usage classification. Adapter-level fake transport
+cases also prove each quoted count is rejected after one attempt, returns no
+proposal, leaves the reservation unknown with no actual amount or usage receipt,
+keeps the full reservation held, and does not set the durable pause or overrun
+latch. Second, POSIX pipeline status could hide a failed `go list` if it emitted
+rows before failing. The legacy and HTTP source-graph inventory commands now
+capture `go list` directly and reject its nonzero exit before sorting or
+filtering results.
+
+After these corrections, the same focused explicit-file `pkg/ai` test command
+documented above passed, including both quoted-token cases. The same smoke
+entrypoint passed again with the expected test markers and empty traces in both
+lanes; `go vet -p 1 ./pkg/ai`, `sh -n scripts/gelt-ai-budget-smoke`, and
+`git diff --check` also passed. A temporary fake `go` wrapper ran the real
+`go list`, emitted its dependency rows, and then returned status 73; the smoke
+script rejected it with status 2 and no test receipt. These are local focused
+checks only. This post-review correction still requires a new commit,
+exact-head hosted CI and fresh independent review; no merge or provider
+activation is authorized.
