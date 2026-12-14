@@ -951,12 +951,14 @@ valid positive usage is classified as pending. The reservation remains held;
 the command returns no proposal, does not reconcile the known usage, and does
 not retry. A paired completed response settles known usage and releases its
 hold. Missing, malformed, or overflowing usage and transport errors remain
-pending with the reservation held. The runner returns only the generic
-`ErrReconciliationPending` sentinel for transport failures or unusable response
-evidence; it does not return their raw error details. Tests compare this exact
-sentinel identity so a wrapped error cannot add private detail. Reusing a
-reservation ID is rejected before the fake exchange. Receipts omit response
-bodies, token counts, endpoint data, credentials, and reservation IDs.
+pending with the reservation held. Transport and response-parsing errors
+return only the generic `ErrReconciliationPending` sentinel, never raw error
+details. Valid but incomplete evidence, including absent or null usage, returns
+a pending disposition with no error; callers must inspect the disposition.
+Tests compare the exact sentinel identity so wrapped errors cannot add private
+detail. Reusing a reservation ID is rejected before the fake exchange.
+Receipts omit response bodies, token counts, endpoint data, credentials, and
+reservation IDs.
 
 The first independent and adversarial exact-diff reviews found two high issues
 on commit `550f904`: filesystem paths containing `?` could be parsed as
@@ -1032,7 +1034,7 @@ run `49372904913` was in progress on that earlier code head.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go build -p 1 -o /tmp/gelt-ai-smoke-625dab7.GvXKr0/gelt-ai-smoke ./cmd/gelt-ai-smoke` exited 0.
-- `strace -f -qq -e trace=network /tmp/gelt-ai-smoke-625dab7.GvXKr0/gelt-ai-smoke` exited 0 and emitted the sanitized receipt below. It printed one Go runtime `SIGURG`; no network syscall was present.
+- `strace -f -qq -e trace=network /tmp/gelt-ai-smoke-625dab7.GvXKr0/gelt-ai-smoke` exited 0 and emitted the sanitized receipt summarized below. It printed one Go runtime `SIGURG`; no network syscall was present.
 - Dependency closure contains no Gelt broker, Robinhood, strategies, `pkg/ai`, or `net/http` package. It does contain standard `net`, `net/url`, and `os/exec` through SQLite; the trace establishes only that this command path made no network syscall.
 - YAML frontmatter parsing with `yaml.safe_load` and `git diff --check a85747f5abeea3a58089ef608c1a70acda6d51b6...HEAD` passed.
 
