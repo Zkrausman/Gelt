@@ -974,6 +974,18 @@ helper. The command also asserts its fake exchange was called exactly once,
 and a completed status paired with a nonempty incomplete reason remains
 pending with its reservation held.
 
+Fresh functional and adversarial review of `625dab7` found that unsupported
+`usage.total_tokens` and top-level `error` fields could be ignored, and that a
+supplied `incomplete_details` object with a null or missing reason was
+indistinguishable from no incomplete details. The bounded synthetic decoder
+now rejects unknown envelope, usage, and incomplete-detail fields. It records
+whether a non-null incomplete-details object was supplied, so even an empty
+object or null reason keeps completed status pending. Regressions prove one
+fake dispatch, no proposal or fabricated spend, and both campaign and monthly
+holds remain intact; a null `incomplete_details` value still matches the
+completed paired control. The command's snapshot reads campaign and monthly
+balances separately and is not qualified for concurrent runners.
+
 Changed files in this increment:
 
 - `internal/aismoke/budget_store.go`

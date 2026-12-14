@@ -19,10 +19,11 @@ var ErrUsageEvidenceUnavailable = errors.New("synthetic response usage is unavai
 const syntheticMicroUSDPerToken int64 = 1
 
 type ResponseEvidence struct {
-	Status               string
-	IncompleteReason     string
-	UsageKnown           bool
-	ReportedCostMicroUSD int64
+	Status                   string
+	IncompleteReason         string
+	IncompleteDetailsPresent bool
+	UsageKnown               bool
+	ReportedCostMicroUSD     int64
 }
 
 func ParseResponsesResponse(body []byte) (ResponseEvidence, error) {
@@ -34,12 +35,11 @@ func ParseResponsesResponse(body []byte) (ResponseEvidence, error) {
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	var envelope struct {
-		Status            string `json:"status"`
-		IncompleteDetails struct {
-			Reason string `json:"reason"`
-		} `json:"incomplete_details"`
-		Usage json.RawMessage `json:"usage"`
+		Status            string          `json:"status"`
+		IncompleteDetails json.RawMessage `json:"incomplete_details"`
+		Usage             json.RawMessage `json:"usage"`
 	}
+	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&envelope); err != nil {
 		return ResponseEvidence{}, ErrUsageEvidenceUnavailable
 	}
@@ -47,15 +47,25 @@ func ParseResponsesResponse(body []byte) (ResponseEvidence, error) {
 	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
 		return ResponseEvidence{}, ErrUsageEvidenceUnavailable
 	}
-	evidence := ResponseEvidence{Status: envelope.Status, IncompleteReason: envelope.IncompleteDetails.Reason}
+	incompletePresent, incompleteReason, err := parseIncompleteDetails(envelope.IncompleteDetails)
+	if err != nil {
+		return ResponseEvidence{}, ErrUsageEvidenceUnavailable
+	}
+	evidence := ResponseEvidence{
+		Status:                   envelope.Status,
+		IncompleteReason:         incompleteReason,
+		IncompleteDetailsPresent: incompletePresent,
+	}
 	if len(envelope.Usage) == 0 || bytes.Equal(bytes.TrimSpace(envelope.Usage), []byte("null")) {
 		return evidence, nil
 	}
+	usageDecoder := json.NewDecoder(bytes.NewReader(envelope.Usage))
+	usageDecoder.DisallowUnknownFields()
 	var usage struct {
 		InputTokens  json.RawMessage `json:"input_tokens"`
 		OutputTokens json.RawMessage `json:"output_tokens"`
 	}
-	if err := json.Unmarshal(envelope.Usage, &usage); err != nil {
+	if err := usageDecoder.Decode(&usage); err != nil {
 		return ResponseEvidence{}, ErrUsageEvidenceUnavailable
 	}
 	input, err := parseTokenInteger(usage.InputTokens)
@@ -77,6 +87,21 @@ func ParseResponsesResponse(body []byte) (ResponseEvidence, error) {
 	evidence.UsageKnown = true
 	evidence.ReportedCostMicroUSD = inputCost + outputCost
 	return evidence, nil
+}
+
+func parseIncompleteDetails(raw json.RawMessage) (bool, string, error) {
+	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return false, "", nil
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	var details struct {
+		Reason string `json:"reason"`
+	}
+	if err := decoder.Decode(&details); err != nil {
+		return false, "", err
+	}
+	return true, details.Reason, nil
 }
 
 func rejectAmbiguousResponseKeys(body []byte) error {

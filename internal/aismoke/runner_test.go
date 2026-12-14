@@ -80,7 +80,7 @@ func TestCompletedResponseSettlesPairedControl(t *testing.T) {
 	calls := 0
 	outcome, err := Run(ctx, store, "completed", 1_000_000, at, func(context.Context) ([]byte, error) {
 		calls++
-		return []byte(`{"status":"completed","usage":{"input_tokens":125,"output_tokens":25}}`), nil
+		return []byte(`{"status":"completed","incomplete_details":null,"usage":{"input_tokens":125,"output_tokens":25}}`), nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -182,8 +182,9 @@ func TestAmbiguousAccountingFieldsRetainHoldWithoutRelease(t *testing.T) {
 	ctx := context.Background()
 	at := time.Date(2026, time.December, 14, 12, 0, 0, 0, time.UTC)
 	for _, test := range []struct {
-		name string
-		body string
+		name       string
+		body       string
+		usageKnown bool
 	}{
 		{
 			name: "duplicate token count",
@@ -209,6 +210,24 @@ func TestAmbiguousAccountingFieldsRetainHoldWithoutRelease(t *testing.T) {
 			name: "case-folded usage object",
 			body: `{"status":"completed","usage":{"input_tokens":2000001,"output_tokens":0},"USAGE":{"input_tokens":1,"output_tokens":0}}`,
 		},
+		{
+			name: "conflicting total tokens",
+			body: `{"status":"completed","usage":{"input_tokens":1,"output_tokens":0,"total_tokens":2000001}}`,
+		},
+		{
+			name: "top-level error",
+			body: `{"status":"completed","error":{"message":"rejected"},"usage":{"input_tokens":1,"output_tokens":0}}`,
+		},
+		{
+			name:       "null incomplete reason object",
+			body:       `{"status":"completed","incomplete_details":{"reason":null},"usage":{"input_tokens":1,"output_tokens":0}}`,
+			usageKnown: true,
+		},
+		{
+			name:       "empty incomplete details object",
+			body:       `{"status":"completed","incomplete_details":{},"usage":{"input_tokens":1,"output_tokens":0}}`,
+			usageKnown: true,
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store := newRunnerStore(t)
@@ -228,8 +247,9 @@ func TestAmbiguousAccountingFieldsRetainHoldWithoutRelease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if outcome.Disposition != DispositionPending || outcome.DispatchCount != 1 || outcome.UsageKnown || outcome.ProposalReturned || calls != 1 ||
-				reservation.Status != "reserved" || reservation.ActualMicroUSD != nil || snapshot.MonthlySpentMicroUSD != 0 || snapshot.MonthlyHeldMicroUSD != 500_000 {
+			if outcome.Disposition != DispositionPending || outcome.DispatchCount != 1 || outcome.UsageKnown != test.usageKnown || outcome.ProposalReturned || calls != 1 ||
+				reservation.Status != "reserved" || reservation.ActualMicroUSD != nil || snapshot.MonthlySpentMicroUSD != 0 || snapshot.MonthlyHeldMicroUSD != 500_000 ||
+				snapshot.CampaignSpentMicroUSD != 0 || snapshot.CampaignHeldMicroUSD != 500_000 {
 				t.Fatalf("ambiguous outcome=%+v reservation=%+v snapshot=%+v calls=%d", outcome, reservation, snapshot, calls)
 			}
 		})

@@ -12,7 +12,7 @@ func TestParseIncompleteKnownUsageRemainsEvidenceWithoutDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	if evidence.Status != "incomplete" || evidence.IncompleteReason != "max_output_tokens" ||
-		!evidence.UsageKnown || evidence.ReportedCostMicroUSD != 150 {
+		!evidence.IncompleteDetailsPresent || !evidence.UsageKnown || evidence.ReportedCostMicroUSD != 150 {
 		t.Fatalf("incomplete response evidence=%+v", evidence)
 	}
 }
@@ -27,6 +27,9 @@ func TestParseUsageRejectsMissingQuotedAndOverflowCounts(t *testing.T) {
 		{name: "fractional output", body: `{"status":"completed","usage":{"input_tokens":1,"output_tokens":0.5}}`},
 		{name: "exponent output", body: `{"status":"completed","usage":{"input_tokens":1,"output_tokens":1e0}}`},
 		{name: "token sum overflow", body: `{"status":"completed","usage":{"input_tokens":9223372036854775807,"output_tokens":1}}`},
+		{name: "conflicting total tokens", body: `{"status":"completed","usage":{"input_tokens":1,"output_tokens":0,"total_tokens":2000001}}`},
+		{name: "top-level error", body: `{"status":"completed","error":{"message":"rejected"},"usage":{"input_tokens":1,"output_tokens":0}}`},
+		{name: "unknown incomplete detail", body: `{"status":"completed","incomplete_details":{"reason":"other","unexpected":true},"usage":{"input_tokens":1,"output_tokens":0}}`},
 		{name: "duplicate input count", body: `{"status":"completed","usage":{"input_tokens":2000001,"input_tokens":1,"output_tokens":0}}`},
 		{name: "case-folded input count", body: `{"status":"completed","usage":{"input_tokens":2000001,"INPUT_TOKENS":1,"output_tokens":0}}`},
 		{name: "case-folded output count", body: `{"status":"completed","usage":{"input_tokens":1,"output_tokens":2000001,"OUTPUT_TOKENS":0}}`},
@@ -48,7 +51,17 @@ func TestParseIncompleteWithoutUsageIsUnresolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if evidence.Status != "incomplete" || evidence.UsageKnown {
+	if evidence.Status != "incomplete" || !evidence.IncompleteDetailsPresent || evidence.UsageKnown {
 		t.Fatalf("incomplete missing-usage evidence=%+v", evidence)
+	}
+}
+
+func TestParseCompletedWithNullIncompleteDetailsHasNoIncompleteObject(t *testing.T) {
+	evidence, err := ParseResponsesResponse([]byte(`{"status":"completed","incomplete_details":null,"usage":{"input_tokens":1,"output_tokens":0}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if evidence.Status != "completed" || evidence.IncompleteDetailsPresent || !evidence.UsageKnown || evidence.ReportedCostMicroUSD != 1 {
+		t.Fatalf("completed null-details evidence=%+v", evidence)
 	}
 }
