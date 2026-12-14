@@ -51,6 +51,53 @@ func TestPaperRunnerControlRoundTripAndLockout(t *testing.T) {
 	}
 }
 
+func TestPaperRunnerControlLockoutCannotClearWhileReconciliationPendingAfterStoreReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shadow.json")
+	store := NewStore(path, "")
+	now := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	pending := PaperRunnerControlState{
+		SchemaVersion: PaperRunnerControlSchemaVersion, Initialized: true,
+		AccountID: "11111111-2222-4333-8444-555555555555", UpdatedAt: now, SessionDate: "2026-12-14",
+		DayStartEquityUSD: 10_000, HighWaterEquityUSD: 10_000,
+		LockoutLatched: true, LockoutReason: "reconciliation_unhealthy",
+		ReconciliationPending: true, PendingClientOrderID: "pending_1",
+	}
+	if err := store.SavePaperRunnerControl(pending); err != nil {
+		t.Fatalf("persist pending reconciliation lockout: %v", err)
+	}
+
+	// A fresh Store represents recovery from the same durable control record.
+	recovered := NewStore(path, "")
+	if err := recovered.ClearPaperRunnerLockout(now.Add(time.Minute), true); !errors.Is(err, ErrPaperRunnerControl) {
+		t.Fatalf("lockout clear with unresolved reconciliation error=%v, want fail-closed rejection", err)
+	}
+	got, err := recovered.LoadPaperRunnerControl()
+	if err != nil || !got.LockoutLatched || got.LockoutReason != "reconciliation_unhealthy" ||
+		!got.ReconciliationPending || got.PendingClientOrderID != "pending_1" {
+		t.Fatalf("rejected clear changed recovered reconciliation state: state=%+v err=%v", got, err)
+	}
+
+	// Only a separately persisted healthy reconciliation state permits clearing.
+	got.ReconciliationPending = false
+	got.PendingClientOrderID = ""
+	got.UpdatedAt = now.Add(2 * time.Minute)
+	if err := recovered.SavePaperRunnerControl(got); err != nil {
+		t.Fatalf("persist healthy reconciliation: %v", err)
+	}
+	got, err = recovered.LoadPaperRunnerControl()
+	if err != nil || !got.LockoutLatched || got.LockoutReason != "reconciliation_unhealthy" ||
+		got.ReconciliationPending || got.PendingClientOrderID != "" {
+		t.Fatalf("healthy reconciliation changed the lockout before explicit clear: state=%+v err=%v", got, err)
+	}
+	if err := recovered.ClearPaperRunnerLockout(now.Add(3*time.Minute), true); err != nil {
+		t.Fatalf("clear lockout after healthy reconciliation: %v", err)
+	}
+	got, err = recovered.LoadPaperRunnerControl()
+	if err != nil || got.LockoutLatched || got.LockoutReason != "" || got.ReconciliationPending || got.PendingClientOrderID != "" {
+		t.Fatalf("healthy reconciliation did not permit an explicit clear: state=%+v err=%v", got, err)
+	}
+}
+
 func TestPaperRunnerControlPreservesOperatorKillSwitchAlongsideBreaker(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "shadow.json"), "")
 	now := time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)
