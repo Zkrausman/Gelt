@@ -1053,11 +1053,14 @@ from sentinel reads via a variable path, and two `nilerr` findings came from
 silently returning nil for transport or parse errors while retaining the
 reservation. The sentinel test now reads through a scoped `os.Root`, and the
 runner returns the generic pending-reconciliation sentinel instead of nil.
-`golangci-lint` is not installed locally, so exact hosted lint confirmation is
-pending on the updated head. Draft PR #278 was opened on reviewed code head
+`golangci-lint` is not installed locally. Draft PR #278 was opened on reviewed code head
 `cc3676202ccd16bec5c1dbba475adb148f913b1f` against the same base. Its hosted
 run `49372904913` was in progress when this status note was written. This
 historical status entry was added by documentation-only commit `fbd578c`.
 Later commits `8b4d87c`, `3511c6f`, and `5818b2b` advanced the PR branch with
-the overrun disclosure and lint/redaction fixes. This exact current head awaits
-its post-review push and hosted CI. No merge has occurred.
+the overrun disclosure and lint/redaction fixes. Hosted run `49377003855` then
+passed on reviewed code head `b3d531ff3a43104a58c8bc4fcac77fb118b8a014`,
+including lint, reachable-vulnerability, build, test, bounded-fuzz, and vet
+steps. The PR remains a draft and unmerged. This specification update is
+documentation-only; its pushed head still requires exact hosted CI before any
+merge. No merge has occurred.
