@@ -2,7 +2,7 @@
 title: Offline OpenAI Advisory Boundary and Gross Budget
 status: implementation-candidate
 created: 2026-12-11
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # Offline OpenAI Advisory Boundary and Gross Budget
@@ -346,6 +346,124 @@ not verify the full package suite, product CLI integration,
 provider dispatch, account pricing, billing, or the provider hard cap. No
 credentials, provider/broker clients, live account data, orders, hosted CI, or
 deployment were used.
+
+## Synthetic campaign smoke prep (December 14, 2026)
+
+The isolated `scripts/gelt-ai-budget-smoke` test inventory now includes
+`decision_input_timestamp_test.go` and requires its recreated timestamp fixture
+to exist. Its explicit test source list includes that test file, and its
+selector names the current `TestUnpersistedKnownOverrunBlocksColdProcess`
+regression. The wrapper captures verbose test output and fails if any expected
+test does not emit a test-run marker. One explicit command-line source/test
+file list feeds both dependency checks and `go test`; `go list -deps -test`
+includes test-only imports in the exact non-standard dependency allowlist and
+standard network-client package check. The wrapper retains disabled
+module/toolchain downloads and the `strace` socket/network syscall check.
+
+The added test-only synthetic campaign seeds $88 of settled mock ledger usage,
+then exercises an exact $2 reservation against the existing fixed $90 local
+monthly gross cap. It verifies that the $2 reservation is present before the
+single mock dispatch, that settlement reaches the $90 local limit, and that a
+subsequent request is rejected without another dispatch. A paired missing-usage
+case verifies that the $2 reservation remains unknown, no usage receipt or
+proposal is produced, and only one mock call occurs. The selected existing
+`TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID` regression also
+verifies that an ambiguous transport result returns no proposal and rejects
+same-ID retry without another mock call. The sanitized campaign receipt is
+emitted only after both new subtests pass and labels its allowance as test-only;
+it states that neither a separate product $2 guard nor the provider hard cap
+has been verified.
+
+Changed files in this follow-up:
+
+- `scripts/gelt-ai-budget-smoke`
+- `pkg/ai/responses_boundary_test.go`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
+Focused verification on the working tree based on `c2caabc10dcef076b55497f8442f5dcea3399bca` used Go 1.26.8:
+
+- `gofmt -w pkg/ai/responses_boundary_test.go` completed.
+- `sh -n scripts/gelt-ai-budget-smoke` passed.
+- `git diff --check` passed.
+- `scripts/gelt-ai-budget-smoke` passed the selected synthetic smoke, campaign,
+  unknown-outcome retry, known-overrun, cold-process, and timestamp-recreation tests. All eight
+  expected test names were observed in verbose output, the exact dependency and
+  test inventories passed, and `strace` observed no socket/network syscalls.
+- No full-package or repository-wide race suite, CI workflow, provider call,
+  paid call, account access, order action, service activation, or deployment was
+  run. This synthetic campaign does not establish a separate $2 product guard,
+  provider $100 hard-cap enforcement, or real billing behavior.
+
+## Exact-head trace incident (December 14, 2026)
+
+The first invocation of `scripts/gelt-ai-budget-smoke` on committed head
+`72fb5f2f634de35f57d3a9c2b57c0f691a71e5d5` ran all selected tests successfully,
+then rejected its receipt because the network trace file was nonempty. The
+script's exit trap deleted that file before its syscall contents or provenance
+could be recorded. That exact head is not certified as a clean no-network run.
+Earlier working-tree passes and later reruns on that same head do not erase this
+failure and are not used as certification evidence.
+
+The wrapper classifies a nonempty trace before cleanup using only syscall names
+and counts; trace arguments and payloads are never printed. It strips both
+bracketed and bare numeric PID prefixes, including padded PID fields. Any
+nonempty trace still rejects the smoke. A nonzero `strace` exit, missing or
+unreadable trace file, or `strace:` collection diagnostic also rejects the
+smoke. The trace check runs before expected-test marker validation, and test
+receipt lines are suppressed on every failure path. HUP, INT, and TERM exit
+with nonzero signal status, classify any available trace, and then clean up.
+
+An inline synthetic classifier self-check covers a leading-space numeric PID,
+a padded bracketed PID, and an unclassified line. It requires exact syscall
+name/count output, so synthetic arguments and the payload marker cannot appear
+in diagnostics.
+
+The diagnostic-enhanced commit
+`666b7dfba692c6adb6707f88d361aa84b1591ce6` was then checked on Go 1.26.8
+linux/amd64. `sh -n scripts/gelt-ai-budget-smoke` and
+`git diff --check c2caabc10dcef076b55497f8442f5dcea3399bca...HEAD` passed.
+The exact-head `scripts/gelt-ai-budget-smoke` invocation exited 0; all eight
+expected tests ran, the completed strace trace was empty, and no socket/network
+syscalls were observed. This result is separate from the rejected `72fb5f2`
+invocation; it does not retroactively certify that earlier head. Hosted PR CI
+for `666b7df` was still in progress when this result was recorded. No full
+repository race/vet suite was run locally.
+
+## Trace completeness follow-up (December 14, 2026)
+
+The first focused rerun after the initial trace-classifier change rejected a
+nonempty trace and reported one `unclassified` record. The raw trace was not
+printed and cleanup removed it, so its provenance remains unavailable. The
+wrapper was then hardened to strip leading whitespace and padded PID fields in
+addition to bare numeric and `[pid N]` prefixes. This earlier rejection remains
+recorded as a rejected run and is not certified or erased by the later pass.
+
+The corrected wrapper removes its pre-created trace path immediately before
+invoking `strace`, then requires the resulting path to exist as a readable
+regular file. A successful child cannot be treated as a clean trace if `strace`
+failed to create its output. A nonzero `strace` status, a `strace:` collection
+diagnostic, any nonempty trace, or a signal rejects before test receipts are
+emitted. Trace classification precedes test-marker checks; the full trace
+remains available until those checks complete, then the exit trap cleans the
+private temporary files.
+
+The two synthetic campaign database opens now use the existing validated
+safe-URI fixture helper with `rwc` mode. Focused failure-path probes used only
+fixed local fake `strace` fixtures: zero-exit fakes that produced no trace file
+or a non-file trace path were rejected with status 1 and no receipt/success
+text; a zero-exit fake with a `strace:` collection warning was rejected with
+status 1; a TERM fake was rejected with status 143 and its generated temporary
+files were removed; and a nonzero fake containing one synthetic bare-PID
+`connect` record was rejected with status 1 while printing only `1 connect`.
+These fake-tool checks do not constitute a real trace pass.
+
+After the PID-prefix correction, the focused wrapper entrypoint was rerun on
+commit `b1bcfc969b55478afe6e0771025163f0a8dbd272` and passed: all eight
+expected tests ran, the completed trace was empty, and no socket/network
+syscalls were observed. `sh -n scripts/gelt-ai-budget-smoke` and
+`git diff --check` passed. This result is distinct from both rejected trace
+runs above. No full local race/vet suite or provider, broker, account, paid,
+order, service, or deployment action was used.
 
 ## Known-overrun follow-up (local successor)
 

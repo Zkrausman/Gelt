@@ -12,41 +12,44 @@ if ! command -v strace >/dev/null 2>&1; then
 fi
 
 repo_root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
-cd "$repo_root"
+cd "$repo_root/pkg/ai"
 
 expected_go_files='budget_store.go decision_grade.go evaluation.go orchestrator.go responses_boundary.go strict_json.go usage_evidence.go'
-actual_go_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .GoFiles " "}}' ./pkg/ai)
+actual_go_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .GoFiles " "}}' .)
 if [ "$actual_go_files" != "$expected_go_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai source inventory changed; review the isolated source list' >&2
 	exit 2
 fi
 
-expected_test_files='budget_store_test.go responses_boundary_test.go unsettled_known_overrun_test.go'
-actual_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .TestGoFiles " "}}' ./pkg/ai)
+expected_test_files='budget_store_test.go decision_input_timestamp_test.go responses_boundary_test.go unsettled_known_overrun_test.go'
+actual_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .TestGoFiles " "}}' .)
 if [ "$actual_test_files" != "$expected_test_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai test inventory changed; review the isolated source list' >&2
 	exit 2
 fi
 
 expected_external_test_files=''
-actual_external_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .XTestGoFiles " "}}' ./pkg/ai)
+actual_external_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .XTestGoFiles " "}}' .)
 if [ "$actual_external_test_files" != "$expected_external_test_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai external test inventory changed; review the isolated source list' >&2
 	exit 2
 fi
 
 set -- \
-	pkg/ai/budget_store.go \
-	pkg/ai/responses_boundary.go \
-	pkg/ai/decision_grade.go \
-	pkg/ai/strict_json.go \
-	pkg/ai/evaluation.go \
-	pkg/ai/usage_evidence.go \
-	pkg/ai/budget_store_test.go \
-	pkg/ai/responses_boundary_test.go \
-	pkg/ai/unsettled_known_overrun_test.go
+	budget_store.go \
+	responses_boundary.go \
+	decision_grade.go \
+	strict_json.go \
+	evaluation.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	decision_input_timestamp_test.go \
+	responses_boundary_test.go \
+	unsettled_known_overrun_test.go
 
 expected_dependencies='command-line-arguments
+command-line-arguments [command-line-arguments.test]
+command-line-arguments.test
 github.com/dustin/go-humanize
 github.com/google/uuid
 github.com/remyoudompheng/bigfft
@@ -59,29 +62,153 @@ modernc.org/memory
 modernc.org/sqlite
 modernc.org/sqlite/lib
 modernc.org/sqlite/vtab'
-dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
+dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
 if [ "$dependencies" != "$expected_dependencies" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: non-standard dependency set changed; review the isolated source graph' >&2
 	exit 2
 fi
 
-all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -f '{{.ImportPath}}' "$@")
+all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@")
 if printf '%s\n' "$all_dependencies" | grep -Eq '^(net/http(/|$)|net/rpc(/|$)|net/smtp(/|$))'; then
 	printf '%s\n' 'gelt-ai-budget-smoke: isolated sources include a standard network client package' >&2
 	exit 2
 fi
 
+if [ ! -f "$repo_root/pkg/ai/testdata/decision-input-timestamp-recreated.v1.json.fixture" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: timestamp recreation fixture is missing' >&2
+	exit 2
+fi
+
 trace_file=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-net.XXXXXX")
-trap 'rm -f "$trace_file"' 0 HUP INT TERM
+test_output=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-output.XXXXXX")
+classifier_fixture=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-classifier.XXXXXX")
+
+expected_tests='TestSyntheticBudgetDecisionSmoke
+TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage
+TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID
+TestAdapterMalformedResponseKnownOverrunPausesAdmission
+TestAdapterTransportErrorKnownOverrunPausesAdmission
+TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen
+TestUnpersistedKnownOverrunBlocksColdProcess
+TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock'
+
+cleanup() {
+	rm -f "$trace_file" "$test_output" "$classifier_fixture"
+}
+
+classify_trace() {
+	sed -E '
+		s/^[[:space:]]*\[pid[[:space:]]+[0-9]+\][[:space:]]+//
+		s/^[[:space:]]*[0-9]+[[:space:]]+//
+		s/^[[:space:]]*//
+		/^([[:alpha:]_][[:alnum:]_]*)\(/ {
+			s/^([[:alpha:]_][[:alnum:]_]*)\(.*/\1/
+			b
+		}
+		s/.*/unclassified/
+	' "$1" | LC_ALL=C sort | uniq -c | sed -E 's/^ *([0-9]+) /\1 /'
+}
+
+report_trace_classes() {
+	if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ]; then
+		printf '%s\n' 'Sanitized network trace classification unavailable; trace file is missing or unreadable.' >&2
+		return
+	fi
+	printf '%s\n' 'Sanitized network trace classification (syscall names/counts only; arguments omitted):' >&2
+	trace_classes=$(classify_trace "$trace_file")
+	if [ -n "$trace_classes" ]; then
+		printf '%s\n' "$trace_classes" | sed 's/^/  /' >&2
+	else
+		printf '%s\n' '  unclassified trace records' >&2
+	fi
+}
+
+show_test_failure() {
+	if [ -f "$test_output" ] && [ -r "$test_output" ]; then
+		sed \
+			-e '/GELT_AI_BUDGET_SMOKE_RECEIPT /d' \
+			-e '/GELT_AI_TWO_DOLLAR_CAMPAIGN_TEST_RECEIPT /d' \
+			"$test_output" >&2
+	fi
+}
+
+handle_signal() {
+	signal_code=$1
+	signal_name=$2
+	trap - HUP INT TERM
+	if [ -f "$trace_file" ] && [ -r "$trace_file" ] && [ -s "$trace_file" ]; then
+		report_trace_classes
+	else
+		printf '%s\n' 'gelt-ai-budget-smoke: trace unavailable or empty when interrupted; rejecting receipt' >&2
+	fi
+	printf 'gelt-ai-budget-smoke: interrupted by %s; rejecting receipt\n' "$signal_name" >&2
+	exit "$signal_code"
+}
+
+trap 'cleanup' 0
+trap 'handle_signal 129 HUP' HUP
+trap 'handle_signal 130 INT' INT
+trap 'handle_signal 143 TERM' TERM
+
+printf '%s\n' \
+	'  12345 connect(198.51.100.7:443) = -1' \
+	'[pid  7] socket(AF_INET, synthetic) = 3' \
+	'unrecognized synthetic trace with payload marker' >"$classifier_fixture"
+classifier_output=$(classify_trace "$classifier_fixture")
+expected_classifier_output=$(printf '1 connect\n1 socket\n1 unclassified')
+if [ "$classifier_output" != "$expected_classifier_output" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic trace-classifier self-check failed; output suppressed' >&2
+	exit 2
+fi
 
 printf '%s\n' 'Synthetic-only Adapter.Evaluate smoke; dependency allowlist checked; module downloads disabled; network syscalls traced.'
-strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
+
+# Let strace create the file so a successful child with no trace output cannot
+# be confused with a missing or unreadable trace artifact.
+rm -f "$trace_file"
+if ! strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
 	env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 \
-	go test -count=1 -p 1 -parallel 1 -run '^(TestSyntheticBudgetDecisionSmoke|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksReopenedStoreInProcess)$' -v "$@"
+	go test -count=1 -p 1 -parallel 1 -run '^(TestSyntheticBudgetDecisionSmoke|TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage|TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock)$' -v "$@" >"$test_output" 2>&1; then
+	show_test_failure
+	if [ -f "$trace_file" ] && [ -r "$trace_file" ] && [ -s "$trace_file" ]; then
+		report_trace_classes
+	else
+		printf '%s\n' 'gelt-ai-budget-smoke: strace failed; trace is incomplete or empty; rejecting receipt' >&2
+	fi
+	printf '%s\n' 'gelt-ai-budget-smoke: focused offline tests failed' >&2
+	exit 1
+fi
+
+if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ]; then
+	show_test_failure
+	printf '%s\n' 'gelt-ai-budget-smoke: strace trace file is missing or unreadable; rejecting receipt' >&2
+	exit 1
+fi
+
+if grep -F 'strace:' "$test_output" >/dev/null; then
+	show_test_failure
+	if [ -s "$trace_file" ]; then
+		report_trace_classes
+	fi
+	printf '%s\n' 'gelt-ai-budget-smoke: strace diagnostic indicates incomplete collection; rejecting receipt' >&2
+	exit 1
+fi
 
 if [ -s "$trace_file" ]; then
+	report_trace_classes
+	show_test_failure
 	printf '%s\n' 'gelt-ai-budget-smoke: traced network syscall observed; rejecting receipt' >&2
 	exit 1
 fi
+
+printf '%s\n' "$expected_tests" | while IFS= read -r expected_test; do
+	if ! grep -F -x "=== RUN   $expected_test" "$test_output" >/dev/null; then
+		show_test_failure
+		printf 'gelt-ai-budget-smoke: expected test did not execute: %s\n' "$expected_test" >&2
+		exit 1
+	fi
+done
+
+cat "$test_output"
 
 printf '%s\n' 'Negative network check passed: no socket/network syscalls observed.'
