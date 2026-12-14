@@ -1004,20 +1004,25 @@ Changed files in this increment:
 - `cmd/gelt-ai-smoke/main_test.go`
 - `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
 
-Focused local verification used Go 1.26.8 with module and toolchain downloads
-disabled. Repository CI is pinned to Go 1.26.12. The successor head's exact
-review, hosted CI, and merge remain pending.
+Final local verification used Go 1.26.8 with module and toolchain downloads
+disabled on head `20dac88293e7515c5081ee3155cd1eb584568d3b`, based on
+`a85747f5abeea3a58089ef608c1a70acda6d51b6`. Repository CI is pinned to Go
+1.26.12. The complete review packet SHA-256 is
+`32e5fe290443f53fbd250dd4557775264ba9688f9f5006ece85fc3ce9fa8e555`.
+
+Fresh functional review of the complete diff and latest remediation delta was
+CLEAN with no blocker/high finding on that exact head. A distinct fresh
+adversarial review was also CLEAN with no blocker/high finding. The optional
+adversarial suggestion to test a distinct-ID admission while an earlier hold
+is outstanding was accepted and is covered by the latest head. Hosted CI and
+PR publication have not run.
 
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
-- The actual command invocation
-  `strace -f -qq -e trace=network -c env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go run ./cmd/gelt-ai-smoke`
-  exited 0, emitted the sanitized receipt, and produced no network-syscall
-  summary. The command and test dependency closure contains no Gelt broker,
-  Robinhood, strategies, `pkg/ai`, or `net/http` package. The SQLite dependency
-  closure includes standard `net` and `os/exec` packages. The traced invocation
-  recorded zero network syscalls; this does not qualify every possible code
-  path in those transitive dependencies.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go build -p 1 -o /tmp/gelt-ai-smoke-625dab7.GvXKr0/gelt-ai-smoke ./cmd/gelt-ai-smoke` exited 0.
+- `strace -f -qq -e trace=network /tmp/gelt-ai-smoke-625dab7.GvXKr0/gelt-ai-smoke` exited 0 and emitted the sanitized receipt below. It printed one Go runtime `SIGURG`; no network syscall was present.
+- Dependency closure contains no Gelt broker, Robinhood, strategies, `pkg/ai`, or `net/http` package. It does contain standard `net`, `net/url`, and `os/exec` through SQLite; the trace establishes only that this command path made no network syscall.
+- YAML frontmatter parsing with `yaml.safe_load` and `git diff --check a85747f5abeea3a58089ef608c1a70acda6d51b6...HEAD` passed.
 
 The receipt labels the scenario `mock_only_synthetic` and
 `provider_hard_cap_verified=false`. It does not prove a $2 limit on the
@@ -1026,6 +1031,7 @@ behavior. The command creates a disposable per-invocation database, so it does
 not enforce a campaign budget across separate command executions. Same-month
 cross-process dispatch fencing, crash-safe dispatch ownership, and durable
 reconciliation remain pre-activation blockers; this mock-only command is not
-Stage 1 qualified. No full-repository race, vet, or build suite was run for
-this focused increment. Exact-head independent and adversarial review and
-hosted CI remain pending before any PR or merge.
+Stage 1 qualified. No full-repository race, vet, build, lint, or vulnerability
+suite was run because this increment was explicitly limited to focused offline
+verification. No PR has been opened; hosted CI and any later merge gate remain
+pending.
