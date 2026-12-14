@@ -9,13 +9,186 @@ updated: 2026-12-14
 
 ## Purpose
 
-Define a small offline/mock boundary for a future advisory evaluator while
-keeping the normal adapter provider path unavailable. The package-private HTTP
-exchange in `pkg/ai` remains exercised only with injected fakes and has no
-production caller. A separate standalone synthetic command is described in
-the final section; it uses an isolated ledger and fake exchange only. This work
-does not enable LLM shadow mode, broker access, orders, credential use, or paid
-API calls.
+Keep the normal advisory adapter offline. The package-private exchange in
+`pkg/ai` still has only injected test callers. The synthetic command from
+PR #278 uses a disposable ledger and fake exchange. The separate Stage 1
+command below owns the persistent campaign and direct Responses transport.
+This release disables provisioning and dispatch. It enables no credentials,
+paid calls, shadow runtime, broker access or orders.
+
+## FLEET-457 Stage 1 Responses connectivity check (2026-12-14)
+
+This implementation candidate starts from merged master
+`01c1023124ce8f7ef66ca4f9185b22327d606d29`. Earlier dated delivery notes
+below describe their own revisions. No Stage 1 approval carries over from
+the synthetic command.
+
+### Command and authority
+
+| Invocation | Result in this release | Exit |
+| --- | --- | --- |
+| `gelt-ai-stage1` | Disabled, zero transport attempts, provider hard cap unverified | 0 |
+| `gelt-ai-stage1 --prepare-ledger` | Missing separate offline provisioning release | 2 |
+| `gelt-ai-stage1 --provider-smoke` | Missing reviewed dispatch authority | 2 |
+| Combined, repeated or unrecognized arguments | Fixed usage text without echoing input | 2 |
+
+Only a reviewed source change can name a private Linux ledger directory for
+provisioning. That operation requires empty dispatch authority. It creates
+the directory's `stage1` child and database exclusively and returns a digest
+binding a random ledger nonce to the location, device and inode identities.
+A separate dispatch release must pin that digest. Ordinary opens use SQLite
+`mode=rw` and never initialize, migrate or replace state. Missing, empty,
+linked, insecure, mismatched or inconsistent state blocks dispatch.
+
+The command accepts no override for project, key, host, transport, budget,
+time, ledger, prompt or request. A disabled call returns before opening the
+ledger or reading `OPENAI_API_KEY`. In an authorized release, recovery runs
+before credential lookup. The credential must match the reviewed digest.
+The only destination is `POST https://api.openai.com/v1/responses`.
+The fresh direct HTTP/1.1 transport disables proxies, reuse, replay and
+automatic decompression. There is one `RoundTrip` with a 30-second deadline,
+no redirect following, retry, tool, alternate model or fallback. The response
+body limit is 64 KiB. Attempt counts measure local transport calls.
+An HTTP 101 response is closed without reading the upgraded stream.
+Any declared content encoding, including an empty or repeated field, a
+content-encoding trailer or automatic decompression, prevents settlement.
+The cap verification flag describes approval at admission for that attempt.
+Denial and recovery without a new attempt always report it as false.
+
+### Exposure and recovery
+
+The exact 485-byte body has SHA-256
+`11a773891d1e117edce0554dbd7242abf3029797256c70fa9b420e710da89fa5`.
+It fixes `gpt-6.2-sol`, low reasoning effort, default service tier, no tools,
+`store: false`, one campaign identifier and a strict JSON connectivity
+response. No market data, grader labels or user text enter the request.
+
+The provisional `2026-12-14/sol-short/v1` card uses 33 and 66 micro-USD per
+input and output token respectively. Its assumptions are $5 and $10 per
+million, a 6× multiplier, 10% uplift and no cache discount. See the
+[model reference](https://developers.openai.com/api/docs/models/gpt-6.2-sol)
+and [pricing reference](https://developers.openai.com/api/docs/pricing).
+Checked integer arithmetic gives `50,000 × 33 + 4,096 × 66 = 1,920,336`
+micro-USD. The entire $2 campaign is reserved. The byte limit and this
+calculation establish neither the actual input count nor a billed ceiling.
+All persisted amounts describe conservative exposure. No invoice amount is
+inferred from token usage.
+
+1. A single-connection SQLite ledger uses immediate write transactions and
+   full synchronization. Admission includes unsettled holds, larger observed
+   liabilities and settled exposure. The new hold must fit the persistent $2
+   campaign, the $90 UTC-month gross stop including prior local exposure,
+   and the approved total of at most $100 including other gross exposure.
+   Both the baseline and outside-writer exclusion require independent evidence.
+2. Admission commits the hold and a unique owner generation together. A
+   second transaction checks the exact owner, month, authorization, request,
+   price version, amount, remaining time and both pause flags. It consumes
+   the permit once and exclusively creates and syncs `stage1.attempted` in
+   the parent before committing. Restoring an earlier database alone cannot
+   reopen the campaign. Simultaneous rollback of all trusted local state or
+   modification by a privileged actor requires independent external controls.
+3. The runner rechecks the time window and cancellation before transport.
+   No cold process inherits a permit. A crash before dispatch can strand a
+   full hold. Lost responses, rejected or partial messages, invalid usage and
+   failed writes never refund it. If even the unknown-state update fails,
+   the durable consumed permit remains unavailable. There is no reset or
+   timeout release. Ordinary distinct-ID retries in `pkg/ai` remain unchanged.
+4. A valid integer count outside signed 64-bit range or an uncomputable
+   exposure latches an unquantified pause with a fixed reason and no invented
+   amount. Malformed or missing counters stay unknown. Quantifiable overages
+   latch the liability pause even on rejected complete responses. An
+   unrelated invalid field can disqualify completion while leaving the model
+   and two usage counts unambiguous. A duplicate or case alias of any of
+   those accounting fields invalidates that evidence. Unknown
+   outcomes retain the larger of the original hold and any observed overage.
+5. A completed, matching response records the response-ID digest, usage,
+   exposure and an integrity digest binding the ledger, release and owner.
+   Reconciliation rechecks the receipt and recomputes exposure before
+   replacing the hold atomically. A crash between those commits is recoverable
+   without another attempt. The digest detects mismatched records and confers
+   no provider authentication. Recovery never clears an independent operator
+   pause or a liability pause. Broker lockouts and risk controls are untouched.
+
+### Activation prerequisites
+
+Keep dispatch disabled. Before any authenticated preflight, obtain Zack's
+explicit scope for the isolated project, read-only checks and credential
+source. Separately verify the model and tier, applicable rates and surcharges,
+the complete billable input bound including schema, metadata and provider
+framing, and the 4,096-token output limit including reasoning. Verify existing
+gross spend, pending liabilities, key isolation and exclusion of competing
+writers throughout the approved UTC window. The
+[provider spend-limit guidance](https://developers.openai.com/api/docs/guides/spend-limits)
+describes possible enforcement lag. A configured limit or budget alert alone
+cannot establish a $100 hard stop. Require independent evidence covering that
+lag and the full aggregate ceiling. Without it, the gate stays closed.
+
+Keep `OPENAI_API_KEY` unset for this ticket. Any future authorization
+release must continue to isolate ordinary tests and CI from real dispatch.
+Provisioning and a single paid smoke require separately reviewed releases,
+exact-source checks and explicit owner authorization for the pinned ledger,
+request, window and maximum exposure. This candidate provides no external
+cap proof, credential validation, TLS exchange, quote entitlements, paper
+execution, unattended supervisor or kill-switch acceptance. Tier 3 stays locked.
+
+### Candidate completion report
+
+| Changed files | Responsibility |
+| --- | --- |
+| `cmd/gelt-ai-stage1/main.go` and `main_test.go` | Fixed entrypoint, signal cancellation and sanitized exits |
+| `internal/aistage1/provider_request.go` and `provider_runner.go` | Reviewed authority, request, arithmetic, dispatch and recovery |
+| `internal/aistage1/responses_transport.go` and `evidence.go` | Direct transport and strict completion and usage parsing |
+| `internal/aistage1/ledger_files.go` and `store.go` | Exclusive provisioning, identity, reservation, fencing and settlement |
+| `internal/aistage1/stage1_test.go`, `recovery_test.go` and `responses_transport_test.go` | Denial, accounting, process interruption, contention and HTTP framing |
+| `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md` | Scope, operational prerequisites and verification evidence |
+
+Preliminary adversarial review found automatic ledger recreation, missing
+overflow classification and ambiguous cost labels. The candidate separates
+bootstrap from dispatch, pins ledger identity, records unquantified pauses
+and names observed and settled exposure explicitly. Self-review reproduced
+cross-ledger receipt substitution and cancellation during the final clock
+check. The regressions pass after binding the receipt to release scope and
+checking cancellation last.
+
+Functional and adversarial review of the first local patch at `ed5d40eb41`
+both identified a high-severity case where a mixed-case metadata key hid
+valid overage evidence. Functional review also found that an unfinished
+reasoning item could settle and an upgraded HTTP stream could block a read.
+All three regressions failed before remediation. The decoder now tracks
+strict completion separately from unambiguous accounting fields, checks
+any reported reasoning status, and the transport promptly closes a 101.
+The original 39-package race and standard test runs, vet, build, patch lint
+and cached vulnerability scan passed on the earlier snapshot. Those results
+do not qualify a changed head.
+
+The designated Astra reviewer cleared the disabled scope of the next local
+patch at `f5875e38d9`. Both fresh local reviews confirmed the earlier fixes
+and found no blocker or high issue. Both flagged contradictory content
+encoding headers. One also flagged stale cap reporting after approval expiry.
+The regressions reproduced premature settlement and a misleading success
+flag on zero-attempt outcomes. The revised transport rejects encoded
+responses while preserving unambiguous overage evidence. The runner sets
+the cap flag only on an admitted attempt. This revision requires fresh
+review and exact-source verification.
+
+Focused Linux checks used Go 1.26.12, an isolated home and network namespace,
+disabled module downloads and at most two build workers. Both packages passed
+`go test -count=1 -p 2 -parallel 1 -v` (173 named tests and subtests),
+`go test -race -count=1 -p 2 -parallel 1`, `go vet -p 2` and
+`golangci-lint run --concurrency 2` (v2.15.0, zero findings). The command
+passed `go build -p 2`. Its dependency closure contains only the command and
+`internal/aistage1` from Gelt. The unchanged `scripts/gelt-ai-budget-smoke`
+passed its ordinary retry and network-denial checks.
+
+Network-only `strace -f -q -e trace=network -e signal=none` on the four command
+cases above showed only process exits. Seventeen controlled HTTP scenarios
+each transmitted one complete request through the production HTTP transport
+over `net.Pipe` in place of a TLS stream. Fresh test processes covered competing
+owners, pre-wire interruption, missing outcomes, failed writes, UTC rollover,
+ledger loss, receipt substitution and concurrent recovery. All responses
+and approvals in those tests were synthetic. Full delivery gates, final
+independent and adversarial review and exact-source CI remain separate from
+these focused results.
 
 ## Mock Responses transport and usage liability slice (2026-12-14)
 
