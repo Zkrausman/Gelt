@@ -19,7 +19,7 @@ const (
 	responsesAuthorization = "Bearer "
 )
 
-var errResponsesHTTPRejected = errors.New("Responses HTTP exchange was rejected")
+var errResponsesHTTPRejected = errors.New("responses HTTP exchange was rejected")
 
 // responsesHTTPTransport is package-private and can only use an explicitly
 // injected RoundTripper. It never creates a default client, follows redirects,
@@ -62,7 +62,7 @@ func (t *responsesHTTPTransport) RoundTrip(ctx context.Context, body []byte) ([]
 		if resp != nil && resp.Body != nil {
 			_ = resp.Body.Close()
 		}
-		return nil, latency, 0, errors.New("Responses HTTP transport failed")
+		return nil, latency, 0, errors.New("responses HTTP transport failed")
 	}
 	if resp == nil || resp.Body == nil {
 		return nil, latency, 0, errResponsesHTTPRejected

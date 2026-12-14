@@ -57,6 +57,8 @@ shadow mode, broker access, orders, credential use, or paid API calls.
 Focused offline verification on the isolated candidate used local Go 1.26.8
 (the repository CI pin remains Go 1.26.12):
 
+- The initial hosted PR run 49244673404 on head d6b98ce3aa32daf87e0764f280e268131627f618 stopped at lint with two ST1005 capitalized error messages in pkg/ai/responses_http_transport.go. The messages were lowercased in the follow-up. That earlier run is not evidence for the corrected head; use the exact-head checks attached to PR #269 for the current hosted result.
+
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./pkg/ai` passed.
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./cmd/gelt-ai-budget-smoke` passed.
 - `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./cmd/orchestrator` passed after moving the legacy Router package.
