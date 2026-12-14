@@ -951,9 +951,11 @@ valid positive usage is classified as pending. The reservation remains held;
 the command returns no proposal, does not reconcile the known usage, and does
 not retry. A paired completed response settles known usage and releases its
 hold. Missing, malformed, or overflowing usage and transport errors remain
-pending with the reservation held. Reusing a reservation ID is rejected before
-the fake exchange. Receipts omit response bodies, token counts, endpoint data,
-credentials, and reservation IDs.
+pending with the reservation held. The runner returns only the generic
+`ErrReconciliationPending` sentinel for transport failures or unusable response
+evidence; it does not return their raw error details. Reusing a reservation ID
+is rejected before the fake exchange. Receipts omit response bodies, token
+counts, endpoint data, credentials, and reservation IDs.
 
 The first independent and adversarial exact-diff reviews found two high issues
 on commit `550f904`: filesystem paths containing `?` could be parsed as
@@ -1042,7 +1044,14 @@ cross-process dispatch fencing, crash-safe dispatch ownership, and durable
 reconciliation remain pre-activation blockers; this mock-only command is not
 Stage 1 qualified. No full-repository race, vet, build, lint, or vulnerability
 suite was run because this increment was explicitly limited to focused offline
-verification. Draft PR #278 was opened on reviewed code head
+verification. The first hosted run on code head `8b4d87c`
+(`49374316365`) failed at lint before later checks: two G304 findings came
+from sentinel reads via a variable path, and two `nilerr` findings came from
+silently returning nil for transport or parse errors while retaining the
+reservation. The sentinel test now reads through a scoped `os.Root`, and the
+runner returns the generic pending-reconciliation sentinel instead of nil.
+`golangci-lint` is not installed locally, so exact hosted lint confirmation is
+pending on the updated head. Draft PR #278 was opened on reviewed code head
 `cc3676202ccd16bec5c1dbba475adb148f913b1f` against the same base. Its hosted
 run `49372904913` was in progress when this status note was written. This
 documentation-only status commit advances the PR head, so hosted CI for this

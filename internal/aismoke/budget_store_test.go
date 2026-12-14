@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,8 +123,17 @@ func TestSettlementCannotInventOverReservationUsage(t *testing.T) {
 }
 
 func TestOpenStoreEscapesQuestionMarkInPath(t *testing.T) {
-	root := t.TempDir()
-	sentinelPath := filepath.Join(root, "ledger")
+	rootPath := t.TempDir()
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close sentinel root: %v", err)
+		}
+	})
+	sentinelPath := filepath.Join(rootPath, "ledger")
 	sentinelURI, err := sqliteURIForPath(sentinelPath)
 	if err != nil {
 		t.Fatal(err)
@@ -141,11 +151,25 @@ func TestOpenStoreEscapesQuestionMarkInPath(t *testing.T) {
 	if err := sentinel.Close(); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(sentinelPath)
-	if err != nil {
-		t.Fatal(err)
+	readSentinel := func() []byte {
+		t.Helper()
+		file, err := root.Open("ledger")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if err := file.Close(); err != nil {
+				t.Errorf("close sentinel file: %v", err)
+			}
+		}()
+		content, err := io.ReadAll(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return content
 	}
-	privateDir := filepath.Join(root, "ledger?private")
+	before := readSentinel()
+	privateDir := filepath.Join(rootPath, "ledger?private")
 	if err := os.Mkdir(privateDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -167,10 +191,7 @@ func TestOpenStoreEscapesQuestionMarkInPath(t *testing.T) {
 	if _, err := os.Stat(ledgerPath); err != nil {
 		t.Fatalf("intended ledger was not created: %v", err)
 	}
-	after, err := os.ReadFile(sentinelPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	after := readSentinel()
 	if !bytes.Equal(before, after) {
 		t.Fatal("sibling sentinel database changed while opening question-mark path")
 	}

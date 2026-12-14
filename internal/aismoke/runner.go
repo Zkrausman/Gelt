@@ -32,13 +32,13 @@ func Run(ctx context.Context, store *Store, reservationID string, reserveMicroUS
 		return Outcome{}, err
 	}
 	outcome := Outcome{Disposition: DispositionPending, DispatchCount: 1}
-	body, err := exchange(ctx)
-	if err != nil {
-		return outcome, nil
+	body, exchangeErr := exchange(ctx)
+	if exchangeErr != nil {
+		return outcome, ErrReconciliationPending
 	}
-	evidence, err := ParseResponsesResponse(body)
-	if err != nil {
-		return outcome, nil
+	evidence, parseErr := ParseResponsesResponse(body)
+	if parseErr != nil {
+		return outcome, ErrReconciliationPending
 	}
 	outcome.UsageKnown = evidence.UsageKnown
 	if evidence.Status != "completed" || evidence.IncompleteDetailsPresent || !evidence.UsageKnown || evidence.ReportedCostMicroUSD > reserveMicroUSD {

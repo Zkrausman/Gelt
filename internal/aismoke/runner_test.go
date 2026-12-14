@@ -150,8 +150,8 @@ func TestExchangeFailureRetainsUnknownReservation(t *testing.T) {
 		calls++
 		return nil, errors.New("synthetic transport failure with private detail")
 	})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, ErrReconciliationPending) {
+		t.Fatalf("transport failure error=%v, want pending reconciliation", err)
 	}
 	reservation, err := store.Reservation(ctx, "exchange-failed")
 	if err != nil {
@@ -251,8 +251,12 @@ func TestAmbiguousAccountingFieldsRetainHoldWithoutRelease(t *testing.T) {
 				calls++
 				return []byte(test.body), nil
 			})
-			if err != nil {
-				t.Fatal(err)
+			if test.usageKnown {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.Is(err, ErrReconciliationPending) {
+				t.Fatalf("ambiguous response error=%v, want pending reconciliation", err)
 			}
 			reservation, err := store.Reservation(ctx, "ambiguous")
 			if err != nil {
