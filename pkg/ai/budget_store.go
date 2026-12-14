@@ -213,6 +213,20 @@ func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicro
 		return fmt.Errorf("begin AI budget reservation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// A prior UTC-month reservation still marked reserved leaves dispatch and
+	// settlement ambiguous. Quarantine admission before creating this month's
+	// row; the existing reservation remains the source of truth, with no spend
+	// or receipt inferred. Settled and ordinary unknown reservations retain
+	// their existing behavior.
+	var priorMonthReserved int
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM ai_budget_reservations WHERE status = 'reserved' AND month < ?
+	)`, month).Scan(&priorMonthReserved); err != nil {
+		return fmt.Errorf("check prior-month AI reservations: %w", err)
+	}
+	if priorMonthReserved != 0 {
+		return errAIBudgetPaused
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO ai_monthly_budget(month, reserved_microusd, spent_microusd) VALUES (?, 0, 0)`, month); err != nil {
 		return fmt.Errorf("initialize AI monthly budget: %w", err)
 	}

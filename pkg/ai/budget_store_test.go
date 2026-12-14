@@ -301,6 +301,9 @@ func TestAIBudgetUsesUTCMonthAndRetriesReserveSeparately(t *testing.T) {
 	if month != "2026-12" {
 		t.Fatalf("month=%s, want UTC month 2026-12", month)
 	}
+	for _, id := range []string{"first", "retry"} {
+		settleAIBudgetReservation(t, s, id, 3_000_000, localLastMinute)
+	}
 	if err := s.reserveAIUsage(context.Background(), "next-month", aiGrossMonthlyLimitMicroUSD, localLastMinute.Add(2*time.Hour)); err != nil {
 		t.Fatalf("new UTC month should have a fresh cap: %v", err)
 	}
@@ -397,8 +400,8 @@ func TestAIBudgetDuplicateReservationCannotInflateAcrossUTCRollover(t *testing.T
 	if err := s.reserveAIUsage(context.Background(), "same-request", 89_250_000, december); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.reserveAIUsage(context.Background(), "same-request", aiGrossMonthlyLimitMicroUSD, january); err == nil {
-		t.Fatal("duplicate request ID was accepted across the UTC month boundary")
+	if err := s.reserveAIUsage(context.Background(), "same-request", aiGrossMonthlyLimitMicroUSD, january); !errors.Is(err, errAIBudgetPaused) {
+		t.Fatalf("January admission with a prior-month reserved row=%v, want quarantine", err)
 	}
 	var decemberReserved int64
 	if err := s.db.QueryRow(`SELECT reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&decemberReserved); err != nil {
@@ -420,6 +423,17 @@ func TestAIBudgetDuplicateReservationCannotInflateAcrossUTCRollover(t *testing.T
 	}
 	if reservations != 1 {
 		t.Fatalf("duplicate wrote %d reservation rows, want original only", reservations)
+	}
+
+	settleAIBudgetReservation(t, s, "same-request", 89_250_000, december)
+	if err := s.reserveAIUsage(context.Background(), "same-request", aiGrossMonthlyLimitMicroUSD, january); err == nil {
+		t.Fatal("duplicate request ID was accepted after December settlement")
+	}
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM ai_monthly_budget WHERE month = '2027-01'`).Scan(&januaryRows); err != nil {
+		t.Fatalf("count January rows after duplicate rejection: %v", err)
+	}
+	if januaryRows != 0 {
+		t.Fatalf("duplicate after December settlement left %d January rows, want none", januaryRows)
 	}
 
 	if err := s.reserveAIUsage(context.Background(), "new-january-request", aiGrossMonthlyLimitMicroUSD, january); err != nil {
@@ -512,6 +526,12 @@ func seedSettledAIBudgetAmount(t *testing.T, store *BudgetStore, id string, amou
 	if err := store.reserveAIUsage(ctx, id, amount, at); err != nil {
 		t.Fatalf("reserve synthetic settled baseline: %v", err)
 	}
+	settleAIBudgetReservation(t, store, id, amount, at)
+}
+
+func settleAIBudgetReservation(t *testing.T, store *BudgetStore, id string, amount int64, at time.Time) {
+	t.Helper()
+	ctx := context.Background()
 	receipt := aiUsageReceipt{
 		ReservationID: id, SnapshotVersion: "synthetic-settled-budget-seed-v1",
 		Model: "gpt-6.1-terra", Effort: "high", InputTokens: amount,

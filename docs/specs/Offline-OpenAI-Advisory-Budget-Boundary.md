@@ -44,24 +44,49 @@ mode, broker access, orders, credential use, or paid API calls.
 - Missing, quoted, malformed, fractional/exponent, and otherwise unavailable
   usage remain ordinary unknown reservations without the unquantified latch or
   durable pause. Arbitrary transport failures also remain ordinary unknown
-  outcomes. If the reservation-latch transaction fails, fallback persistence
-  first commits a durable global admission pause, then marks the reservation
-  unknown using one fresh two-second context independent of request
-  cancellation. If the process stops between fallback writes, the original
-  reservation remains held and a cold process sees the pause before migration
-  or admission; it creates no January ledger row and dispatches no fake
-  request. If the durable pause write fails, the status write is skipped; the
-  database-keyed in-process guard blocks other handles in that process and the
-  returned error states restart protection is unproven. No automatic
-  settlement or release mechanism is added.
+  outcomes. If the primary reservation-latch transaction fails, fallback first
+  attempts to commit a durable global admission pause using one fresh two-second
+  context independent of request cancellation. It marks the reservation unknown
+  only after that pause commit succeeds. If the process stops after the pause
+  commit but before the later status write, a cold process sees the pause before
+  migration or admission; it creates no January ledger row and dispatches no
+  fake request. If both the primary reservation-latch transaction and fallback
+  pause write fail, the later fallback status write is skipped, the original
+  reservation remains `reserved`, the database-keyed in-process guard blocks
+  other handles in that process, and the returned error states restart
+  protection is unproven. No automatic settlement or release mechanism is
+  added.
+- When the primary reservation-latch transaction and fallback pause both fail,
+  a fresh process can still encounter the original prior-month reservation in
+  `reserved` state with no persisted pause or usage evidence. Before
+  initializing the current month's ledger row,
+  admission now checks for any reservation from an earlier UTC month that
+  remains `reserved`. A match returns the existing paused-admission error and
+  rolls back without creating a current-month row or dispatching. The check
+  does not change the old reservation, infer spend or actual cost, create a
+  receipt or latch, or set or clear the persisted operator pause. It is
+  deliberately conservative for every prior-month `reserved` row because the
+  row does not record whether dispatch began; admission stays quarantined until
+  the reservation leaves `reserved` through an existing lifecycle path.
+  Settled and ordinary `unknown` rows retain their previous admission behavior.
+  This check protects a later UTC month only; if both fallback writes fail,
+  same-month restart protection remains unproven. Same-month recovery and
+  competing-process admission/dispatch fencing remain explicit pre-activation
+  blockers. No automatic recovery or operator-pause clearing is added.
 - Focused regressions distinguish ordinary gross-cap exhaustion from a durable
   pause, require one fake attempt, reject retries before transport, exercise
   reservation identity/idempotence and conflicting persisted fields, verify
   primary-write fallback, interruption between fallback writes, canceled
   request context, and failed fallback-pause behavior, and check fresh January
   admission against a read-only pre-migration inspection of the validated
-  SQLite fixture. Mixed oversized plus missing/quoted/malformed counts remain
-  ordinary unknown outcomes.
+  SQLite fixture. For dual persistence failure, the cold child proves that the
+  `reserved` December row blocks January before dispatch and without a January
+  row, fabricated spend, actual cost, receipt, latch, or persisted pause.
+  Controls prove settled and ordinary `unknown` December rows retain admission
+  behavior, a valid receipt plus reconciliation removes the derived quarantine,
+  and reconciliation does not clear a separately persisted operator pause.
+  Mixed oversized plus missing/quoted/malformed counts remain ordinary unknown
+  outcomes.
 - This slice does not add a CLI or wire the HTTP adapter to the real provider
   path. The compile-time provider-cap gate remains false. The existing
   `pkg/ai.Router`, `pkg/ai.NewRouter`, and `pkg/ai.AIResponse` API and the
@@ -98,7 +123,53 @@ intervening commit changed any of the seven approved paths.
 
 - Initial reruns exposed two mismatches between test request IDs and the fixed child-fixture reservation ID. Both fixtures were corrected to use the fixed identity; no production change was needed for those test failures.
 - After the final fallback-order change, focused verification on the corrected source tree used Go 1.26.8: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause)$' -v` passed. It includes the interrupted-between-writes child, canceled-request fallback, and process-only hold when the fallback pause fails.
-- The strict smoke passed both lanes on the source revision before the final fallback-pause short-circuit, but the exact latest source attempt did not certify: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` rejected one sanitized trace event in the legacy lane (`status_source=strace`, `exit_status=0`, `trace_state=nonempty`, `unclassified_shape_other_lt32 1`). The script stopped before reporting the fake HTTP lane. No trace allowlist was changed and no clean rerun is being counted as a diagnosis. `git diff --check` passed. Corrected-head hosted CI and fresh exact-head Astra review remain pending; strict smoke certification is blocked by this unclassified event. No full local race suite was run.
+- The exact pre-quarantine head `35534f156b9934b2001f4c23267bde5c104fb1d4` passed hosted CI run `49318343880`; Astra review blocked that head on dual-persistence-failure restart admission. Its first strict smoke attempt did not certify: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` rejected one sanitized trace event in the legacy lane (`status_source=strace`, `exit_status=0`, `trace_state=nonempty`, `unclassified_shape_other_lt32 1`). The script stopped before reporting the fake HTTP lane. A separate later invocation on a clean isolated checkout of the same exact head passed both lanes and found empty network traces. That pass establishes only no recurrence; it does not diagnose the earlier failure or certify a later candidate. No trace allowlist was changed. No full local race suite was run.
+
+## Prior-month reserved cold-start quarantine (2026-12-14)
+
+- This candidate is a successor on branch `codex/gelt-unquantified-liability-20261214`,
+  based on exact PR head `35534f156b9934b2001f4c23267bde5c104fb1d4` and target
+  master `b15258ec4feef1fac9ac77728488ef90ef3f8268`. It changes only
+  `pkg/ai/budget_store.go`, `pkg/ai/budget_store_test.go`,
+  `pkg/ai/responses_boundary_test.go`, and this specification. At the time this
+  verification entry was drafted, the new head had not yet been published for
+  hosted CI or fresh exact-diff Astra review.
+- The dual-persistence-failure path has a separate-process January regression.
+  The child reads the synthetic SQLite fixture through a validated read-only
+  URI before constructing `BudgetStore`, confirms December remains `reserved`
+  with no actual cost, spend, receipt, latch, January row, or durable pause,
+  then attempts one fixed January admission. Admission is denied before the
+  injected mock transport and leaves no January ledger rows. The test is
+  coupled to the actual case where the latch and fallback-pause writes both
+  fail, rather than only seeding an unrelated reservation.
+- Controls passed for an old settled row and an ordinary old `unknown` row; a
+  valid persisted usage receipt plus reconciliation removes the derived
+  reservation quarantine. A separate regression confirms that settlement does
+  not clear a durable operator pause.
+- The existing duplicate-ID UTC-rollover test now proves both sides of the
+  boundary: a January request is quarantined while December remains reserved;
+  after persisting and reconciling a synthetic December receipt, the same ID is
+  still rejected, while a distinct January ID can reserve the full fresh-month
+  cap.
+- `TestAIBudgetUsesUTCMonthAndRetriesReserveSeparately` now explicitly settles
+  its December reservations before asserting the new UTC month has a fresh
+  cap. The first run of the exact package command below exited 1 at that test
+  because the fixture left December `reserved`; after both rollover tests were
+  updated, the complete package suite passed with that command.
+- Focused verification on local Go 1.26.8 used
+  `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID$' -v`
+  and passed. The selected offline parser/accounting regressions
+  `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestHTTPMockPreservesUsageOnRejectedHTTPStatus)$' -v`
+  also passed. `gofmt` passed. These are focused checks; no full/race suite was
+  run locally.
+- The full offline single-package suite passed on the candidate working tree:
+  `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./pkg/ai`
+  (`ok gelt/pkg/ai 0.293s`). `git diff --check` passed after the final test
+  edits. No full/race/repository-wide suite was run.
+- A strict smoke result must be bound separately to the final pinned candidate
+  head. The earlier `35534f1` pass is not a substitute, and the original
+  `unclassified_shape_other_lt32 1` failure remains unexplained; no cause is
+  inferred from the later clean run.
 
 No provider call, key access, broker call, order, paid API, service activation,
 or deployment occurred.
