@@ -759,6 +759,6 @@ lanes; `go vet -p 1 ./pkg/ai`, `sh -n scripts/gelt-ai-budget-smoke`, and
 `git diff --check` also passed. A temporary fake `go` wrapper ran the real
 `go list`, emitted its dependency rows, and then returned status 73; the smoke
 script rejected it with status 2 and no test receipt. These are local focused
-checks only. This post-review correction still requires a new commit,
-exact-head hosted CI and fresh independent review; no merge or provider
-activation is authorized.
+checks only. At submission of the cumulative draft against current master,
+exact-head hosted CI and fresh independent review were pending. No merge or
+provider activation is authorized.
