@@ -1033,5 +1033,8 @@ cross-process dispatch fencing, crash-safe dispatch ownership, and durable
 reconciliation remain pre-activation blockers; this mock-only command is not
 Stage 1 qualified. No full-repository race, vet, build, lint, or vulnerability
 suite was run because this increment was explicitly limited to focused offline
-verification. No PR has been opened; hosted CI and any later merge gate remain
-pending.
+verification. Draft PR #278 was opened on reviewed code head
+`cc3676202ccd16bec5c1dbba475adb148f913b1f` against the same base. Its hosted
+run `49372904913` was in progress when this status note was written. This
+documentation-only status commit advances the PR head, so hosted CI for this
+exact head remains pending. No merge has occurred.
