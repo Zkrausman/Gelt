@@ -26,8 +26,12 @@ func spotReason(t *testing.T, asset string, asOf time.Time, maxAge time.Duration
 }
 
 func syntheticBars(asset string) (time.Time, []offlinefixture.SpotBar) {
-	const interval = 5 * time.Minute
 	closeTime := time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC)
+	return closeTime.Add(time.Second), syntheticBarsEndingAt(asset, closeTime)
+}
+
+func syntheticBarsEndingAt(asset string, closeTime time.Time) []offlinefixture.SpotBar {
+	const interval = 5 * time.Minute
 	bars := make([]offlinefixture.SpotBar, 3)
 	for i := range bars {
 		end := closeTime.Add(time.Duration(i-2) * interval)
@@ -37,7 +41,7 @@ func syntheticBars(asset string) (time.Time, []offlinefixture.SpotBar) {
 			End: end, AvailableAt: end.Add(time.Second),
 		}
 	}
-	return closeTime.Add(time.Second), bars
+	return bars
 }
 
 func TestSyntheticSpotBars(t *testing.T) {
@@ -60,6 +64,36 @@ func TestSyntheticSpotBars(t *testing.T) {
 			last.AvailableAt = last.End
 			check(last.End, "usable")
 			check(last.End.Add(-time.Nanosecond), "incomplete_bar")
+		})
+	}
+}
+
+func TestSyntheticSpotAcrossEquityClose(t *testing.T) {
+	// Fictional equity session boundary. Crypto intervals continue through it.
+	equityClose := time.Date(2026, 8, 20, 19, 0, 0, 0, time.UTC)
+	before := equityClose.Add(-5*time.Minute + time.Second)
+	lastEnd := equityClose.Add(5 * time.Minute)
+	after := lastEnd.Add(time.Second)
+
+	for _, tc := range []struct{ fresh, lagging string }{{"BTC", "ETH"}, {"ETH", "BTC"}} {
+		t.Run(tc.lagging+"_lags", func(t *testing.T) {
+			fresh := syntheticBarsEndingAt(tc.fresh, lastEnd)
+			lagging := syntheticBarsEndingAt(tc.lagging, lastEnd)
+			check := func(asset string, at time.Time, age time.Duration, bars []offlinefixture.SpotBar, want string) {
+				t.Helper()
+				if got := spotReason(t, asset, at, age, bars); got != want {
+					t.Errorf("%s at %s with max age %s: got %s, want %s", asset, at, age, got, want)
+				}
+			}
+			check(tc.fresh, before, time.Second, fresh[:1], "usable")
+			check(tc.lagging, before, time.Second, lagging[:1], "usable")
+
+			// Withhold only the lagging asset's first post-close interval.
+			check(tc.fresh, after, time.Second, fresh, "usable")
+			check(tc.lagging, after, time.Second, lagging[:2], "stale_bar")
+			check(tc.lagging, after, time.Hour, lagging[:2], "gap")
+			check(tc.fresh, after, time.Hour, fresh, "usable")
+			check(tc.lagging, after, time.Second, lagging, "usable")
 		})
 	}
 }
