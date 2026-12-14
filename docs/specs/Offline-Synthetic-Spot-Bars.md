@@ -1,17 +1,24 @@
 ---
 type: Specification
 title: Offline synthetic BTC and ETH five-minute bars
-timestamp: 2026-12-14T03:01:00Z
+timestamp: 2026-12-14T03:38:33Z
 status: offline-fixture-candidate
 execution_enabled: false
 ---
 
 # Synthetic spot bar windows
 
-The test-only helper `checkSpotBars` checks one supplied window for one
-asset. It returns the first rejection reason or `usable`. Each row wraps
-the existing `signals.Bar` with an asset, source, interval end and time of
-availability. The fixtures construct all values in memory.
+`offlinefixture.CheckSpotBars(asset, asOf, maxAge, bars)` checks one
+constructed window for one asset. Callers supply a stable slice of
+package-owned `SpotBar` values. The function reads the rows in place and
+retains none. The package imports only `math` and `time`.
+
+The returned `SyntheticSpotEvidence` records the requested asset when
+supported, the UTC as-of instant and the first rejection reason or
+`usable`. Rights always remain `unknown`. Only a usable window carries
+`Source`, `LastEndUTC` and `LastAvailableUTC`. These describe the final
+row. Its availability time does not establish when the entire history
+became available. A usable result qualifies only the synthetic fixture.
 
 ## Time and input contract
 
@@ -36,16 +43,43 @@ availability. The fixtures construct all values in memory.
   limit, the window must end at the most recent five-minute UTC boundary
   at or before as-of.
 
-## Completion evidence for PR #260
+## Completion report for the reusable validator
 
-The two changed files are `pkg/strategies/offlinefixture/spot_bars_test.go`
-and `docs/specs/Offline-Synthetic-Spot-Bars.md`. The test file is unchanged
+The change starts from `68b5a4626ee32b208526c1afec7a7a2e745d8727`.
+
+- `pkg/strategies/offlinefixture/spot_bars.go` exports the validator,
+  input and evidence types and the `SyntheticSpotSource` label.
+- `pkg/strategies/offlinefixture/spot_bars_test.go` runs the original
+  vectors below through the public API from an external test package.
+  It checks asset binding, unknown rights and withheld final-row details
+  on rejection. `TestSyntheticSpotEvidence` checks UTC normalization,
+  separate close and release instants, unchanged inputs and a prior
+  result's independence from later input changes for both assets.
+- `docs/specs/Offline-Synthetic-Spot-Bars.md` records the API, limits
+  and verification.
+
+On Linux with Go 1.26.8, the focused command passed before extraction
+and after extraction, including a verbose run after extraction.
+
+```sh
+GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/strategies/offlinefixture
+GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/strategies/offlinefixture -v
+```
+
+The staged diff passed `git diff --cached --check`. PyYAML parsed the
+frontmatter and the report listed all three changed paths.
+
+## Historical verification for PR #260
+
+The two changed files were `pkg/strategies/offlinefixture/spot_bars_test.go`
+and `docs/specs/Offline-Synthetic-Spot-Bars.md`. At #260 the test was unchanged
 from `86e584ecd307f035a7c53bf432ebcf4529352c93`. Its
 [earlier CI run](https://github.com/Zkrausman/Gelt/actions/runs/49199740674)
-covers that prior head only.
+covers that prior head only. The [final #260 run](https://github.com/Zkrausman/Gelt/actions/runs/49202514414)
+covered `734ff31af01a32c24be09e9f3073ebfc7770ac22`.
 
-On Linux with Go 1.26.8, the following focused command passed with this
-specification present.
+On Linux with Go 1.26.8, the following focused command passed with the
+original specification present.
 
 ```sh
 GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/strategies/offlinefixture -v
