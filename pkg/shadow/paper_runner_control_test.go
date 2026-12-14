@@ -84,6 +84,11 @@ func TestPaperRunnerControlLockoutCannotClearWhileReconciliationPendingAfterStor
 	if err := recovered.SavePaperRunnerControl(got); err != nil {
 		t.Fatalf("persist healthy reconciliation: %v", err)
 	}
+	got, err = recovered.LoadPaperRunnerControl()
+	if err != nil || !got.LockoutLatched || got.LockoutReason != "reconciliation_unhealthy" ||
+		got.ReconciliationPending || got.PendingClientOrderID != "" {
+		t.Fatalf("healthy reconciliation changed the lockout before explicit clear: state=%+v err=%v", got, err)
+	}
 	if err := recovered.ClearPaperRunnerLockout(now.Add(3*time.Minute), true); err != nil {
 		t.Fatalf("clear lockout after healthy reconciliation: %v", err)
 	}
