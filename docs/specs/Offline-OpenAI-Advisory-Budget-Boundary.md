@@ -13,6 +13,77 @@ Define a small offline/mock boundary for a future advisory evaluator while makin
 provider dispatch impossible in this candidate. This work does not enable LLM
 shadow mode, broker access, orders, credential use, or paid API calls.
 
+## Stage 1 mock HTTP transport and command candidate (2026-12-14)
+
+- Added a package-private Responses HTTP transport with one fixed endpoint,
+  strict request validation, a 30-second context bound, exact HTTP 200 and JSON
+  response checks, bounded bodies, a fixed output-token maximum, and one
+  injected `http.RoundTripper` call per attempt. The transport never constructs
+  a default client, follows redirects, retries, reads environment variables, or
+  selects an endpoint from input. The adapter sends `max_output_tokens` equal
+  to the rate-card reservation bound, so the persisted worst-case reservation
+  covers the wire output maximum.
+- Added `cmd/gelt-ai-budget-smoke`, which rejects all arguments (including
+  `--arm`) and calls only the mock smoke entry point. It uses two in-memory fake
+  transports and disposable SQLite files under a mode-0700 `/tmp` directory.
+  The exact-fit fake verifies the $2,000,000 microUSD reservation is durable
+  before dispatch, reconciles the accepted synthetic result at the $90,000,000
+  local monthly boundary, and verifies a second evaluation is rejected before
+  another fake call. The ambiguous-response fake omits usage, yields no
+  proposal or receipt, preserves the $2,000,000 unknown hold after store close
+  and reopen, and blocks a new attempt before transport.
+- The receipt explicitly reports `provider_hard_cap_verified: false`,
+  `provider_dispatch_enabled: false`,
+  `product_campaign_guard_verified: false`, and
+  `real_one_shot_command_ready: false`. The displayed $100,000,000 value is an
+  unverified external-limit reference only; this candidate does not configure
+  or verify the provider billing cap. No real API key or environment value is
+  read, and no actual provider request is made.
+- The provider side of `Adapter.Evaluate` remains gated by the compile-time
+  false provider-cap constant. A regression injects a spy provider transport
+  and proves the gate returns `ErrProviderCapOff` before the spy is called.
+- The standalone command initially inherited legacy strategy and broker-adjacent
+  imports through `pkg/ai/orchestrator.go`. The legacy Router was moved to
+  `pkg/ai/router`, and its only in-repository caller was updated to the new
+  import path in `cmd/orchestrator/orchestrator_test.go`. The current
+  `go list -deps -f '{{.ImportPath}}' ./cmd/gelt-ai-budget-smoke | rg '^gelt/'`
+  output contains only `gelt/pkg/ai` and `gelt/cmd/gelt-ai-budget-smoke`; it no
+  longer includes broker, Robinhood, strategy, or order packages. The old
+  exported `pkg/ai.NewRouter` and `pkg/ai.AIResponse` paths moved; the repository
+  has no remaining callsite, but downstream consumers outside this checkout
+  were not tested. Do not describe this mock command as a verified real one-shot
+  command.
+
+Focused offline verification on the isolated candidate used local Go 1.26.8
+(the repository CI pin remains Go 1.26.12):
+
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./pkg/ai` passed.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./cmd/gelt-ai-budget-smoke` passed.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./cmd/orchestrator` passed after moving the legacy Router package.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./pkg/ai` passed.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./cmd/gelt-ai-budget-smoke` passed.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./cmd/orchestrator` passed.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` passed its pinned isolated test inventory; `strace` observed no network syscalls for that selected source set.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off strace -f -qq -e trace=network -e signal=none go run ./cmd/gelt-ai-budget-smoke` emitted the sanitized synthetic receipt; the trace showed no network syscalls.
+- `GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go list -deps -f '{{.ImportPath}}' ./cmd/gelt-ai-budget-smoke | rg '^gelt/'` returned only `gelt/pkg/ai` and `gelt/cmd/gelt-ai-budget-smoke`.
+- No full-repository race suite, full build, hosted CI, paid provider call, key access, broker call, order, service activation, or deployment has been run for this candidate.
+
+Changed files for this candidate:
+
+- `pkg/ai/responses_boundary.go`
+- `pkg/ai/responses_boundary_test.go`
+- `pkg/ai/orchestrator.go` (removed from the `pkg/ai` package)
+- `pkg/ai/router/router.go`
+- `cmd/orchestrator/orchestrator_test.go`
+- `pkg/ai/responses_http_transport.go`
+- `pkg/ai/responses_http_transport_test.go`
+- `pkg/ai/budget_smoke.go`
+- `pkg/ai/budget_smoke_test.go`
+- `cmd/gelt-ai-budget-smoke/main.go`
+- `cmd/gelt-ai-budget-smoke/main_test.go`
+- `scripts/gelt-ai-budget-smoke`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
 ## Implemented behavior
 
 - Only `gpt-6-luna`, `gpt-6.1-terra`, and `gpt-6.2-sol` may be pinned in a

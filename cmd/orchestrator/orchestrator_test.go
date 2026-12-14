@@ -2,10 +2,10 @@ package main_test
 
 import (
 	"encoding/json"
-	"testing"
-	"gelt/pkg/ai"
+	ai "gelt/pkg/ai/router"
 	"gelt/pkg/plans"
 	"gelt/pkg/strategies"
+	"testing"
 )
 
 func TestAIOrchestrator(t *testing.T) {

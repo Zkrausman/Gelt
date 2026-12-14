@@ -22,6 +22,11 @@ var (
 // until a separately reviewed owner/operations change verifies the isolated provider cap.
 const providerHardCapVerified = false
 
+const (
+	maxResponsesInputTokens  int64 = 2_000_000
+	maxResponsesOutputTokens int64 = 4_096
+)
+
 var supportedModels = map[string]struct{}{
 	"gpt-6-luna": {}, "gpt-6.1-terra": {}, "gpt-6.2-sol": {},
 }
@@ -236,12 +241,18 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if !eligibility.Eligible && !eligibleForExitInputs(snapshot, evaluatedAt) {
 		return MockResult{}, fmt.Errorf("%w: snapshot failed input eligibility", ErrUnsafeProposal)
 	}
-	body, err := buildResponsesRequest(session, snapshot)
-	if err != nil {
-		return MockResult{}, err
-	}
 	if a.rateCard.Model != session.Model() || a.rateCard.Effort != session.Effort() {
 		return MockResult{}, errors.New("versioned rate card does not match the pinned model and effort")
+	}
+	if a.rateCard.MaxInputTokens > maxResponsesInputTokens || a.rateCard.MaxOutputTokens > maxResponsesOutputTokens {
+		return MockResult{}, errors.New("versioned rate card exceeds the fixed Responses token bounds")
+	}
+	if a.rateCard.MaxOutputTokens <= 0 {
+		return MockResult{}, errors.New("versioned rate card has no positive output-token bound")
+	}
+	body, err := buildResponsesRequestWithMaxOutput(session, snapshot, a.rateCard.MaxOutputTokens)
+	if err != nil {
+		return MockResult{}, err
 	}
 	maxCost, err := EstimateMaxCost(a.rateCard)
 	if err != nil {
@@ -337,8 +348,15 @@ func (a Adapter) retainUnknown(ctx context.Context, requestID string, cause erro
 }
 
 func buildResponsesRequest(session Session, snapshot Snapshot) ([]byte, error) {
+	return buildResponsesRequestWithMaxOutput(session, snapshot, maxResponsesOutputTokens)
+}
+
+func buildResponsesRequestWithMaxOutput(session Session, snapshot Snapshot, maxOutputTokens int64) ([]byte, error) {
 	if _, err := NewSession(session.model, session.effort); err != nil {
 		return nil, err
+	}
+	if maxOutputTokens <= 0 || maxOutputTokens > maxResponsesOutputTokens {
+		return nil, errors.New("invalid bounded Responses output-token maximum")
 	}
 	if snapshot.Version == "" || snapshot.AsOf.IsZero() || snapshot.PinnedModel != session.model || snapshot.PinnedEffort != session.effort {
 		return nil, errors.New("incomplete AI evaluation snapshot")
@@ -348,8 +366,9 @@ func buildResponsesRequest(session Session, snapshot Snapshot) ([]byte, error) {
 		return nil, fmt.Errorf("encode advisory snapshot: %w", err)
 	}
 	request := struct {
-		Model     string `json:"model"`
-		Reasoning struct {
+		Model           string `json:"model"`
+		MaxOutputTokens int64  `json:"max_output_tokens"`
+		Reasoning       struct {
 			Effort string `json:"effort"`
 		} `json:"reasoning"`
 		Input string `json:"input"`
@@ -363,7 +382,7 @@ func buildResponsesRequest(session Session, snapshot Snapshot) ([]byte, error) {
 				Schema map[string]any `json:"schema"`
 			} `json:"format"`
 		} `json:"text"`
-	}{Model: session.model, Reasoning: struct {
+	}{Model: session.model, MaxOutputTokens: maxOutputTokens, Reasoning: struct {
 		Effort string `json:"effort"`
 	}{Effort: session.effort}, Input: string(input), Tools: []any{}, Store: false}
 	request.Text.Format.Type = "json_schema"
