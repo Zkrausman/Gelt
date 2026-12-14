@@ -1,8 +1,9 @@
 ---
 type: Specification
 title: "UI and Ops PR 255 — Synthetic daemon evidence"
-description: "Read-only V2 fixture parser and completion report for draft PR 255."
+description: "Read-only V2 fixture parser and synthetic demo presentation."
 timestamp: "2026-12-14T01:46:00Z"
+updated: "2026-12-14"
 status: "Draft pending exact-head review"
 ---
 
@@ -28,7 +29,33 @@ The shared clock, expiry, coverage universe, spend window, precision and
 partial-outage behavior remain proposals for Luna. There is no UI wiring,
 daemon or account read, provider call, order action, control route or deployment.
 
-## Changed files
+## Demo presentation and completion report
+
+Base `68b5a4626ee32b208526c1afec7a7a2e745d8727`. The default workspace
+has no daemon demo mode. The simulation page presents recorded runs and the
+paper journal presents selected files. Adding fixture health to either could
+misrepresent the source. This slice stops at a tested view model.
+
+- `v2/web/lib/daemon-fixture-view.ts` returns no view unless the caller selects
+  `synthetic-demo`. It passes supplied text and a fixed reference time to
+  `parseDaemonFixture` and labels every view synthetic and provisional.
+  Freshness, reported health, input coverage and lockout remain independent.
+  No process liveness or authorization is inferred.
+- `v2/web/lib/daemon-fixture-view.test.ts` covers disabled mode, explicit
+  zeros, partial or complete coverage, overspend, expiry, uncertainty and
+  rejected inputs. Only fresh fixtures display exact USD strings. Provider
+  cap evidence always reads `Unavailable`, even with a zero fixture budget.
+- `v2/IMPORT-MANIFEST.json` registers both files and their SHA-256 hashes.
+- `docs/specs/UI-Ops-PR255-Synthetic-Daemon-Evidence.md` records this change.
+
+Local Node 22.22.1 and cached Vitest 5.1.2 passed 8/8 tests with
+`vitest run --root v2 --maxWorkers 1 --no-cache web/lib/daemon-evidence.test.ts web/lib/daemon-fixture-view.test.ts`.
+`node v2/scripts/verify-import.mjs` passed for 615 candidate files.
+No host data, wall clock, page, controls or endpoints are involved.
+Hosted browser checks cover existing screens. They cannot demonstrate a
+rendered daemon view. See the new draft for exact-head CI and review status.
+
+## PR 255 changed files
 
 - `v2/web/lib/daemon-evidence.ts` implements the parser and result types.
 - `v2/web/lib/daemon-evidence.test.ts` supplies synthetic fixtures and regression tests.
@@ -36,7 +63,7 @@ daemon or account read, provider call, order action, control route or deployment
 - `v2/IMPORT-MANIFEST.json` registers the three V2 additions and their SHA-256 hashes.
 - `docs/specs/UI-Ops-PR255-Synthetic-Daemon-Evidence.md` records this specification and completion evidence.
 
-## Verification and review
+## PR 255 verification and review
 
 Base `aa54d4d61947cf54f64e275ef78678598ccb67ce`. The first draft failed import
 inventory verification. Adding the missing manifest entries fixed that failure.
@@ -53,6 +80,6 @@ passed 4/4. `node v2/scripts/verify-import.mjs` passed for 613 candidate files.
 PyYAML parsed the frontmatter, the five paths matched the base diff, and
 `git diff --check` passed. Broad suites run on hosted CI only for this slice.
 
-Use the [PR 255 checks](https://github.com/Zkrausman/Gelt/pull/255/checks)
-for the report-bearing commit. Merge requires fresh exact-head CI, independent
-review and coordinator approval. Prior results cover only the earlier head.
+[PR 255](https://github.com/Zkrausman/Gelt/pull/255) subsequently merged as
+`2a5822e67b567c57b3224bb6ced5c929e2479fd5`. Those checks apply to the parser
+revision only.
