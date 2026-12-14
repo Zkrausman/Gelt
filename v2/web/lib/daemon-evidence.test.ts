@@ -23,6 +23,7 @@ describe('provisional synthetic daemon evidence', () => {
     const good = { health: 'healthy', covered: 5, spent_usd: '0.00', lockout: 'clear' };
     expect(parse(good)).toMatchObject({ state: 'fresh', health: 'healthy', spentUsd: '0.00', lockout: 'clear' });
     expect(parse(good, at + 60_000)).toStrictEqual({ source, state: 'stale' });
+    expect(parse({ ...good, health: 'unknown', lockout: 'unavailable' })).toStrictEqual(unavailable);
     for (const key of Object.keys(fixture).filter(key => key !== 'source')) {
       expect(parse({ ...good, [key]: 'unknown' })).toStrictEqual({ source, state: 'unknown' });
       expect(parse({ ...good, [key]: 'unavailable' })).toStrictEqual(unavailable);
