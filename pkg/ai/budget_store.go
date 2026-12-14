@@ -16,9 +16,14 @@ import (
 
 const aiGrossMonthlyLimitMicroUSD int64 = 90_000_000
 
+const (
+	aiUnquantifiedReasonCost       = "reported_cost_uncomputable"
+	aiUnquantifiedReasonTokenCount = "token_count_unrepresentable"
+)
+
 var (
 	errAIBudgetExceeded           = errors.New("AI monthly gross reservation limit exceeded")
-	errAIBudgetPaused             = fmt.Errorf("%w: admissions paused after a known usage overrun", errAIBudgetExceeded)
+	errAIBudgetPaused             = fmt.Errorf("%w: admissions paused after unresolved usage liability", errAIBudgetExceeded)
 	errAIUsageOverrun             = errors.New("actual AI gross usage exceeded its reservation")
 	errAIUsageEvidenceUnavailable = errors.New("AI usage reconciliation requires a persisted known-usage receipt")
 	errAIReservation              = errors.New("invalid AI budget reservation state")
@@ -147,6 +152,12 @@ func (s *BudgetStore) migrate() error {
 		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
 		actual_microusd INTEGER NOT NULL CHECK (actual_microusd > reserved_microusd)
 	);
+	CREATE TABLE IF NOT EXISTS ai_budget_unquantified_latches (
+		reservation_id TEXT PRIMARY KEY,
+		month TEXT NOT NULL,
+		reserved_microusd INTEGER NOT NULL CHECK (reserved_microusd > 0),
+		reason TEXT NOT NULL CHECK (reason IN ('reported_cost_uncomputable', 'token_count_unrepresentable'))
+	);
 	CREATE TABLE IF NOT EXISTS ai_usage_receipts (
 		reservation_id TEXT PRIMARY KEY,
 		snapshot_version TEXT NOT NULL,
@@ -170,9 +181,13 @@ func (s *BudgetStore) migrate() error {
 	INSERT OR IGNORE INTO ai_budget_admission_state(singleton, paused) VALUES (1, 0);
 	UPDATE ai_budget_admission_state
 	SET paused = 1
-	WHERE singleton = 1 AND EXISTS (
-		SELECT 1 FROM ai_budget_reservations
-		WHERE status = 'reconciled' AND actual_microusd > reserved_microusd
+	WHERE singleton = 1 AND (
+		EXISTS (
+			SELECT 1 FROM ai_budget_reservations
+			WHERE status = 'reconciled' AND actual_microusd > reserved_microusd
+		)
+		OR EXISTS (SELECT 1 FROM ai_budget_overrun_latches)
+		OR EXISTS (SELECT 1 FROM ai_budget_unquantified_latches)
 	);`
 	_, err := s.db.Exec(query)
 	return err
@@ -210,15 +225,17 @@ func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicro
 		guard.paused = true
 		return errAIBudgetPaused
 	}
-	var unresolvedOverrun int
+	var unresolvedLiability int
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM ai_budget_overrun_latches
 		UNION ALL
+		SELECT 1 FROM ai_budget_unquantified_latches
+		UNION ALL
 		SELECT 1 FROM ai_budget_reservations WHERE actual_microusd IS NOT NULL AND actual_microusd > reserved_microusd
-	)`).Scan(&unresolvedOverrun); err != nil {
-		return fmt.Errorf("read known AI overrun liability: %w", err)
+	)`).Scan(&unresolvedLiability); err != nil {
+		return fmt.Errorf("read unresolved AI usage liability: %w", err)
 	}
-	if unresolvedOverrun != 0 {
+	if unresolvedLiability != 0 {
 		guard.paused = true
 		return errAIBudgetPaused
 	}
@@ -329,6 +346,88 @@ func (s *BudgetStore) persistKnownAIUsageOverrunLatch(ctx context.Context, id st
 		return errAIReservation
 	}
 	return nil
+}
+
+// recordUnquantifiedAIUsage preserves a valid reported usage outcome whose
+// amount cannot fit the accounting representation. The reservation remains
+// unknown and held; no estimated amount is written as actual spend.
+func (s *BudgetStore) recordUnquantifiedAIUsage(ctx context.Context, id string, reservedMicroUSD int64, reason string) error {
+	if id == "" || reservedMicroUSD <= 0 || reservedMicroUSD > aiGrossMonthlyLimitMicroUSD ||
+		(reason != aiUnquantifiedReasonCost && reason != aiUnquantifiedReasonTokenCount) {
+		return errAIReservation
+	}
+	guard := s.aiBudgetAdmission
+	guard.mu.Lock()
+	defer guard.mu.Unlock()
+	guard.paused = true
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	var primaryErr error
+	if err != nil {
+		primaryErr = fmt.Errorf("begin unquantified AI liability transaction: %w", err)
+	} else {
+		var month, status string
+		var storedReserved int64
+		var actual sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT month, status, reserved_microusd, actual_microusd FROM ai_budget_reservations WHERE id = ?`, id).Scan(&month, &status, &storedReserved, &actual)
+		if errors.Is(err, sql.ErrNoRows) {
+			err = errAIReservation
+		}
+		if err == nil && (storedReserved != reservedMicroUSD || (status != "reserved" && status != "unknown") || actual.Valid) {
+			err = errAIReservation
+		}
+		if err == nil {
+			var result sql.Result
+			result, err = tx.ExecContext(ctx, `UPDATE ai_budget_reservations SET status = 'unknown' WHERE id = ? AND month = ? AND reserved_microusd = ? AND status IN ('reserved', 'unknown') AND actual_microusd IS NULL`, id, month, reservedMicroUSD)
+			if err == nil {
+				err = requireOneAIReservation(result)
+			}
+		}
+		if err == nil {
+			_, err = tx.ExecContext(ctx, `INSERT INTO ai_budget_unquantified_latches(reservation_id, month, reserved_microusd, reason) VALUES (?, ?, ?, ?) ON CONFLICT(reservation_id) DO NOTHING`, id, month, reservedMicroUSD, reason)
+		}
+		if err == nil {
+			var latchMonth, latchReason string
+			var latchReserved int64
+			err = tx.QueryRowContext(ctx, `SELECT month, reserved_microusd, reason FROM ai_budget_unquantified_latches WHERE reservation_id = ?`, id).Scan(&latchMonth, &latchReserved, &latchReason)
+			if err == nil && (latchMonth != month || latchReserved != reservedMicroUSD || latchReason != reason) {
+				err = errAIReservation
+			}
+		}
+		if err == nil {
+			var result sql.Result
+			result, err = tx.ExecContext(ctx, `UPDATE ai_budget_admission_state SET paused = 1 WHERE singleton = 1`)
+			if err == nil {
+				err = requireOneAIReservation(result)
+			}
+		}
+		if err == nil {
+			err = tx.Commit()
+			if err == nil {
+				return nil
+			}
+		}
+		primaryErr = fmt.Errorf("persist reservation-scoped unquantified AI liability: %w", err)
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			primaryErr = errors.Join(primaryErr, fmt.Errorf("rollback unquantified AI liability transaction: %w", rollbackErr))
+		}
+	}
+
+	statusResult, statusErr := s.db.ExecContext(ctx, `UPDATE ai_budget_reservations SET status = 'unknown' WHERE id = ? AND reserved_microusd = ? AND status IN ('reserved', 'unknown') AND actual_microusd IS NULL`, id, reservedMicroUSD)
+	if statusErr == nil {
+		statusErr = requireOneAIReservation(statusResult)
+	}
+	pauseResult, pauseErr := s.db.ExecContext(ctx, `UPDATE ai_budget_admission_state SET paused = 1 WHERE singleton = 1`)
+	if pauseErr == nil {
+		pauseErr = requireOneAIReservation(pauseResult)
+	}
+	if pauseErr == nil {
+		if statusErr != nil {
+			return fmt.Errorf("reservation-scoped unquantified marker failed; durable global admission pause persisted and the original hold remains: %w", errors.Join(primaryErr, statusErr))
+		}
+		return fmt.Errorf("reservation-scoped unquantified marker failed; durable global admission pause persisted: %w", primaryErr)
+	}
+	return fmt.Errorf("could not persist unquantified AI liability; admissions remain blocked only in this process and a process restart cannot be guaranteed to stay blocked: %w", errors.Join(primaryErr, statusErr, pauseErr))
 }
 
 // markAIUsageUnknown retains the reservation when a request's outcome is uncertain.

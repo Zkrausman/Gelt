@@ -412,16 +412,59 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 		}
 		return response
 	}
+	usageWithRawCounts := func(input, output string, omitInput, omitOutput bool) []byte {
+		t.Helper()
+		var root map[string]json.RawMessage
+		if err := json.Unmarshal(valid, &root); err != nil {
+			t.Fatal(err)
+		}
+		var usage map[string]json.RawMessage
+		if err := json.Unmarshal(root["usage"], &usage); err != nil {
+			t.Fatal(err)
+		}
+		if omitInput {
+			delete(usage, "input_tokens")
+		} else {
+			usage["input_tokens"] = json.RawMessage(input)
+		}
+		if omitOutput {
+			delete(usage, "output_tokens")
+		} else {
+			usage["output_tokens"] = json.RawMessage(output)
+		}
+		root["usage"], err = json.Marshal(usage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := json.Marshal(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
 
 	for _, test := range []struct {
-		name             string
-		response         []byte
-		transportErr     error
-		wantMissingUsage bool
+		name          string
+		response      []byte
+		transportErr  error
+		wantUsageErr  error
+		wantPause     bool
+		wantLatchCode string
 	}{
-		{name: "missing usage", response: missingUsage, wantMissingUsage: true},
-		{name: "quoted input token retains unknown reservation", response: quotedUsageResponse("input_tokens", "200"), wantMissingUsage: true},
-		{name: "quoted output token retains unknown reservation", response: quotedUsageResponse("output_tokens", "200"), wantMissingUsage: true},
+		{name: "missing usage", response: missingUsage, wantUsageErr: errResponsesUsageUnavailable},
+		{name: "quoted input token retains ordinary unknown reservation", response: quotedUsageResponse("input_tokens", "200"), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "quoted output token retains ordinary unknown reservation", response: quotedUsageResponse("output_tokens", "200"), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "genuine final cost overflow latches reservation", response: usageWithRawCounts("9223372036854775807", "1", false, false), wantUsageErr: errResponsesUsageCostUncomputable, wantPause: true, wantLatchCode: aiUnquantifiedReasonCost},
+		{name: "unrepresentable input integer latches reservation", response: usageWithRawCounts("9223372036854775808", "1", false, false), wantUsageErr: errResponsesUsageTokenUnrepresentable, wantPause: true, wantLatchCode: aiUnquantifiedReasonTokenCount},
+		{name: "unrepresentable output integer latches reservation", response: usageWithRawCounts("1", "9223372036854775808", false, false), wantUsageErr: errResponsesUsageTokenUnrepresentable, wantPause: true, wantLatchCode: aiUnquantifiedReasonTokenCount},
+		{name: "oversized input plus missing output is ordinary unknown", response: usageWithRawCounts("9223372036854775808", "", false, true), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "oversized output plus missing input is ordinary unknown", response: usageWithRawCounts("", "9223372036854775808", true, false), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "oversized input plus quoted output is ordinary unknown", response: usageWithRawCounts("9223372036854775808", `"1"`, false, false), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "oversized output plus quoted input is ordinary unknown", response: usageWithRawCounts(`"1"`, "9223372036854775808", false, false), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "oversized input plus malformed output is ordinary unknown", response: usageWithRawCounts("9223372036854775808", "true", false, false), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "oversized output plus malformed input is ordinary unknown", response: usageWithRawCounts("true", "9223372036854775808", false, false), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "malformed input with valid output is ordinary unknown", response: usageWithRawCounts("true", "1", false, false), wantUsageErr: errResponsesUsageUnavailable},
+		{name: "malformed output with valid input is ordinary unknown", response: usageWithRawCounts("1", "true", false, false), wantUsageErr: errResponsesUsageUnavailable},
 		{name: "transport error", transportErr: errors.New("synthetic injected transport failure")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -444,7 +487,7 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 			adapter := newMockAdapter(&responsesHTTPMockTransport{transport: httpTransport, session: session, snapshotVersion: snapshot.Version, rateCard: rateCard}, budget, rateCard)
 			adapter.now = func() time.Time { return at }
 			result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "usage-evidence")
-			if evalErr == nil || result.Proposal.Action != "" || result.ReservationID != "usage-evidence" || errors.Is(evalErr, errResponsesUsageUnavailable) != test.wantMissingUsage || calls.Load() != 1 {
+			if evalErr == nil || result.Proposal.Action != "" || result.ReservationID != "usage-evidence" || (test.wantUsageErr != nil && !errors.Is(evalErr, test.wantUsageErr)) || calls.Load() != 1 {
 				t.Fatalf("usage evidence result=%+v calls=%d error=%v", result, calls.Load(), evalErr)
 			}
 			var status string
@@ -459,7 +502,7 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 			if err := budget.db.QueryRow(`SELECT spent_microusd, reserved_microusd FROM ai_monthly_budget WHERE month = '2026-12'`).Scan(&spent, &held); err != nil {
 				t.Fatalf("read unknown-usage monthly ledger: %v", err)
 			}
-			var paused, receipts, latches int
+			var paused, receipts, latches, unquantified int
 			if err := budget.db.QueryRow(`SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
 				t.Fatalf("read unknown-usage pause state: %v", err)
 			}
@@ -469,8 +512,27 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_overrun_latches WHERE reservation_id = ?`, result.ReservationID).Scan(&latches); err != nil {
 				t.Fatalf("count unknown-usage overrun latches: %v", err)
 			}
-			if status != "unknown" || reserved != wantReservation || actual != -1 || spent != 0 || held != wantReservation || paused != 0 || receipts != 0 || latches != 0 {
-				t.Fatalf("unknown usage status/reserved/actual/spent/held/paused/receipts/latches=%s/%d/%d/%d/%d/%d/%d/%d, want unknown/%d/-1/0/%d/0/0/0", status, reserved, actual, spent, held, paused, receipts, latches, wantReservation, wantReservation)
+			if err := budget.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_unquantified_latches WHERE reservation_id = ?`, result.ReservationID).Scan(&unquantified); err != nil {
+				t.Fatalf("count unquantified usage latches: %v", err)
+			}
+			wantUnquantified := 0
+			if test.wantLatchCode != "" {
+				wantUnquantified = 1
+				var month, reason string
+				var latchReserved int64
+				if err := budget.db.QueryRow(`SELECT month, reserved_microusd, reason FROM ai_budget_unquantified_latches WHERE reservation_id = ?`, result.ReservationID).Scan(&month, &latchReserved, &reason); err != nil {
+					t.Fatalf("read reservation-scoped unquantified latch: %v", err)
+				}
+				if month != "2026-12" || latchReserved != wantReservation || reason != test.wantLatchCode {
+					t.Fatalf("unquantified latch identity month/reserved/reason=%s/%d/%s", month, latchReserved, reason)
+				}
+			}
+			wantPaused := 0
+			if test.wantPause {
+				wantPaused = 1
+			}
+			if status != "unknown" || reserved != wantReservation || actual != -1 || spent != 0 || held != wantReservation || paused != wantPaused || receipts != 0 || latches != 0 || unquantified != wantUnquantified {
+				t.Fatalf("usage state status/reserved/actual/spent/held/paused/receipts/overruns/unquantified=%s/%d/%d/%d/%d/%d/%d/%d/%d, want unknown/%d/-1/0/%d/%d/0/0/%d", status, reserved, actual, spent, held, paused, receipts, latches, unquantified, wantReservation, wantReservation, wantPaused, wantUnquantified)
 			}
 		})
 	}
@@ -523,42 +585,53 @@ func TestReportedUsageCostOverflowHasDistinctClassification(t *testing.T) {
 		MaxInputTokens: 100, MaxOutputTokens: 1,
 	}
 	for _, test := range []struct {
-		name           string
-		inputTokens    int64
-		outputTokens   int64
-		oversizedInput string
-		quotedInput    bool
-		quotedOutput   bool
-		missingUsage   bool
-		wantCost       int64
-		wantError      error
+		name         string
+		inputRaw     string
+		outputRaw    string
+		omitInput    bool
+		omitOutput   bool
+		missingUsage bool
+		wantCost     int64
+		wantError    error
 	}{
-		{name: "intermediate multiplication overflow with representable final cost", inputTokens: maxInt64, wantCost: maxInt64},
-		{name: "genuine final cost overflow", inputTokens: maxInt64, outputTokens: 1, wantError: errResponsesUsageCostUncomputable},
-		{name: "token count outside int64", oversizedInput: "9223372036854775808", wantError: errResponsesUsageTokenUnrepresentable},
-		{name: "quoted input token is missing usage", quotedInput: true, wantError: errResponsesUsageUnavailable},
-		{name: "quoted output token is missing usage", quotedOutput: true, wantError: errResponsesUsageUnavailable},
-		{name: "missing usage", inputTokens: 1, missingUsage: true, wantError: errResponsesUsageUnavailable},
+		{name: "intermediate multiplication overflow with representable final cost", inputRaw: "9223372036854775807", outputRaw: "0", wantCost: maxInt64},
+		{name: "genuine final cost overflow", inputRaw: "9223372036854775807", outputRaw: "1", wantError: errResponsesUsageCostUncomputable},
+		{name: "input token count outside int64 with valid output", inputRaw: "9223372036854775808", outputRaw: "1", wantError: errResponsesUsageTokenUnrepresentable},
+		{name: "output token count outside int64 with valid input", inputRaw: "1", outputRaw: "9223372036854775808", wantError: errResponsesUsageTokenUnrepresentable},
+		{name: "oversized input plus missing output remains unavailable", inputRaw: "9223372036854775808", omitOutput: true, wantError: errResponsesUsageUnavailable},
+		{name: "oversized output plus missing input remains unavailable", outputRaw: "9223372036854775808", omitInput: true, wantError: errResponsesUsageUnavailable},
+		{name: "oversized input plus quoted output remains unavailable", inputRaw: "9223372036854775808", outputRaw: `"1"`, wantError: errResponsesUsageUnavailable},
+		{name: "oversized output plus quoted input remains unavailable", inputRaw: `"1"`, outputRaw: "9223372036854775808", wantError: errResponsesUsageUnavailable},
+		{name: "oversized input plus malformed output remains unavailable", inputRaw: "9223372036854775808", outputRaw: "true", wantError: errResponsesUsageUnavailable},
+		{name: "oversized output plus malformed input remains unavailable", inputRaw: "true", outputRaw: "9223372036854775808", wantError: errResponsesUsageUnavailable},
+		{name: "malformed input with valid output remains unavailable", inputRaw: "true", outputRaw: "1", wantError: errResponsesUsageUnavailable},
+		{name: "malformed output with valid input remains unavailable", inputRaw: "1", outputRaw: "true", wantError: errResponsesUsageUnavailable},
+		{name: "quoted input plus oversized output remains unavailable", inputRaw: `"1"`, outputRaw: "9223372036854775808", wantError: errResponsesUsageUnavailable},
+		{name: "quoted output plus oversized input remains unavailable", inputRaw: "9223372036854775808", outputRaw: `"1"`, wantError: errResponsesUsageUnavailable},
+		{name: "quoted input token is missing usage", inputRaw: `"200"`, outputRaw: "1", wantError: errResponsesUsageUnavailable},
+		{name: "quoted output token is missing usage", inputRaw: "1", outputRaw: `"1"`, wantError: errResponsesUsageUnavailable},
+		{name: "missing usage", inputRaw: "1", missingUsage: true, wantError: errResponsesUsageUnavailable},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			raw := mockResponseWithTokenUsage(t, model.Model(), Proposal{}, test.inputTokens, 0, test.outputTokens, 0)
+			raw := mockResponseWithTokenUsage(t, model.Model(), Proposal{}, 0, 0, 0, 0)
 			var root map[string]json.RawMessage
 			if err := json.Unmarshal(raw, &root); err != nil {
 				t.Fatal(err)
 			}
-			if test.oversizedInput != "" || test.quotedInput || test.quotedOutput {
+			if test.inputRaw != "" || test.outputRaw != "" || test.omitInput || test.omitOutput {
 				var usage map[string]json.RawMessage
 				if err := json.Unmarshal(root["usage"], &usage); err != nil {
 					t.Fatal(err)
 				}
-				if test.oversizedInput != "" {
-					usage["input_tokens"] = json.RawMessage(test.oversizedInput)
+				if test.omitInput {
+					delete(usage, "input_tokens")
+				} else if test.inputRaw != "" {
+					usage["input_tokens"] = json.RawMessage(test.inputRaw)
 				}
-				if test.quotedInput {
-					usage["input_tokens"] = json.RawMessage("\"200\"")
-				}
-				if test.quotedOutput {
-					usage["output_tokens"] = json.RawMessage("\"1\"")
+				if test.omitOutput {
+					delete(usage, "output_tokens")
+				} else if test.outputRaw != "" {
+					usage["output_tokens"] = json.RawMessage(test.outputRaw)
 				}
 				root["usage"], err = json.Marshal(usage)
 				if err != nil {

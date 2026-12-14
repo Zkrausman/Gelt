@@ -583,3 +583,105 @@ func TestAIBudgetAggregateAdmissionAtExactCapAndOneMicroOver(t *testing.T) {
 		})
 	}
 }
+
+// testUnquantifiedReservationIdentity runs from the selected boundary smoke
+// test so the strict isolated source lists keep exercising these store cases.
+func testUnquantifiedReservationIdentity(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	december := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	store, _, _, path := newUnquantifiedFixtureStore(t)
+	if err := store.reserveAIUsage(ctx, "identity-idempotent", 101, december); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := store.recordUnquantifiedAIUsage(ctx, "identity-idempotent", 101, aiUnquantifiedReasonCost); err != nil {
+			t.Fatalf("same reservation identity should be idempotent: %v", err)
+		}
+	}
+	assertUnquantifiedReservation(t, store, "identity-idempotent", december, 1, aiUnquantifiedReasonCost)
+	var latchCount int
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_unquantified_latches WHERE reservation_id = 'identity-idempotent'`).Scan(&latchCount); err != nil || latchCount != 1 {
+		t.Fatalf("idempotent identity produced %d latch rows: %v", latchCount, err)
+	}
+	otherStore, _ := openKnownOverrunStore(t, path)
+	if err := otherStore.reserveAIUsage(ctx, "admission-after-latch", 1, december.Add(time.Minute)); !errors.Is(err, errAIBudgetPaused) {
+		t.Fatalf("second store admission after committed latch=%v, want durable pause", err)
+	}
+	var rejectedRows int
+	if err := otherStore.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_reservations WHERE id = 'admission-after-latch'`).Scan(&rejectedRows); err != nil || rejectedRows != 0 {
+		t.Fatalf("second store wrote %d reservations after committed latch: %v", rejectedRows, err)
+	}
+
+	wrongAmountStore, _, _, _ := newUnquantifiedFixtureStore(t)
+	if err := wrongAmountStore.reserveAIUsage(ctx, "identity-amount-conflict", 101, december); err != nil {
+		t.Fatal(err)
+	}
+	if err := wrongAmountStore.recordUnquantifiedAIUsage(ctx, "identity-amount-conflict", 102, aiUnquantifiedReasonCost); !errors.Is(err, errAIReservation) {
+		t.Fatalf("conflicting reserved amount error=%v, want reservation identity rejection", err)
+	}
+	var amountStatus string
+	var amountActual sql.NullInt64
+	var amountReserved, amountHeld, amountSpent, amountPaused, amountLatches int64
+	if err := wrongAmountStore.db.QueryRow(`SELECT r.status, r.actual_microusd, r.reserved_microusd, b.reserved_microusd, b.spent_microusd, s.paused,
+		(SELECT COUNT(*) FROM ai_budget_unquantified_latches WHERE reservation_id = r.id)
+		FROM ai_budget_reservations r JOIN ai_monthly_budget b ON b.month = r.month
+		CROSS JOIN ai_budget_admission_state s WHERE r.id = ?`, "identity-amount-conflict").Scan(&amountStatus, &amountActual, &amountReserved, &amountHeld, &amountSpent, &amountPaused, &amountLatches); err != nil {
+		t.Fatal(err)
+	}
+	if amountStatus != "reserved" || amountActual.Valid || amountReserved != 101 || amountHeld != 101 || amountSpent != 0 || amountPaused != 1 || amountLatches != 0 {
+		t.Fatalf("amount conflict changed status/actual/reserved/held/spent/paused/latches=%s/%v/%d/%d/%d/%d/%d", amountStatus, amountActual, amountReserved, amountHeld, amountSpent, amountPaused, amountLatches)
+	}
+
+	conflictingReasonStore, _, _, _ := newUnquantifiedFixtureStore(t)
+	if err := conflictingReasonStore.reserveAIUsage(ctx, "identity-reason-conflict", 101, december); err != nil {
+		t.Fatal(err)
+	}
+	if err := conflictingReasonStore.recordUnquantifiedAIUsage(ctx, "identity-reason-conflict", 101, aiUnquantifiedReasonCost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conflictingReasonStore.db.Exec(`UPDATE ai_budget_unquantified_latches SET reason = ? WHERE reservation_id = ?`, aiUnquantifiedReasonTokenCount, "identity-reason-conflict"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conflictingReasonStore.recordUnquantifiedAIUsage(ctx, "identity-reason-conflict", 101, aiUnquantifiedReasonCost); !errors.Is(err, errAIReservation) {
+		t.Fatalf("conflicting persisted reason error=%v, want reservation identity rejection", err)
+	}
+	assertPersistedUnquantifiedIdentityConflict(t, conflictingReasonStore, "identity-reason-conflict", "2026-12", aiUnquantifiedReasonTokenCount)
+
+	conflictingMonthStore, _, _, _ := newUnquantifiedFixtureStore(t)
+	if err := conflictingMonthStore.reserveAIUsage(ctx, "identity-month-conflict", 101, december); err != nil {
+		t.Fatal(err)
+	}
+	if err := conflictingMonthStore.recordUnquantifiedAIUsage(ctx, "identity-month-conflict", 101, aiUnquantifiedReasonCost); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conflictingMonthStore.db.Exec(`UPDATE ai_budget_unquantified_latches SET month = '2027-01' WHERE reservation_id = ?`, "identity-month-conflict"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conflictingMonthStore.recordUnquantifiedAIUsage(ctx, "identity-month-conflict", 101, aiUnquantifiedReasonCost); !errors.Is(err, errAIReservation) {
+		t.Fatalf("conflicting persisted month error=%v, want reservation identity rejection", err)
+	}
+	assertPersistedUnquantifiedIdentityConflict(t, conflictingMonthStore, "identity-month-conflict", "2027-01", aiUnquantifiedReasonCost)
+}
+
+func assertPersistedUnquantifiedIdentityConflict(t *testing.T, store *BudgetStore, id, wantMonth, wantReason string) {
+	t.Helper()
+	var month, reason, status string
+	var reserved, reservationReserved int64
+	var latchCount, paused int
+	if err := store.db.QueryRow(`SELECT month, reason, reserved_microusd FROM ai_budget_unquantified_latches WHERE reservation_id = ?`, id).Scan(&month, &reason, &reserved); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRow(`SELECT status, reserved_microusd FROM ai_budget_reservations WHERE id = ?`, id).Scan(&status, &reservationReserved); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRow(`SELECT COUNT(*) FROM ai_budget_unquantified_latches WHERE reservation_id = ?`, id).Scan(&latchCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.QueryRow(`SELECT paused FROM ai_budget_admission_state WHERE singleton = 1`).Scan(&paused); err != nil {
+		t.Fatal(err)
+	}
+	if month != wantMonth || reason != wantReason || reserved != 101 || status != "unknown" || reservationReserved != 101 || latchCount != 1 || paused != 1 {
+		t.Fatalf("conflicting identity persisted month/reason/latch-reserved/status/reservation-reserved/count/paused=%s/%s/%d/%s/%d/%d/%d", month, reason, reserved, status, reservationReserved, latchCount, paused)
+	}
+}

@@ -27,57 +27,67 @@ mode, broker access, orders, credential use, or paid API calls.
   omitted or true value is rejected before transport.
 - The HTTP mock adapter computes reported input/output usage cost independently
   of proposal decoding and rate-card token maxima. When the reported model and
-  integer usage counts are still usable, an over-reservation amount remains
+  integer usage counts are usable, an over-reservation amount remains
   available to the budget adapter even if proposal JSON is invalid or the
   bounded body has a rejected status, media type, or response envelope. The
-  unsafe proposal is withheld, the known amount is recorded and reconciled, and
-  later admission remains paused after reopening the ledger. If usage evidence
-  is absent, the adapter returns the distinct
-  `errResponsesUsageUnavailable` classification and retains the reservation
-  as unknown; arbitrary transport errors do not use that classification. If
-  usage parses but its cost cannot fit the signed
-  `int64` accounting representation, it returns the separate
-  `errResponsesUsageCostUncomputable` classification and retains the
-  reservation as unknown. That reservation does not prove a durable pause for
-  the unquantified amount. A durable unquantified-liability latch remains an
-  open blocker before any provider arming.
+  unsafe proposal is withheld, the known amount is recorded and reconciled,
+  and later admission remains paused after reopening the ledger.
+- Both reported token-count fields are validated before an out-of-range count
+  is classified as unquantifiable. A valid integer outside signed `int64`
+  returns `errResponsesUsageTokenUnrepresentable`; two valid in-range counts
+  whose computed gross cost exceeds signed `int64` return
+  `errResponsesUsageCostUncomputable`. Either classification preserves the
+  existing reservation as `unknown` and held, with no actual cost, spend,
+  receipt, known-overrun latch, or proposal fabricated. A reservation-keyed
+  latch stores only the fixed reason code, UTC month, and reserved amount, and
+  durable admission stays paused across UTC months and fresh processes.
+- Missing, quoted, malformed, fractional/exponent, and otherwise unavailable
+  usage remain ordinary unknown reservations without the unquantified latch or
+  durable pause. Arbitrary transport failures also remain ordinary unknown
+  outcomes. If the reservation-latch transaction fails, a separate durable
+  global admission pause is attempted. If both writes fail, the database-keyed
+  in-process guard still blocks other handles in that process and the returned
+  error states restart protection is unproven. No automatic settlement or
+  release mechanism is added.
 - Focused regressions distinguish ordinary gross-cap exhaustion from a durable
-  pause, require one fake attempt, reject retries before transport, verify no
-  proposal or fabricated receipt on the invalid-proposal overrun, and confirm
-  the pause survives closing and reopening the SQLite ledger.
+  pause, require one fake attempt, reject retries before transport, exercise
+  reservation identity/idempotence and conflicting persisted fields, verify
+  primary-write fallback and simultaneous-write failure, and check fresh
+  January admission against the validated SQLite fixture. Mixed oversized plus
+  missing/quoted/malformed counts remain ordinary unknown outcomes.
 - This slice does not add a CLI or wire the HTTP adapter to the real provider
   path. The compile-time provider-cap gate remains false. The existing
   `pkg/ai.Router`, `pkg/ai.NewRouter`, and `pkg/ai.AIResponse` API and the
   orchestrator caller remain unchanged. The standalone command is deferred
   because moving the legacy Router to make the command broker-free would break
-  those exported paths; no one-shot or paid command is claimed. If the
-  unquantified-usage case is implemented, keep it separate from the integer
-  overrun marker: add a reservation-keyed durable unquantified-liability latch
-  and reopen/admission checks in `pkg/ai/budget_store.go`, with focused
-  regressions in `pkg/ai/budget_store_test.go` and
-  `pkg/ai/responses_boundary_test.go`. The transport regression should prove
-  uncomputable usage is classified without producing a proposal or retry.
+  those exported paths; no one-shot or paid command is claimed. This local
+  unquantified-liability latch does not verify the external `$100/month`
+  provider cap and does not enable dispatch.
 
 Changed files in this slice:
 
+- `pkg/ai/budget_store.go`
+- `pkg/ai/budget_store_test.go`
 - `pkg/ai/responses_boundary.go`
 - `pkg/ai/responses_boundary_test.go`
 - `pkg/ai/responses_http_transport.go`
 - `pkg/ai/responses_http_transport_test.go`
-- `scripts/gelt-ai-budget-smoke`
 - `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
 
-Focused offline verification attempt on local Go 1.26.8:
+Focused offline verification on local Go 1.26.8. The branch started from
+approved master `e62faa93e6037a509cc9775c2816ef6aacf61f86`; while the work was
+in progress, master advanced through two unrelated test-only commits to
+`b15258ec4feef1fac9ac77728488ef90ef3f8268` (hosted push run `49313008152`
+passed). The branch was ordinarily rebased onto that exact master; neither
+intervening commit changed any of the seven approved paths.
 
-- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./pkg/ai` passed, including the reported-overrun reopen regression and the cost-overflow classification regression.
-- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./pkg/ai` passed.
-- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` ran its focused synthetic tests successfully but rejected its network trace as `1 unclassified`. This is a failed smoke receipt; it does not certify no network activity. The raw trace was not preserved or inspected.
-- `git diff --check` passed after the final changes.
+- Before the production fix, `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestReportedUsageCostOverflowHasDistinctClassification$' -v` exited 1: mixed oversized and missing/quoted counts were classified as token-count overflow before the opposite count was validated.
+- After the fix, the same focused parser command passed. `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID$' -v` passed, including fresh-process January denial, identity conflicts, durable fallback pause, and simultaneous persistence failure. The selected HTTP/parser command `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestHTTPMockPreservesUsageOnRejectedHTTPStatus)$' -v` passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` passed both pinned source lanes and reported that the legacy and fake HTTP network traces were empty. The earlier historical `1 unclassified` smoke receipts remain unresolved; this later clean receipt is not a diagnosis of those failures.
+- `git diff --check` passed. Full package/race/vet/build checks were not run locally; exact-head hosted CI and independent review are still required.
 
-The old #269 CI receipts belong to superseded, wider heads and do not qualify
-this narrower slice. Its draft PR requires fresh exact-head CI and independent
-review. No provider call, key access, broker call, order, paid API, service
-activation, or deployment occurred.
+No provider call, key access, broker call, order, paid API, service activation,
+or deployment occurred.
 
 ## Implemented behavior
 
