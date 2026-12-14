@@ -116,6 +116,74 @@ func TestSyntheticVProtectedPutCredit(t *testing.T) {
 	t.Logf("synthetic V %s as_of=%s quote=%s max_profit=%g max_loss=%g", reason, v.asOf, v.long.QuoteAt, got.MaxProfit.Value, got.MaxLoss.Value)
 }
 
+func TestSyntheticCondorPutBinding(t *testing.T) {
+	// This comparison fixes V's put pair before reading the four rows.
+	// Call strikes and premiums are fictional inputs, not selection rules.
+	v := syntheticV()
+	quote := func(symbol, bid, ask string) offlinefixture.SuppliedOption {
+		return offlinefixture.SuppliedOption{
+			Selection: offlinefixture.OptionSelection{Symbol: symbol, Source: "synthetic", AsOf: v.asOf},
+			Returned:  true, QuotePresent: true, QuoteAt: v.long.QuoteAt, ReceivedAt: v.asOf,
+			Bid: bid, Ask: ask,
+		}
+	}
+	legs := [...]struct {
+		requested string
+		right     pricing.OptionType
+		terms     vLeg
+		row       offlinefixture.SuppliedOption
+	}{
+		{v.long.Symbol, pricing.Put, v.long, quote("FICT260918P00090000", "0.98", "1.03")},
+		{v.short.Symbol, pricing.Put, v.short, quote("FICT260918P00095000", "2.97", "3.01")},
+		{"FICT260918C00105000", pricing.Call, v.short, quote("FICT260918C00105000", "2.98", "3.02")},
+		{"FICT260918C00110000", pricing.Call, v.long, quote("FICT260918C00110000", "0.99", "1.01")},
+	}
+	for _, tc := range []struct {
+		protection string
+		maxLoss    float64
+		want       string
+	}{
+		{"FICT260918P00090000", -20, "quote_only"},
+		{"FICT260918P00089000", -40, "selection_mismatch"},
+	} {
+		legs[0].row.Selection.Symbol = tc.protection
+		// Both condors are bounded in isolation. A $1 wider put wing
+		// changes the downside by $20 even with unchanged premiums.
+		shape := pricing.OptionStructure{Kind: pricing.IronCondor}
+		for i, leg := range legs {
+			row := leg.row
+			got := offlinefixture.AdaptSuppliedOption(row.Selection, row, v.limits)
+			if got.Reason != "quote_only" || got.QuoteUTC != v.long.QuoteAt || got.Rights != "unknown" {
+				t.Fatalf("standalone leg %d: %+v", i, got)
+			}
+			symbol := got.Selection.Symbol
+			strike, err := strconv.Atoi(symbol[len(symbol)-8:])
+			if err != nil {
+				t.Fatal(err)
+			}
+			shape.Legs = append(shape.Legs, pricing.StructureLeg{
+				Option: leg.right, Strike: float64(strike) / 1000,
+				Quantity: leg.terms.quantity, Multiplier: leg.terms.multiplier,
+				Premium: float64(leg.terms.premiumCents) / 100,
+			})
+
+			request := offlinefixture.OptionSelection{Symbol: leg.requested, Source: "synthetic", AsOf: v.asOf}
+			want := "quote_only"
+			if i == 0 {
+				want = tc.want
+			}
+			bound := offlinefixture.AdaptSuppliedOption(request, row, v.limits)
+			if bound.Reason != want || bound.Selection != request || bound.Rights != "unknown" {
+				t.Fatalf("requested %s, received %s: got %+v, want %s", request.Symbol, symbol, bound, want)
+			}
+		}
+		payoff, err := pricing.AnalyzeExpirationPayoff(shape)
+		if err != nil || payoff.MaxLoss != (pricing.PayoffLimit{Value: tc.maxLoss}) {
+			t.Fatalf("%s: standalone payoff=%+v err=%v", tc.protection, payoff, err)
+		}
+	}
+}
+
 func TestSyntheticVRejectsInvalidPair(t *testing.T) {
 	for _, tc := range []struct {
 		name string
