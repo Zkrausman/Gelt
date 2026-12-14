@@ -35,9 +35,44 @@ if [ "$actual_external_test_files" != "$expected_external_test_files" ]; then
 	exit 2
 fi
 
-# The Responses HTTP transport and its fake-only tests are inventoried above
-# but stay outside this legacy no-network source set. Their focused tests run
-# separately and inject fake RoundTrippers.
+http_expected_dependencies='command-line-arguments
+command-line-arguments [command-line-arguments.test]
+command-line-arguments.test
+github.com/dustin/go-humanize
+github.com/google/uuid
+github.com/remyoudompheng/bigfft
+golang.org/x/sys/unix
+modernc.org/libc
+modernc.org/libc/sys/types
+modernc.org/libc/uuid/uuid
+modernc.org/mathutil
+modernc.org/memory
+modernc.org/sqlite
+modernc.org/sqlite/lib
+modernc.org/sqlite/vtab'
+http_expected_network_dependencies='net
+net/http
+net/http/httptrace
+net/http/internal
+net/http/internal/ascii
+net/http/internal/httpcommon
+net/netip
+net/textproto
+net/url'
+http_expected_tests='TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce
+TestResponsesHTTPTransportRejectsUnboundedRequestBeforeRoundTrip
+TestResponsesHTTPTransportRequiresExplicitStoreFalse
+TestAdapterWireOutputLimitMatchesWorstCaseReservation
+TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen
+TestHTTPMockDistinguishesMissingUsageFromTransportFailure
+TestHTTPMockPreservesUsageOnRejectedHTTPStatus
+TestReportedUsageCostOverflowHasDistinctClassification
+TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause
+TestResponsesHTTPTransportRejectsAmbiguousAndOversizedOutcomes
+TestResponsesTransportConstructorAndProviderGateFailClosed'
+http_test_selector='^(TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce|TestResponsesHTTPTransportRejectsUnboundedRequestBeforeRoundTrip|TestResponsesHTTPTransportRequiresExplicitStoreFalse|TestAdapterWireOutputLimitMatchesWorstCaseReservation|TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestHTTPMockPreservesUsageOnRejectedHTTPStatus|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestResponsesHTTPTransportRejectsAmbiguousAndOversizedOutcomes|TestResponsesTransportConstructorAndProviderGateFailClosed)$'
+
+# Preserve a legacy source set that excludes the HTTP transport entirely.
 set -- \
 	budget_store.go \
 	responses_boundary.go \
@@ -77,6 +112,33 @@ if printf '%s\n' "$all_dependencies" | grep -Eq '^(net/http(/|$)|net/rpc(/|$)|ne
 	exit 2
 fi
 
+# Trace a second, exact source set that includes the package-private HTTP
+# transport. Its only network packages are the enumerated standard-library
+# imports required by net/http; its tests inject fake RoundTrippers.
+set -- \
+	budget_store.go \
+	decision_grade.go \
+	evaluation.go \
+	responses_boundary.go \
+	responses_http_transport.go \
+	strict_json.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	responses_boundary_test.go \
+	responses_http_transport_test.go \
+	unsettled_known_overrun_test.go
+http_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
+if [ "$http_dependencies" != "$http_expected_dependencies" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP non-standard dependency set changed; review the isolated source graph' >&2
+	exit 2
+fi
+http_all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@" | sed '/^$/d' | sort)
+http_network_dependencies=$(printf '%s\n' "$http_all_dependencies" | awk '$0 == "net" || index($0, "net/") == 1' | sort)
+if [ "$http_network_dependencies" != "$http_expected_network_dependencies" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP network-package set changed; review the isolated source graph' >&2
+	exit 2
+fi
+
 if [ ! -f "$repo_root/pkg/ai/testdata/decision-input-timestamp-recreated.v1.json.fixture" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: timestamp recreation fixture is missing' >&2
 	exit 2
@@ -84,6 +146,7 @@ fi
 
 trace_file=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-net.XXXXXX")
 test_output=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-output.XXXXXX")
+http_test_output=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-http-output.XXXXXX")
 classifier_fixture=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-classifier.XXXXXX")
 
 expected_tests='TestSyntheticBudgetDecisionSmoke
@@ -96,7 +159,7 @@ TestUnpersistedKnownOverrunBlocksColdProcess
 TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock'
 
 cleanup() {
-	rm -f "$trace_file" "$test_output" "$classifier_fixture"
+	rm -f "$trace_file" "$test_output" "$http_test_output" "$classifier_fixture"
 }
 
 classify_trace() {
@@ -127,11 +190,12 @@ report_trace_classes() {
 }
 
 show_test_failure() {
-	if [ -f "$test_output" ] && [ -r "$test_output" ]; then
+	failure_output=${1:-$test_output}
+	if [ -f "$failure_output" ] && [ -r "$failure_output" ]; then
 		sed \
 			-e '/GELT_AI_BUDGET_SMOKE_RECEIPT /d' \
 			-e '/GELT_AI_TWO_DOLLAR_CAMPAIGN_TEST_RECEIPT /d' \
-			"$test_output" >&2
+			"$failure_output" >&2
 	fi
 }
 
@@ -163,6 +227,20 @@ if [ "$classifier_output" != "$expected_classifier_output" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: synthetic trace-classifier self-check failed; output suppressed' >&2
 	exit 2
 fi
+
+# Restore the original restricted source set after checking the HTTP set's
+# dependency graph above.
+set -- \
+	budget_store.go \
+	responses_boundary.go \
+	decision_grade.go \
+	strict_json.go \
+	evaluation.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	decision_input_timestamp_test.go \
+	responses_boundary_test.go \
+	unsettled_known_overrun_test.go
 
 printf '%s\n' 'Synthetic-only Adapter.Evaluate smoke; dependency allowlist checked; module downloads disabled; network syscalls traced.'
 
@@ -212,6 +290,65 @@ printf '%s\n' "$expected_tests" | while IFS= read -r expected_test; do
 	fi
 done
 
-cat "$test_output"
+# The same syscall gate now covers the fixed fake HTTP transport, with no real
+# HTTP RoundTripper, provider caller, or broker source in this file list.
+set -- \
+	budget_store.go \
+	decision_grade.go \
+	evaluation.go \
+	responses_boundary.go \
+	responses_http_transport.go \
+	strict_json.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	responses_boundary_test.go \
+	responses_http_transport_test.go \
+	unsettled_known_overrun_test.go
+rm -f "$trace_file"
+if ! strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
+	env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 \
+	go test -count=1 -p 1 -parallel 1 -run "$http_test_selector" -v "$@" >"$http_test_output" 2>&1; then
+	show_test_failure "$http_test_output"
+	if [ -f "$trace_file" ] && [ -r "$trace_file" ] && [ -s "$trace_file" ]; then
+		report_trace_classes
+	else
+		printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP strace failed; trace is incomplete or empty; rejecting receipt' >&2
+	fi
+	printf '%s\n' 'gelt-ai-budget-smoke: focused fake HTTP tests failed' >&2
+	exit 1
+fi
 
-printf '%s\n' 'Negative network check passed: no socket/network syscalls observed.'
+if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ]; then
+	show_test_failure "$http_test_output"
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP trace file is missing or unreadable; rejecting receipt' >&2
+	exit 1
+fi
+
+if grep -F 'strace:' "$http_test_output" >/dev/null; then
+	show_test_failure "$http_test_output"
+	if [ -s "$trace_file" ]; then
+		report_trace_classes
+	fi
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP strace diagnostic indicates incomplete collection; rejecting receipt' >&2
+	exit 1
+fi
+
+if [ -s "$trace_file" ]; then
+	report_trace_classes
+	show_test_failure "$http_test_output"
+	printf '%s\n' 'gelt-ai-budget-smoke: focused fake HTTP tests issued a traced network syscall; rejecting receipt' >&2
+	exit 1
+fi
+
+printf '%s\n' "$http_expected_tests" | while IFS= read -r expected_test; do
+	if ! grep -F -x "=== RUN   $expected_test" "$http_test_output" >/dev/null; then
+		show_test_failure "$http_test_output"
+		printf 'gelt-ai-budget-smoke: expected fake HTTP test did not execute: %s\n' "$expected_test" >&2
+		exit 1
+	fi
+done
+
+cat "$test_output"
+cat "$http_test_output"
+
+printf '%s\n' 'Negative network checks passed for the legacy smoke and focused fake HTTP transport tests.'

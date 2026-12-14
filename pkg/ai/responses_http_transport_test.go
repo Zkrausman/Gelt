@@ -149,7 +149,7 @@ func TestAdapterWireOutputLimitMatchesWorstCaseReservation(t *testing.T) {
 		InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 1_000_000,
 		MaxInputTokens: 100, MaxOutputTokens: 1,
 	}
-	budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "wire-cap.sqlite"))
+	budget := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "wire-cap.sqlite"), "rwc")
 	response := mockResponseWithTokenUsage(t, session.Model(), graderProposal(snapshot, at), 100, 0, 1, 0)
 	var calls atomic.Int32
 	fake := responseTransportFunc(func(req *http.Request) (*http.Response, error) {
@@ -203,7 +203,11 @@ func TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen(t *te
 	// proposal rejection and keep future admission paused after reopening.
 	response := mockResponseWithTokenUsage(t, session.Model(), Proposal{}, 200, 0, 1, 0)
 	path := filepath.Join(t.TempDir(), "reported-overrun.sqlite")
-	budget, err := NewBudgetStore("file:" + path)
+	dsn, err := knownOverrunSQLiteDSN(path, "rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := NewBudgetStore(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +250,7 @@ func TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen(t *te
 	}
 	open = false
 
-	reopened := openAIBudgetStore(t, path)
+	reopened := openAIBudgetStoreWithSafeURI(t, path, "rw")
 	assertHTTPReportedOverrunLedger(t, reopened, "reported-overrun-invalid-proposal", 101, 201)
 	reopenedAdapter := newMockAdapter(transport, reopened, rateCard)
 	reopenedAdapter.now = func() time.Time { return at }
@@ -311,7 +315,7 @@ func TestHTTPMockDistinguishesMissingUsageFromTransportFailure(t *testing.T) {
 		{name: "transport error", transportErr: errors.New("synthetic injected transport failure")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "usage-evidence.sqlite"))
+			budget := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "usage-evidence.sqlite"), "rwc")
 			var calls atomic.Int32
 			fake := responseTransportFunc(func(req *http.Request) (*http.Response, error) {
 				calls.Add(1)
@@ -383,10 +387,55 @@ func TestReportedUsageCostOverflowHasDistinctClassification(t *testing.T) {
 		InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 1_000_000,
 		MaxInputTokens: 100, MaxOutputTokens: 1,
 	}
-	raw := mockResponseWithTokenUsage(t, model.Model(), Proposal{}, maxInt64, 0, 0, 0)
-	_, err = estimateReportedResponsesUsageCost(raw, model, card)
-	if !errors.Is(err, errResponsesUsageCostUncomputable) || errors.Is(err, errResponsesUsageUnavailable) {
-		t.Fatalf("uncomputable usage classification=%v, want distinct cost-overflow error", err)
+	for _, test := range []struct {
+		name           string
+		inputTokens    int64
+		outputTokens   int64
+		oversizedInput string
+		missingUsage   bool
+		wantCost       int64
+		wantError      error
+	}{
+		{name: "intermediate multiplication overflow with representable final cost", inputTokens: maxInt64, wantCost: maxInt64},
+		{name: "genuine final cost overflow", inputTokens: maxInt64, outputTokens: 1, wantError: errResponsesUsageCostUncomputable},
+		{name: "token count outside int64", oversizedInput: "9223372036854775808", wantError: errResponsesUsageTokenUnrepresentable},
+		{name: "missing usage", inputTokens: 1, missingUsage: true, wantError: errResponsesUsageUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw := mockResponseWithTokenUsage(t, model.Model(), Proposal{}, test.inputTokens, 0, test.outputTokens, 0)
+			var root map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &root); err != nil {
+				t.Fatal(err)
+			}
+			if test.oversizedInput != "" {
+				var usage map[string]json.RawMessage
+				if err := json.Unmarshal(root["usage"], &usage); err != nil {
+					t.Fatal(err)
+				}
+				usage["input_tokens"] = json.RawMessage(test.oversizedInput)
+				root["usage"], err = json.Marshal(usage)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if test.missingUsage {
+				delete(root, "usage")
+			}
+			raw, err = json.Marshal(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := estimateReportedResponsesUsageCost(raw, model, card)
+			if test.wantError != nil {
+				if !errors.Is(err, test.wantError) || got != 0 {
+					t.Fatalf("reported usage cost=%d error=%v, want %v", got, err, test.wantError)
+				}
+				return
+			}
+			if err != nil || got != test.wantCost {
+				t.Fatalf("reported usage cost=%d error=%v, want %d", got, err, test.wantCost)
+			}
+		})
 	}
 }
 
@@ -411,7 +460,7 @@ func TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause(t *testing.T) {
 		{name: "durable pause", pauseLedger: true, wantPausedErr: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			budget := openAIBudgetStore(t, filepath.Join(t.TempDir(), "admission-class.sqlite"))
+			budget := openAIBudgetStoreWithSafeURI(t, filepath.Join(t.TempDir(), "admission-class.sqlite"), "rwc")
 			if test.pauseLedger {
 				if err := budget.reserveAIUsage(context.Background(), "known-overrun", 100, at); err != nil {
 					t.Fatal(err)

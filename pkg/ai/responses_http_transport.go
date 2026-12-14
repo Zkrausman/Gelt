@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math/big"
 	"mime"
 	"net/http"
 	"strings"
@@ -20,9 +21,10 @@ const (
 )
 
 var (
-	errResponsesHTTPRejected          = errors.New("responses HTTP exchange was rejected")
-	errResponsesUsageUnavailable      = errors.New("responses usage evidence is unavailable")
-	errResponsesUsageCostUncomputable = errors.New("responses reported usage cost is uncomputable")
+	errResponsesHTTPRejected              = errors.New("responses HTTP exchange was rejected")
+	errResponsesUsageUnavailable          = errors.New("responses usage evidence is unavailable")
+	errResponsesUsageTokenUnrepresentable = errors.New("responses usage token count is outside the accounting range")
+	errResponsesUsageCostUncomputable     = errors.New("responses reported usage cost is uncomputable")
 )
 
 // responsesHTTPTransport is package-private and can only use an explicitly
@@ -213,14 +215,13 @@ func estimateReportedResponsesUsageCost(raw []byte, session Session, card RateCa
 	if err != nil {
 		return 0, errResponsesUsageUnavailable
 	}
-	for _, key := range []string{"input_tokens", "output_tokens"} {
-		if !isJSONInteger(usageFields[key]) {
-			return 0, errResponsesUsageUnavailable
-		}
+	inputTokens, err := parseReportedResponsesTokenCount(usageFields["input_tokens"])
+	if err != nil {
+		return 0, err
 	}
-	var inputTokens, outputTokens int64
-	if json.Unmarshal(usageFields["input_tokens"], &inputTokens) != nil || json.Unmarshal(usageFields["output_tokens"], &outputTokens) != nil || inputTokens < 0 || outputTokens < 0 {
-		return 0, errResponsesUsageUnavailable
+	outputTokens, err := parseReportedResponsesTokenCount(usageFields["output_tokens"])
+	if err != nil {
+		return 0, err
 	}
 	if session.Effort() != card.Effort {
 		return 0, errors.New("responses usage effort does not match the versioned rate card")
@@ -228,13 +229,50 @@ func estimateReportedResponsesUsageCost(raw []byte, session Session, card RateCa
 	if _, err := EstimateMaxCost(card); err != nil {
 		return 0, err
 	}
-	inputCost, ok := ceilTokenCost(inputTokens, card.InputMicroUSDPerMillion)
+	inputCost, ok := estimateReportedTokenCost(inputTokens, card.InputMicroUSDPerMillion)
 	if !ok {
 		return 0, errResponsesUsageCostUncomputable
 	}
-	outputCost, ok := ceilTokenCost(outputTokens, card.OutputMicroUSDPerMillion)
+	outputCost, ok := estimateReportedTokenCost(outputTokens, card.OutputMicroUSDPerMillion)
 	if !ok || outputCost > maxInt64-inputCost {
 		return 0, errResponsesUsageCostUncomputable
 	}
 	return inputCost + outputCost, nil
+}
+
+func parseReportedResponsesTokenCount(raw []byte) (int64, error) {
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err != nil {
+		return 0, errResponsesUsageUnavailable
+	}
+	text := number.String()
+	if strings.ContainsAny(text, ".eE") {
+		return 0, errResponsesUsageUnavailable
+	}
+	tokens, ok := new(big.Int).SetString(text, 10)
+	if !ok || tokens.Sign() < 0 {
+		return 0, errResponsesUsageUnavailable
+	}
+	if !tokens.IsInt64() {
+		return 0, errResponsesUsageTokenUnrepresentable
+	}
+	return tokens.Int64(), nil
+}
+
+func estimateReportedTokenCost(tokens, rateMicroUSDPerMillion int64) (int64, bool) {
+	if tokens < 0 || rateMicroUSDPerMillion <= 0 {
+		return 0, false
+	}
+	var tokenCount, rate, million, rounding big.Int
+	tokenCount.SetInt64(tokens)
+	rate.SetInt64(rateMicroUSDPerMillion)
+	million.SetInt64(1_000_000)
+	rounding.SetInt64(999_999)
+	tokenCount.Mul(&tokenCount, &rate)
+	tokenCount.Add(&tokenCount, &rounding)
+	tokenCount.Div(&tokenCount, &million)
+	if !tokenCount.IsInt64() {
+		return 0, false
+	}
+	return tokenCount.Int64(), true
 }

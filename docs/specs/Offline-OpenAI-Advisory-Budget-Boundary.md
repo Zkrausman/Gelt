@@ -690,3 +690,49 @@ code-only adversarial review at `fb67315c947b703cc36d42aaaffeb9ada624e3e1`
 was CLEAN. The specification-inclusive final review and hosted CI for the draft
 PR remain pending. No repository-wide or full-package local suite was run for
 this delta.
+
+## HTTP usage overflow and fake-transport trace correction (December 14, 2026)
+
+This correction is a direct successor to held mock-only candidate
+`9eb428b520744119cfdb041e7945f54bd8dccdc0`.
+
+Changed files in this correction:
+
+- `pkg/ai/responses_http_transport.go`
+- `pkg/ai/responses_http_transport_test.go`
+- `scripts/gelt-ai-budget-smoke`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
+- HTTP usage token counts outside signed `int64` now return the distinct
+  `errResponsesUsageTokenUnrepresentable` classification. Missing or malformed
+  usage remains `errResponsesUsageUnavailable`. Reported cost uses arbitrary
+  precision intermediate multiplication and ceiling division, then checks the
+  final amount against `int64`. Therefore `MaxInt64` tokens at one microUSD per
+  token remain representable, while actual final-cost overflow retains the
+  `errResponsesUsageCostUncomputable` classification.
+- The five HTTP test fixture sites flagged in review now use the existing
+  validated SQLite URI helpers. The overrun case explicitly creates with
+  `rwc` and reopens with `rw`.
+- The smoke script separately pins the legacy no-network source graph and the
+  focused fake HTTP transport graph, checks exact dependencies and expected
+  test starts, and applies the strict syscall trace gate to both. Any network
+  syscall or incomplete trace still rejects the run; unknown trace content is
+  not accepted and no trace allowlist was broadened.
+- The earlier `1 unclassified` invocation remains a failed historical result.
+  Its raw trace was not retained, so its cause remains unverified. The fresh
+  corrected entrypoint run below does not explain or retroactively certify that
+  earlier invocation.
+
+Focused verification on Go 1.26.8 linux/amd64:
+
+- `sh -n scripts/gelt-ai-budget-smoke` — passed.
+- `git diff --check` — passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` — passed. The legacy synthetic tests and the exact fake HTTP tests both executed under `strace -f -qq -e trace=network -e signal=none`; the completed traces were empty and the script emitted the final receipt only after checking every expected test marker.
+- From `pkg/ai`, `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go test -count=1 -p 1 -parallel 1 -run '^(TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce|TestResponsesHTTPTransportRejectsUnboundedRequestBeforeRoundTrip|TestResponsesHTTPTransportRequiresExplicitStoreFalse|TestAdapterWireOutputLimitMatchesWorstCaseReservation|TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestHTTPMockPreservesUsageOnRejectedHTTPStatus|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestResponsesHTTPTransportRejectsAmbiguousAndOversizedOutcomes|TestResponsesTransportConstructorAndProviderGateFailClosed)$' budget_store.go decision_grade.go evaluation.go responses_boundary.go responses_http_transport.go strict_json.go usage_evidence.go budget_store_test.go responses_boundary_test.go responses_http_transport_test.go unsettled_known_overrun_test.go` — passed (`ok command-line-arguments 0.023s`). Its cost table covers representable `MaxInt64` cost, genuine final overflow, out-of-range token count, and missing usage.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go vet -p 1 ./pkg/ai` — passed.
+
+These are offline mock results only. External provider hard-cap enforcement,
+the product-specific campaign guard, paid-call behavior, and a durable latch
+for unquantified usage remain unverified. The unquantified-liability case
+remains a provider-activation blocker. No key, provider, broker, order, paid
+call, service, or deployment path was exercised.
