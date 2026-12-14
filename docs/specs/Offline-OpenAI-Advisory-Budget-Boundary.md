@@ -457,12 +457,13 @@ files were removed; and a nonzero fake containing one synthetic bare-PID
 `connect` record was rejected with status 1 while printing only `1 connect`.
 These fake-tool checks do not constitute a real trace pass.
 
-After the PID-prefix correction, the actual focused wrapper entrypoint passed
-again: all eight expected tests ran, the completed trace was empty, and no
-socket/network syscalls were observed. `sh -n scripts/gelt-ai-budget-smoke`
-and `git diff --check` passed. This result is distinct from both rejected
-trace runs above. No full local race/vet suite or provider, broker, account,
-paid, order, service, or deployment action was used.
+After the PID-prefix correction, the focused wrapper entrypoint was rerun on
+commit `b1bcfc969b55478afe6e0771025163f0a8dbd272` and passed: all eight
+expected tests ran, the completed trace was empty, and no socket/network
+syscalls were observed. `sh -n scripts/gelt-ai-budget-smoke` and
+`git diff --check` passed. This result is distinct from both rejected trace
+runs above. No full local race/vet suite or provider, broker, account, paid,
+order, service, or deployment action was used.
 
 ## Known-overrun follow-up (local successor)
 
