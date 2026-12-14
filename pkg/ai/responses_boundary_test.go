@@ -1,11 +1,13 @@
 package ai
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -765,6 +767,611 @@ func TestAdapterAggregateCapAllowsExactFitThenRejectsWithoutDispatch(t *testing.
 			}
 		})
 	}
+}
+
+const restartChildEnv = "GELT_TEST_AI_BUDGET_RESTART"
+
+var restartAt = time.Date(2026, 12, 14, 17, 0, 0, 0, time.UTC)
+
+type restartFixture struct {
+	dir, identity string
+	store         *BudgetStore
+}
+
+func newRestartFixture(t *testing.T) restartFixture {
+	t.Helper()
+	dir := newKnownOverrunFixtureDir(t)
+	store := openAIBudgetStoreWithSafeURI(t, filepath.Join(dir, knownOverrunChildDatabase), "rwc")
+	identity := writeKnownOverrunFixtureIdentity(t, dir)
+	if _, err := store.db.Exec(`CREATE TABLE restart_fixture(identity TEXT PRIMARY KEY); INSERT INTO restart_fixture VALUES (?)`, identity); err != nil {
+		t.Fatal(err)
+	}
+	return restartFixture{dir, identity, store}
+}
+
+// A child opens an independent SQLite connection and reports its observation
+// before the parent changes anything. Closing stdin then lets it proceed.
+func (f restartFixture) child(t *testing.T, action string, between func()) {
+	t.Helper()
+	release, finish := f.startChild(t, action)
+	if between != nil {
+		between()
+	}
+	release()
+	finish()
+}
+
+func (f restartFixture) startChild(t *testing.T, action string) (release func(), finish func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.run=^TestAIBudgetRestartProcess$")
+	cmd.Env = []string{restartChildEnv + "=" + action, knownOverrunChildDir + "=" + f.dir,
+		knownOverrunChildIdentity + "=" + f.identity, "TMPDIR=" + os.TempDir(), "GOMAXPROCS=1", "GORACE=atexit_sleep_ms=0"}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	})
+	reader := bufio.NewReader(out)
+	line, readErr := reader.ReadString('\n')
+	if line != "observed\n" || readErr != nil {
+		cancel()
+		_ = cmd.Wait()
+		t.Fatalf("restart child %s failed before barrier: %v %s%s", action, readErr, line, stderr.String())
+	}
+	release = func() {
+		if err := in.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish = func() bool {
+		rest, err := io.ReadAll(reader)
+		waitErr := cmd.Wait()
+		stopped := cmd.ProcessState.ExitCode() == 42
+		if err == nil && ctx.Err() == nil && stopped && (strings.HasPrefix(action, "stop-") || strings.HasPrefix(action, "race-")) {
+			return true
+		}
+		if err != nil || ctx.Err() != nil || waitErr != nil || strings.TrimSpace(string(rest)) != "PASS" || strings.HasPrefix(action, "stop-") {
+			t.Fatalf("restart child %s: %v, %v, %v\n%s%s", action, err, ctx.Err(), waitErr, rest, stderr.String())
+		}
+		return false
+	}
+	return release, finish
+}
+
+func restartAdapter(t *testing.T, store *BudgetStore) (Adapter, Session, Snapshot, *scriptedMockTransport) {
+	t.Helper()
+	snapshot := graderSnapshot(restartAt)
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := budgetTestTransport(t, snapshot, restartAt)
+	adapter := newMockAdapter(transport, store, budgetTestRateCard())
+	adapter.now = func() time.Time { return restartAt }
+	return adapter, session, snapshot, transport
+}
+
+func TestAIBudgetRestartProcess(t *testing.T) {
+	action := os.Getenv(restartChildEnv)
+	switch action {
+	case "":
+		return
+	case "stop-before", "stop-consumed", "stop-in-flight", "stop-recorded", "in-flight", "race-a", "race-b",
+		"double-failure", "overrun-failure", "blocked", "allowed", "timeout", "exhausted", "observer", "overrun":
+	default:
+		t.Fatal("unrecognized restart fixture")
+	}
+	identity := os.Getenv(knownOverrunChildIdentity)
+	path, err := validateKnownOverrunChildFixture(os.Getenv(knownOverrunChildDir), identity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", mustKnownOverrunSQLiteDSN(t, path, "ro"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marker string
+	err = db.QueryRow(`SELECT identity FROM restart_fixture`).Scan(&marker)
+	if closeErr := db.Close(); err != nil || closeErr != nil || marker != identity {
+		t.Fatal("not the parent's synthetic restart database")
+	}
+	store := openAIBudgetStoreWithSafeURI(t, path, "rw")
+	adapter, session, snapshot, transport := restartAdapter(t, store)
+	var paused int
+	if err := store.db.QueryRow(`SELECT COALESCE((SELECT paused FROM ai_budget_admission_state WHERE singleton=1),-1)`).Scan(&paused); err != nil {
+		t.Fatal(err)
+	}
+	wait := func() {
+		fmt.Println("observed")
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var observedID string
+	var observedAmount int64
+	if action == "observer" {
+		if err := store.db.QueryRow(`SELECT r.id, r.actual_microusd FROM ai_budget_reservations r
+			JOIN ai_budget_dispatches d ON r.id=d.reservation_id WHERE d.phase='consumed' AND d.receipt_hash IS NOT NULL`).
+			Scan(&observedID, &observedAmount); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if action == "in-flight" {
+		transport.beforeCall = wait
+	} else {
+		wait()
+	}
+	switch action {
+	case "stop-before", "stop-consumed", "stop-recorded":
+		// Interrupt the actual adapter in the permit transaction, immediately
+		// after consume, or after the receipt commit. Parent checks exact state.
+		calls := 0
+		adapter.now = func() time.Time {
+			calls++
+			if action == "stop-before" && calls == 2 || action == "stop-consumed" && calls == 3 ||
+				action == "stop-recorded" && calls == 5 {
+				os.Exit(42)
+			}
+			return restartAt
+		}
+		if action != "stop-recorded" {
+			transport.beforeCall = func() { t.Fatal("interrupted request reached transport") }
+		}
+	case "stop-in-flight", "race-a", "race-b":
+		transport.beforeCall = func() { os.Exit(42) }
+	case "double-failure":
+		transport.err = errResponsesUsageCostUncomputable
+	case "overrun", "overrun-failure":
+		transport.actual = 254097
+	case "timeout":
+		transport.err = context.DeadlineExceeded
+	case "observer":
+		if err := store.reconcileAIUsage(t.Context(), observedID, observedAmount, restartAt); err != nil {
+			t.Fatalf("replay stale settlement: %v", err)
+		}
+	}
+	result, err := adapter.Evaluate(t.Context(), session, snapshot, "restart-"+action)
+	calls := transport.calls.Load()
+	switch action {
+	case "blocked", "observer", "race-a", "race-b":
+		if !errors.Is(err, errAIBudgetPaused) || calls != 0 || result.Proposal.Action != "" {
+			t.Errorf("admitted unresolved work after observing pause=%d: calls=%d, err=%v", paused, calls, err)
+		}
+		if err := store.reserveAIUsage(t.Context(), "direct-bypass", 1, restartAt); !errors.Is(err, errAIBudgetPaused) {
+			t.Fatalf("ordinary handle bypassed the fence: %v", err)
+		}
+	case "exhausted":
+		if !errors.Is(err, errAIBudgetExceeded) || errors.Is(err, errAIBudgetPaused) || calls != 0 {
+			t.Fatalf("exhausted budget: calls=%d, err=%v", calls, err)
+		}
+	case "allowed", "in-flight":
+		if err != nil || calls != 1 || result.Proposal.Action != "act" {
+			t.Fatalf("distinct admissible request: calls=%d, err=%v", calls, err)
+		}
+	case "timeout", "double-failure":
+		if !errors.Is(err, transport.err) || calls != 1 || result.Proposal.Action != "" {
+			t.Fatalf("unexpected uncertain result: calls=%d, err=%v", calls, err)
+		}
+	case "overrun":
+		if !errors.Is(err, errAIUsageOverrun) || calls != 1 || result.Proposal.Action != "" {
+			t.Fatalf("overrun: calls=%d, err=%v", calls, err)
+		}
+	case "overrun-failure":
+		if err == nil || !strings.Contains(err.Error(), "synthetic marker") || !strings.Contains(err.Error(), "synthetic latch") || calls != 1 || result.Proposal.Action != "" {
+			t.Fatalf("unexpected failed marker result: calls=%d, err=%v", calls, err)
+		}
+	default:
+		t.Fatal("did not interrupt dispatch")
+	}
+}
+
+func (f restartFixture) totals(t *testing.T, wantHeld, wantSpent, wantRows, wantPaused int) {
+	t.Helper()
+	var held, spent, rows, paused int
+	err := f.store.db.QueryRow(`SELECT reserved_microusd, spent_microusd,
+		(SELECT count(*) FROM ai_budget_reservations), (SELECT paused FROM ai_budget_admission_state WHERE singleton=1)
+		FROM ai_monthly_budget WHERE month='2026-12'`).Scan(&held, &spent, &rows, &paused)
+	if err != nil || held != wantHeld || spent != wantSpent || rows != wantRows || paused != wantPaused {
+		t.Fatalf("restart held/spent/rows/paused=%d/%d/%d/%d err=%v, want %d/%d/%d/%d",
+			held, spent, rows, paused, err, wantHeld, wantSpent, wantRows, wantPaused)
+	}
+}
+
+func (f restartFixture) checkDispatch(t *testing.T, id, phase, status string, actual int64, receipts int) {
+	t.Helper()
+	var gotPhase, gotStatus string
+	var gotActual int64
+	var gotReceipts int
+	err := f.store.db.QueryRow(`SELECT d.phase, r.status, COALESCE(r.actual_microusd,-1),
+		(SELECT count(*) FROM ai_usage_receipts WHERE reservation_id=r.id)
+		FROM ai_budget_reservations r JOIN ai_budget_dispatches d ON d.reservation_id = r.id
+		WHERE r.id = ? AND r.month='2026-12' AND r.reserved_microusd=254096`, id).Scan(
+		&gotPhase, &gotStatus, &gotActual, &gotReceipts)
+	if err != nil || gotPhase != phase || gotStatus != status || gotActual != actual || gotReceipts != receipts {
+		t.Fatalf("%s dispatch phase/status/actual/receipts=%s/%s/%d/%d err=%v, want %s/%s/%d/%d",
+			id, gotPhase, gotStatus, gotActual, gotReceipts, err, phase, status, actual, receipts)
+	}
+}
+
+func TestAIBudgetDispatchPermit(t *testing.T) {
+	ctx := t.Context()
+	t.Run("only the original owner can consume once", func(t *testing.T) {
+		f := newRestartFixture(t)
+		a, _, snapshot, _ := restartAdapter(t, f.store)
+		permit, err := f.store.reserveAIDispatch(ctx, "owner", 254096, restartAt, snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.child(t, "blocked", nil)
+		stale := permit
+		stale.nonce = "not-the-owner"
+		if err := f.store.consumeAIDispatch(ctx, stale, a.now); !errors.Is(err, errAIReservation) {
+			t.Fatalf("stale owner consumed permit: %v", err)
+		}
+		if err := f.store.markAIUsageUnknown(ctx, permit.id); !errors.Is(err, errAIReservation) {
+			t.Fatalf("ordinary handle changed dispatch state: %v", err)
+		}
+		if err := f.store.consumeAIDispatch(ctx, permit, a.now); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.consumeAIDispatch(ctx, permit, a.now); !errors.Is(err, errAIReservation) {
+			t.Fatalf("same owner reused permit: %v", err)
+		}
+		if err := f.store.retainAIDispatch(ctx, stale, true); !errors.Is(err, errAIReservation) {
+			t.Fatalf("stale owner authorized retry: %v", err)
+		}
+		r := aiUsageReceipt{ReservationID: permit.id, SnapshotVersion: snapshot.Version, Model: snapshot.PinnedModel, Effort: snapshot.PinnedEffort}
+		if err := f.store.recordValidatedAIUsage(ctx, r, 0, restartAt); !errors.Is(err, errAIReservation) {
+			t.Fatalf("ordinary handle supplied a dispatch receipt: %v", err)
+		}
+		if err := f.store.recordAIReceipt(ctx, r, 0, restartAt, &stale); !errors.Is(err, errAIReservation) {
+			t.Fatalf("stale owner supplied a dispatch receipt: %v", err)
+		}
+		if err := f.store.reconcileAIUsage(ctx, permit.id, 0, restartAt); !errors.Is(err, errAIUsageEvidenceUnavailable) {
+			t.Fatalf("bare amount released dispatch hold: %v", err)
+		}
+		f.checkDispatch(t, permit.id, "consumed", "reserved", -1, 0)
+		f.totals(t, 254096, 0, 1, 0)
+	})
+	t.Run("pause between reserve and consume", func(t *testing.T) {
+		f := newRestartFixture(t)
+		a, _, snapshot, _ := restartAdapter(t, f.store)
+		p, err := f.store.reserveAIDispatch(ctx, "owner", 254096, restartAt, snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.store.db.Exec(`UPDATE ai_budget_admission_state SET paused=1 WHERE singleton=1`); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.store.consumeAIDispatch(ctx, p, a.now); !errors.Is(err, errAIBudgetPaused) {
+			t.Fatalf("permit ignored intervening pause: %v", err)
+		}
+		f.checkDispatch(t, p.id, "ready", "reserved", -1, 0)
+		f.child(t, "blocked", nil)
+	})
+	for _, stage := range []string{"rollover", "cancel"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newRestartFixture(t)
+			a, session, snapshot, tr := restartAdapter(t, f.store)
+			requestCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			reads := 0
+			a.now = func() time.Time {
+				reads++
+				if reads == 3 {
+					if stage == "rollover" {
+						return restartAt.AddDate(0, 1, 0)
+					}
+					cancel()
+				}
+				return restartAt
+			}
+			result, err := a.Evaluate(requestCtx, session, snapshot, "shutdown")
+			if err == nil || tr.calls.Load() != 0 || result.Proposal.Action != "" {
+				t.Fatalf("unsafe pre-wire shutdown: calls=%d, err=%v", tr.calls.Load(), err)
+			}
+			f.checkDispatch(t, "shutdown", "consumed", "reserved", -1, 0)
+			f.child(t, "blocked", nil)
+		})
+	}
+	t.Run("hold and fence commit atomically", func(t *testing.T) {
+		f := newRestartFixture(t)
+		if _, err := f.store.db.Exec(`CREATE TRIGGER reject_permit BEFORE INSERT ON ai_budget_dispatches
+			BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+			t.Fatal(err)
+		}
+		a, session, snapshot, tr := restartAdapter(t, f.store)
+		_, err := a.Evaluate(ctx, session, snapshot, "unfunded")
+		var rows int
+		readErr := f.store.db.QueryRow(`SELECT (SELECT count(*) FROM ai_monthly_budget) +
+			(SELECT count(*) FROM ai_budget_reservations) + (SELECT count(*) FROM ai_budget_dispatches)`).Scan(&rows)
+		if err == nil || readErr != nil || tr.calls.Load() != 0 || rows != 0 {
+			t.Fatalf("partial admission: calls=%d rows=%d err=%v read=%v", tr.calls.Load(), rows, err, readErr)
+		}
+	})
+}
+
+func TestAIBudgetRestartConsistency(t *testing.T) {
+	for _, status := range []string{"reserved", "unknown"} {
+		t.Run("legacy "+status, func(t *testing.T) {
+			f := newRestartFixture(t)
+			if err := f.store.reserveAIUsage(t.Context(), "legacy", 254096, restartAt); err != nil {
+				t.Fatal(err)
+			}
+			// The old adapter could write only the unknown status after both
+			// the overrun marker and its fallback latch failed. Recreate that
+			// exact durable shape without a dispatch table or usage evidence.
+			if status == "unknown" {
+				if err := f.store.markAIUsageUnknown(t.Context(), "legacy"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.store.db.Exec(`DROP TABLE ai_budget_dispatches`); err != nil {
+				t.Fatal(err)
+			}
+			f.child(t, "blocked", nil)
+			f.totals(t, 254096, 0, 1, 0)
+			var unchanged bool
+			err := f.store.db.QueryRow(`SELECT EXISTS (
+				SELECT 1 FROM ai_budget_reservations WHERE id='legacy' AND month='2026-12' AND status=?
+				AND reserved_microusd=254096 AND actual_microusd IS NULL AND reconciled_at IS NULL)
+				AND NOT EXISTS (SELECT 1 FROM ai_budget_dispatches)
+				AND NOT EXISTS (SELECT 1 FROM ai_usage_receipts)
+				AND NOT EXISTS (SELECT 1 FROM ai_budget_overrun_latches)
+				AND NOT EXISTS (SELECT 1 FROM ai_budget_unquantified_latches)`, status).Scan(&unchanged)
+			if err != nil || !unchanged {
+				t.Fatalf("migration changed legacy %s evidence: %v", status, err)
+			}
+		})
+	}
+	for _, mutation := range []string{
+		`UPDATE ai_monthly_budget SET spent_microusd=0`,
+		`DELETE FROM ai_monthly_budget`,
+		`DELETE FROM ai_budget_admission_state`,
+	} {
+		t.Run(mutation, func(t *testing.T) {
+			f := newRestartFixture(t)
+			f.child(t, "allowed", nil)
+			if _, err := f.store.db.Exec(mutation); err != nil {
+				t.Fatal(err)
+			}
+			f.child(t, "blocked", nil)
+			f.checkDispatch(t, "restart-allowed", "settled", "reconciled", 2, 1)
+		})
+	}
+	t.Run("failed evidence write is not an ordinary timeout", func(t *testing.T) {
+		f := newRestartFixture(t)
+		if _, err := f.store.db.Exec(`CREATE TRIGGER reject_usage BEFORE INSERT ON ai_usage_receipts
+			BEGIN SELECT RAISE(ABORT,'synthetic evidence failure'); END`); err != nil {
+			t.Fatal(err)
+		}
+		a, session, snapshot, tr := restartAdapter(t, f.store)
+		result, err := a.Evaluate(t.Context(), session, snapshot, "missing-evidence")
+		if err == nil || !strings.Contains(err.Error(), "synthetic evidence failure") || tr.calls.Load() != 1 || result.Proposal.Action != "" {
+			t.Fatalf("receipt failure: calls=%d, err=%v", tr.calls.Load(), err)
+		}
+		f.child(t, "blocked", nil)
+		f.checkDispatch(t, "missing-evidence", "consumed", "unknown", -1, 0)
+		f.totals(t, 254096, 0, 1, 0)
+	})
+}
+
+func TestAIBudgetSameMonthRecovery(t *testing.T) {
+	for _, action := range []string{"stop-before", "stop-consumed"} {
+		t.Run(action, func(t *testing.T) {
+			f := newRestartFixture(t)
+			f.child(t, action, nil)
+			phase := "ready"
+			if action == "stop-consumed" {
+				phase = "consumed"
+			}
+			f.checkDispatch(t, "restart-"+action, phase, "reserved", -1, 0)
+			f.child(t, "blocked", nil)
+			f.totals(t, 254096, 0, 1, 0)
+		})
+	}
+	t.Run("only one live runner enters transport", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "in-flight", func() {
+			f.child(t, "blocked", nil)
+			f.checkDispatch(t, "restart-in-flight", "consumed", "reserved", -1, 0)
+			f.totals(t, 254096, 0, 1, 0)
+		})
+		f.checkDispatch(t, "restart-in-flight", "settled", "reconciled", 2, 1)
+		f.child(t, "allowed", nil)
+		f.totals(t, 0, 4, 2, 0)
+	})
+	t.Run("receipt settles once despite late observer and new owner", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "stop-recorded", nil)
+		f.checkDispatch(t, "restart-stop-recorded", "consumed", "reserved", 2, 1)
+		f.child(t, "observer", func() {
+			f.child(t, "stop-in-flight", nil)
+		})
+		f.checkDispatch(t, "restart-stop-recorded", "settled", "reconciled", 2, 1)
+		f.checkDispatch(t, "restart-stop-in-flight", "consumed", "reserved", -1, 0)
+		f.totals(t, 254096, 2, 2, 0)
+	})
+	t.Run("accounting retains independent operator pause", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "stop-recorded", nil)
+		f.child(t, "blocked", func() {
+			if _, err := f.store.db.Exec(`UPDATE ai_budget_admission_state SET paused=1 WHERE singleton=1`); err != nil {
+				t.Fatal(err)
+			}
+		})
+		f.checkDispatch(t, "restart-stop-recorded", "settled", "reconciled", 2, 1)
+		f.totals(t, 0, 2, 1, 1)
+		f.child(t, "blocked", nil)
+	})
+	t.Run("settlement rollback retains receipt and permits recovery", func(t *testing.T) {
+		f := newRestartFixture(t)
+		if _, err := f.store.db.Exec(`CREATE TRIGGER reject_settlement BEFORE UPDATE OF phase ON ai_budget_dispatches
+			WHEN NEW.phase='settled' BEGIN SELECT RAISE(ABORT,'synthetic settlement failure'); END`); err != nil {
+			t.Fatal(err)
+		}
+		adapter, session, snapshot, transport := restartAdapter(t, f.store)
+		result, err := adapter.Evaluate(t.Context(), session, snapshot, "unsettled")
+		if err == nil || !strings.Contains(err.Error(), "synthetic settlement failure") || transport.calls.Load() != 1 || result.Proposal.Action != "" {
+			t.Fatalf("failed settlement: calls=%d err=%v", transport.calls.Load(), err)
+		}
+		f.child(t, "blocked", nil)
+		f.checkDispatch(t, "unsettled", "consumed", "reserved", 2, 1)
+		f.totals(t, 254096, 0, 1, 0)
+		if _, err := f.store.db.Exec(`DROP TRIGGER reject_settlement`); err != nil {
+			t.Fatal(err)
+		}
+		f.child(t, "allowed", nil)
+		f.checkDispatch(t, "unsettled", "settled", "reconciled", 2, 1)
+		f.totals(t, 0, 4, 2, 0)
+	})
+	for name, mutation := range map[string]string{
+		"missing receipt": `DELETE FROM ai_usage_receipts`,
+		"wrong model":     `UPDATE ai_usage_receipts SET model='gpt-6-luna'`,
+		"wrong snapshot":  `UPDATE ai_usage_receipts SET snapshot_version='other'`,
+		"wrong usage":     `UPDATE ai_usage_receipts SET input_tokens=input_tokens+1, billed_input_tokens=billed_input_tokens+1`,
+		"wrong actual":    `UPDATE ai_budget_reservations SET actual_microusd=0`,
+		"wrong owner":     `UPDATE ai_budget_dispatches SET owner_hash=zeroblob(32)`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRestartFixture(t)
+			f.child(t, "stop-recorded", nil)
+			if _, err := f.store.db.Exec(mutation); err != nil {
+				t.Fatal(err)
+			}
+			f.child(t, "blocked", nil)
+			f.totals(t, 254096, 0, 1, 0)
+		})
+	}
+}
+
+func TestAIBudgetSameMonthCanceledTransport(t *testing.T) {
+	for _, failWrite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("classification_failure=%v", failWrite), func(t *testing.T) {
+			f := newRestartFixture(t)
+			if failWrite {
+				if _, err := f.store.db.Exec(`CREATE TRIGGER reject_classification BEFORE UPDATE OF phase ON ai_budget_dispatches
+					WHEN NEW.phase='retryable' BEGIN SELECT RAISE(ABORT,'synthetic classification failure'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			adapter, session, snapshot, tr := restartAdapter(t, f.store)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tr.beforeCall, tr.err = cancel, context.Canceled
+			result, err := adapter.Evaluate(ctx, session, snapshot, "canceled")
+			if !errors.Is(err, context.Canceled) || ctx.Err() == nil || tr.calls.Load() != 1 || result.Proposal.Action != "" {
+				t.Fatalf("canceled transport: calls=%d err=%v", tr.calls.Load(), err)
+			}
+			if failWrite {
+				if !strings.Contains(err.Error(), "synthetic classification failure") {
+					t.Fatalf("did not attempt classification: %v", err)
+				}
+				f.checkDispatch(t, "canceled", "consumed", "reserved", -1, 0)
+				f.child(t, "blocked", nil)
+				f.totals(t, 254096, 0, 1, 0)
+				return
+			}
+			f.checkDispatch(t, "canceled", "retryable", "unknown", -1, 0)
+			if _, err := adapter.Evaluate(t.Context(), session, snapshot, "canceled"); err == nil || tr.calls.Load() != 1 {
+				t.Fatalf("reused canceled ID: calls=%d err=%v", tr.calls.Load(), err)
+			}
+			f.child(t, "allowed", nil)
+			f.totals(t, 254096, 2, 2, 0)
+		})
+	}
+}
+
+func TestAIBudgetSameMonthRestart(t *testing.T) {
+	t.Run("competing cold processes", func(t *testing.T) {
+		f := newRestartFixture(t)
+		releaseA, finishA := f.startChild(t, "race-a")
+		releaseB, finishB := f.startChild(t, "race-b")
+		releaseA()
+		releaseB()
+		a, b := finishA(), finishB()
+		if a == b {
+			t.Fatalf("expected one transport entry, got A=%t B=%t", a, b)
+		}
+		f.child(t, "blocked", nil)
+		f.totals(t, 254096, 0, 1, 0)
+	})
+	t.Run("spent plus held does not reset", func(t *testing.T) {
+		f := newRestartFixture(t)
+		seedSettledAIBudgetAmount(t, f.store, "baseline", aiGrossMonthlyLimitMicroUSD-2*254096, restartAt)
+		f.child(t, "timeout", nil)
+		f.child(t, "allowed", nil)
+		f.child(t, "exhausted", nil)
+		f.totals(t, 254096, 90_000_000-2*254096+2, 3, 0)
+	})
+	t.Run("overrun is permanent", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "overrun", nil)
+		f.child(t, "blocked", nil)
+		f.totals(t, 0, 254097, 1, 1)
+	})
+	t.Run("known overrun marker and latch both fail", func(t *testing.T) {
+		f := newRestartFixture(t)
+		if _, err := f.store.db.Exec(`CREATE TRIGGER reject_marker BEFORE UPDATE OF status ON ai_budget_reservations
+			WHEN NEW.status='unknown' BEGIN SELECT RAISE(ABORT,'synthetic marker'); END;
+			CREATE TRIGGER reject_latch BEFORE INSERT ON ai_budget_overrun_latches
+			BEGIN SELECT RAISE(ABORT,'synthetic latch'); END`); err != nil {
+			t.Fatal(err)
+		}
+		f.child(t, "overrun-failure", nil)
+		f.child(t, "blocked", nil)
+		f.checkDispatch(t, "restart-overrun-failure", "consumed", "reserved", -1, 0)
+		f.totals(t, 254096, 0, 1, 0)
+	})
+	t.Run("interrupted after dispatch", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "stop-in-flight", nil)
+		f.totals(t, 254096, 0, 1, 0)
+		f.child(t, "blocked", nil)
+		f.totals(t, 254096, 0, 1, 0)
+	})
+	t.Run("both liability writes fail", func(t *testing.T) {
+		f := newRestartFixture(t)
+		if _, err := f.store.db.Exec(`CREATE TRIGGER reject_latch BEFORE INSERT ON ai_budget_unquantified_latches
+			BEGIN SELECT RAISE(ABORT,'synthetic latch failure'); END;
+			CREATE TRIGGER reject_pause BEFORE UPDATE OF paused ON ai_budget_admission_state
+			WHEN NEW.paused=1 BEGIN SELECT RAISE(ABORT,'synthetic pause failure'); END`); err != nil {
+			t.Fatal(err)
+		}
+		f.child(t, "double-failure", nil)
+		f.totals(t, 254096, 0, 1, 0)
+		f.child(t, "blocked", nil)
+		f.totals(t, 254096, 0, 1, 0)
+	})
+	t.Run("late observer with spare headroom", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "blocked", func() {
+			f.child(t, "stop-in-flight", nil)
+		})
+		f.totals(t, 254096, 0, 1, 0)
+	})
+	t.Run("ordinary timeout retains hold and permits distinct retry", func(t *testing.T) {
+		f := newRestartFixture(t)
+		f.child(t, "timeout", nil)
+		f.child(t, "allowed", nil)
+		f.totals(t, 254096, 2, 2, 0)
+	})
 }
 
 func TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID(t *testing.T) {
@@ -1706,10 +2313,8 @@ func TestAdapterEvaluateReconcilesInReservationMonthAcrossUTCRollover(t *testing
 	budget := openAIBudgetStore(t, path)
 	transport := budgetTestTransport(t, snapshot, january)
 	adapter := newMockAdapter(transport, budget, budgetTestRateCard())
-	nowCalls := 0
 	adapter.now = func() time.Time {
-		nowCalls++
-		if nowCalls == 1 {
+		if transport.calls.Load() == 0 {
 			return december
 		}
 		return january
@@ -2008,7 +2613,7 @@ func TestAdapterEvaluateRechecksFreshnessAtDecisionTime(t *testing.T) {
 	clockCalls := 0
 	adapter.now = func() time.Time {
 		clockCalls++
-		if clockCalls >= 4 {
+		if clockCalls >= 6 {
 			return at.Add(601 * time.Second)
 		}
 		return at

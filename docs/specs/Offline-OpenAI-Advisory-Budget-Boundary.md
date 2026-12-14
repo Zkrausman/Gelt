@@ -16,6 +16,146 @@ command below owns the persistent campaign and direct Responses transport.
 This release disables provisioning and dispatch. It enables no credentials,
 paid calls, shadow runtime, broker access or orders.
 
+## FLEET-466 Same-month recovery for the shared AI budget (2026-12-14)
+
+This change applies to `pkg/ai.Adapter.Evaluate` and its SQLite `BudgetStore`
+on master `a79d3610a1b1b5c6d7ebd876a6564396d33fe1cc`. It supersedes the
+same-month restart limitations in the earlier adapter reports below for
+processes running this revision against the same database. All transport
+tests use injected offline results. The Stage 1 campaign ledger, disposable
+mock command and separate JSON shadow capital journal are unchanged.
+
+### Admission and interruption
+
+The existing limit stays at 90,000,000 microUSD per UTC month. Admission
+checks monthly totals against settled spend and outstanding holds under the
+SQLite writer lock. A missing aggregate with nonzero exposure or a missing
+pause row in a populated ledger blocks admission. The prior-month reservation
+check still applies. Independent accounting holds remain possible within
+the cap.
+
+On upgrade, both `reserved` and `unknown` rows without dispatch metadata
+block admission across UTC months. The old adapter could persist only the
+`unknown` status after both overrun writes failed. That row cannot prove
+it was an ordinary timeout. Migration leaves it held without fabricating a
+receipt, latch, pause or retry permission. Only an explicit accounting
+`hold` or a committed `retryable` classification distinguishes an ordinary
+unknown on this ledger.
+
+Each new reservation has a row in `ai_budget_dispatches`. A partial unique
+index permits one `ready` or `consumed` row across the database. Both the
+ordinary budget handle and the adapter consult the fence before reserving.
+
+| Phase | Effect on admission and recovery |
+| --- | --- |
+| `hold` | Accounting only. No transport authority. |
+| `ready` | The worst-case hold and owner hash committed together. Only the original caller holds the random nonce. A restart cannot recreate it. |
+| `consumed` | A second transaction checked the owner, request ID, UTC month, amount, ledger, pauses and liabilities before consuming the permit once. A crash, lost result or failed liability write keeps the fence. |
+| `retryable` | Only the owner can classify an ordinary uncertain response this way. The ID cannot be reused. The full amount stays held, and a distinct ID needs a fresh reservation. |
+| `settled` | The reservation, held amount, spend and dispatch phase changed in one transaction. A known overrun also pauses admission. |
+
+The owner hash binds the nonce to the reservation, snapshot version, model
+and effort. The adapter checks cancellation and the UTC month again before
+calling the injected transport. SQLite holds no transaction over that call.
+There is no lease timeout, takeover, automatic retry or refund. An interrupted
+pre-wire attempt can strand a full reservation with zero transport calls.
+After a classified ordinary transport failure, the accounting write has its
+own two-second context. Cancellation during transport therefore does not
+discard that classification. A failed commit leaves the permit consumed and
+the original amount held. A pause error identifies denied admission without
+asserting an overrun or exhausted funds.
+
+### Evidence and competing observers
+
+A validated receipt and the actual amount commit together with a digest
+covering the owner hash, reservation ID and month, reserved and actual
+amounts, receipt fields and recording time. The digest detects mismatched
+local records. It does not authenticate external usage. Amounts returned by
+fixtures describe synthetic usage only.
+
+Before reserving, an eligible evaluation may finish an interrupted settlement
+from a recorded, within-reservation receipt. The initial read only identifies
+a candidate. A write transaction rereads its status, verifies the matching
+receipt and budget totals, and settles the original month once. An observer
+that replays a completed settlement cannot release a newer reservation.
+Recovery never writes an unpause. The existing known-overrun marker path
+still records an overrun and permanently pauses admission. A missing receipt
+or an unpersisted liability cannot be converted to zero spend. Without
+matching evidence the dispatch remains fenced, even when both liability
+writes failed and the original amount or reason cannot be recovered.
+
+These guarantees assume the current implementation, an intact SQLite
+database shared by the runners and working filesystem locks. They do not
+cover independent databases, rollback or replacement of the whole ledger,
+privileged edits, mixed-version writers, or external billing. No provider
+hard cap, billable token bound, quote entitlement, broker access, orders,
+service activation or unattended runtime is established here.
+
+### Changed files and verification
+
+- `pkg/ai/budget_store.go` adds the dispatch state, serializes admission and
+  settlement, checks totals and preserves independent holds and pauses.
+- `pkg/ai/responses_boundary.go` uses recovery and the one-use permit in the
+  existing disabled adapter.
+- `pkg/ai/usage_evidence.go` binds completed usage to its reservation and
+  verifies that evidence on settlement.
+- `pkg/ai/responses_boundary_test.go` adds Linux subprocess barriers, abrupt
+  exits, competing admission, interruption, evidence and migration controls.
+  The two existing clock fixtures account for the new pre-wire checks.
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md` records the contract
+  and test results.
+
+Before the fix, a fresh request reached transport after an interrupted call,
+after both unquantified liability writes failed, and from a stale observer.
+The ordinary distinct-ID retry control passed. On the initial tree, the
+`TestAIBudgetDispatchPermit`, `TestAIBudgetRestartConsistency`,
+`TestAIBudgetSameMonthRecovery` and `TestAIBudgetSameMonthRestart` groups
+passed all 34 named cases on Linux with Go 1.26.12. A process-tree
+`strace -f -qq -e trace=network` of those groups contained only SIGCHLD and
+SIGURG deliveries. Ten race-enabled repetitions of the competing cold
+processes test each observed exactly one transport entry, then a blocked
+restart. The unchanged `scripts/gelt-ai-budget-smoke` also passed both
+network checks. The tests used private synthetic SQLite fixtures and an
+isolated network namespace.
+
+### Candidate completion report
+
+Initial functional and adversarial review of tree `54795cd2ea` found no
+blocker or high-severity issue. Both reviewers identified that canceling a
+request inside the transport could strand a classified ordinary timeout.
+The cancellation regression reproduced the failure before the fix. The
+revised write uses an independent deadline, and the admission error text
+no longer confuses a pending dispatch with exhausted funds.
+
+Fresh functional and adversarial review of the complete revised tree
+`7a273a64f5` and its delta found no blocker or high-severity issue.
+`TestAIBudgetSameMonthCanceledTransport` now checks both successful
+classification and a forced write failure. The five focused groups passed
+all 37 named cases with an empty process-tree network trace. The full
+`go test -race -p 2 -count=1 ./...` passed all 39 packages, `go vet -p 2 ./...`
+passed and patch-scoped golangci-lint v2.15.0 reported zero issues.
+Formatting, YAML frontmatter and whitespace checks passed.
+
+Astra blocked the first full candidate `1917548` on the legacy `unknown`
+case. A fresh-process regression against that revision reproduced both a
+transport entry and an ordinary reservation despite the ambiguous row.
+The correction checks the persisted classification in the shared admission
+transaction. The regression now requires both denials, unchanged original
+exposure and no new reservation, spend, receipt, latch or pause.
+
+Fresh independent functional and adversarial review of the corrected tree
+`9c139861e2` found no blocker or high-severity issue. Both legacy states
+failed closed, while an explicitly classified timeout still allowed a
+separately funded ID. All 38 focused cases passed with an empty process-tree
+network trace. The corrected Go source passed all 39 packages under
+`go test -race -p 2 -count=1 ./...`, `go vet -p 2 ./...` and patch lint with
+zero new findings.
+
+This report records pre-publication verification. The final commit including
+this report requires fresh independent and Astra review, the exact-source
+Linux checks and hosted CI. No runtime or spending approval follows from
+these offline results.
+
 ## FLEET-457 Stage 1 Responses connectivity check (2026-12-14)
 
 This implementation candidate starts from merged master
