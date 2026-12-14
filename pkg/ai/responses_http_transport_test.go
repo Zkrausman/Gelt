@@ -20,6 +20,21 @@ func (f responseTransportFunc) RoundTrip(req *http.Request) (*http.Response, err
 	return f(req)
 }
 
+type responsesBodyCloseError struct {
+	reader     io.Reader
+	closeErr   error
+	closeCalls atomic.Int32
+}
+
+func (b *responsesBodyCloseError) Read(p []byte) (int, error) {
+	return b.reader.Read(p)
+}
+
+func (b *responsesBodyCloseError) Close() error {
+	b.closeCalls.Add(1)
+	return b.closeErr
+}
+
 func TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce(t *testing.T) {
 	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	snapshot := graderSnapshot(at)
@@ -255,6 +270,78 @@ func TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen(t *te
 	reopenedAdapter := newMockAdapter(transport, reopened, rateCard)
 	reopenedAdapter.now = func() time.Time { return at }
 	if _, err := reopenedAdapter.Evaluate(context.Background(), session, snapshot, "reopened-follow-up"); !errors.Is(err, errAIBudgetPaused) {
+		t.Fatalf("reopened follow-up error=%v, want durable pause", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("reopened follow-up reached HTTP fake; calls=%d", calls.Load())
+	}
+}
+
+func TestHTTPMockPreservesReportedOverrunWhenBodyCloseFailsAcrossReopen(t *testing.T) {
+	at := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
+	snapshot := graderSnapshot(at)
+	session, err := NewSession(snapshot.PinnedModel, snapshot.PinnedEffort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rateCard := RateCard{
+		Model: session.Model(), Effort: session.Effort(), Version: "body-close-overrun-card-v1", Source: "offline-test-fixture",
+		InputMicroUSDPerMillion: 1_000_000, OutputMicroUSDPerMillion: 1_000_000,
+		MaxInputTokens: 100, MaxOutputTokens: 1,
+	}
+	maxCost, err := EstimateMaxCost(rateCard)
+	if err != nil || maxCost != 101 {
+		t.Fatalf("worst-case reservation=%d err=%v, want 101 microUSD", maxCost, err)
+	}
+	response := mockResponseWithTokenUsage(t, session.Model(), graderProposal(snapshot, at), 200, 0, 1, 0)
+	path := filepath.Join(t.TempDir(), "body-close-overrun.sqlite")
+	dsn, err := knownOverrunSQLiteDSN(path, "rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	budget, err := NewBudgetStore(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := true
+	t.Cleanup(func() {
+		if open {
+			if err := budget.Close(); err != nil {
+				t.Errorf("close initial budget store: %v", err)
+			}
+		}
+	})
+	body := &responsesBodyCloseError{reader: bytes.NewReader(response), closeErr: errors.New("synthetic response body close failure")}
+	var calls atomic.Int32
+	fake := responseTransportFunc(func(req *http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return &http.Response{
+			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{responsesContentType}},
+			Body: body, ContentLength: int64(len(response)), Request: req,
+		}, nil
+	})
+	httpTransport, err := newResponsesHTTPTransport("injected-test-only-key", fake)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &responsesHTTPMockTransport{transport: httpTransport, session: session, snapshotVersion: snapshot.Version, rateCard: rateCard}
+	adapter := newMockAdapter(transport, budget, rateCard)
+	adapter.now = func() time.Time { return at }
+	result, evalErr := adapter.Evaluate(context.Background(), session, snapshot, "body-close-overrun")
+	if !errors.Is(evalErr, errAIUsageOverrun) || result.ReservationID != "body-close-overrun" || result.Proposal.Action != "" || calls.Load() != 1 || body.closeCalls.Load() != 1 {
+		t.Fatalf("body-close overrun result=%+v calls=%d closes=%d err=%v", result, calls.Load(), body.closeCalls.Load(), evalErr)
+	}
+	assertHTTPReportedOverrunLedger(t, budget, "body-close-overrun", 101, 201)
+	if err := budget.Close(); err != nil {
+		t.Fatal(err)
+	}
+	open = false
+
+	reopened := openAIBudgetStoreWithSafeURI(t, path, "rw")
+	assertHTTPReportedOverrunLedger(t, reopened, "body-close-overrun", 101, 201)
+	reopenedAdapter := newMockAdapter(transport, reopened, rateCard)
+	reopenedAdapter.now = func() time.Time { return at }
+	if _, err := reopenedAdapter.Evaluate(context.Background(), session, snapshot, "body-close-overrun-follow-up"); !errors.Is(err, errAIBudgetPaused) {
 		t.Fatalf("reopened follow-up error=%v, want durable pause", err)
 	}
 	if calls.Load() != 1 {

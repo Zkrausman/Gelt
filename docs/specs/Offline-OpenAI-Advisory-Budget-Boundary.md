@@ -762,3 +762,29 @@ script rejected it with status 2 and no test receipt. These are local focused
 checks only. At submission of the cumulative draft against current master,
 exact-head hosted CI and fresh independent review were pending. No merge or
 provider activation is authorized.
+
+## Preserve usage when only body close fails (December 14, 2026)
+
+The independent review of cumulative head
+`f7453e33dd8d9c2cf4e774759150af31eec52545` found that a close-only failure after
+a complete bounded read discarded the body before usage accounting. The HTTP
+transport now rejects that response while returning its fully read bounded
+body to the mock adapter. The new fake adapter regression reports 201 microUSD
+against a 101 microUSD reservation and verifies one fake attempt, no proposal,
+the persisted actual overrun and admission pause, plus rejection after
+reopening the safe SQLite fixture.
+
+This corrects only the close-only failure case; read failures and oversized or
+empty bodies still return no body for accounting. The earlier hosted CI run
+`49262277101` was green on the preceding head, so it does not cover this change.
+On local Go 1.26.8, the focused close-failure command from `pkg/ai` passed:
+
+`env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go test -count=1 -p 1 -parallel 1 -run '^TestHTTPMockPreservesReportedOverrunWhenBodyCloseFailsAcrossReopen$' budget_store.go decision_grade.go evaluation.go responses_boundary.go responses_http_transport.go strict_json.go usage_evidence.go budget_store_test.go responses_boundary_test.go responses_http_transport_test.go unsettled_known_overrun_test.go`
+
+- The broader focused `pkg/ai` explicit-file test selection passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go vet -p 1 ./pkg/ai` passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` passed both lanes; both network traces were empty.
+- `sh -n scripts/gelt-ai-budget-smoke` and `git diff --check` passed.
+
+The corrected successor requires fresh exact-head hosted CI and independent
+review before any merge. No provider activation is authorized.

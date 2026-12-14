@@ -85,8 +85,12 @@ func (t *responsesHTTPTransport) RoundTrip(ctx context.Context, body []byte) ([]
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxEvaluationFixtureBytes+1))
 	closeErr := resp.Body.Close()
 	bodyClosed = true
-	if err != nil || closeErr != nil || len(raw) == 0 || len(raw) > maxEvaluationFixtureBytes {
+	if err != nil || len(raw) == 0 || len(raw) > maxEvaluationFixtureBytes {
 		return nil, latency, 0, errResponsesHTTPRejected
+	}
+	if closeErr != nil {
+		// Reject the exchange but preserve a complete bounded body for usage accounting.
+		return raw, latency, 0, errResponsesHTTPRejected
 	}
 	mediaType, _, mediaTypeErr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if resp.StatusCode != http.StatusOK || mediaTypeErr != nil || mediaType != responsesContentType {
