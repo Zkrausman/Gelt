@@ -14,14 +14,14 @@ fi
 repo_root=$(git -C "$(dirname "$0")/.." rev-parse --show-toplevel)
 cd "$repo_root/pkg/ai"
 
-expected_go_files='budget_store.go decision_grade.go evaluation.go orchestrator.go responses_boundary.go strict_json.go usage_evidence.go'
+expected_go_files='budget_store.go decision_grade.go evaluation.go orchestrator.go responses_boundary.go responses_http_transport.go strict_json.go usage_evidence.go'
 actual_go_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .GoFiles " "}}' .)
 if [ "$actual_go_files" != "$expected_go_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai source inventory changed; review the isolated source list' >&2
 	exit 2
 fi
 
-expected_test_files='budget_store_test.go decision_input_timestamp_test.go responses_boundary_test.go unsettled_known_overrun_test.go'
+expected_test_files='budget_store_test.go decision_input_timestamp_test.go responses_boundary_test.go responses_http_transport_test.go unsettled_known_overrun_test.go'
 actual_test_files=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -f '{{join .TestGoFiles " "}}' .)
 if [ "$actual_test_files" != "$expected_test_files" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: pkg/ai test inventory changed; review the isolated source list' >&2
@@ -35,6 +35,45 @@ if [ "$actual_external_test_files" != "$expected_external_test_files" ]; then
 	exit 2
 fi
 
+http_expected_dependencies='command-line-arguments
+command-line-arguments [command-line-arguments.test]
+command-line-arguments.test
+github.com/dustin/go-humanize
+github.com/google/uuid
+github.com/remyoudompheng/bigfft
+golang.org/x/sys/unix
+modernc.org/libc
+modernc.org/libc/sys/types
+modernc.org/libc/uuid/uuid
+modernc.org/mathutil
+modernc.org/memory
+modernc.org/sqlite
+modernc.org/sqlite/lib
+modernc.org/sqlite/vtab'
+http_expected_network_dependencies='net
+net/http
+net/http/httptrace
+net/http/internal
+net/http/internal/ascii
+net/http/internal/httpcommon
+net/netip
+net/textproto
+net/url'
+http_expected_tests='TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce
+TestResponsesHTTPTransportRejectsUnboundedRequestBeforeRoundTrip
+TestResponsesHTTPTransportRequiresExplicitStoreFalse
+TestAdapterWireOutputLimitMatchesWorstCaseReservation
+TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen
+TestHTTPMockPreservesReportedOverrunWhenBodyCloseFailsAcrossReopen
+TestHTTPMockDistinguishesMissingUsageFromTransportFailure
+TestHTTPMockPreservesUsageOnRejectedHTTPStatus
+TestReportedUsageCostOverflowHasDistinctClassification
+TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause
+TestResponsesHTTPTransportRejectsAmbiguousAndOversizedOutcomes
+TestResponsesTransportConstructorAndProviderGateFailClosed'
+http_test_selector='^(TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce|TestResponsesHTTPTransportRejectsUnboundedRequestBeforeRoundTrip|TestResponsesHTTPTransportRequiresExplicitStoreFalse|TestAdapterWireOutputLimitMatchesWorstCaseReservation|TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen|TestHTTPMockPreservesReportedOverrunWhenBodyCloseFailsAcrossReopen|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestHTTPMockPreservesUsageOnRejectedHTTPStatus|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestResponsesHTTPTransportRejectsAmbiguousAndOversizedOutcomes|TestResponsesTransportConstructorAndProviderGateFailClosed)$'
+
+# Preserve a legacy source set that excludes the HTTP transport entirely.
 set -- \
 	budget_store.go \
 	responses_boundary.go \
@@ -62,15 +101,57 @@ modernc.org/memory
 modernc.org/sqlite
 modernc.org/sqlite/lib
 modernc.org/sqlite/vtab'
-dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@" | sed '/^$/d' | sort)
+if ! dependency_output=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect the legacy isolated source graph' >&2
+	exit 2
+fi
+dependencies=$(printf '%s\n' "$dependency_output" | sed '/^$/d' | sort)
 if [ "$dependencies" != "$expected_dependencies" ]; then
 	printf '%s\n' 'gelt-ai-budget-smoke: non-standard dependency set changed; review the isolated source graph' >&2
 	exit 2
 fi
 
-all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@")
+if ! all_dependencies=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect legacy standard dependencies' >&2
+	exit 2
+fi
 if printf '%s\n' "$all_dependencies" | grep -Eq '^(net/http(/|$)|net/rpc(/|$)|net/smtp(/|$))'; then
 	printf '%s\n' 'gelt-ai-budget-smoke: isolated sources include a standard network client package' >&2
+	exit 2
+fi
+
+# Trace a second, exact source set that includes the package-private HTTP
+# transport. Its only network packages are the enumerated standard-library
+# imports required by net/http; its tests inject fake RoundTrippers.
+set -- \
+	budget_store.go \
+	decision_grade.go \
+	evaluation.go \
+	responses_boundary.go \
+	responses_http_transport.go \
+	strict_json.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	responses_boundary_test.go \
+	responses_http_transport_test.go \
+	unsettled_known_overrun_test.go
+if ! http_dependency_output=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{if not .Standard}}{{.ImportPath}}{{end}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect the focused HTTP source graph' >&2
+	exit 2
+fi
+http_dependencies=$(printf '%s\n' "$http_dependency_output" | sed '/^$/d' | sort)
+if [ "$http_dependencies" != "$http_expected_dependencies" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP non-standard dependency set changed; review the isolated source graph' >&2
+	exit 2
+fi
+if ! http_all_dependency_output=$(env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go list -deps -test -f '{{.ImportPath}}' "$@"); then
+	printf '%s\n' 'gelt-ai-budget-smoke: could not inspect focused HTTP standard dependencies' >&2
+	exit 2
+fi
+http_all_dependencies=$(printf '%s\n' "$http_all_dependency_output" | sed '/^$/d' | sort)
+http_network_dependencies=$(printf '%s\n' "$http_all_dependencies" | awk '$0 == "net" || index($0, "net/") == 1' | sort)
+if [ "$http_network_dependencies" != "$http_expected_network_dependencies" ]; then
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP network-package set changed; review the isolated source graph' >&2
 	exit 2
 fi
 
@@ -81,7 +162,11 @@ fi
 
 trace_file=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-net.XXXXXX")
 test_output=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-output.XXXXXX")
+http_test_output=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-http-output.XXXXXX")
 classifier_fixture=$(mktemp "${TMPDIR:-/tmp}/gelt-ai-budget-smoke-classifier.XXXXXX")
+trace_lane=preflight
+trace_status_source=wrapper
+trace_exit_status=0
 
 expected_tests='TestSyntheticBudgetDecisionSmoke
 TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage
@@ -93,42 +178,137 @@ TestUnpersistedKnownOverrunBlocksColdProcess
 TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock'
 
 cleanup() {
-	rm -f "$trace_file" "$test_output" "$classifier_fixture"
+	rm -f "$trace_file" "$test_output" "$http_test_output" "$classifier_fixture" "$classifier_fixture.empty" "$classifier_fixture.missing"
 }
 
+trace_syscall_allowlist=' accept accept4 bind connect getpeername getsockname getsockopt listen recvmmsg recvfrom recvmsg sendmmsg sendmsg sendto setsockopt shutdown socket socketcall socketpair '
+
 classify_trace() {
-	sed -E '
-		s/^[[:space:]]*\[pid[[:space:]]+[0-9]+\][[:space:]]+//
-		s/^[[:space:]]*[0-9]+[[:space:]]+//
-		s/^[[:space:]]*//
-		/^([[:alpha:]_][[:alnum:]_]*)\(/ {
-			s/^([[:alpha:]_][[:alnum:]_]*)\(.*/\1/
-			b
+	LC_ALL=C awk -v allowed="$trace_syscall_allowlist" '
+	function allowed_syscall(name) { return index(allowed, " " name " ") > 0 }
+	{
+		line=$0
+		sub(/^[[:space:]]*\[pid[[:space:]]+[0-9]+\][[:space:]]*/, "", line)
+		sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", line)
+		sub(/^[[:space:]]*/, "", line)
+		if (line ~ /^[[:alpha:]_][[:alnum:]_]*\(/) {
+			name=line
+			sub(/\(.*/, "", name)
+			if (allowed_syscall(name)) class=name
+			else class="unclassified"
+		} else {
+			class="unclassified"
 		}
-		s/.*/unclassified/
-	' "$1" | LC_ALL=C sort | uniq -c | sed -E 's/^ *([0-9]+) /\1 /'
+		count[class]++
+	}
+	END { for (class in count) print count[class] " " class }
+	' "$1" | LC_ALL=C sort
+}
+
+trace_file_state() {
+	if [ ! -f "$1" ]; then
+		printf '%s\n' missing
+	elif [ ! -r "$1" ]; then
+		printf '%s\n' unreadable
+	elif [ -s "$1" ]; then
+		printf '%s\n' nonempty
+	else
+		printf '%s\n' empty
+	fi
+}
+
+trace_gate_status() {
+	if [ "$(trace_file_state "$1")" = empty ]; then
+		printf '%s\n' allow
+	else
+		printf '%s\n' reject
+	fi
+}
+
+trace_shape_counts() {
+	LC_ALL=C awk -v allowed="$trace_syscall_allowlist" '
+	function len_bucket(n) {
+		if (n < 32) return "lt32"
+		if (n < 64) return "32_63"
+		if (n < 128) return "64_127"
+		return "ge128"
+	}
+	function allowed_syscall(name) { return index(allowed, " " name " ") > 0 }
+	{
+		line=$0
+		sub(/^[[:space:]]*\[pid[[:space:]]+[0-9]+\][[:space:]]*/, "", line)
+		sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "", line)
+		sub(/^[[:space:]]*/, "", line)
+		if (line ~ /^[[:alpha:]_][[:alnum:]_]*\(/) {
+			name=line
+			sub(/\(.*/, "", name)
+			if (allowed_syscall(name)) {
+				class="syscall_" name
+			} else {
+				first=substr(line, 1, 1)
+				class="unclassified_shape_" prefix_bucket(first) "_" len_bucket(length(line))
+			}
+		} else if (line ~ /^<\.\.\.[[:space:]]+[[:alpha:]_][[:alnum:]_]*[[:space:]]+resumed>/) {
+			class="resumed_record"
+		} else if (line ~ /^---[[:space:]]+SIG[A-Z0-9]+/) {
+			class="signal_record"
+		} else if (line ~ /^\+\+\+/) {
+			class="process_exit_record"
+		} else if (line ~ /^strace:/) {
+			class="tracer_diagnostic"
+		} else {
+			first=substr(line, 1, 1)
+			class="unclassified_shape_" prefix_bucket(first) "_" len_bucket(length(line))
+		}
+		count[class]++
+		total++
+	}
+	function prefix_bucket(first) {
+		if (first == "<") return "angle"
+		if (first == "-") return "dash"
+		if (first == "+") return "plus"
+		if (first == "[") return "bracket"
+		if (first ~ /^[[:alpha:]_]$/) return "alpha"
+		if (first ~ /^[0-9]$/) return "digit"
+		if (first ~ /^[[:space:]]$/) return "space"
+		return "other"
+	}
+	END {
+		if (total == 0) print "none"
+		for (class in count) print class " " count[class]
+	}' "$1" | LC_ALL=C sort
 }
 
 report_trace_classes() {
-	if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ]; then
-		printf '%s\n' 'Sanitized network trace classification unavailable; trace file is missing or unreadable.' >&2
-		return
+	diag_trace_file=$trace_file
+	if [ "$#" -gt 0 ]; then diag_trace_file=$1; fi
+	diag_trace_state=$(trace_file_state "$diag_trace_file")
+	printf 'Sanitized network trace (lane=%s status_source=%s exit_status=%s trace_state=%s):\n' "$trace_lane" "$trace_status_source" "$trace_exit_status" "$diag_trace_state" >&2
+	if [ "$diag_trace_state" != nonempty ]; then
+		printf '%s\n' '  no trace records to classify' >&2
+		return 0
 	fi
-	printf '%s\n' 'Sanitized network trace classification (syscall names/counts only; arguments omitted):' >&2
-	trace_classes=$(classify_trace "$trace_file")
-	if [ -n "$trace_classes" ]; then
-		printf '%s\n' "$trace_classes" | sed 's/^/  /' >&2
+	printf '%s\n' 'Sanitized network syscall classes (arguments omitted):' >&2
+	diag_trace_classes=$(classify_trace "$diag_trace_file")
+	if [ -n "$diag_trace_classes" ]; then
+		printf '%s\n' "$diag_trace_classes" | sed 's/^/  /' >&2
 	else
 		printf '%s\n' '  unclassified trace records' >&2
 	fi
+	printf '%s\n' 'Sanitized trace-record shapes (no raw text):' >&2
+	diag_trace_shapes=$(trace_shape_counts "$diag_trace_file")
+	printf '%s\n' "$diag_trace_shapes" | sed 's/^/  /' >&2
 }
 
+
 show_test_failure() {
-	if [ -f "$test_output" ] && [ -r "$test_output" ]; then
-		sed \
-			-e '/GELT_AI_BUDGET_SMOKE_RECEIPT /d' \
-			-e '/GELT_AI_TWO_DOLLAR_CAMPAIGN_TEST_RECEIPT /d' \
-			"$test_output" >&2
+	failure_output=${1:-$test_output}
+	if [ -f "$failure_output" ] && [ -r "$failure_output" ]; then
+		if grep -Eq '^FAIL([[:space:]]|$)|^--- FAIL:' "$failure_output"; then
+			printf '%s\n' 'gelt-ai-budget-smoke: focused test process failed; details suppressed' >&2
+		else
+			printf '%s\n' 'gelt-ai-budget-smoke: focused test output suppressed' >&2
+		fi
 	fi
 }
 
@@ -136,9 +316,10 @@ handle_signal() {
 	signal_code=$1
 	signal_name=$2
 	trap - HUP INT TERM
-	if [ -f "$trace_file" ] && [ -r "$trace_file" ] && [ -s "$trace_file" ]; then
-		report_trace_classes
-	else
+	trace_status_source=wrapper
+	trace_exit_status=$signal_code
+	report_trace_classes
+	if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ] || [ ! -s "$trace_file" ]; then
 		printf '%s\n' 'gelt-ai-budget-smoke: trace unavailable or empty when interrupted; rejecting receipt' >&2
 	fi
 	printf 'gelt-ai-budget-smoke: interrupted by %s; rejecting receipt\n' "$signal_name" >&2
@@ -150,29 +331,116 @@ trap 'handle_signal 129 HUP' HUP
 trap 'handle_signal 130 INT' INT
 trap 'handle_signal 143 TERM' TERM
 
-printf '%s\n' \
-	'  12345 connect(198.51.100.7:443) = -1' \
-	'[pid  7] socket(AF_INET, synthetic) = 3' \
-	'unrecognized synthetic trace with payload marker' >"$classifier_fixture"
-classifier_output=$(classify_trace "$classifier_fixture")
-expected_classifier_output=$(printf '1 connect\n1 socket\n1 unclassified')
-if [ "$classifier_output" != "$expected_classifier_output" ]; then
-	printf '%s\n' 'gelt-ai-budget-smoke: synthetic trace-classifier self-check failed; output suppressed' >&2
+printf '%s\n' '  12345 connect(198.51.100.7:443) = -1' >"$classifier_fixture"
+trace_lane=legacy
+trace_status_source=selftest
+trace_exit_status=17
+syscall_report=$(report_trace_classes "$classifier_fixture" 2>&1)
+if [ "$(trace_gate_status "$classifier_fixture")" != reject ] || \
+	! printf '%s\n' "$syscall_report" | grep -F 'lane=legacy status_source=selftest exit_status=17 trace_state=nonempty' >/dev/null || \
+	! printf '%s\n' "$syscall_report" | grep -F '1 connect' >/dev/null || \
+	! printf '%s\n' "$syscall_report" | grep -F 'syscall_connect 1' >/dev/null || \
+	printf '%s\n' "$syscall_report" | grep -F '198.51.100.7' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic syscall diagnostic self-check failed' >&2
 	exit 2
 fi
+printf '%s\n' 'unrecognized synthetic trace with payload marker' >"$classifier_fixture"
+trace_lane=http
+trace_status_source=selftest
+trace_exit_status=23
+unknown_report=$(report_trace_classes "$classifier_fixture" 2>&1)
+if [ "$(trace_gate_status "$classifier_fixture")" != reject ] || \
+	! printf '%s\n' "$unknown_report" | grep -F '1 unclassified' >/dev/null || \
+	! printf '%s\n' "$unknown_report" | grep -E 'unclassified_shape_alpha_(lt32|32_63|64_127|ge128) 1' >/dev/null || \
+	printf '%s\n' "$unknown_report" | grep -F 'payload marker' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic unclassified diagnostic self-check failed' >&2
+	exit 2
+fi
+printf '%s\n' 'secret_identifier_7f13(request_with_secret_marker) = 0' >"$classifier_fixture"
+identifier_report=$(report_trace_classes "$classifier_fixture" 2>&1)
+if [ "$(trace_gate_status "$classifier_fixture")" != reject ] || \
+	! printf '%s\n' "$identifier_report" | grep -F '1 unclassified' >/dev/null || \
+	! printf '%s\n' "$identifier_report" | grep -E 'unclassified_shape_alpha_(lt32|32_63|64_127|ge128) 1' >/dev/null || \
+	printf '%s\n' "$identifier_report" | grep -E 'secret_identifier|request_with_secret_marker' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic identifier redaction self-check failed' >&2
+	exit 2
+fi
+printf '%s\n' 'strace: diagnostic key_marker=synthetic_private_value' >"$classifier_fixture"
+diagnostic_report=$(report_trace_classes "$classifier_fixture" 2>&1)
+if [ "$(trace_gate_status "$classifier_fixture")" != reject ] || \
+	! printf '%s\n' "$diagnostic_report" | grep -F '1 unclassified' >/dev/null || \
+	! printf '%s\n' "$diagnostic_report" | grep -F 'tracer_diagnostic 1' >/dev/null || \
+	printf '%s\n' "$diagnostic_report" | grep -E 'key_marker|synthetic_private_value' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic diagnostic-text redaction self-check failed' >&2
+	exit 2
+fi
+classifier_missing="$classifier_fixture.missing"
+printf '%s\n' 'synthetic-missing-trace' >"$classifier_missing"
+rm -f "$classifier_missing"
+trace_lane=legacy
+trace_status_source=selftest
+trace_exit_status=0
+missing_report=$(report_trace_classes "$classifier_missing" 2>&1)
+if [ "$(trace_gate_status "$classifier_missing")" != reject ] || \
+	! printf '%s\n' "$missing_report" | grep -F 'lane=legacy status_source=selftest exit_status=0 trace_state=missing' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic missing-trace diagnostic self-check failed' >&2
+	exit 2
+fi
+classifier_empty="$classifier_fixture.empty"
+: >"$classifier_empty"
+trace_lane=http
+trace_status_source=selftest
+trace_exit_status=0
+empty_report=$(report_trace_classes "$classifier_empty" 2>&1)
+if [ "$(trace_gate_status "$classifier_empty")" != allow ] || \
+	! printf '%s\n' "$empty_report" | grep -F 'lane=http status_source=selftest exit_status=0 trace_state=empty' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic empty-trace diagnostic self-check failed' >&2
+	exit 2
+fi
+printf '%s\n' '--- FAIL: TestSynthetic (0.00s)' 'synthetic_private_failure_text' >"$classifier_fixture"
+failure_report=$(show_test_failure "$classifier_fixture" 2>&1)
+if ! printf '%s\n' "$failure_report" | grep -F 'focused test process failed; details suppressed' >/dev/null || \
+	printf '%s\n' "$failure_report" | grep -F 'synthetic_private_failure_text' >/dev/null; then
+	printf '%s\n' 'gelt-ai-budget-smoke: synthetic failure-output redaction self-check failed' >&2
+	exit 2
+fi
+trace_lane=preflight
+trace_status_source=wrapper
+trace_exit_status=0
+printf '%s\n' 'Synthetic diagnostic regressions passed: fixed syscall classes, bounded unknown shapes, missing/empty state, and failure-output redaction.'
+
+
+# Restore the original restricted source set after checking the HTTP set's
+# dependency graph above.
+set -- \
+	budget_store.go \
+	responses_boundary.go \
+	decision_grade.go \
+	strict_json.go \
+	evaluation.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	decision_input_timestamp_test.go \
+	responses_boundary_test.go \
+	unsettled_known_overrun_test.go
 
 printf '%s\n' 'Synthetic-only Adapter.Evaluate smoke; dependency allowlist checked; module downloads disabled; network syscalls traced.'
 
+trace_lane=legacy
 # Let strace create the file so a successful child with no trace output cannot
 # be confused with a missing or unreadable trace artifact.
 rm -f "$trace_file"
-if ! strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
+if strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
 	env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 \
 	go test -count=1 -p 1 -parallel 1 -run '^(TestSyntheticBudgetDecisionSmoke|TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage|TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock)$' -v "$@" >"$test_output" 2>&1; then
+	trace_exit_status=0
+	trace_status_source=strace
+else
+	trace_exit_status=$?
+	trace_status_source=strace
 	show_test_failure
-	if [ -f "$trace_file" ] && [ -r "$trace_file" ] && [ -s "$trace_file" ]; then
-		report_trace_classes
-	else
+	report_trace_classes
+	if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ] || [ ! -s "$trace_file" ]; then
 		printf '%s\n' 'gelt-ai-budget-smoke: strace failed; trace is incomplete or empty; rejecting receipt' >&2
 	fi
 	printf '%s\n' 'gelt-ai-budget-smoke: focused offline tests failed' >&2
@@ -180,16 +448,15 @@ if ! strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
 fi
 
 if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ]; then
+	report_trace_classes
 	show_test_failure
 	printf '%s\n' 'gelt-ai-budget-smoke: strace trace file is missing or unreadable; rejecting receipt' >&2
 	exit 1
 fi
 
 if grep -F 'strace:' "$test_output" >/dev/null; then
+	report_trace_classes
 	show_test_failure
-	if [ -s "$trace_file" ]; then
-		report_trace_classes
-	fi
 	printf '%s\n' 'gelt-ai-budget-smoke: strace diagnostic indicates incomplete collection; rejecting receipt' >&2
 	exit 1
 fi
@@ -209,6 +476,69 @@ printf '%s\n' "$expected_tests" | while IFS= read -r expected_test; do
 	fi
 done
 
-cat "$test_output"
+trace_lane=http
+# The same syscall gate now covers the fixed fake HTTP transport, with no real
+# HTTP RoundTripper, provider caller, or broker source in this file list.
+set -- \
+	budget_store.go \
+	decision_grade.go \
+	evaluation.go \
+	responses_boundary.go \
+	responses_http_transport.go \
+	strict_json.go \
+	usage_evidence.go \
+	budget_store_test.go \
+	responses_boundary_test.go \
+	responses_http_transport_test.go \
+	unsettled_known_overrun_test.go
+rm -f "$trace_file"
+if strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
+	env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 \
+	go test -count=1 -p 1 -parallel 1 -run "$http_test_selector" -v "$@" >"$http_test_output" 2>&1; then
+	trace_exit_status=0
+	trace_status_source=strace
+else
+	trace_exit_status=$?
+	trace_status_source=strace
+	show_test_failure "$http_test_output"
+	report_trace_classes
+	if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ] || [ ! -s "$trace_file" ]; then
+		printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP strace failed; trace is incomplete or empty; rejecting receipt' >&2
+	fi
+	printf '%s\n' 'gelt-ai-budget-smoke: focused fake HTTP tests failed' >&2
+	exit 1
+fi
 
-printf '%s\n' 'Negative network check passed: no socket/network syscalls observed.'
+if [ ! -f "$trace_file" ] || [ ! -r "$trace_file" ]; then
+	report_trace_classes
+	show_test_failure "$http_test_output"
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP trace file is missing or unreadable; rejecting receipt' >&2
+	exit 1
+fi
+
+if grep -F 'strace:' "$http_test_output" >/dev/null; then
+	report_trace_classes
+	show_test_failure "$http_test_output"
+	printf '%s\n' 'gelt-ai-budget-smoke: focused HTTP strace diagnostic indicates incomplete collection; rejecting receipt' >&2
+	exit 1
+fi
+
+if [ -s "$trace_file" ]; then
+	report_trace_classes
+	show_test_failure "$http_test_output"
+	printf '%s\n' 'gelt-ai-budget-smoke: focused fake HTTP tests issued a traced network syscall; rejecting receipt' >&2
+	exit 1
+fi
+
+printf '%s\n' "$http_expected_tests" | while IFS= read -r expected_test; do
+	if ! grep -F -x "=== RUN   $expected_test" "$http_test_output" >/dev/null; then
+		show_test_failure "$http_test_output"
+		printf 'gelt-ai-budget-smoke: expected fake HTTP test did not execute: %s\n' "$expected_test" >&2
+		exit 1
+	fi
+done
+
+cat "$test_output"
+cat "$http_test_output"
+
+printf '%s\n' 'Negative network checks passed for the legacy smoke and focused fake HTTP transport tests.'

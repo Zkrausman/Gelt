@@ -9,9 +9,75 @@ updated: 2026-12-14
 
 ## Purpose
 
-Define a small offline/mock boundary for a future advisory evaluator while making
-provider dispatch impossible in this candidate. This work does not enable LLM
-shadow mode, broker access, orders, credential use, or paid API calls.
+Define a small offline/mock boundary for a future advisory evaluator while
+keeping the normal adapter provider path unavailable. The package-private HTTP
+exchange is exercised only with injected fakes and has no production caller or
+standalone command in this candidate. This work does not enable LLM shadow
+mode, broker access, orders, credential use, or paid API calls.
+
+## Mock Responses transport and usage liability slice (2026-12-14)
+
+- Added a package-private Responses HTTP adapter for the fixed API endpoint. It
+  requires an injected `http.RoundTripper`, constructs no default client,
+  follows no redirects, retries nothing, and reads no environment or key. The
+  only tests and examples in this slice inject fake RoundTrippers.
+- The request builder puts the versioned rate-card `max_output_tokens` on the
+  wire, so the pre-dispatch reservation covers that requested output maximum.
+  Request validation requires an explicit JSON boolean `store: false`; an
+  omitted or true value is rejected before transport.
+- The HTTP mock adapter computes reported input/output usage cost independently
+  of proposal decoding and rate-card token maxima. When the reported model and
+  integer usage counts are still usable, an over-reservation amount remains
+  available to the budget adapter even if proposal JSON is invalid or the
+  bounded body has a rejected status, media type, or response envelope. The
+  unsafe proposal is withheld, the known amount is recorded and reconciled, and
+  later admission remains paused after reopening the ledger. If usage evidence
+  is absent, the adapter returns the distinct
+  `errResponsesUsageUnavailable` classification and retains the reservation
+  as unknown; arbitrary transport errors do not use that classification. If
+  usage parses but its cost cannot fit the signed
+  `int64` accounting representation, it returns the separate
+  `errResponsesUsageCostUncomputable` classification and retains the
+  reservation as unknown. That reservation does not prove a durable pause for
+  the unquantified amount. A durable unquantified-liability latch remains an
+  open blocker before any provider arming.
+- Focused regressions distinguish ordinary gross-cap exhaustion from a durable
+  pause, require one fake attempt, reject retries before transport, verify no
+  proposal or fabricated receipt on the invalid-proposal overrun, and confirm
+  the pause survives closing and reopening the SQLite ledger.
+- This slice does not add a CLI or wire the HTTP adapter to the real provider
+  path. The compile-time provider-cap gate remains false. The existing
+  `pkg/ai.Router`, `pkg/ai.NewRouter`, and `pkg/ai.AIResponse` API and the
+  orchestrator caller remain unchanged. The standalone command is deferred
+  because moving the legacy Router to make the command broker-free would break
+  those exported paths; no one-shot or paid command is claimed. If the
+  unquantified-usage case is implemented, keep it separate from the integer
+  overrun marker: add a reservation-keyed durable unquantified-liability latch
+  and reopen/admission checks in `pkg/ai/budget_store.go`, with focused
+  regressions in `pkg/ai/budget_store_test.go` and
+  `pkg/ai/responses_boundary_test.go`. The transport regression should prove
+  uncomputable usage is classified without producing a proposal or retry.
+
+Changed files in this slice:
+
+- `pkg/ai/responses_boundary.go`
+- `pkg/ai/responses_boundary_test.go`
+- `pkg/ai/responses_http_transport.go`
+- `pkg/ai/responses_http_transport_test.go`
+- `scripts/gelt-ai-budget-smoke`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
+Focused offline verification attempt on local Go 1.26.8:
+
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./pkg/ai` passed, including the reported-overrun reopen regression and the cost-overflow classification regression.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./pkg/ai` passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` ran its focused synthetic tests successfully but rejected its network trace as `1 unclassified`. This is a failed smoke receipt; it does not certify no network activity. The raw trace was not preserved or inspected.
+- `git diff --check` passed after the final changes.
+
+The old #269 CI receipts belong to superseded, wider heads and do not qualify
+this narrower slice. Its draft PR requires fresh exact-head CI and independent
+review. No provider call, key access, broker call, order, paid API, service
+activation, or deployment occurred.
 
 ## Implemented behavior
 
@@ -624,3 +690,101 @@ code-only adversarial review at `fb67315c947b703cc36d42aaaffeb9ada624e3e1`
 was CLEAN. The specification-inclusive final review and hosted CI for the draft
 PR remain pending. No repository-wide or full-package local suite was run for
 this delta.
+
+## HTTP usage overflow and fake-transport trace correction (December 14, 2026)
+
+This correction is a direct successor to held mock-only candidate
+`9eb428b520744119cfdb041e7945f54bd8dccdc0`.
+
+Changed files in this correction:
+
+- `pkg/ai/responses_http_transport.go`
+- `pkg/ai/responses_http_transport_test.go`
+- `scripts/gelt-ai-budget-smoke`
+- `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
+
+- HTTP usage token counts outside signed `int64` now return the distinct
+  `errResponsesUsageTokenUnrepresentable` classification. Missing or malformed
+  usage remains `errResponsesUsageUnavailable`. Reported cost uses arbitrary
+  precision intermediate multiplication and ceiling division, then checks the
+  final amount against `int64`. Therefore `MaxInt64` tokens at one microUSD per
+  token remain representable, while actual final-cost overflow retains the
+  `errResponsesUsageCostUncomputable` classification.
+- The five HTTP test fixture sites flagged in review now use the existing
+  validated SQLite URI helpers. The overrun case explicitly creates with
+  `rwc` and reopens with `rw`.
+- The smoke script separately pins the legacy no-network source graph and the
+  focused fake HTTP transport graph, checks exact dependencies and expected
+  test starts, and applies the strict syscall trace gate to both. Any network
+  syscall or incomplete trace still rejects the run; unknown trace content is
+  not accepted and no trace allowlist was broadened.
+- The earlier `1 unclassified` invocation remains a failed historical result.
+  Its raw trace was not retained, so its cause remains unverified. The fresh
+  corrected entrypoint run below does not explain or retroactively certify that
+  earlier invocation.
+
+Focused verification on Go 1.26.8 linux/amd64:
+
+- `sh -n scripts/gelt-ai-budget-smoke` — passed.
+- `git diff --check` — passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` — passed. The legacy synthetic tests and the exact fake HTTP tests both executed under `strace -f -qq -e trace=network -e signal=none`; the completed traces were empty and the script emitted the final receipt only after checking every expected test marker.
+- From `pkg/ai`, `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go test -count=1 -p 1 -parallel 1 -run '^(TestResponsesHTTPTransportUsesOnlyInjectedFixedEndpointOnce|TestResponsesHTTPTransportRejectsUnboundedRequestBeforeRoundTrip|TestResponsesHTTPTransportRequiresExplicitStoreFalse|TestAdapterWireOutputLimitMatchesWorstCaseReservation|TestHTTPMockPreservesReportedOverrunWhenProposalIsInvalidAcrossReopen|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestHTTPMockPreservesUsageOnRejectedHTTPStatus|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestResponsesHTTPTransportRejectsAmbiguousAndOversizedOutcomes|TestResponsesTransportConstructorAndProviderGateFailClosed)$' budget_store.go decision_grade.go evaluation.go responses_boundary.go responses_http_transport.go strict_json.go usage_evidence.go budget_store_test.go responses_boundary_test.go responses_http_transport_test.go unsettled_known_overrun_test.go` — passed (`ok command-line-arguments 0.023s`). Its cost table covers representable `MaxInt64` cost, genuine final overflow, out-of-range token count, and missing usage.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go vet -p 1 ./pkg/ai` — passed.
+
+These are offline mock results only. External provider hard-cap enforcement,
+the product-specific campaign guard, paid-call behavior, and a durable latch
+for unquantified usage remain unverified. The unquantified-liability case
+remains a provider-activation blocker. No key, provider, broker, order, paid
+call, service, or deployment path was exercised.
+
+## Post-review parser and inventory fail-closed correction (December 14, 2026)
+
+The independent read-only review of `21ead3ee8c49b75675547aa14c3b57aa3923a8ef`
+identified two issues. First, unmarshalling into `json.Number` alone accepts a
+quoted numeric string. The usage parser now requires a JSON number token before
+range parsing; focused cases for quoted input and quoted output token values
+require the unavailable-usage classification. Adapter-level fake transport
+cases also prove each quoted count is rejected after one attempt, returns no
+proposal, leaves the reservation unknown with no actual amount or usage receipt,
+keeps the full reservation held, and does not set the durable pause or overrun
+latch. Second, POSIX pipeline status could hide a failed `go list` if it emitted
+rows before failing. The legacy and HTTP source-graph inventory commands now
+capture `go list` directly and reject its nonzero exit before sorting or
+filtering results.
+
+After these corrections, the same focused explicit-file `pkg/ai` test command
+documented above passed, including both quoted-token cases. The same smoke
+entrypoint passed again with the expected test markers and empty traces in both
+lanes; `go vet -p 1 ./pkg/ai`, `sh -n scripts/gelt-ai-budget-smoke`, and
+`git diff --check` also passed. A temporary fake `go` wrapper ran the real
+`go list`, emitted its dependency rows, and then returned status 73; the smoke
+script rejected it with status 2 and no test receipt. These are local focused
+checks only. At submission of the cumulative draft against current master,
+exact-head hosted CI and fresh independent review were pending. No merge or
+provider activation is authorized.
+
+## Preserve usage when only body close fails (December 14, 2026)
+
+The independent review of cumulative head
+`f7453e33dd8d9c2cf4e774759150af31eec52545` found that a close-only failure after
+a complete bounded read discarded the body before usage accounting. The HTTP
+transport now rejects that response while returning its fully read bounded
+body to the mock adapter. The new fake adapter regression reports 201 microUSD
+against a 101 microUSD reservation and verifies one fake attempt, no proposal,
+the persisted actual overrun and admission pause, plus rejection after
+reopening the safe SQLite fixture.
+
+This corrects only the close-only failure case; read failures and oversized or
+empty bodies still return no body for accounting. The earlier hosted CI run
+`49262277101` was green on the preceding head, so it does not cover this change.
+On local Go 1.26.8, the focused close-failure command from `pkg/ai` passed:
+
+`env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go test -count=1 -p 1 -parallel 1 -run '^TestHTTPMockPreservesReportedOverrunWhenBodyCloseFailsAcrossReopen$' budget_store.go decision_grade.go evaluation.go responses_boundary.go responses_http_transport.go strict_json.go usage_evidence.go budget_store_test.go responses_boundary_test.go responses_http_transport_test.go unsettled_known_overrun_test.go`
+
+- The broader focused `pkg/ai` explicit-file test selection passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 go vet -p 1 ./pkg/ai` passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` passed both lanes; both network traces were empty.
+- `sh -n scripts/gelt-ai-budget-smoke` and `git diff --check` passed.
+
+The corrected successor requires fresh exact-head hosted CI and independent
+review before any merge. No provider activation is authorized.
