@@ -7,12 +7,32 @@ establish independence, crash recovery, cancellation, actual spend or readiness.
 
 ## Review bundle
 
-Proposed paths under `deploy/fixtures/ops-restart/` are `README.md`,
-`halt-after-ack.case.json.fixture` (inputs) and `halt-after-ack.expected.json.fixture` (golden
-receipt). No loader, service unit, runtime integration or UI route is proposed.
+The input is `halt-after-ack.case.json.fixture`. The expected receipt is
+`halt-after-ack.expected.json.fixture`. Both are synthetic.
 The example models a crash just after an acknowledged stop. The fixture
 reports flat balances on both sides and zero external activity. The operator
 halt still wins.
+
+## Run the offline check
+
+From the repository root with the local Go toolchain, run
+
+```sh
+GOTOOLCHAIN=local GOPROXY=off go test -count=1 -v ./deploy/fixtures/ops-restart
+```
+
+`receipt_test.go` embeds only the two named records. It checks the case digest,
+validates the acknowledged halt and compares the entire derived receipt byte
+for byte. The fixed JSON representation includes field order, indentation and
+the final newline. The verifier accepts no runtime input and emits no records.
+Its success line is `SYNTHETIC_ONLY UNEXECUTED NOT_BUILT OPERATOR_HALT CLOSED`.
+
+`negative_test.go` exercises the validation rules directly on in-memory
+mutations, separately from the digest check. It also tests a valid 59,999 ms
+variant that must still fail the original byte pin. Only H is supported.
+Idle, crash review and authorized clearance remain proposals. Passing these
+tests provides no evidence of a real restart, durable storage or permission
+to resume.
 
 | Pin | Expected value |
 | --- | --- |
