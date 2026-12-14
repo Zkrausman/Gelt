@@ -5164,6 +5164,22 @@
       "path": "web/lib/daemon-evidence.test.ts",
       "sha256": "fa525e3b5b03ac0b91b4e0b10b8dbb225548d4eec079c76c70c35886ac6b607a",
       "reason": "Synthetic freshness, uncertainty and redaction tests."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/daemon-fixture-view.ts",
+      "sha256": "80e266f65e98049d0f9d4775752c49bc9a11a7fa581fea8595eff59c93485fea",
+      "reason": "Explicit demo-only presentation of synthetic daemon evidence."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/daemon-fixture-view.test.ts",
+      "sha256": "57eb2e54d664d53cb72f3f9df31f30e6b98bd4c431656cfbcf7093c1df08f803",
+      "reason": "Synthetic presentation, suppression and cap evidence tests."
     }
   ],
   "retiredLocalEntries": []
