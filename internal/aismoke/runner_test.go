@@ -37,7 +37,7 @@ func TestIncompleteKnownUsageRetainsHoldWithoutDecisionOrRetry(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		if reservation.Status != "reserved" || reservation.ReservedMicroUSD != 1_000_000 || snapshot.MonthlyHeldMicroUSD != 1_000_000 {
+		if reservation.Status != "reserved" || reservation.ReservedMicroUSD != 1_000_000 || snapshot.MonthlyHeldMicroUSD != 1_000_000 || snapshot.CampaignHeldMicroUSD != 1_000_000 {
 			return nil, errors.New("reservation was not durable before fake dispatch")
 		}
 		return []byte(`{"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},"usage":{"input_tokens":125,"output_tokens":25}}`), nil
@@ -70,6 +70,21 @@ func TestIncompleteKnownUsageRetainsHoldWithoutDecisionOrRetry(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("duplicate attempt dispatched again: calls=%d", calls)
+	}
+	newIDCalls := 0
+	if _, err := Run(ctx, store, "different-incomplete-attempt", 1_000_001, at, func(context.Context) ([]byte, error) {
+		newIDCalls++
+		return nil, nil
+	}); !errors.Is(err, ErrCampaignCapExceeded) {
+		t.Fatalf("fresh ID exceeded held campaign capacity: error=%v", err)
+	}
+	finalSnapshot, err := store.Snapshot(ctx, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 || newIDCalls != 0 || finalSnapshot.CampaignSpentMicroUSD != 0 || finalSnapshot.CampaignHeldMicroUSD != 1_000_000 ||
+		finalSnapshot.MonthlySpentMicroUSD != 0 || finalSnapshot.MonthlyHeldMicroUSD != 1_000_000 {
+		t.Fatalf("fresh-ID denial changed accounting: calls=%d newIDCalls=%d snapshot=%+v", calls, newIDCalls, finalSnapshot)
 	}
 }
 

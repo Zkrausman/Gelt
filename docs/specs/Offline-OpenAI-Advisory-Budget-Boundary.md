@@ -986,6 +986,12 @@ holds remain intact; a null `incomplete_details` value still matches the
 completed paired control. The command's snapshot reads campaign and monthly
 balances separately and is not qualified for concurrent runners.
 
+The adversarial follow-up also suggested a distinct-ID admission assertion
+while a prior reservation is still held. The incomplete-usage regression now
+checks campaign and monthly holds before fake dispatch, denies a new ID whose
+reservation would exceed remaining campaign capacity, and proves the denial
+does not change either ledger balance or invoke the second fake exchange.
+
 Changed files in this increment:
 
 - `internal/aismoke/budget_store.go`
