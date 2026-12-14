@@ -1014,8 +1014,10 @@ Fresh functional review of the complete diff and latest remediation delta was
 CLEAN with no blocker/high finding on that exact head. A distinct fresh
 adversarial review was also CLEAN with no blocker/high finding. The optional
 adversarial suggestion to test a distinct-ID admission while an earlier hold
-is outstanding was accepted and is covered by the latest head. Hosted CI and
-PR publication have not run.
+is outstanding was accepted and is covered by the latest head. At code head
+`20dac88`, hosted CI and PR publication had not run. After that head was
+reviewed, draft PR #278 was opened on `cc3676202ccd16bec5c1dbba475adb148f913b1f`;
+run `49372904913` was in progress on that earlier code head.
 
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
 - `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./internal/aismoke ./cmd/gelt-ai-smoke` passed.
