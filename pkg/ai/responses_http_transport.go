@@ -21,10 +21,7 @@ const (
 )
 
 var (
-	errResponsesHTTPRejected              = errors.New("responses HTTP exchange was rejected")
-	errResponsesUsageUnavailable          = errors.New("responses usage evidence is unavailable")
-	errResponsesUsageTokenUnrepresentable = errors.New("responses usage token count is outside the accounting range")
-	errResponsesUsageCostUncomputable     = errors.New("responses reported usage cost is uncomputable")
+	errResponsesHTTPRejected = errors.New("responses HTTP exchange was rejected")
 )
 
 // responsesHTTPTransport is package-private and can only use an explicitly
@@ -219,13 +216,18 @@ func estimateReportedResponsesUsageCost(raw []byte, session Session, card RateCa
 	if err != nil {
 		return 0, errResponsesUsageUnavailable
 	}
-	inputTokens, err := parseReportedResponsesTokenCount(usageFields["input_tokens"])
-	if err != nil {
-		return 0, err
+	inputTokens, inputErr := parseReportedResponsesTokenCount(usageFields["input_tokens"])
+	outputTokens, outputErr := parseReportedResponsesTokenCount(usageFields["output_tokens"])
+	// Missing, malformed, quoted, fractional, or otherwise ambiguous usage
+	// makes the outcome unknown even if the other count exceeds int64.
+	if errors.Is(inputErr, errResponsesUsageUnavailable) || errors.Is(outputErr, errResponsesUsageUnavailable) {
+		return 0, errResponsesUsageUnavailable
 	}
-	outputTokens, err := parseReportedResponsesTokenCount(usageFields["output_tokens"])
-	if err != nil {
-		return 0, err
+	if errors.Is(inputErr, errResponsesUsageTokenUnrepresentable) || errors.Is(outputErr, errResponsesUsageTokenUnrepresentable) {
+		return 0, errResponsesUsageTokenUnrepresentable
+	}
+	if inputErr != nil || outputErr != nil {
+		return 0, errResponsesUsageUnavailable
 	}
 	if session.Effort() != card.Effort {
 		return 0, errors.New("responses usage effort does not match the versioned rate card")

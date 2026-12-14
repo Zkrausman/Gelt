@@ -27,57 +27,152 @@ mode, broker access, orders, credential use, or paid API calls.
   omitted or true value is rejected before transport.
 - The HTTP mock adapter computes reported input/output usage cost independently
   of proposal decoding and rate-card token maxima. When the reported model and
-  integer usage counts are still usable, an over-reservation amount remains
+  integer usage counts are usable, an over-reservation amount remains
   available to the budget adapter even if proposal JSON is invalid or the
   bounded body has a rejected status, media type, or response envelope. The
-  unsafe proposal is withheld, the known amount is recorded and reconciled, and
-  later admission remains paused after reopening the ledger. If usage evidence
-  is absent, the adapter returns the distinct
-  `errResponsesUsageUnavailable` classification and retains the reservation
-  as unknown; arbitrary transport errors do not use that classification. If
-  usage parses but its cost cannot fit the signed
-  `int64` accounting representation, it returns the separate
-  `errResponsesUsageCostUncomputable` classification and retains the
-  reservation as unknown. That reservation does not prove a durable pause for
-  the unquantified amount. A durable unquantified-liability latch remains an
-  open blocker before any provider arming.
+  unsafe proposal is withheld, the known amount is recorded and reconciled,
+  and later admission remains paused after reopening the ledger.
+- Both reported token-count fields are validated before an out-of-range count
+  is classified as unquantifiable. A valid integer outside signed `int64`
+  returns `errResponsesUsageTokenUnrepresentable`; two valid in-range counts
+  whose computed gross cost exceeds signed `int64` return
+  `errResponsesUsageCostUncomputable`. Either classification preserves the
+  existing reservation as `unknown` and held, with no actual cost, spend,
+  receipt, known-overrun latch, or proposal fabricated. A reservation-keyed
+  latch stores only the fixed reason code, UTC month, and reserved amount, and
+  durable admission stays paused across UTC months and fresh processes.
+- Missing, quoted, malformed, fractional/exponent, and otherwise unavailable
+  usage remain ordinary unknown reservations without the unquantified latch or
+  durable pause. Arbitrary transport failures also remain ordinary unknown
+  outcomes. If the primary reservation-latch transaction fails, fallback first
+  attempts to commit a durable global admission pause using one fresh two-second
+  context independent of request cancellation. It marks the reservation unknown
+  only after that pause commit succeeds. If the process stops after the pause
+  commit but before the later status write, a cold process sees the pause before
+  migration or admission; it creates no January ledger row and dispatches no
+  fake request. If both the primary reservation-latch transaction and fallback
+  pause write fail, the later fallback status write is skipped, the original
+  reservation remains `reserved`, the database-keyed in-process guard blocks
+  other handles in that process, and the returned error states restart
+  protection is unproven. No automatic settlement or release mechanism is
+  added.
+- When the primary reservation-latch transaction and fallback pause both fail,
+  a fresh process can still encounter the original prior-month reservation in
+  `reserved` state with no persisted pause or usage evidence. Before
+  initializing the current month's ledger row,
+  admission now checks for any reservation from an earlier UTC month that
+  remains `reserved`. A match returns the existing paused-admission error and
+  rolls back without creating a current-month row or dispatching. The check
+  does not change the old reservation, infer spend or actual cost, create a
+  receipt or latch, or set or clear the persisted operator pause. It is
+  deliberately conservative for every prior-month `reserved` row because the
+  row does not record whether dispatch began; admission stays quarantined until
+  the reservation leaves `reserved` through an existing lifecycle path.
+  Settled and ordinary `unknown` rows retain their previous admission behavior.
+  This check protects a later UTC month only; if both fallback writes fail,
+  same-month restart protection remains unproven. Same-month recovery and
+  competing-process admission/dispatch fencing remain explicit pre-activation
+  blockers. No automatic recovery or operator-pause clearing is added.
 - Focused regressions distinguish ordinary gross-cap exhaustion from a durable
-  pause, require one fake attempt, reject retries before transport, verify no
-  proposal or fabricated receipt on the invalid-proposal overrun, and confirm
-  the pause survives closing and reopening the SQLite ledger.
+  pause, require one fake attempt, reject retries before transport, exercise
+  reservation identity/idempotence and conflicting persisted fields, verify
+  primary-write fallback, interruption between fallback writes, canceled
+  request context, and failed fallback-pause behavior, and check fresh January
+  admission against a read-only pre-migration inspection of the validated
+  SQLite fixture. For dual persistence failure, the cold child proves that the
+  `reserved` December row blocks January before dispatch and without a January
+  row, fabricated spend, actual cost, receipt, latch, or persisted pause.
+  Controls prove settled and ordinary `unknown` December rows retain admission
+  behavior, a valid receipt plus reconciliation removes the derived quarantine,
+  and reconciliation does not clear a separately persisted operator pause.
+  Mixed oversized plus missing/quoted/malformed counts remain ordinary unknown
+  outcomes.
 - This slice does not add a CLI or wire the HTTP adapter to the real provider
   path. The compile-time provider-cap gate remains false. The existing
   `pkg/ai.Router`, `pkg/ai.NewRouter`, and `pkg/ai.AIResponse` API and the
   orchestrator caller remain unchanged. The standalone command is deferred
   because moving the legacy Router to make the command broker-free would break
-  those exported paths; no one-shot or paid command is claimed. If the
-  unquantified-usage case is implemented, keep it separate from the integer
-  overrun marker: add a reservation-keyed durable unquantified-liability latch
-  and reopen/admission checks in `pkg/ai/budget_store.go`, with focused
-  regressions in `pkg/ai/budget_store_test.go` and
-  `pkg/ai/responses_boundary_test.go`. The transport regression should prove
-  uncomputable usage is classified without producing a proposal or retry.
+  those exported paths; no one-shot or paid command is claimed. This local
+  unquantified-liability latch does not verify the external `$100/month`
+  provider cap and does not enable dispatch.
 
 Changed files in this slice:
 
+- `pkg/ai/budget_store.go`
+- `pkg/ai/budget_store_test.go`
 - `pkg/ai/responses_boundary.go`
 - `pkg/ai/responses_boundary_test.go`
 - `pkg/ai/responses_http_transport.go`
 - `pkg/ai/responses_http_transport_test.go`
-- `scripts/gelt-ai-budget-smoke`
 - `docs/specs/Offline-OpenAI-Advisory-Budget-Boundary.md`
 
-Focused offline verification attempt on local Go 1.26.8:
+Focused offline verification on local Go 1.26.8. The branch started from
+approved master `e62faa93e6037a509cc9775c2816ef6aacf61f86`; while the work was
+in progress, master advanced through two unrelated test-only commits to
+`b15258ec4feef1fac9ac77728488ef90ef3f8268` (hosted push run `49313008152`
+passed). The branch was ordinarily rebased onto that exact master; neither
+intervening commit changed any of the seven approved paths.
 
-- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -p 1 -parallel 1 -count=1 ./pkg/ai` passed, including the reported-overrun reopen regression and the cost-overflow classification regression.
-- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go vet -p 1 ./pkg/ai` passed.
-- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off scripts/gelt-ai-budget-smoke` ran its focused synthetic tests successfully but rejected its network trace as `1 unclassified`. This is a failed smoke receipt; it does not certify no network activity. The raw trace was not preserved or inspected.
-- `git diff --check` passed after the final changes.
+- Before the production fix, `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestReportedUsageCostOverflowHasDistinctClassification$' -v` exited 1: mixed oversized and missing/quoted counts were classified as token-count overflow before the opposite count was validated.
+- After the fix, the same focused parser command passed. `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID$' -v` passed, including fresh-process January denial, identity conflicts, durable fallback pause, and simultaneous persistence failure. The selected HTTP/parser command `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestHTTPMockPreservesUsageOnRejectedHTTPStatus)$' -v` passed.
+- `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` passed both pinned source lanes and reported that the legacy and fake HTTP network traces were empty. The earlier historical `1 unclassified` smoke receipts remain unresolved; this later clean receipt is not a diagnosis of those failures.
+- Initial draft head `38058e55e164affc0bcbf5c56db8a30dd7fbb0f5` hosted run `49314380141` stopped at lint before tests: gosec G101 treated the fixed reason string `token_count_unrepresentable` as a possible credential. The corrected reason is `usage_count_out_of_range`; no lint suppression was added. Prior head `b809cdeb6f78bf172e45a302098217965e397f44` hosted CI run `49314935594` passed but Astra blocked its fallback write order and missing pre-migration state check; corrected-head CI remains pending.
+- `git diff --check` passed. Full package/race/vet/build checks were not run locally; exact-head hosted CI and independent review are still required.
 
-The old #269 CI receipts belong to superseded, wider heads and do not qualify
-this narrower slice. Its draft PR requires fresh exact-head CI and independent
-review. No provider call, key access, broker call, order, paid API, service
-activation, or deployment occurred.
+## Astra fallback repair verification (2026-12-14)
+
+- Initial reruns exposed two mismatches between test request IDs and the fixed child-fixture reservation ID. Both fixtures were corrected to use the fixed identity; no production change was needed for those test failures.
+- After the final fallback-order change, focused verification on the corrected source tree used Go 1.26.8: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause)$' -v` passed. It includes the interrupted-between-writes child, canceled-request fallback, and process-only hold when the fallback pause fails.
+- The exact pre-quarantine head `35534f156b9934b2001f4c23267bde5c104fb1d4` passed hosted CI run `49318343880`; Astra review blocked that head on dual-persistence-failure restart admission. Its first strict smoke attempt did not certify: `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= scripts/gelt-ai-budget-smoke` rejected one sanitized trace event in the legacy lane (`status_source=strace`, `exit_status=0`, `trace_state=nonempty`, `unclassified_shape_other_lt32 1`). The script stopped before reporting the fake HTTP lane. A separate later invocation on a clean isolated checkout of the same exact head passed both lanes and found empty network traces. That pass establishes only no recurrence; it does not diagnose the earlier failure or certify a later candidate. No trace allowlist was changed. No full local race suite was run.
+
+## Prior-month reserved cold-start quarantine (2026-12-14)
+
+- This candidate is a successor on branch `codex/gelt-unquantified-liability-20261214`,
+  based on exact PR head `35534f156b9934b2001f4c23267bde5c104fb1d4` and target
+  master `b15258ec4feef1fac9ac77728488ef90ef3f8268`. It changes only
+  `pkg/ai/budget_store.go`, `pkg/ai/budget_store_test.go`,
+  `pkg/ai/responses_boundary_test.go`, and this specification. At the time this
+  verification entry was drafted, the new head had not yet been published for
+  hosted CI or fresh exact-diff Astra review.
+- The dual-persistence-failure path has a separate-process January regression.
+  The child reads the synthetic SQLite fixture through a validated read-only
+  URI before constructing `BudgetStore`, confirms December remains `reserved`
+  with no actual cost, spend, receipt, latch, January row, or durable pause,
+  then attempts one fixed January admission. Admission is denied before the
+  injected mock transport and leaves no January ledger rows. The test is
+  coupled to the actual case where the latch and fallback-pause writes both
+  fail, rather than only seeding an unrelated reservation.
+- Controls passed for an old settled row and an ordinary old `unknown` row; a
+  valid persisted usage receipt plus reconciliation removes the derived
+  reservation quarantine. A separate regression confirms that settlement does
+  not clear a durable operator pause.
+- The existing duplicate-ID UTC-rollover test now proves both sides of the
+  boundary: a January request is quarantined while December remains reserved;
+  after persisting and reconciling a synthetic December receipt, the same ID is
+  still rejected, while a distinct January ID can reserve the full fresh-month
+  cap.
+- `TestAIBudgetUsesUTCMonthAndRetriesReserveSeparately` now explicitly settles
+  its December reservations before asserting the new UTC month has a fresh
+  cap. The first run of the exact package command below exited 1 at that test
+  because the fixture left December `reserved`; after both rollover tests were
+  updated, the complete package suite passed with that command.
+- Focused verification on local Go 1.26.8 used
+  `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID$' -v`
+  and passed. The selected offline parser/accounting regressions
+  `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= go test -count=1 -p 1 -parallel 1 ./pkg/ai -run '^(TestHTTPMockDistinguishesMissingUsageFromTransportFailure|TestReportedUsageCostOverflowHasDistinctClassification|TestBudgetAdmissionDistinguishesOrdinaryExhaustionFromPause|TestHTTPMockPreservesUsageOnRejectedHTTPStatus)$' -v`
+  also passed. `gofmt` passed. These are focused checks; no full/race suite was
+  run locally.
+- The full offline single-package suite passed on the candidate working tree:
+  `env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off go test -count=1 -p 1 -parallel 1 ./pkg/ai`
+  (`ok gelt/pkg/ai 0.293s`). `git diff --check` passed after the final test
+  edits. No full/race/repository-wide suite was run.
+- A strict smoke result must be bound separately to the final pinned candidate
+  head. The earlier `35534f1` pass is not a substitute, and the original
+  `unclassified_shape_other_lt32 1` failure remains unexplained; no cause is
+  inferred from the later clean run.
+
+No provider call, key access, broker call, order, paid API, service activation,
+or deployment occurred.
 
 ## Implemented behavior
 
@@ -788,3 +883,46 @@ On local Go 1.26.8, the focused close-failure command from `pkg/ai` passed:
 
 The corrected successor requires fresh exact-head hosted CI and independent
 review before any merge. No provider activation is authorized.
+
+## Serialized full Linux verification (2026-12-14)
+
+The following verification was run on implementation commit
+`46f12fbb2277fa7960631bcfd07ae2573bb81221`, based on
+`b15258ec4feef1fac9ac77728488ef90ef3f8268`. The Go commands used Go 1.26.12
+and ran one at a time with `-p 2`, a sanitized empty environment, isolated
+`HOME`, cached dependencies, and a network namespace with no routes. No
+credentials, provider or broker access, orders, paid calls, or service
+activation were available.
+
+- `go test -race -p 2 ./...` passed across the repository.
+- `go vet -p 2 ./...` and `go build -p 2 ./...` passed.
+- The CI-matching risk fuzz selection,
+  `go test -p 2 -run='^$' -fuzz=FuzzPortfolioRiskDescriptiveLimits -fuzztime=3s -parallel=2 ./pkg/risk`,
+  passed with 49,085 executions.
+- Pinned golangci-lint v2.15.0's patch gate,
+  `golangci-lint run --concurrency 2 --new-from-rev=origin/master ./...`,
+  passed with zero new issues. The unrestricted local run reported 79 total
+  repository findings; it did not determine the patch-gate result.
+- Pinned govulncheck v1.10.0 text mode,
+  `govulncheck -db file:///home/zack/.cache/dev-tmp/gelt277-vulndb-20261214/db ./...`,
+  reported no vulnerabilities using the official static Go database snapshot.
+  The ZIP SHA-256 is
+  `67c6de7baab4bbcd65ab825ad0d10bb57ad2e7cca45fa7219fb84b42f568aae2`; its
+  `index/db.json` reports `modified: 2026-12-11T21:51:05Z`. The database paths,
+  member types, size bounds, and CRCs were validated before extraction.
+- `git diff --check origin/master...HEAD` passed and the implementation
+  worktree was clean at that head.
+
+The exact-head strict smoke pass is separately recorded by Astra on
+`46f12fbb2277fa7960631bcfd07ae2573bb81221`; both original mock lanes had empty
+network traces. The earlier rejected invocation remains preserved and
+unexplained. The temporary observer's detailed counters were discarded. No
+smoke rerun was performed for this verification entry.
+
+This verification entry is a documentation-only closeout after implementation
+commit `46f12fbb2277fa7960631bcfd07ae2573bb81221`; its new commit must receive
+fresh independent and distinct adversarial review, followed by exact-head
+verification under the ticket-delivery gate. The external `$100/month` provider
+cap, same-month dual-write recovery, and competing-process admission/dispatch
+fencing remain unverified or explicit pre-activation blockers. The PR remains
+a draft; no provider path was enabled.

@@ -11,11 +11,14 @@ import (
 )
 
 var (
-	ErrModelEffort             = errors.New("unsupported model or reasoning effort")
-	ErrProviderCapOff          = errors.New("OpenAI dispatch disabled: provider hard-cap verification is absent")
-	ErrProviderPathUnavailable = errors.New("provider transport path is not implemented")
-	ErrAIBudgetUnavailable     = errors.New("AI budget admission is unavailable")
-	ErrAIRequestIDRequired     = errors.New("AI evaluation request ID is required")
+	ErrModelEffort                        = errors.New("unsupported model or reasoning effort")
+	ErrProviderCapOff                     = errors.New("OpenAI dispatch disabled: provider hard-cap verification is absent")
+	ErrProviderPathUnavailable            = errors.New("provider transport path is not implemented")
+	ErrAIBudgetUnavailable                = errors.New("AI budget admission is unavailable")
+	ErrAIRequestIDRequired                = errors.New("AI evaluation request ID is required")
+	errResponsesUsageUnavailable          = errors.New("responses usage evidence is unavailable")
+	errResponsesUsageTokenUnrepresentable = errors.New("responses usage token count is outside the accounting range")
+	errResponsesUsageCostUncomputable     = errors.New("responses reported usage cost is uncomputable")
 )
 
 // ProviderHardCapVerified is intentionally not configurable. Dispatch remains disabled
@@ -319,6 +322,12 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 }
 
 func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, requestID string, reservedCost, actualCost int64, cause error) error {
+	if reason := responsesUnquantifiedUsageReason(cause); reason != "" {
+		if err := a.budget.recordUnquantifiedAIUsage(ctx, requestID, reservedCost, reason); err != nil {
+			return errors.Join(cause, fmt.Errorf("preserve unquantified mock usage liability: %w", err))
+		}
+		return cause
+	}
 	if actualCost <= reservedCost {
 		return a.retainUnknown(ctx, requestID, cause)
 	}
@@ -331,6 +340,17 @@ func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, reque
 		return a.retainUnknown(ctx, requestID, errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), fmt.Errorf("reconcile known mock usage overrun: %w", reconcileErr)))
 	}
 	return errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), errors.New("known mock usage exceeded the reserved maximum but the ledger reported no overrun"))
+}
+
+func responsesUnquantifiedUsageReason(err error) string {
+	switch {
+	case errors.Is(err, errResponsesUsageTokenUnrepresentable):
+		return aiUnquantifiedReasonUsageCount
+	case errors.Is(err, errResponsesUsageCostUncomputable):
+		return aiUnquantifiedReasonCost
+	default:
+		return ""
+	}
 }
 
 func liabilityError(label string, err error) error {
