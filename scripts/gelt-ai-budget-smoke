@@ -92,11 +92,33 @@ TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen
 TestUnpersistedKnownOverrunBlocksColdProcess
 TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock'
 
+report_trace_classes() {
+	printf '%s\n' 'Sanitized network trace classification (syscall names/counts only; arguments omitted):' >&2
+	trace_classes=$(sed -E '
+		s/^\[pid [0-9]+\] //
+		/^([[:alpha:]_][[:alnum:]_]*)\(/ {
+			s/^([[:alpha:]_][[:alnum:]_]*)\(.*/\1/
+			b
+		}
+		s/.*/unclassified/
+	' "$trace_file" | sort | uniq -c)
+	if [ -n "$trace_classes" ]; then
+		printf '%s\n' "$trace_classes" | sed 's/^/  /' >&2
+	else
+		printf '%s\n' '  unclassified trace records' >&2
+	fi
+}
+
 printf '%s\n' 'Synthetic-only Adapter.Evaluate smoke; dependency allowlist checked; module downloads disabled; network syscalls traced.'
 if ! strace -f -qq -e trace=network -e signal=none -o "$trace_file" \
 	env GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOENV=off GOFLAGS= GOMAXPROCS=1 \
 	go test -count=1 -p 1 -parallel 1 -run '^(TestSyntheticBudgetDecisionSmoke|TestSyntheticTwoDollarCampaignBoundaryAndUnknownUsage|TestAdapterEvaluateRetainsUnknownOutcomeAndRequiresNewRetryID|TestAdapterMalformedResponseKnownOverrunPausesAdmission|TestAdapterTransportErrorKnownOverrunPausesAdmission|TestUnsettledKnownOverrunBlocksAdmissionAcrossUTCMonthReopen|TestUnpersistedKnownOverrunBlocksColdProcess|TestDecisionInputTimestampRecreationFailsClosedWithoutCorrectClock)$' -v "$@" >"$test_output" 2>&1; then
 	cat "$test_output" >&2
+	if [ -s "$trace_file" ]; then
+		report_trace_classes
+	else
+		printf '%s\n' 'gelt-ai-budget-smoke: strace failed; trace is incomplete or empty; rejecting receipt' >&2
+	fi
 	printf '%s\n' 'gelt-ai-budget-smoke: focused offline tests failed' >&2
 	exit 1
 fi
@@ -111,6 +133,7 @@ printf '%s\n' "$expected_tests" | while IFS= read -r expected_test; do
 done
 
 if [ -s "$trace_file" ]; then
+	report_trace_classes
 	printf '%s\n' 'gelt-ai-budget-smoke: traced network syscall observed; rejecting receipt' >&2
 	exit 1
 fi

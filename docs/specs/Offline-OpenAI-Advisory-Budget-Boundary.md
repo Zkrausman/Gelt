@@ -394,6 +394,30 @@ Focused verification on the working tree based on `c2caabc10dcef076b55497f8442f5
   run. This synthetic campaign does not establish a separate $2 product guard,
   provider $100 hard-cap enforcement, or real billing behavior.
 
+## Exact-head trace incident (December 14, 2026)
+
+The first invocation of `scripts/gelt-ai-budget-smoke` on committed head
+`72fb5f2f634de35f57d3a9c2b57c0f691a71e5d5` ran all selected tests successfully,
+then rejected its receipt because the network trace file was nonempty. The
+script's exit trap deleted that file before its syscall contents or provenance
+could be recorded. That exact head is not certified as a clean no-network run.
+Earlier working-tree passes and later reruns on that same head do not erase this
+failure and are not used as certification evidence.
+
+The wrapper now classifies a nonempty trace before cleanup using only syscall
+names and counts; trace arguments and payloads are never printed. Any nonempty
+trace still rejects the smoke. A nonzero `strace` exit also rejects the smoke,
+including when its trace file is empty, because collection may be incomplete.
+The diagnostic classifier was checked against synthetic `connect`, `socket`,
+and unclassified trace lines; output contained only their names and counts.
+
+On the diagnostic-enhanced working tree based on `72fb5f2f634de35f57d3a9c2b57c0f691a71e5d5`,
+`sh -n scripts/gelt-ai-budget-smoke`, `git diff --check`, and
+`scripts/gelt-ai-budget-smoke` passed on Go 1.26.8. All eight expected tests
+ran, and the completed strace trace was empty. This working-tree result is
+separate from the rejected `72fb5f2` invocation; a fresh exact-commit run is
+required after publishing the diagnostic change.
+
 ## Known-overrun follow-up (local successor)
 
 On December 12, 2026, focused synthetic `Adapter.Evaluate` regressions verified
