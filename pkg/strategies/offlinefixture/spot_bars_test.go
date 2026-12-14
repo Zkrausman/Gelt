@@ -1,103 +1,39 @@
-// Package offlinefixture checks constructed inputs only. It never evaluates
-// a strategy or requests data.
-package offlinefixture
+package offlinefixture_test
 
 import (
 	"math"
+	"slices"
 	"testing"
 	"time"
 
-	"gelt/pkg/signals"
+	"gelt/pkg/strategies/offlinefixture"
 )
 
-const (
-	interval        = 5 * time.Minute
-	syntheticSource = "synthetic_spot"
-)
-
-// Timestamp is the inclusive UTC start. End is exclusive. AvailableAt is
-// when the completed bar first became knowable in this fictional history.
-type spotBar struct {
-	signals.Bar
-	Asset, Source    string
-	End, AvailableAt time.Time
+func spotReason(t *testing.T, asset string, asOf time.Time, maxAge time.Duration, bars []offlinefixture.SpotBar) string {
+	t.Helper()
+	got := offlinefixture.CheckSpotBars(asset, asOf, maxAge, bars)
+	wantAsset := asset
+	if asset != "BTC" && asset != "ETH" {
+		wantAsset = ""
+	}
+	if got.Asset != wantAsset || got.Rights != "unknown" || got.AsOfUTC != asOf.UTC() {
+		t.Fatalf("unexpected evidence: %+v", got)
+	}
+	if got.Reason != "usable" && (got.Source != "" || !got.LastEndUTC.IsZero() || !got.LastAvailableUTC.IsZero()) {
+		t.Fatalf("rejected window supplied final row evidence: %+v", got)
+	}
+	return got.Reason
 }
 
-// checkSpotBars checks one asset's supplied window in input order. The last
-// bar must end at the latest completed UTC boundary. Its age is measured
-// from that end, so late availability cannot refresh an old close.
-func checkSpotBars(asset string, asOf time.Time, maxAge time.Duration, bars []spotBar) string {
-	asOf = asOf.UTC()
-	switch {
-	case asset != "BTC" && asset != "ETH":
-		return "unknown_asset"
-	case asOf.IsZero():
-		return "unknown_as_of"
-	case maxAge <= 0:
-		return "invalid_max_age"
-	case len(bars) == 0:
-		return "missing_bars"
-	}
-
-	var previousEnd time.Time
-	for i, b := range bars {
-		start, end, known := b.Timestamp.UTC(), b.End.UTC(), b.AvailableAt.UTC()
-		switch {
-		case b.Asset == "":
-			return "unknown_asset"
-		case b.Asset != asset:
-			return "asset_mismatch"
-		case b.Source != syntheticSource:
-			return "unknown_source"
-		case start.IsZero() || end.IsZero():
-			return "unknown_interval"
-		case !start.Equal(start.Truncate(interval)) || !end.Equal(start.Add(interval)):
-			return "invalid_interval"
-		case start.After(asOf):
-			return "future_bar"
-		case end.After(asOf):
-			return "incomplete_bar"
-		case known.IsZero():
-			return "unknown_availability"
-		case known.Before(end):
-			return "premature_availability"
-		case known.After(asOf):
-			return "future_availability"
-		case i > 0 && start.Equal(previousEnd.Add(-interval)):
-			return "duplicate_bar"
-		case i > 0 && start.Before(previousEnd):
-			return "out_of_order"
-		case i > 0 && start.After(previousEnd):
-			return "gap"
-		}
-		for _, value := range []float64{b.Open, b.High, b.Low, b.Close, b.Volume} {
-			if math.IsNaN(value) || math.IsInf(value, 0) {
-				return "nonfinite_bar"
-			}
-		}
-		if b.Low <= 0 || b.Open < b.Low || b.Open > b.High ||
-			b.Close < b.Low || b.Close > b.High || b.Volume < 0 {
-			return "invalid_bounds"
-		}
-		previousEnd = end
-	}
-	if previousEnd.Before(asOf.Add(-maxAge)) {
-		return "stale_bar"
-	}
-	if !previousEnd.Equal(asOf.Truncate(interval)) {
-		return "gap"
-	}
-	return "usable"
-}
-
-func syntheticBars(asset string) (time.Time, []spotBar) {
+func syntheticBars(asset string) (time.Time, []offlinefixture.SpotBar) {
+	const interval = 5 * time.Minute
 	closeTime := time.Date(2026, 8, 21, 0, 0, 0, 0, time.UTC)
-	bars := make([]spotBar, 3)
+	bars := make([]offlinefixture.SpotBar, 3)
 	for i := range bars {
 		end := closeTime.Add(time.Duration(i-2) * interval)
-		bars[i] = spotBar{
-			Asset: asset, Source: syntheticSource,
-			Bar: signals.Bar{Timestamp: end.Add(-interval), Open: 10, High: 12, Low: 9, Close: 11, Volume: 3},
+		bars[i] = offlinefixture.SpotBar{
+			Asset: asset, Source: offlinefixture.SyntheticSpotSource,
+			Timestamp: end.Add(-interval), Open: 10, High: 12, Low: 9, Close: 11, Volume: 3,
 			End: end, AvailableAt: end.Add(time.Second),
 		}
 	}
@@ -113,7 +49,7 @@ func TestSyntheticSpotBars(t *testing.T) {
 			last := &bars[2]
 			check := func(at time.Time, want string) {
 				t.Helper()
-				if got := checkSpotBars(asset, at, time.Second, bars); got != want {
+				if got := spotReason(t, asset, at, time.Second, bars); got != want {
 					t.Fatalf("as-of %s: got %s, want %s", at, got, want)
 				}
 			}
@@ -131,40 +67,40 @@ func TestSyntheticSpotBars(t *testing.T) {
 func TestSyntheticSpotBarRejections(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		edit func(*spotBar)
+		edit func(*offlinefixture.SpotBar)
 		want string
 	}{
-		{"missing asset", func(b *spotBar) { b.Asset = "" }, "unknown_asset"},
-		{"mixed assets", func(b *spotBar) { b.Asset = "ETH" }, "asset_mismatch"},
-		{"missing source", func(b *spotBar) { b.Source = "" }, "unknown_source"},
-		{"other source", func(b *spotBar) { b.Source = "other" }, "unknown_source"},
-		{"no start", func(b *spotBar) { b.Timestamp = time.Time{} }, "unknown_interval"},
-		{"no end", func(b *spotBar) { b.End = time.Time{} }, "unknown_interval"},
-		{"wrong duration", func(b *spotBar) { b.End = b.End.Add(time.Nanosecond) }, "invalid_interval"},
-		{"unaligned", func(b *spotBar) {
+		{"missing asset", func(b *offlinefixture.SpotBar) { b.Asset = "" }, "unknown_asset"},
+		{"mixed assets", func(b *offlinefixture.SpotBar) { b.Asset = "ETH" }, "asset_mismatch"},
+		{"missing source", func(b *offlinefixture.SpotBar) { b.Source = "" }, "unknown_source"},
+		{"other source", func(b *offlinefixture.SpotBar) { b.Source = "other" }, "unknown_source"},
+		{"no start", func(b *offlinefixture.SpotBar) { b.Timestamp = time.Time{} }, "unknown_interval"},
+		{"no end", func(b *offlinefixture.SpotBar) { b.End = time.Time{} }, "unknown_interval"},
+		{"wrong duration", func(b *offlinefixture.SpotBar) { b.End = b.End.Add(time.Nanosecond) }, "invalid_interval"},
+		{"unaligned", func(b *offlinefixture.SpotBar) {
 			b.Timestamp = b.Timestamp.Add(time.Nanosecond)
 			b.End = b.End.Add(time.Nanosecond)
 		}, "invalid_interval"},
-		{"future", func(b *spotBar) {
+		{"future", func(b *offlinefixture.SpotBar) {
 			b.Timestamp = b.Timestamp.Add(time.Hour)
 			b.End = b.End.Add(time.Hour)
 			b.AvailableAt = b.End
 		}, "future_bar"},
-		{"unknown release", func(b *spotBar) { b.AvailableAt = time.Time{} }, "unknown_availability"},
-		{"early release", func(b *spotBar) { b.AvailableAt = b.End.Add(-time.Nanosecond) }, "premature_availability"},
-		{"late release", func(b *spotBar) { b.AvailableAt = b.End.Add(time.Hour) }, "future_availability"},
-		{"zero low", func(b *spotBar) { b.Low = 0 }, "invalid_bounds"},
-		{"inverted", func(b *spotBar) { b.High = b.Low - 1 }, "invalid_bounds"},
-		{"open below low", func(b *spotBar) { b.Open = 8 }, "invalid_bounds"},
-		{"open above high", func(b *spotBar) { b.Open = 13 }, "invalid_bounds"},
-		{"close below low", func(b *spotBar) { b.Close = 8 }, "invalid_bounds"},
-		{"close above high", func(b *spotBar) { b.Close = 13 }, "invalid_bounds"},
-		{"negative volume", func(b *spotBar) { b.Volume = -1 }, "invalid_bounds"},
+		{"unknown release", func(b *offlinefixture.SpotBar) { b.AvailableAt = time.Time{} }, "unknown_availability"},
+		{"early release", func(b *offlinefixture.SpotBar) { b.AvailableAt = b.End.Add(-time.Nanosecond) }, "premature_availability"},
+		{"late release", func(b *offlinefixture.SpotBar) { b.AvailableAt = b.End.Add(time.Hour) }, "future_availability"},
+		{"zero low", func(b *offlinefixture.SpotBar) { b.Low = 0 }, "invalid_bounds"},
+		{"inverted", func(b *offlinefixture.SpotBar) { b.High = b.Low - 1 }, "invalid_bounds"},
+		{"open below low", func(b *offlinefixture.SpotBar) { b.Open = 8 }, "invalid_bounds"},
+		{"open above high", func(b *offlinefixture.SpotBar) { b.Open = 13 }, "invalid_bounds"},
+		{"close below low", func(b *offlinefixture.SpotBar) { b.Close = 8 }, "invalid_bounds"},
+		{"close above high", func(b *offlinefixture.SpotBar) { b.Close = 13 }, "invalid_bounds"},
+		{"negative volume", func(b *offlinefixture.SpotBar) { b.Volume = -1 }, "invalid_bounds"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			asOf, bars := syntheticBars("BTC")
 			tc.edit(&bars[1])
-			if got := checkSpotBars("BTC", asOf, time.Second, bars); got != tc.want {
+			if got := spotReason(t, "BTC", asOf, time.Second, bars); got != tc.want {
 				t.Fatalf("got %s, want %s", got, tc.want)
 			}
 		})
@@ -175,25 +111,25 @@ func TestSyntheticSpotWindow(t *testing.T) {
 	asOf, b := syntheticBars("ETH")
 	for _, tc := range []struct {
 		want string
-		bars []spotBar
+		bars []offlinefixture.SpotBar
 	}{
 		{"missing_bars", nil},
-		{"duplicate_bar", []spotBar{b[0], b[0], b[1], b[2]}},
-		{"out_of_order", []spotBar{b[1], b[0], b[2]}},
-		{"gap", []spotBar{b[0], b[2]}},
+		{"duplicate_bar", []offlinefixture.SpotBar{b[0], b[0], b[1], b[2]}},
+		{"out_of_order", []offlinefixture.SpotBar{b[1], b[0], b[2]}},
+		{"gap", []offlinefixture.SpotBar{b[0], b[2]}},
 		{"gap", b[:2]},
 	} {
-		if got := checkSpotBars("ETH", asOf, time.Hour, tc.bars); got != tc.want {
+		if got := spotReason(t, "ETH", asOf, time.Hour, tc.bars); got != tc.want {
 			t.Errorf("got %s, want %s", got, tc.want)
 		}
 	}
-	if got := checkSpotBars("OTHER", asOf, time.Second, b); got != "unknown_asset" {
+	if got := spotReason(t, "OTHER", asOf, time.Second, b); got != "unknown_asset" {
 		t.Errorf("unexpected asset result: %s", got)
 	}
-	if got := checkSpotBars("ETH", time.Time{}, time.Second, b); got != "unknown_as_of" {
+	if got := spotReason(t, "ETH", time.Time{}, time.Second, b); got != "unknown_as_of" {
 		t.Errorf("missing as-of: %s", got)
 	}
-	if got := checkSpotBars("ETH", asOf, 0, b); got != "invalid_max_age" {
+	if got := spotReason(t, "ETH", asOf, 0, b); got != "invalid_max_age" {
 		t.Errorf("missing age limit: %s", got)
 	}
 }
@@ -207,10 +143,33 @@ func TestSyntheticSpotNonfinite(t *testing.T) {
 		original := *field
 		for _, value := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 			*field = value
-			if got := checkSpotBars("ETH", asOf, time.Second, bars); got != "nonfinite_bar" {
+			if got := spotReason(t, "ETH", asOf, time.Second, bars); got != "nonfinite_bar" {
 				t.Fatalf("%s=%v: got %s", name, value, got)
 			}
 		}
 		*field = original
+	}
+}
+
+func TestSyntheticSpotEvidence(t *testing.T) {
+	for _, asset := range []string{"BTC", "ETH"} {
+		asOf, bars := syntheticBars(asset)
+		offset := time.FixedZone("fixture", -4*3600)
+		last := &bars[len(bars)-1]
+		last.End = last.End.In(offset)
+		last.AvailableAt = last.AvailableAt.In(offset)
+		original := slices.Clone(bars)
+		got := offlinefixture.CheckSpotBars(asset, asOf.In(offset), time.Second, bars)
+		want := offlinefixture.SyntheticSpotEvidence{
+			Asset: asset, Source: "synthetic_spot", Rights: "unknown", Reason: "usable",
+			AsOfUTC: asOf, LastEndUTC: asOf.Add(-time.Second), LastAvailableUTC: asOf,
+		}
+		if got != want || !slices.Equal(bars, original) {
+			t.Fatalf("window changed or evidence mismatch: got %+v, want %+v", got, want)
+		}
+		last.Source = "other"
+		if next := offlinefixture.CheckSpotBars(asset, asOf, time.Second, bars); next.Reason != "unknown_source" || got != want {
+			t.Fatalf("unexpected evidence after source change: prior %+v, next %+v", got, next)
+		}
 	}
 }
