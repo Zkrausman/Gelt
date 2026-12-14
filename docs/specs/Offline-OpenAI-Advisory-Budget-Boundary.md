@@ -411,12 +411,16 @@ including when its trace file is empty, because collection may be incomplete.
 The diagnostic classifier was checked against synthetic `connect`, `socket`,
 and unclassified trace lines; output contained only their names and counts.
 
-On the diagnostic-enhanced working tree based on `72fb5f2f634de35f57d3a9c2b57c0f691a71e5d5`,
-`sh -n scripts/gelt-ai-budget-smoke`, `git diff --check`, and
-`scripts/gelt-ai-budget-smoke` passed on Go 1.26.8. All eight expected tests
-ran, and the completed strace trace was empty. This working-tree result is
-separate from the rejected `72fb5f2` invocation; a fresh exact-commit run is
-required after publishing the diagnostic change.
+The diagnostic-enhanced commit
+`666b7dfba692c6adb6707f88d361aa84b1591ce6` was then checked on Go 1.26.8
+linux/amd64. `sh -n scripts/gelt-ai-budget-smoke` and
+`git diff --check c2caabc10dcef076b55497f8442f5dcea3399bca...HEAD` passed.
+The exact-head `scripts/gelt-ai-budget-smoke` invocation exited 0; all eight
+expected tests ran, the completed strace trace was empty, and no socket/network
+syscalls were observed. This result is separate from the rejected `72fb5f2`
+invocation; it does not retroactively certify that earlier head. Hosted PR CI
+for `666b7df` was still in progress when this result was recorded. No full
+repository race/vet suite was run locally.
 
 ## Known-overrun follow-up (local successor)
 
