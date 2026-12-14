@@ -953,9 +953,10 @@ not retry. A paired completed response settles known usage and releases its
 hold. Missing, malformed, or overflowing usage and transport errors remain
 pending with the reservation held. The runner returns only the generic
 `ErrReconciliationPending` sentinel for transport failures or unusable response
-evidence; it does not return their raw error details. Reusing a reservation ID
-is rejected before the fake exchange. Receipts omit response bodies, token
-counts, endpoint data, credentials, and reservation IDs.
+evidence; it does not return their raw error details. Tests compare this exact
+sentinel identity so a wrapped error cannot add private detail. Reusing a
+reservation ID is rejected before the fake exchange. Receipts omit response
+bodies, token counts, endpoint data, credentials, and reservation IDs.
 
 The first independent and adversarial exact-diff reviews found two high issues
 on commit `550f904`: filesystem paths containing `?` could be parsed as
