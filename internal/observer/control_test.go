@@ -30,6 +30,9 @@ func TestLateReadCompletionAfterStopIsNotPublished(t *testing.T) {
 	if stopAck != committed.generation {
 		t.Fatalf("stop ack generation = %d, committed generation = %d", stopAck, committed.generation)
 	}
+	if stopAck <= readGeneration {
+		t.Fatalf("stop did not advance the read generation: read=%d ack=%d", readGeneration, stopAck)
+	}
 	if len(committed.publications) != 0 {
 		t.Fatalf("read published before its held completion was released: %#v", committed.publications)
 	}
@@ -56,6 +59,9 @@ func TestActiveReadPublishesAndStopRejectsNewReads(t *testing.T) {
 	readGeneration, err := c.beginRead()
 	if err != nil {
 		t.Fatalf("begin read: %v", err)
+	}
+	if c.complete(readGeneration+1, "wrong-generation evidence") {
+		t.Fatal("completion from a mismatched active generation was accepted")
 	}
 	if !c.complete(readGeneration, "synthetic evidence") {
 		t.Fatal("active read completion was rejected")

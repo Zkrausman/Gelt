@@ -55,3 +55,12 @@ deployment.
 - `git diff --cached --check`: passed.
 - Hosted broad CI is required on the exact PR head before merge.
 - No local full-repository or full race suite was run for this slice.
+
+## Review history
+
+- The first candidate, `0bbdda20c72593b6f004ce614e60962ea079bbdf`, received
+  blocker findings from both independent reviewers because its shared control
+  used `sync.Mutex` instead of the repository-required `sync.RWMutex`. The
+  independent reviewer also requested explicit regressions for generation
+  advancement and mismatched-generation rejection. This revision uses
+  `sync.RWMutex`, asserts both cases, and requires fresh exact-head reviews.

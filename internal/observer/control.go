@@ -18,7 +18,7 @@ type state struct {
 // control is a process-local publication fence for the isolated observer
 // contract. It has no broker, provider, filesystem, or order-runner hooks.
 type control struct {
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	generation   generation
 	stopped      bool
 	publications []string
@@ -29,8 +29,8 @@ func newControl() *control {
 }
 
 func (c *control) beginRead() (generation, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	if c.stopped {
 		return 0, errStopped
 	}
@@ -63,8 +63,8 @@ func (c *control) complete(readGeneration generation, evidence string) bool {
 }
 
 func (c *control) snapshot() state {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return state{
 		generation:   c.generation,
 		stopped:      c.stopped,
