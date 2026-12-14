@@ -1,7 +1,7 @@
 ---
 type: Specification
-title: Offline synthetic option validation, single-leg observation and protected put-credit fixture
-timestamp: 2026-12-14T02:15:00Z
+title: Offline option fixtures, supplied quote evidence and protected put-credit checks
+timestamp: 2026-12-14T03:23:00Z
 status: offline-fixture-candidate
 execution_enabled: false
 ---
@@ -202,6 +202,63 @@ The same package command without the test filter or verbose flag passed.
 PyYAML parsed the frontmatter with execution disabled and
 `git diff --check 2a5822e67b567c57b3224bb6ced5c929e2479fd5` passed.
 Hosted CI and fresh review apply separately to the complete V change.
+
+## Supplied option evidence adapter
+
+`AdaptSuppliedOption` accepts an expected `OptionSelection`, a separately
+supplied row and explicit observation limits by value. It performs no I/O.
+The strongest result is `quote_only`. Every result sets `Rights`, `Calendar`
+and `Analytics` to `unknown`. The adapter has no real-observation approval
+state and supplies no quote size, IV, Greeks, fill or premium.
+
+1. Validate the expected fixture symbol, expiry, as-of and limits. Source
+   labels are exactly `synthetic`, `indicative` or `opra`. They describe
+   caller declarations only. The row must repeat the symbol, source and
+   exact as-of instant. Equal offsets are unnecessary. Matching five-minute
+   slots alone is insufficient.
+2. A selection mismatch, unreturned symbol or absent quote yields
+   `selection_mismatch`, `missing_symbol` or `missing_quote`, respectively.
+   None carries prices or a quote timestamp from the rejected row.
+3. Empty side strings denote absence. A supplied zero retains its spelling
+   and fails the positive-price check. Nonempty strings must be JSON numbers
+   of at most 48 bytes with exponents in [−32, 32]. Exact rational conversion
+   must produce nonnegative whole cents fitting a signed 64-bit integer.
+   Invalid syntax, overflow or fractional cents reject the pair as
+   `invalid_price` without retaining either price. No rounding occurs.
+4. For a parsed pair, preserve the original price strings and cents, exact
+   UTC quote time, expected selection in UTC and UTC slot. Apply the same
+   timestamp, presence, price and spread checks as `ObserveOption`. Retained
+   values can accompany a rejection, so consumers must inspect the reason.
+
+The synthetic V test adapts both requested puts independently. Quote values
+alone fail `ObserveOption` with `missing_greeks`. Only the test supplies the
+existing fictional IV and model values separately, then checks the original
+V payoff bounds using its separate premiums. V remains inactive. No strategy,
+provider client, journal or order path consumes these results.
+
+### Adapter completion evidence
+
+Relative to `34a786ed946d0aa90ff8ad8bdcebb4f84f695370`, the changes are
+confined to four files.
+
+- `pkg/options/offlinefixture/supplied.go` defines the value contract and
+  bounded exact conversion.
+- `pkg/options/offlinefixture/observation.go` shares the existing selection
+  context and quote checks while keeping the analytics checks separate.
+- `pkg/options/offlinefixture/supplied_test.go` covers the V handoff, identity
+  and time mismatches, missing versus zero, unverified source labels,
+  malformed and oversized numbers, and adjacent cents at the integer limit.
+- `docs/specs/Offline-Synthetic-Options-Validation.md` records this contract.
+
+On Linux with Go 1.26.8, both focused commands passed.
+
+```sh
+GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture -run '^TestSuppliedOption' -v
+GOTOOLCHAIN=local GOPROXY=off go test -p 1 -count=1 ./pkg/options/offlinefixture
+```
+
+The frontmatter parsed with execution disabled. The diff check against
+the base above passed. Exact-source CI and review are separate gates.
 
 ## Remaining gaps
 
