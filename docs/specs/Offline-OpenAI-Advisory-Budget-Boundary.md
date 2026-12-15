@@ -13,8 +13,11 @@ Keep the normal advisory adapter offline. The package-private exchange in
 `pkg/ai` still has only injected test callers. The synthetic command from
 PR #278 uses a disposable ledger and fake exchange. The separate Stage 1
 command below owns the persistent campaign and direct Responses transport.
-This release disables provisioning and dispatch. It enables no credentials,
-paid calls, shadow runtime, broker access or orders.
+The ordinary build disables provisioning and dispatch. [FLEET-474](FLEET-474.md)
+adds a separately built Linux command for one disposable offline preparation
+at a fixed private mount. Both builds keep dispatch disabled. Neither
+authorizes production provisioning, credentials, paid calls, shadow runtime,
+broker access or orders.
 
 ## FLEET-466 Same-month recovery for the shared AI budget (2026-12-14)
 
@@ -165,10 +168,10 @@ the synthetic command.
 
 ### Command and authority
 
-| Invocation | Result in this release | Exit |
+| Invocation | Result in the ordinary build | Exit |
 | --- | --- | --- |
 | `gelt-ai-stage1` | Disabled, zero transport attempts, provider hard cap unverified | 0 |
-| `gelt-ai-stage1 --prepare-ledger` | Missing separate offline provisioning release | 2 |
+| `gelt-ai-stage1 --prepare-ledger` | No preparation target in this build | 2 |
 | `gelt-ai-stage1 --provider-smoke` | Missing reviewed dispatch authority | 2 |
 | Combined, repeated or unrecognized arguments | Fixed usage text without echoing input | 2 |
 
@@ -250,6 +253,13 @@ inferred from token usage.
    pause or a liability pause. Broker lockouts and risk controls are untouched.
 
 ### Activation prerequisites
+
+The [FLEET-474 offline build](FLEET-474.md) can produce only disposable
+verification evidence. Never use that mount, nonce or digest for a dispatch
+release. A persistent target needs a separate reviewed source change,
+exclusive offline provisioning and its own verified receipt. A subsequent
+dispatch release must independently pin that persistent identity and pass
+the gates below. FLEET-458 remains owner-only.
 
 Keep dispatch disabled. Before any authenticated preflight, obtain Zack's
 explicit scope for the isolated project, read-only checks and credential

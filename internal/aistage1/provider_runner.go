@@ -22,6 +22,9 @@ type Result struct {
 // No runtime switch can configure the authority, credential source, ledger,
 // request, price card, host, peer or transport.
 func Run(ctx context.Context) (Result, error) {
+	if preparationOnly {
+		return Result{Status: "disabled"}, ErrDisabled
+	}
 	return run(ctx, reviewedApproval(), time.Now, func() string { return os.Getenv("OPENAI_API_KEY") }, directTransport)
 }
 

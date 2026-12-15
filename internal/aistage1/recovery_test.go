@@ -379,6 +379,144 @@ func TestStage1LedgerCannotRearm(t *testing.T) {
 	}
 }
 
+func TestStage1BootstrapChecksBeforeWriting(t *testing.T) {
+	for _, change := range []string{"new inode", "foreign database", "hard link", "setgid child", "public file"} {
+		t.Run(change, func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			dir, err := os.MkdirTemp(t.TempDir(), "private-")
+			must(err)
+			root, err := os.OpenRoot(dir)
+			must(err)
+			defer func() { _ = root.Close() }()
+			must(root.Mkdir("stage1", 0700))
+			must(root.WriteFile(ledgerFile, nil, 0600))
+			child, err := root.Lstat("stage1")
+			must(err)
+			created, err := root.Lstat(ledgerFile)
+			must(err)
+
+			// Intervene after O_EXCL and before SQLite reopens the pathname.
+			switch change {
+			case "new inode":
+				must(root.Rename(ledgerFile, "original"))
+				must(root.WriteFile(ledgerFile, nil, 0600))
+			case "foreign database":
+				db, err := connect(dir)
+				must(err)
+				_, err = db.Exec("CREATE TABLE unrelated(marker INTEGER)")
+				must(err)
+				must(db.Close())
+			case "hard link":
+				must(root.Link(ledgerFile, "alias"))
+			case "setgid child":
+				must(root.Chmod("stage1", os.ModeSetgid|0700))
+			case "public file":
+				must(root.Chmod(ledgerFile, 0640))
+			}
+			before, err := root.ReadFile(ledgerFile)
+			must(err)
+			id, err := initializeBootstrap(t.Context(), dir, child, created)
+			after, readErr := root.ReadFile(ledgerFile)
+			must(readErr)
+			if err != errDenied || id != [32]byte{} || !bytes.Equal(before, after) {
+				t.Fatal("bootstrap changed or certified an unexpected file")
+			}
+		})
+	}
+}
+
+func TestStage1BootstrapReadsCommittedFile(t *testing.T) {
+	a := fixture(t)
+	l := openTestLedger(t, a)
+	var nonce string
+	if err := l.db.QueryRow("SELECT ledger_nonce FROM stage1_control").Scan(&nonce); err != nil {
+		t.Fatal(err)
+	}
+	// Keep the same device, inode, file length and SQLite change counter.
+	// A check against the writer's cached page can miss this substitution.
+	root, err := os.OpenRoot(a.stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	data, err := root.ReadFile(ledgerFile)
+	if err != nil || nonce == "" || bytes.Count(data, []byte(nonce)) != 1 {
+		t.Fatal("missing unique bootstrap nonce")
+	}
+	changed := bytes.Replace(data, []byte(nonce), bytes.Repeat([]byte{'!'}, len(nonce)), 1)
+	if err := root.WriteFile(ledgerFile, changed, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if bootstrapMatches(t.Context(), l.db, nonce) {
+		t.Fatal("replaced nonce certified")
+	}
+}
+
+func TestStage1InterruptedBootstrap(t *testing.T) {
+	for _, tc := range []struct{ name, entry, contents string }{
+		{"cancelled", ".", ""},
+		{"child", "stage1", ""},
+		{"empty database", ledgerFile, ""},
+		{"partial database", ledgerFile, "incomplete"},
+		{"attempt marker", attemptFile, "sealed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp(t.TempDir(), "private-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.entry == "." {
+				cancel()
+			}
+			if tc.entry == "stage1" || tc.entry == ledgerFile {
+				if err := root.Mkdir("stage1", 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.entry == ledgerFile || tc.entry == attemptFile {
+				if err := root.WriteFile(tc.entry, []byte(tc.contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, statErr := root.Lstat(tc.entry)
+			if id, err := prepare(ctx, dir); err != errDenied || id != [32]byte{} {
+				t.Fatal("unexpected bootstrap identity")
+			}
+			after, err := root.Lstat(tc.entry)
+			if statErr != nil || err != nil || !os.SameFile(before, after) {
+				t.Fatal("bootstrap replaced an existing entry")
+			}
+			if tc.entry == "." || tc.entry == attemptFile {
+				if _, err := root.Lstat("stage1"); !os.IsNotExist(err) {
+					t.Fatal("bootstrap created state after cancellation or an attempt")
+				}
+			}
+			if tc.entry == "stage1" {
+				if _, err := root.Lstat(ledgerFile); !os.IsNotExist(err) {
+					t.Fatal("bootstrap populated an existing child")
+				}
+			}
+			if after.Mode().IsRegular() {
+				if data, err := root.ReadFile(tc.entry); err != nil || string(data) != tc.contents {
+					t.Fatal("bootstrap modified an existing file")
+				}
+			}
+		})
+	}
+}
+
 func TestStage1BootstrapAndReservationFailure(t *testing.T) {
 	a := fixture(t)
 	l := openTestLedger(t, a)
