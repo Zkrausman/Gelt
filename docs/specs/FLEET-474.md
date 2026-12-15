@@ -87,6 +87,8 @@ variants of `./cmd/gelt-ai-stage1` with `go build -p 1 -buildvcs=true`
 and separate output files. Check `go version -m` for the reviewed commit,
 `vcs.modified=false`, platform and expected tag. Record each artifact's
 SHA-256 separately. The ordinary CI run covers the default build.
+For a nested linked checkout, see the [scoped Git settings and build
+verifier](FLEET-464.md#build-from-a-nested-checkout).
 
 Within one disposable mount compare first and repeated invocation, verify
 the digest independently against read-only SQLite state and filesystem
