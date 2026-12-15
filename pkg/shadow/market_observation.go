@@ -16,13 +16,14 @@ var (
 	ErrMarketEvidence  = errors.New("invalid shadow market evidence")
 )
 
-// OptionWatch names contracts before a query. No strike search, strategy
-// selection or cash decision takes place. C has no independent put inputs.
+// OptionWatch names contracts before a query. The caller may declare cash
+// intent for L. No strategy runs here. C has no independent put inputs.
 type OptionWatch struct {
 	Underlying, Expiry                            string
 	LongPut, ShortPut, LCall, ShortCall, LongCall string
 	MaxAge                                        time.Duration
 	MaxSpreadCents                                int64
+	LCashIntent                                   bool // Caller declaration only. LCall stays mandatory.
 }
 
 func (w OptionWatch) Symbols() []string {
@@ -109,10 +110,11 @@ type MarketObservation struct {
 }
 
 type OptionReceipt struct {
-	Candidate string       `json:"candidate"`
-	Action    string       `json:"action"`
-	Reason    string       `json:"reason"`
-	Legs      []LegReceipt `json:"legs"`
+	Candidate        string       `json:"candidate"`
+	Action           string       `json:"action"`
+	Reason           string       `json:"reason"`
+	Legs             []LegReceipt `json:"legs"`
+	DiagnosticIntent string       `json:"diagnostic_intent,omitempty"`
 }
 
 type LegReceipt struct {
@@ -193,10 +195,15 @@ func ObserveIndicative(w OptionWatch, chain broker.IndicativeChain) (MarketObser
 		}
 		legs[i] = leg
 	}
+	// Caller intent is independent of the quote outcome, including failures.
+	call := OptionReceipt{Candidate: "L", Legs: []LegReceipt{legs[2]}}
+	if w.LCashIntent {
+		call.DiagnosticIntent = "deliberate_cash"
+	}
 	// The first two legs are the exact same observations in V and C.
 	out.Candidates = []OptionReceipt{
 		{Candidate: "V", Legs: []LegReceipt{legs[0], legs[1]}},
-		{Candidate: "L", Legs: []LegReceipt{legs[2]}},
+		call,
 		{Candidate: "C", Legs: []LegReceipt{legs[0], legs[1], legs[3], legs[4]}},
 	}
 	for i := range out.Candidates {

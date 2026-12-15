@@ -21,7 +21,7 @@ still apply. No success here authorizes unattended operation.
 
 ```text
 gelt help shadow-market
-gelt shadow-market --paper-read options indicative ROOT YYYY-MM-DD LONG_PUT SHORT_PUT L_CALL C_SHORT_CALL C_LONG_CALL MAX_AGE MAX_SPREAD_CENTS
+gelt shadow-market --paper-read options indicative ROOT YYYY-MM-DD LONG_PUT SHORT_PUT L_CALL C_SHORT_CALL C_LONG_CALL MAX_AGE MAX_SPREAD_CENTS [--l-cash-intent]
 gelt shadow-market --paper-read bars PAIR COUNT MAX_AGE
 ```
 
@@ -93,8 +93,10 @@ at 13:00 on early closes. Exclude weekends, holidays and unsupported years.
 An eligible schedule cannot prove instrument listing or the absence of a halt.
 
 - V binds the lower long put and higher short put.
-- L requires the named long call. An absent call remains missing. No
-  deliberate-cash decision is inferred.
+- L requires the named long call. [FLEET-465](FLEET-465.md) adds the
+  optional trailing `--l-cash-intent` declaration. Only an explicit
+  declaration adds `diagnostic_intent` to L. The quote checks and skip
+  reason remain independent. An absent call remains missing.
 - C reuses V's actual two leg receipts, then the higher short call and
   still higher long call. No other protective put can substitute.
 
