@@ -12,7 +12,7 @@ import (
 	"gelt/pkg/shadow"
 )
 
-const shadowMarketHelp = `Usage: gelt shadow-market --paper-read options indicative ROOT YYYY-MM-DD LONG_PUT SHORT_PUT L_CALL C_SHORT_CALL C_LONG_CALL MAX_AGE MAX_SPREAD_CENTS
+const shadowMarketHelp = `Usage: gelt shadow-market --paper-read options indicative ROOT YYYY-MM-DD LONG_PUT SHORT_PUT L_CALL C_SHORT_CALL C_LONG_CALL MAX_AGE MAX_SPREAD_CENTS [--l-cash-intent]
        gelt shadow-market --paper-read bars PAIR COUNT MAX_AGE
 
 One explicit read-only observation on data.alpaca.markets. No orders or journal.
@@ -20,6 +20,9 @@ Options use the private project .env paper configuration during supported
 US equity option sessions. Name exact unadjusted contracts at one expiry.
 C reuses both V puts. Every option result is a skip. Basic indicative quotes
 are modified and cannot establish OPRA access. There is no feed fallback.
+The optional trailing --l-cash-intent records the caller's deliberate cash
+choice for L only. L_CALL is still required. Its quote is checked as usual.
+The flag leaves skip reasons, observation status and exit codes unchanged.
 Bars use no credentials. PAIR is BTC/USD or ETH/USD. COUNT is 1..100 completed
 five-minute intervals. MAX_AGE is a positive Go duration up to 24h measured
 from the quote or final bar end. MAX_SPREAD_CENTS is a positive integer.
@@ -73,6 +76,10 @@ func (reads shadowMarketIO) observe(ctx context.Context, args []string) (shadow.
 		}
 		return shadow.ObserveCryptoBars(args[2], count, age, window)
 	case "options":
+		lCashIntent := len(args) == 13 && args[12] == "--l-cash-intent"
+		if lCashIntent {
+			args = args[:12]
+		}
 		if len(args) != 12 || args[2] != "indicative" {
 			return empty, shadow.ErrMarketSelection
 		}
@@ -82,7 +89,8 @@ func (reads shadowMarketIO) observe(ctx context.Context, args []string) (shadow.
 			return empty, shadow.ErrMarketSelection
 		}
 		watch := shadow.OptionWatch{Underlying: args[3], Expiry: args[4], LongPut: args[5], ShortPut: args[6],
-			LCall: args[7], ShortCall: args[8], LongCall: args[9], MaxAge: age, MaxSpreadCents: spread}
+			LCall: args[7], ShortCall: args[8], LongCall: args[9], MaxAge: age, MaxSpreadCents: spread,
+			LCashIntent: lCashIntent}
 		started := reads.now().UTC()
 		closeAt, err := watch.Session(started)
 		if err != nil {
