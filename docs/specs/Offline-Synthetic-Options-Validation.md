@@ -10,9 +10,11 @@ execution_enabled: false
 
 M9 extracts the fixture-local validation from [M4 #128](https://github.com/Zkrausman/Gelt/pull/128)
 into the ordinary, reusable Go package `pkg/options/offlinefixture`.
-It accepts only caller-supplied constructed inputs and fictional bounds.
-It has no runtime consumer; only the package tests and the shadow fixture
-harness call it.
+The M9 structural fixtures accept only constructed inputs and fictional
+bounds. [FLEET-459](FLEET-459.md) also uses the separate pure
+`AdaptSuppliedOption` function to check observed indicative rows. The
+caller checks the session and binds the receipt to the response page.
+The synthetic analytics and payoff fixtures remain test-only.
 The package does not connect, inspect accounts, choose strategies, assess
 financial suitability, calculate margin/payoffs, marshal order payloads,
 or make an admission, execution or promotion decision.

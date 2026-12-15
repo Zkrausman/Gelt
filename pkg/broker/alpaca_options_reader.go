@@ -367,6 +367,16 @@ func (r *OptionsReader) optionsPage(ctx context.Context, key, secret, endpoint s
 	if resp.StatusCode != http.StatusOK {
 		return nil, ErrOptionsReadUnavailable
 	}
+	body, err := readMarketBody(resp)
+	if err != nil {
+		return nil, err
+	}
+	return decodeOptionsObject(body)
+}
+
+// readMarketBody bounds the wire representation before any decoding. The
+// shadow reader records each page's receipt at body completion.
+func readMarketBody(resp *http.Response) ([]byte, error) {
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	encoding := resp.Header.Values("Content-Encoding")
 	if err != nil || media != "application/json" || len(resp.Header.Values("Content-Type")) != 1 ||
@@ -380,7 +390,7 @@ func (r *OptionsReader) optionsPage(ctx context.Context, key, secret, endpoint s
 	if len(body) > optionsBodyLimit {
 		return nil, ErrOptionsReadResponse
 	}
-	return decodeOptionsObject(body)
+	return body, nil
 }
 
 // Decode one bounded, UTF-8 JSON object with duplicate-name and nesting checks;

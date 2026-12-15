@@ -2,7 +2,7 @@
 title: Offline OpenAI Advisory Boundary and Gross Budget
 status: implementation-candidate
 created: 2026-12-11
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Offline OpenAI Advisory Boundary and Gross Budget
@@ -764,6 +764,11 @@ inaccessible. These are separate reviewed slices; this PR neither enables paid
 dispatch nor deploys or activates a runner.
 
 ## Independently reviewable runtime increments
+
+[FLEET-459](FLEET-459.md) implements the one-shot market-data reader for
+increment 3. Basic option quotes remain indicative diagnostics. The reader
+cannot authorize an order, run a strategy, dispatch a model request or
+qualify the supervisor. Its local tests leave provider acceptance open.
 
 1. **This PR:** close the local budget and settlement failure paths while keeping
    provider dispatch disabled. It can ship after independent source review and
