@@ -88,6 +88,25 @@ func prepare(ctx context.Context, dir string) ([32]byte, error) {
 		return zero, errDenied
 	}
 	defer func() { _ = root.Close() }()
+	return prepareIn(ctx, root, (*os.File).Sync)
+}
+
+// Keep the original descriptors through commit. SQLite's FULL transaction
+// does not cover the new stage1 entry in its parent directory.
+func prepareIn(ctx context.Context, root *os.Root, syncFile func(*os.File) error) (id [32]byte, err error) {
+	var zero [32]byte
+	var parent, sub, file *os.File
+	defer func() {
+		for _, f := range []*os.File{file, sub, parent} {
+			if f != nil && f.Close() != nil {
+				id, err = zero, errDenied
+			}
+		}
+	}()
+	parent, err = root.Open(".")
+	if err != nil || syncFile == nil {
+		return zero, errDenied
+	}
 	if _, err := root.Lstat(attemptFile); !errors.Is(err, os.ErrNotExist) || ctx.Err() != nil || root.Mkdir("stage1", 0700) != nil {
 		return zero, errDenied
 	}
@@ -95,15 +114,35 @@ func prepare(ctx context.Context, dir string) ([32]byte, error) {
 	if err != nil || child.Mode() != os.ModeDir|0700 || ctx.Err() != nil {
 		return zero, errDenied
 	}
-	file, err := root.OpenFile(ledgerFile, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	sub, err = root.OpenFile("stage1", os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return zero, errDenied
+	}
+	opened, err := sub.Stat()
+	if err != nil || !os.SameFile(child, opened) || ctx.Err() != nil {
+		return zero, errDenied
+	}
+	childStat, childOK := child.Sys().(*syscall.Stat_t)
+	parentStat, err := privateEntry(root.Name(), true)
+	if err != nil || !childOK || childStat.Dev != parentStat.Dev || childStat.Uid != parentStat.Uid {
+		return zero, errDenied
+	}
+	file, err = root.OpenFile(ledgerFile, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return zero, errDenied
 	}
 	created, err := file.Stat()
-	if file.Close() != nil || err != nil || ctx.Err() != nil {
+	if err != nil || ctx.Err() != nil {
 		return zero, errDenied
 	}
-	return initializeBootstrap(ctx, dir, child, created)
+	return initializeBootstrap(ctx, root.Name(), child, created, func() bool {
+		for _, f := range []*os.File{file, sub, parent} {
+			if ctx.Err() != nil || syncFile(f) != nil {
+				return false
+			}
+		}
+		return ctx.Err() == nil
+	})
 }
 
 // SQLite reopens the path. Check the entries created by this invocation
@@ -118,18 +157,18 @@ func bootstrapIntact(dir string, child, created os.FileInfo, empty bool) bool {
 		return false
 	}
 	sub, err := privateEntry(filepath.Join(dir, "stage1"), true)
-	if err != nil || sub.Mode&07777 != 0700 || !same(child, sub) {
+	if err != nil || sub.Mode&07777 != 0700 || sub.Dev != parent.Dev || !same(child, sub) {
 		return false
 	}
 	file, err := privateEntry(filepath.Join(dir, ledgerFile), false)
-	if err != nil || file.Mode&07777 != 0600 || !same(created, file) || (file.Size == 0) != empty {
+	if err != nil || file.Mode&07777 != 0600 || file.Dev != parent.Dev || !same(created, file) || (file.Size == 0) != empty {
 		return false
 	}
 	_, err = os.Lstat(filepath.Join(dir, attemptFile))
 	return errors.Is(err, os.ErrNotExist)
 }
 
-func initializeBootstrap(ctx context.Context, dir string, child, created os.FileInfo) ([32]byte, error) {
+func initializeBootstrap(ctx context.Context, dir string, child, created os.FileInfo, syncEntries func() bool) ([32]byte, error) {
 	var zero [32]byte
 	if !bootstrapIntact(dir, child, created, true) || ctx.Err() != nil {
 		return zero, errDenied
@@ -156,7 +195,8 @@ func initializeBootstrap(ctx context.Context, dir string, child, created os.File
 	if _, err := tx.ExecContext(ctx, `INSERT INTO stage1_control VALUES(1,?,NULL,0,0,0)`, nonce); err != nil || tx.Commit() != nil {
 		return zero, errDenied
 	}
-	if !bootstrapIntact(dir, child, created, false) || !bootstrapMatches(ctx, db, nonce) {
+	if !bootstrapIntact(dir, child, created, false) || !syncEntries() ||
+		!bootstrapIntact(dir, child, created, false) || !bootstrapMatches(ctx, db, nonce) {
 		return zero, errDenied
 	}
 	// A cancelled commit may leave a database. Only certify the exact pair

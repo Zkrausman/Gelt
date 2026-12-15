@@ -420,7 +420,10 @@ func TestStage1BootstrapChecksBeforeWriting(t *testing.T) {
 			}
 			before, err := root.ReadFile(ledgerFile)
 			must(err)
-			id, err := initializeBootstrap(t.Context(), dir, child, created)
+			id, err := initializeBootstrap(t.Context(), dir, child, created, func() bool {
+				t.Fatal("unexpected sync of refused bootstrap")
+				return false
+			})
 			after, readErr := root.ReadFile(ledgerFile)
 			must(readErr)
 			if err != errDenied || id != [32]byte{} || !bytes.Equal(before, after) {
