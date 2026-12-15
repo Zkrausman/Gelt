@@ -15,9 +15,10 @@ PR #278 uses a disposable ledger and fake exchange. The separate Stage 1
 command below owns the persistent campaign and direct Responses transport.
 The ordinary build disables provisioning and dispatch. [FLEET-474](FLEET-474.md)
 adds a separately built Linux command for one disposable offline preparation
-at a fixed private mount. Both builds keep dispatch disabled. Neither
-authorizes production provisioning, credentials, paid calls, shadow runtime,
-broker access or orders.
+at a fixed private mount. The [FLEET-475 candidate](FLEET-475.md) has
+no persistent target. All builds keep dispatch disabled. None authorizes
+production provisioning, credentials, paid calls, shadow runtime, broker
+access or orders.
 
 ## FLEET-466 Same-month recovery for the shared AI budget (2026-12-14)
 
@@ -256,7 +257,9 @@ inferred from token usage.
 
 The [FLEET-474 offline build](FLEET-474.md) can produce only disposable
 verification evidence. Never use that mount, nonce or digest for a dispatch
-release. A persistent target needs a separate reviewed source change,
+release. [FLEET-475](FLEET-475.md) checks the bootstrap sync sequence
+on disposable state. Its public command has no selected parent or UID.
+A persistent target needs a separate reviewed source change,
 exclusive offline provisioning and its own verified receipt. A subsequent
 dispatch release must independently pin that persistent identity and pass
 the gates below. FLEET-458 remains owner-only.

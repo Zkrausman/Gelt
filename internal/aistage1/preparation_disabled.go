@@ -1,4 +1,4 @@
-//go:build !linux || !gelt_stage1_offline_prepare
+//go:build !linux || (!gelt_stage1_offline_prepare && !gelt_stage1_persistent_prepare)
 
 package aistage1
 
