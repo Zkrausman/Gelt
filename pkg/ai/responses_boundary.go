@@ -261,24 +261,37 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if err != nil {
 		return MockResult{}, err
 	}
-	if err := a.budget.reserveAIUsage(ctx, requestID, maxCost, evaluatedAt); err != nil {
+	if err := a.budget.recoverAIDispatch(ctx, evaluatedAt); err != nil {
+		return MockResult{}, err
+	}
+	permit, err := a.budget.reserveAIDispatch(ctx, requestID, maxCost, evaluatedAt, snapshot)
+	if err != nil {
 		return MockResult{}, fmt.Errorf("reserve worst-case AI gross usage: %w", err)
 	}
 	reservation := MockResult{ReservationID: requestID}
+	if err := a.budget.consumeAIDispatch(ctx, permit, a.now); err != nil {
+		return reservation, fmt.Errorf("verify reserved AI dispatch: %w", err)
+	}
+	if at := a.now(); at.IsZero() || at.UTC().Format("2006-01") != permit.month {
+		return reservation, errAIBudgetPaused
+	}
+	if err := ctx.Err(); err != nil {
+		return reservation, err
+	}
 	raw, latency, actualCost, err := a.transport.RoundTrip(ctx, body)
 	if err != nil {
 		cause := fmt.Errorf("mock Responses transport: %w", err)
-		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, actualCost, cause)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, permit, actualCost, cause)
 	}
 	result, err := DecodeMockResponse(raw, session, snapshot.Version, latency, actualCost)
 	if err != nil {
 		cause := fmt.Errorf("decode reserved mock Responses result: %w", err)
-		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, actualCost, cause)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, permit, actualCost, cause)
 	}
 	result.Usage.EstimatedMicroUSD, err = EstimateUsageCost(a.rateCard, result.Usage)
 	if err != nil {
 		cause := fmt.Errorf("estimate reserved mock usage: %w", err)
-		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD, cause)
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, permit, result.Usage.ActualMicroUSD, cause)
 	}
 	result.ReservationID = requestID
 	recordedAt := a.now()
@@ -294,9 +307,12 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if result.Usage.ActualMicroUSD > maxCost {
 		liabilityErr = a.budget.recordKnownAIUsageOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD)
 	}
-	if err := a.budget.recordValidatedAIUsage(ctx, receipt, result.Usage.ActualMicroUSD, recordedAt); err != nil {
+	if err := a.budget.recordAIReceipt(ctx, receipt, result.Usage.ActualMicroUSD, recordedAt, &permit); err != nil {
 		cause := fmt.Errorf("record reserved mock usage: %w", err)
-		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD, cause)
+		if result.Usage.ActualMicroUSD <= maxCost {
+			return reservation, errors.Join(cause, a.budget.retainAIDispatch(ctx, permit, false))
+		}
+		return reservation, a.retainUnknownOrReconcileKnownOverrun(ctx, permit, result.Usage.ActualMicroUSD, cause)
 	}
 	if err := a.budget.reconcileAIUsage(ctx, requestID, result.Usage.ActualMicroUSD, a.now()); err != nil {
 		if errors.Is(err, errAIUsageOverrun) {
@@ -321,7 +337,8 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	return result, nil
 }
 
-func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, requestID string, reservedCost, actualCost int64, cause error) error {
+func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, permit aiDispatchPermit, actualCost int64, cause error) error {
+	requestID, reservedCost := permit.id, permit.reserved
 	if reason := responsesUnquantifiedUsageReason(cause); reason != "" {
 		if err := a.budget.recordUnquantifiedAIUsage(ctx, requestID, reservedCost, reason); err != nil {
 			return errors.Join(cause, fmt.Errorf("preserve unquantified mock usage liability: %w", err))
@@ -329,7 +346,11 @@ func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, reque
 		return cause
 	}
 	if actualCost <= reservedCost {
-		return a.retainUnknown(ctx, requestID, cause)
+		// The caller may have timed out in transport. Give only the ledger
+		// write its own deadline. A failed commit keeps the permit consumed.
+		persistCtx, cancel := context.WithTimeout(context.Background(), aiBudgetFallbackPersistenceTimeout)
+		defer cancel()
+		return errors.Join(cause, a.budget.retainAIDispatch(persistCtx, permit, true))
 	}
 	liabilityErr := a.budget.recordKnownAIUsageOverrun(ctx, requestID, reservedCost, actualCost)
 	reconcileErr := a.budget.reconcileAIUsage(ctx, requestID, actualCost, a.now())
@@ -337,7 +358,7 @@ func (a Adapter) retainUnknownOrReconcileKnownOverrun(ctx context.Context, reque
 		return errors.Join(cause, fmt.Errorf("known mock usage overrun recorded; admission paused: %w", reconcileErr))
 	}
 	if reconcileErr != nil {
-		return a.retainUnknown(ctx, requestID, errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), fmt.Errorf("reconcile known mock usage overrun: %w", reconcileErr)))
+		return errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), fmt.Errorf("reconcile known mock usage overrun: %w", reconcileErr))
 	}
 	return errors.Join(cause, liabilityError("record known mock overrun liability", liabilityErr), errors.New("known mock usage exceeded the reserved maximum but the ledger reported no overrun"))
 }
@@ -358,13 +379,6 @@ func liabilityError(label string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("%s: %w", label, err)
-}
-
-func (a Adapter) retainUnknown(ctx context.Context, requestID string, cause error) error {
-	if err := a.budget.markAIUsageUnknown(ctx, requestID); err != nil {
-		return errors.Join(cause, fmt.Errorf("retain AI reservation after uncertain outcome: %w", err))
-	}
-	return cause
 }
 
 func buildResponsesRequest(session Session, snapshot Snapshot) ([]byte, error) {
