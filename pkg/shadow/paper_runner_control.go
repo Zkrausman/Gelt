@@ -63,6 +63,18 @@ func (s *Store) PaperOrderJournalPath(clientOrderID string) (string, error) {
 
 // LoadPaperRunnerControl reads the bounded, strict, durable paper safety state.
 func (s *Store) LoadPaperRunnerControl() (PaperRunnerControlState, error) {
+	return s.loadPaperRunnerControl(false)
+}
+
+// LoadCryptoReplayControl accepts only the exact control encoding produced by
+// SavePaperRunnerControl for disposable replays. In particular JSON null and
+// case aliases must never turn unknown flags into a clear boolean. Keep the
+// existing options reader's compatibility rules independent.
+func (s *Store) LoadCryptoReplayControl() (PaperRunnerControlState, error) {
+	return s.loadPaperRunnerControl(true)
+}
+
+func (s *Store) loadPaperRunnerControl(canonical bool) (PaperRunnerControlState, error) {
 	var zero PaperRunnerControlState
 	if s == nil || s.filePath == "" {
 		return zero, ErrPaperRunnerControl
@@ -76,7 +88,15 @@ func (s *Store) LoadPaperRunnerControl() (PaperRunnerControlState, error) {
 	if err != nil {
 		return zero, err
 	}
-	return decodePaperRunnerControl(data)
+	state, err := decodePaperRunnerControl(data)
+	if err != nil || !canonical {
+		return state, err
+	}
+	encoded, err := json.MarshalIndent(state, "", "  ")
+	if err != nil || !bytes.Equal(data, encoded) {
+		return zero, ErrPaperRunnerControl
+	}
+	return state, nil
 }
 
 // SavePaperRunnerControl atomically replaces valid state. Corrupt history is
