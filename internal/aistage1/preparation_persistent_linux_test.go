@@ -25,12 +25,7 @@ func temporaryParent(t *testing.T) persistentParent {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := privateEntry(dir, true)
-	var fs unix.Statfs_t
-	if err != nil || unix.Statfs(dir, &fs) != nil {
-		t.Fatal("cannot identify disposable parent")
-	}
-	return persistentParent{path: dir, uid: os.Geteuid(), device: st.Dev, inode: st.Ino, fsType: int64(fs.Type)}
+	return testParent(t, dir)
 }
 
 func requireRefused(t *testing.T, pin persistentParent) {

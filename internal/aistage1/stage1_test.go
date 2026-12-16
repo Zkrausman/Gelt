@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 var at = time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
@@ -28,9 +30,24 @@ const validBody = `{
   "output_tokens":80,"output_tokens_details":{"reasoning_tokens":40},"total_tokens":580}
 }`
 
-func testApproval(dir string) approval {
-	return approval{ownerApproved: true, hardCapVerified: true, project: "proj_fixture", stateDir: dir,
-		keySHA256: sha256.Sum256([]byte(sentinel)), requestSHA256: sha256.Sum256(smokeRequest()),
+// Only tests observe a temporary directory to construct a synthetic approval.
+func testParent(t *testing.T, dir string) persistentParent {
+	t.Helper()
+	st, err := privateEntry(dir, true)
+	var fs unix.Statfs_t
+	if err != nil || unix.Statfs(dir, &fs) != nil {
+		t.Fatal("cannot identify disposable parent")
+	}
+	return persistentParent{path: dir, uid: os.Geteuid(), device: st.Dev, inode: st.Ino, fsType: int64(fs.Type),
+		installation: sha256.Sum256([]byte("fixture installation"))}
+}
+
+func testApproval(t *testing.T, dir string) approval {
+	t.Helper()
+	return approval{ownerApproved: true, hardCapVerified: true, project: "proj_fixture", parent: testParent(t, dir),
+		inputEvidence: sha256.Sum256([]byte("fixture input")), rateEvidence: sha256.Sum256([]byte("fixture rates")),
+		ceilingEvidence: sha256.Sum256([]byte("fixture ceiling")),
+		keySHA256:       sha256.Sum256([]byte(sentinel)), requestSHA256: sha256.Sum256(smokeRequest()),
 		validFrom: at.Add(-time.Hour), expires: at.Add(time.Hour), hardLimit: totalLimit, verifiedInputBound: maxInputTokens}
 }
 
@@ -40,12 +57,13 @@ func fixture(t *testing.T) approval {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := testApproval(dir)
+	a := testApproval(t, dir)
 	id, err := prepare(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.ledgerID = id
+	a.reviewedScope = a.scope()
 	return a
 }
 
@@ -96,6 +114,7 @@ func TestSingleWireAttemptAndColdReceipt(t *testing.T) {
 	a := fixture(t)
 	a.priorLocal = 88_000_000
 	a.otherGross = 10_000_000
+	a.reviewedScope = a.scope()
 	l := openTestLedger(t, a)
 	calls := 0
 	rt := func(req *http.Request) (*http.Response, error) {
@@ -131,6 +150,13 @@ func TestGateAndAdmissionDenyBeforeWire(t *testing.T) {
 		t.Fatalf("production gate result=%+v err=%v", result, err)
 	}
 	for name, mutate := range map[string]func(*approval){
+		"missing input proof":       func(a *approval) { a.inputEvidence = [32]byte{} },
+		"missing rate proof":        func(a *approval) { a.rateEvidence = [32]byte{} },
+		"missing aggregate proof":   func(a *approval) { a.ceilingEvidence = [32]byte{} },
+		"missing installation":      func(a *approval) { a.parent.installation = [32]byte{} },
+		"missing parent device":     func(a *approval) { a.parent.device = 0 },
+		"missing parent inode":      func(a *approval) { a.parent.inode = 0 },
+		"missing filesystem":        func(a *approval) { a.parent.fsType = 0 },
 		"missing owner":             func(a *approval) { a.ownerApproved = false },
 		"missing provider proof":    func(a *approval) { a.hardCapVerified = false },
 		"above shared ceiling":      func(a *approval) { a.hardLimit = totalLimit + 1 },
@@ -143,15 +169,19 @@ func TestGateAndAdmissionDenyBeforeWire(t *testing.T) {
 		"missing pin":               func(a *approval) { a.ledgerID = [32]byte{} },
 		"missing project":           func(a *approval) { a.project = "" },
 		"spans month":               func(a *approval) { a.expires = at.AddDate(0, 1, 0) },
-		"untrusted location":        func(a *approval) { a.stateDir = "relative" },
+		"untrusted location":        func(a *approval) { a.parent.path = "relative" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := testApproval(t.TempDir())
+			dir, err := os.MkdirTemp(t.TempDir(), "private-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := testApproval(t, dir)
 			a.ledgerID = sha256.Sum256([]byte("fixture"))
-			dir := a.stateDir
 			mutate(&a)
+			a.reviewedScope = a.scope()
 			res, err := run(t.Context(), a, nil, nil, nil)
-			if err == nil || res.Attempts != 0 {
+			if (err != errProof && err != ErrDisabled) || res != (Result{Status: "disabled"}) {
 				t.Fatalf("result=%+v err=%v", res, err)
 			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
@@ -174,6 +204,7 @@ func TestGateAndAdmissionDenyBeforeWire(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a := fixture(t)
 			mutate(&a)
+			a.reviewedScope = a.scope()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			l := openTestLedger(t, a)
@@ -209,12 +240,14 @@ func TestWholeRequestAndDirectTransport(t *testing.T) {
 	for _, value := range []string{"", "with space", "x\r\nX-Other: y", "💰"} {
 		bad := a
 		bad.keySHA256 = sha256.Sum256([]byte(value))
+		bad.reviewedScope = bad.scope()
 		if _, err := prepareRequest(t.Context(), bad, body, value); err == nil {
 			t.Fatal("invalid credential syntax accepted")
 		}
 	}
 	for _, b := range [][]byte{append(bytes.Clone(body), ' '), bytes.Repeat([]byte(" "), maxRequestBytes+1), bytes.Replace(body, []byte("4096"), []byte("4097"), 1)} {
 		a.requestSHA256 = sha256.Sum256(b)
+		a.reviewedScope = a.scope()
 		if a.verify(b) == nil {
 			t.Fatal("accepted changed whole request")
 		}
@@ -563,4 +596,70 @@ func TestStage1PartialReasoningCannotSettle(t *testing.T) {
 		t.Fatalf("restart=%s", got)
 	}
 	checkState(t, openTestLedger(t, a), "unknown", campaignLimit, 0, 0, 0, 0)
+}
+
+func TestStage1ReviewedScope(t *testing.T) {
+	a := fixture(t)
+	// Independently calculated from a fixed synthetic set of terms. A
+	// change in units, date formatting or field order requires review.
+	vector := a
+	vector.parent.path, vector.parent.uid = "/fixture/private-parent", 1000
+	vector.parent.device, vector.parent.inode, vector.parent.fsType = 1, 2, unix.EXT4_SUPER_MAGIC
+	vector.ledgerID = sha256.Sum256([]byte("fixture ledger"))
+	if fmt.Sprintf("%x", vector.scope()) != "2c4f0a52624d5b0e2671d54648b97ee0f66c44a949b4c38e8ae11e4b11d2a48c" {
+		t.Fatal("unexpected release commitment")
+	}
+	for name, change := range map[string]func(*approval){
+		"missing seal":      func(b *approval) { b.reviewedScope = [32]byte{} },
+		"input evidence":    func(b *approval) { b.inputEvidence[0] ^= 1 },
+		"pricing evidence":  func(b *approval) { b.rateEvidence[0] ^= 1 },
+		"ceiling evidence":  func(b *approval) { b.ceilingEvidence[0] ^= 1 },
+		"verified tokens":   func(b *approval) { b.verifiedInputBound-- },
+		"month exposure":    func(b *approval) { b.priorLocal++ },
+		"other liabilities": func(b *approval) { b.otherGross++ },
+		"provider limit":    func(b *approval) { b.hardLimit-- },
+		"window":            func(b *approval) { b.expires = b.expires.Add(-time.Minute) },
+		"project":           func(b *approval) { b.project = "proj_other" },
+		"key":               func(b *approval) { b.keySHA256[0] ^= 1 },
+		"ledger":            func(b *approval) { b.ledgerID[0] ^= 1 },
+		"installation":      func(b *approval) { b.parent.installation[0] ^= 1 },
+		"parent":            func(b *approval) { b.parent.inode++ },
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := a
+			change(&b)
+			result, err := run(t.Context(), b, nil, nil, nil)
+			if err != errProof || result != (Result{Status: "disabled"}) {
+				t.Fatal("changed terms survived the original scope pin")
+			}
+		})
+	}
+}
+
+func TestStage1CostBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		input, output, expected int64
+		paused                  int
+	}{
+		{"at maximum", 50_000, 4096, 1_920_336, 0},
+		{"extra input", 50_001, 4096, 1_920_369, 1},
+		{"extra output", 50_000, 4097, 1_920_402, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fixture(t)
+			body := strings.NewReplacer(
+				`"input_tokens":500`, fmt.Sprintf(`"input_tokens":%d`, tc.input),
+				`"output_tokens":80`, fmt.Sprintf(`"output_tokens":%d`, tc.output),
+				`"total_tokens":580`, fmt.Sprintf(`"total_tokens":%d`, tc.input+tc.output),
+			).Replace(validBody)
+			r, err := simulate(t.Context(), a, func(*http.Request) (*http.Response, error) {
+				return okResponse(body), nil
+			})
+			if r.Attempts != 1 || (tc.paused == 0 && err != nil) || (tc.paused == 1 && err != errOverrun) {
+				t.Fatalf("unexpected accounting status %q: %v", r.Status, err)
+			}
+			checkState(t, openTestLedger(t, a), "settled", 0, tc.expected, 1, 0, tc.paused)
+		})
+	}
 }

@@ -37,7 +37,7 @@ func children(t *testing.T, a approval, actions ...string) []string {
 		c := &children[i]
 		c.action = action
 		cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.run=^TestStage1ProcessHelper$")
-		cmd.Dir = a.stateDir
+		cmd.Dir = a.parent.path
 		cmd.Env = []string{"GELT_STAGE1_TEST_LEDGER_ID=" + hex.EncodeToString(a.ledgerID[:]), "GELT_STAGE1_TEST_CHILD=" + action, "GOMAXPROCS=1", "GORACE=atexit_sleep_ms=0", "TMPDIR=" + os.TempDir()}
 		cmd.Stdin = reader
 		cmd.Stdout = &c.output
@@ -73,10 +73,11 @@ func TestStage1ProcessHelper(t *testing.T) {
 	if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 		t.Fatal(err)
 	}
-	a := testApproval(dir)
+	a := testApproval(t, dir)
 	if n, err := hex.Decode(a.ledgerID[:], []byte(os.Getenv("GELT_STAGE1_TEST_LEDGER_ID"))); err != nil || n != len(a.ledgerID) {
 		t.Fatal("invalid ledger pin")
 	}
+	a.reviewedScope = a.scope()
 	ctx := t.Context()
 	now := func() time.Time { return at }
 	switch action {
@@ -112,6 +113,7 @@ func TestStage1ProcessHelper(t *testing.T) {
 		if action == "later-month" {
 			a.validFrom = a.validFrom.AddDate(0, 1, 0)
 			a.expires = a.expires.AddDate(0, 1, 0)
+			a.reviewedScope = a.scope()
 		}
 		clock := func() time.Time {
 			ticks++
@@ -308,9 +310,9 @@ func TestStage1LedgerCannotRearm(t *testing.T) {
 	for _, scenario := range []string{"directory lost", "file lost", "empty file", "file copied", "restored in place", "stage symlink", "hard link", "parent permissions", "other ledger", "ledger nonce", "inconsistent history", "attempt marker lost", "approval changed"} {
 		t.Run(scenario, func(t *testing.T) {
 			a := fixture(t)
-			dir := filepath.Join(a.stateDir, "stage1")
-			file := filepath.Join(a.stateDir, ledgerFile)
-			root, err := os.OpenRoot(a.stateDir)
+			dir := filepath.Join(a.parent.path, "stage1")
+			file := filepath.Join(a.parent.path, ledgerFile)
+			root, err := os.OpenRoot(a.parent.path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -319,7 +321,7 @@ func TestStage1LedgerCannotRearm(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := prepare(t.Context(), a.stateDir); err == nil {
+			if _, err := prepare(t.Context(), a.parent.path); err == nil {
 				t.Fatal("reprovisioned existing state")
 			}
 			if got := children(t, a, "lose")[0]; got != "pending/1" {
@@ -353,16 +355,17 @@ func TestStage1LedgerCannotRearm(t *testing.T) {
 			case "parent permissions":
 				must(root.Chmod(".", 0755))
 			case "other ledger":
-				a.stateDir = fixture(t).stateDir
+				a.parent.path = fixture(t).parent.path
 			case "ledger nonce":
 				execSQL(t, openTestLedger(t, a), "UPDATE stage1_control SET ledger_nonce='unrelated'")
 			case "inconsistent history":
 				execSQL(t, openTestLedger(t, a), "DELETE FROM stage1_reservations")
 			case "attempt marker lost":
-				must(os.Rename(filepath.Join(a.stateDir, attemptFile), dir+".marker"))
+				must(os.Rename(filepath.Join(a.parent.path, attemptFile), dir+".marker"))
 			case "approval changed":
 				a.otherGross++
 			}
+			a.reviewedScope = a.scope()
 			res, err := run(t.Context(), a, nil, nil, nil)
 			if err != errDenied || res.Attempts != 0 {
 				t.Fatalf("rearm result=%+v err=%v", res, err)
@@ -371,7 +374,7 @@ func TestStage1LedgerCannotRearm(t *testing.T) {
 				if _, err := os.Lstat(file); !os.IsNotExist(err) {
 					t.Fatalf("database reconstructed: %v", err)
 				}
-				if _, err := prepare(t.Context(), a.stateDir); err == nil {
+				if _, err := prepare(t.Context(), a.parent.path); err == nil {
 					t.Fatal("rearmed attempted campaign")
 				}
 			}
@@ -442,7 +445,7 @@ func TestStage1BootstrapReadsCommittedFile(t *testing.T) {
 	}
 	// Keep the same device, inode, file length and SQLite change counter.
 	// A check against the writer's cached page can miss this substitution.
-	root, err := os.OpenRoot(a.stateDir)
+	root, err := os.OpenRoot(a.parent.path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,10 +535,10 @@ func TestStage1BootstrapAndReservationFailure(t *testing.T) {
 		t.Fatalf("incomplete rollback %v", err)
 	}
 	execSQL(t, l, "DROP TRIGGER fail_reserve")
-	if err := os.Rename(filepath.Join(a.stateDir, "stage1"), filepath.Join(a.stateDir, "old")); err != nil {
+	if err := os.Rename(filepath.Join(a.parent.path, "stage1"), filepath.Join(a.parent.path, "old")); err != nil {
 		t.Fatal(err)
 	}
-	fresh, err := prepare(t.Context(), a.stateDir)
+	fresh, err := prepare(t.Context(), a.parent.path)
 	if err != nil || fresh == a.ledgerID {
 		t.Fatalf("new bootstrap %v", err)
 	}
