@@ -874,6 +874,7 @@ func TestAIBudgetRestartProcess(t *testing.T) {
 		return
 	case "stop-before", "stop-consumed", "stop-in-flight", "stop-recorded", "in-flight", "race-a", "race-b",
 		"double-failure", "overrun-failure", "blocked", "allowed", "timeout", "exhausted", "observer", "overrun":
+	case "crypto-observe", "crypto-repeat", "crypto-halted", "crypto-stop-in-flight", "crypto-blocked", "race-crypto":
 	default:
 		t.Fatal("unrecognized restart fixture")
 	}
@@ -892,7 +893,6 @@ func TestAIBudgetRestartProcess(t *testing.T) {
 		t.Fatal("not the parent's synthetic restart database")
 	}
 	store := openAIBudgetStoreWithSafeURI(t, path, "rw")
-	adapter, session, snapshot, transport := restartAdapter(t, store)
 	var paused int
 	if err := store.db.QueryRow(`SELECT COALESCE((SELECT paused FROM ai_budget_admission_state WHERE singleton=1),-1)`).Scan(&paused); err != nil {
 		t.Fatal(err)
@@ -903,6 +903,11 @@ func TestAIBudgetRestartProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if strings.HasPrefix(action, "crypto-") || action == "race-crypto" {
+		runCryptoRestartChild(t, restartFixture{filepath.Dir(path), identity, store}, action, wait)
+		return
+	}
+	adapter, session, snapshot, transport := restartAdapter(t, store)
 	var observedID string
 	var observedAmount int64
 	if action == "observer" {
