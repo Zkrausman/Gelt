@@ -57,10 +57,18 @@ CREATE TABLE stage1_receipts (
 ) STRICT;`
 
 func (a approval) scope() [32]byte {
-	return sha256.Sum256(fmt.Appendf(nil, "%x|%s|%x|%x|%s|%s|%d|%d|%d|%d|%s|%d|%d",
+	// Use the same commitment at initial admission and after a cold restart.
+	// Keep the independently reviewed expected digest out of its own input.
+	p := a.parent
+	terms := fmt.Appendf(nil, "stage1/v2|%x|%s|%x|%x|%s|%s|%d|%d|%d|%d|%s|%d|%d",
 		a.ledgerID, a.project, a.keySHA256, a.requestSHA256, a.validFrom.UTC().Format(time.RFC3339Nano),
 		a.expires.UTC().Format(time.RFC3339Nano), a.hardLimit, a.priorLocal, a.otherGross,
-		a.verifiedInputBound, priceVersion, inputPrice, outputPrice))
+		a.verifiedInputBound, priceVersion, inputPrice, outputPrice)
+	terms = fmt.Appendf(terms, "|%d|%d|%d|%d|%d|%x|%x|%x",
+		maxInputTokens, maxOutputTokens, campaignLimit, monthlyLimit, totalLimit,
+		a.inputEvidence, a.rateEvidence, a.ceilingEvidence)
+	return sha256.Sum256(fmt.Appendf(terms, "|%x|%d|%d|%d|%d|%x",
+		sha256.Sum256([]byte(p.path)), p.uid, p.device, p.inode, p.fsType, p.installation))
 }
 
 func (l *ledger) validate(ctx context.Context) error {
@@ -92,7 +100,12 @@ func (l *ledger) validateTx(ctx context.Context, tx *sql.Tx) error {
 	if err != nil || generation != latest || generation != count {
 		return errDenied
 	}
-	dir := l.approval.stateDir
+	root, err := l.approval.parent.open()
+	if err != nil {
+		return errDenied
+	}
+	defer func() { _ = root.Close() }()
+	dir := l.approval.parent.path
 	id, err := ledgerIdentity(dir, nonce)
 	if err != nil || id != l.approval.ledgerID {
 		return errDenied

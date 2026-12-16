@@ -47,12 +47,16 @@ func privateRoot(dir string) (*os.Root, error) {
 // The release pins both a random ledger incarnation and its local Linux
 // filesystem identity. A new bootstrap can never satisfy an old approval.
 func ledgerLocation(dir string) (string, error) {
+	parent, err := privateEntry(dir, true)
+	if err != nil || parent.Mode&07777 != 0700 {
+		return "", errDenied
+	}
 	sub, err := privateEntry(filepath.Join(dir, "stage1"), true)
-	if err != nil {
-		return "", err
+	if err != nil || sub.Mode&07777 != 0700 || sub.Dev != parent.Dev {
+		return "", errDenied
 	}
 	file, err := privateEntry(filepath.Join(dir, ledgerFile), false)
-	if err != nil || file.Size == 0 {
+	if err != nil || file.Size == 0 || file.Mode&07777 != 0600 || file.Dev != sub.Dev {
 		return "", errDenied
 	}
 	return fmt.Sprintf("%s|%d:%d|%d:%d", dir, sub.Dev, sub.Ino, file.Dev, file.Ino), nil
@@ -226,15 +230,15 @@ func openLedger(ctx context.Context, a approval) (*ledger, error) {
 	if err := a.verify(smokeRequest()); err != nil {
 		return nil, err
 	}
-	root, err := privateRoot(a.stateDir)
+	root, err := a.parent.open()
 	if err != nil {
 		return nil, errDenied
 	}
 	defer func() { _ = root.Close() }()
-	if _, err := ledgerLocation(a.stateDir); err != nil {
+	if _, err := ledgerLocation(a.parent.path); err != nil {
 		return nil, errDenied
 	}
-	db, err := connect(a.stateDir)
+	db, err := connect(a.parent.path)
 	if err != nil {
 		return nil, errDenied
 	}
@@ -250,7 +254,7 @@ func openLedger(ctx context.Context, a approval) (*ledger, error) {
 // of an earlier database in place. Never delete it, including on rollback.
 // A crash after creation can strand a hold but cannot grant another attempt.
 func (l *ledger) sealAttempt() error {
-	root, err := privateRoot(l.approval.stateDir)
+	root, err := l.approval.parent.open()
 	if err != nil {
 		return errDenied
 	}

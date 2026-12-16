@@ -15,8 +15,10 @@ PR #278 uses a disposable ledger and fake exchange. The separate Stage 1
 command below owns the persistent campaign and direct Responses transport.
 The ordinary build disables provisioning and dispatch. [FLEET-474](FLEET-474.md)
 adds a separately built Linux command for one disposable offline preparation
-at a fixed private mount. The [FLEET-475 candidate](FLEET-475.md) has
-no persistent target. All builds keep dispatch disabled. None authorizes
+at a fixed private mount. [FLEET-475](FLEET-475.md) added durable bootstrap
+checks. [FLEET-477](FLEET-477.md) pins the selected path by SHA-256, UID
+and filesystem policy while withholding the host and directory identity.
+All builds keep dispatch disabled. None authorizes
 production provisioning, credentials, paid calls, shadow runtime, broker
 access or orders.
 
@@ -172,12 +174,13 @@ the synthetic command.
 | Invocation | Result in the ordinary build | Exit |
 | --- | --- | --- |
 | `gelt-ai-stage1` | Disabled, zero transport attempts, provider hard cap unverified | 0 |
+| `gelt-ai-stage1 --check-offline` | FLEET-477 checks the exact request and reports the selected target policy and conditional cost without reading the host or ledger | 0 on success |
 | `gelt-ai-stage1 --prepare-ledger` | No preparation target in this build | 2 |
 | `gelt-ai-stage1 --provider-smoke` | Missing reviewed dispatch authority | 2 |
 | Combined, repeated or unrecognized arguments | Fixed usage text without echoing input | 2 |
 
-Only a reviewed source change can name a private Linux ledger directory for
-provisioning. That operation requires empty dispatch authority. It creates
+Only a reviewed source change can supply the actual Linux directory and
+installation pins for provisioning. That operation requires empty dispatch authority. It creates
 the directory's `stage1` child and database exclusively and returns a digest
 binding a random ledger nonce to the location, device and inode identities.
 A separate dispatch release must pin that digest. Ordinary opens use SQLite
@@ -215,6 +218,9 @@ and [pricing reference](https://developers.openai.com/api/docs/pricing).
 Checked integer arithmetic gives `50,000 × 33 + 4,096 × 66 = 1,920,336`
 micro-USD. The entire $2 campaign is reserved. The byte limit and this
 calculation establish neither the actual input count nor a billed ceiling.
+The offline check reports those assumptions and the required hold. It performs
+no reservation. Admission also requires independently reviewed input, price
+and aggregate exposure evidence bound to the release, ledger and UTC window.
 All persisted amounts describe conservative exposure. No invoice amount is
 inferred from token usage.
 
@@ -258,9 +264,11 @@ inferred from token usage.
 The [FLEET-474 offline build](FLEET-474.md) can produce only disposable
 verification evidence. Never use that mount, nonce or digest for a dispatch
 release. [FLEET-475](FLEET-475.md) checks the bootstrap sync sequence
-on disposable state. Its public command has no selected parent or UID.
-A persistent target needs a separate reviewed source change,
-exclusive offline provisioning and its own verified receipt. A subsequent
+on disposable state. [FLEET-477](FLEET-477.md) commits to the selected
+absolute path, UID 1000 and local ext4 separately from the paper runner.
+The parent must be established and verified before a reviewed source
+change can supply its identity. Actual provisioning requires separate
+authorization, exclusive custody and an independently verified receipt. A subsequent
 dispatch release must independently pin that persistent identity and pass
 the gates below. FLEET-458 remains owner-only.
 

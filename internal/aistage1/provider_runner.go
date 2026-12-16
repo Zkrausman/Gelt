@@ -12,6 +12,7 @@ import (
 // Result counts calls to RoundTrip. BackstopVerified describes the approved
 // window at this attempt's admission. Recovery and denial never attest it.
 type Result struct {
+	*OfflineCheck
 	Status           string `json:"status"`
 	BackstopVerified bool   `json:"provider_hard_cap_verified"`
 	Attempts         int    `json:"transport_attempts"`
@@ -25,7 +26,11 @@ func Run(ctx context.Context) (Result, error) {
 	if preparationOnly {
 		return Result{Status: "disabled"}, ErrDisabled
 	}
-	return run(ctx, reviewedApproval(), time.Now, func() string { return os.Getenv("OPENAI_API_KEY") }, directTransport)
+	a := reviewedApproval()
+	if a.verify(smokeRequest()) != nil || a.parent != reviewedParent() || !a.parent.selected() {
+		return Result{Status: "disabled"}, ErrDisabled
+	}
+	return run(ctx, a, time.Now, func() string { return os.Getenv("OPENAI_API_KEY") }, directTransport)
 }
 
 func run(ctx context.Context, a approval, now func() time.Time, credential func() string, transport func() http.RoundTripper) (Result, error) {

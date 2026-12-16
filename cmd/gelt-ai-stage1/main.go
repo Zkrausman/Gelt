@@ -20,12 +20,14 @@ func run(ctx context.Context, stdout, stderr io.Writer, args []string) int {
 	var err error
 	switch {
 	case len(args) == 0:
+	case len(args) == 1 && args[0] == "--check-offline":
+		result, err = aistage1.CheckOffline()
 	case len(args) == 1 && args[0] == "--provider-smoke":
 		result, err = aistage1.Run(ctx)
 	case len(args) == 1 && args[0] == "--prepare-ledger":
 		result, err = aistage1.Prepare(ctx)
 	default:
-		_, _ = fmt.Fprintln(stderr, "usage: gelt-ai-stage1 [--provider-smoke | --prepare-ledger]")
+		_, _ = fmt.Fprintln(stderr, "usage: gelt-ai-stage1 [--check-offline | --provider-smoke | --prepare-ledger]")
 		return 2
 	}
 	if json.NewEncoder(stdout).Encode(result) != nil {
