@@ -37,14 +37,16 @@ const (
 		slot_end INTEGER PRIMARY KEY CHECK (slot_end > 0 AND slot_end % 300 = 0),
 		receipt TEXT NOT NULL
 	) STRICT;`
-	// Reservations can change status, but cannot disappear. Even a lost
-	// hold with no settled amount must keep the observer blocked.
+	// Even a separate budget writer pointed at this database must not
+	// acquire a hold or dispatch permit. Retain the monotone counters as
+	// independent evidence of earlier contamination, including lost rows.
+	shadowNoReserve = `CREATE TRIGGER observer_no_reserve BEFORE INSERT ON ai_budget_reservations BEGIN
+			SELECT RAISE(ABORT, 'observer only');
+		END`
 	shadowReservation = `CREATE TRIGGER shadow_reservation AFTER INSERT ON ai_budget_reservations BEGIN
 			UPDATE crypto_stage2 SET reservations=reservations+1 WHERE singleton=1;
 		END`
-	// Keep a second monotone record in the original settlement transaction,
-	// even for crash recovery followed by duplicate suppression. Decreases
-	// cannot restore headroom. Only this single-month DB has these triggers.
+	// A decrease cannot erase a previous spend increase.
 	shadowSettlement = `CREATE TRIGGER shadow_settlement AFTER UPDATE OF spent_microusd ON ai_monthly_budget
 		WHEN NEW.spent_microusd > OLD.spent_microusd BEGIN
 			UPDATE crypto_stage2 SET settled_floor=settled_floor+(NEW.spent_microusd-OLD.spent_microusd)
@@ -138,16 +140,20 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 	})
 }
 
-func initShadowLedger(ctx context.Context, s *BudgetStore, a shadowApproval, id string) error {
+func initShadowLedger(ctx context.Context, s *BudgetStore, a observerApproval, id string) error {
 	tx, err := s.beginBudgetWrite(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, ddl := range []string{shadowSchema, shadowReservation, shadowSettlement} {
+	for _, ddl := range []string{shadowSchema, shadowReservation, shadowSettlement, shadowNoReserve} {
 		if _, err = tx.ExecContext(ctx, ddl); err != nil {
 			return err
 		}
+	}
+	schema, err := observerSchemaHash(ctx, tx)
+	if err != nil || fmt.Sprintf("%x", schema) != observerSchemaSHA {
+		return errCryptoControl
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO ai_monthly_budget VALUES (?,0,0)", a.Month); err != nil {
 		return err
@@ -159,8 +165,8 @@ func initShadowLedger(ctx context.Context, s *BudgetStore, a shadowApproval, id 
 }
 
 // Never migrate or create on reopen. Check the campaign and file binding
-// before attempting even the recovery transaction on a preexisting DB.
-func (c cryptoShadowCommand) openLedger(ctx context.Context, a shadowApproval) (*BudgetStore, error) {
+// before attempting even a pending-marker write on a preexisting DB.
+func (c cryptoShadowCommand) openLedger(ctx context.Context, a observerApproval) (*BudgetStore, error) {
 	path := filepath.Join(c.root, shadowDB)
 	id, err := shadowFileID(path)
 	if err != nil {
@@ -193,7 +199,7 @@ func (c cryptoShadowCommand) openLedger(ctx context.Context, a shadowApproval) (
 	return &BudgetStore{db: db, aiBudgetAdmission: aiBudgetAdmissionGuardForDSN(dsn)}, nil
 }
 
-func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadowApproval, d *shadowReceipt, publish bool) error {
+func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a observerApproval, d *shadowReceipt, publish bool) error {
 	if !shadowPrivateRoot(c.root) {
 		return errCryptoControl
 	}
@@ -212,15 +218,8 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 			control.HighWaterEquityUSD != a.equity() || control.DayStartEquityUSD != a.equity() {
 			return errCryptoControl
 		}
-		s, err := c.openLedger(ctx, a)
-		if err != nil {
-			return err
-		}
-		err = s.withSettledCryptoBudget(ctx, at, func(tx *sql.Tx, spent int64) error {
-			if !a.room(spent) {
-				return errCryptoBudget
-			}
-			repeat, err := checkShadowSlot(ctx, tx, a, d.SlotEnd, at, a.Prior+spent)
+		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
+			repeat, err := checkShadowSlot(ctx, tx, a, d.SlotEnd, at)
 			if err != nil {
 				return err
 			}
@@ -263,52 +262,47 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 				return nil
 			}
 			d.Admitted = now
-			d.LocalGross = a.Prior + spent
-			d.Headroom = cryptoHeadroom(a.Limit, a.Other, d.LocalGross)
+			d.KnownLocal, d.Incremental, d.External = a.Prior, a.Incremental, a.External
 			return appendShadowReceipt(ctx, tx, *d)
 		})
-		if closeErr := s.Close(); closeErr != nil {
-			return errCryptoControl
-		}
-		return err
 	})
 }
 
 // The broker reports known contradictions before any later error. Ordinary
 // unavailability withholds this observation but permits a future check.
 // An interruption before resolution or a contradiction leaves a durable block.
-func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRunner, a shadowApproval) error {
+func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRunner, a observerApproval) error {
 	if !shadowPrivateRoot(c.root) {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
-		s, err := c.openLedger(ctx, a)
-		if err != nil {
-			return err
+		approved, err := c.approval(c.now().UTC())
+		if err != nil || approved != a {
+			return errShadowApproval
 		}
-		result, err := s.db.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=0
-			WHERE singleton=1 AND approval=? AND account_pending=1`, a.digest())
-		if closeErr := s.Close(); err != nil || closeErr != nil || requireOneAIReservation(result) != nil {
-			return errCryptoControl
-		}
-		return nil
+		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
+			result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=0
+				WHERE singleton=1 AND approval=? AND account_pending=1`, a.digest())
+			if err != nil || requireOneAIReservation(result) != nil {
+				return errCryptoControl
+			}
+			return nil
+		})
 	})
 }
 
-func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot, at time.Time, gross int64) (bool, error) {
-	var last, floor int64
-	var intact bool
+func checkShadowSlot(ctx context.Context, tx *sql.Tx, a observerApproval, slot, at time.Time) (bool, error) {
+	var last int64
 	var binding []byte
 	var raw string
-	if err := tx.QueryRowContext(ctx, `SELECT last_slot,settled_floor,last_hash,coalesce(o.receipt,''),
-		reservations=(SELECT count(*) FROM ai_budget_reservations)
+	if err := tx.QueryRowContext(ctx, `SELECT last_slot,last_hash,coalesce(o.receipt,'')
 		FROM crypto_stage2 s LEFT JOIN crypto_observations o ON o.slot_end=s.last_slot
 		WHERE singleton=1 AND account_pending=0 AND approval=? AND observations=(SELECT count(*) FROM crypto_observations)
-		AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last, &floor, &binding, &raw, &intact); err != nil {
+		AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last, &binding, &raw); err != nil {
 		return false, errCryptoControl
 	}
-	if !intact || floor != gross-a.Prior {
-		return false, errCryptoBudget
+	if !a.inWindow(slot) {
+		return false, errCryptoInput
 	}
 	// A count and a cursor alone cannot prove the last paired receipt
 	// survived. Check the bytes bound by the original admission commit.
@@ -321,10 +315,9 @@ func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot, at
 			receipt.Admitted.After(at) || !freshCryptoInput(receipt.SlotEnd, receipt.Admitted, shadowMaxAge) {
 			return false, errCryptoControl
 		}
-		// A self-consistent ledger can still have lost settled rows.
-		// The last admitted gross is a durable lower bound for this month.
-		if gross < receipt.LocalGross || receipt.LocalGross < a.Prior ||
-			receipt.Headroom != cryptoHeadroom(a.Limit, a.Other, receipt.LocalGross) {
+		canonical, err := json.Marshal(receipt)
+		if err != nil || string(canonical) != raw || !a.inWindow(receipt.SlotEnd) ||
+			receipt.KnownLocal != a.Prior || receipt.Incremental != 0 || receipt.External != "unknown" {
 			return false, errCryptoBudget
 		}
 	}

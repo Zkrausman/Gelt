@@ -18,29 +18,18 @@ import (
 )
 
 func TestCryptoShadowLedger(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		other, local int64
-		ok           bool
-	}{
-		{"one micro remaining", 10_000_000, 88_999_999, true},
-		{"local cutoff", 0, 89_000_000, false},
-		{"external cutoff", 10_000_001, 88_999_999, false},
-		{"over local", 0, 89_000_001, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, local := range []int64{3_135, 89_999_999, 90_000_000, 100_000_000} {
+		t.Run(fmt.Sprint(local), func(t *testing.T) {
 			f := newShadowFixture(t, t.TempDir())
-			f.approvalRecord.Other = tc.other
+			f.approvalRecord.Prior = local
 			f.save(t)
-			f.command(t, "--prepare", 0, "prepared", 0)
-			seedSettledAIBudgetAmount(t, f.ledger(t), "synthetic", tc.local, restartAt)
-			if tc.ok {
-				f.command(t, "--paper-observe", 0, "observed", 3)
-				f.count(t, 1)
-			} else {
-				f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
-				f.count(t, 0)
+			if local >= 90_000_000 {
+				f.command(t, "--prepare", 1, "approval_unavailable", 0)
+				return
 			}
+			f.command(t, "--prepare", 0, "prepared", 0)
+			f.command(t, "--paper-observe", 0, "observed", 3)
+			f.count(t, 1)
 		})
 	}
 	for _, scenario := range []string{"unknown", "pause", "lost admission", "inconsistent", "floor mismatch", "unquantified", "overrun", "held mid-read", "pause mid-read"} {
@@ -62,6 +51,7 @@ func TestCryptoShadowLedger(t *testing.T) {
 				case "floor mismatch":
 					_, err = s.db.Exec("UPDATE crypto_stage2 SET settled_floor=1")
 				default:
+					defer contaminateObserver(t, s)()
 					if err := s.reserveAIUsage(ctx, "mock", 2, restartAt); err != nil {
 						t.Fatal(err)
 					}
@@ -80,7 +70,7 @@ func TestCryptoShadowLedger(t *testing.T) {
 			}
 			if strings.HasSuffix(scenario, "mid-read") {
 				f.feed.afterBTC = change
-				f.command(t, "--paper-observe", 1, "budget_unavailable", 3)
+				f.command(t, "--paper-observe", 1, "budget_unavailable", 2)
 			} else {
 				change()
 			}
@@ -91,14 +81,16 @@ func TestCryptoShadowLedger(t *testing.T) {
 	}
 }
 
-func TestCryptoShadowReconcileBeforeDuplicate(t *testing.T) {
+func TestCryptoShadowNeverSettlesOnDuplicate(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.command(t, "--prepare", 0, "prepared", 0)
 	f.command(t, "--paper-observe", 0, "observed", 3)
 	s := f.ledger(t)
 	ctx := t.Context()
 	at := restartAt.Add(time.Second)
+	restore := contaminateObserver(t, s)
 	p, err := s.reserveAIDispatch(ctx, "interrupted", 20, at, graderSnapshot(at))
+	restore()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +102,12 @@ func TestCryptoShadowReconcileBeforeDuplicate(t *testing.T) {
 	if err := s.recordAIReceipt(ctx, receipt, 7, at, &p); err != nil {
 		t.Fatal(err)
 	}
-	f.command(t, "--paper-observe", 0, "already_recorded", 0)
-	f.command(t, "--paper-observe", 0, "already_recorded", 0)
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
 	var spent, held, settled int
 	if err := s.db.QueryRow(`SELECT spent_microusd,reserved_microusd,
-		 (SELECT count(*) FROM ai_budget_dispatches WHERE phase='settled') FROM ai_monthly_budget`).Scan(&spent, &held, &settled); err != nil || spent != 7 || held != 0 || settled != 1 {
-		t.Fatal("incorrect recovery", err)
+		 (SELECT count(*) FROM ai_budget_dispatches WHERE phase='settled') FROM ai_monthly_budget`).Scan(&spent, &held, &settled); err != nil || spent != 0 || held != 20 || settled != 0 {
+		t.Fatal("observer settled a consumed receipt", err)
 	}
 	loseShadowSettlements(t, s)
 	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
@@ -125,7 +117,7 @@ func TestCryptoShadowReconcileBeforeDuplicate(t *testing.T) {
 func TestCryptoShadowStateRefusals(t *testing.T) {
 	for _, scenario := range []string{
 		"missing ledger", "lost history", "lost settlement guard", "changed settlement guard",
-		"lost reservation guard", "changed reservation guard", "partial write",
+		"lost reservation guard", "changed reservation guard", "untrusted trigger",
 		"policy changed", "revoked mid-read", "symlink", "replacement", "unknown latch", "stale month",
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -159,10 +151,9 @@ func TestCryptoShadowStateRefusals(t *testing.T) {
 					_, err = s.db.Exec(`CREATE TRIGGER shadow_settlement AFTER UPDATE ON ai_monthly_budget
 						BEGIN SELECT 1; END`)
 				}
-			case "partial write":
+			case "untrusted trigger":
 				_, err = f.ledger(t).db.Exec(`CREATE TRIGGER interrupt BEFORE INSERT ON crypto_observations
 					BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`)
-				reads = 3
 			case "policy changed":
 				f.approvalRecord.Prior++
 				f.save(t)
@@ -382,8 +373,11 @@ func TestCryptoShadowLostLiability(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.command(t, "--prepare", 0, "prepared", 0)
 	s := f.ledger(t)
-	seedSettledAIBudgetAmount(t, s, "synthetic", 55, restartAt)
 	f.command(t, "--paper-observe", 0, "observed", 3)
+	restore := contaminateObserver(t, s)
+	seedSettledAIBudgetAmount(t, s, "synthetic", 55, restartAt)
+	restore()
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
 	loseShadowSettlements(t, s)
 	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
 	f.clock(f.at.Add(cryptoStep))
@@ -440,9 +434,13 @@ func TestCryptoShadowSettlementLostDuringCollection(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.command(t, "--prepare", 0, "prepared", 0)
 	s := f.ledger(t)
-	seedSettledAIBudgetAmount(t, s, "first", 55, restartAt)
-	f.feed.afterBTC = func() { loseShadowSettlements(t, s) }
-	f.command(t, "--paper-observe", 1, "budget_unavailable", 3)
+	f.feed.afterBTC = func() {
+		restore := contaminateObserver(t, s)
+		seedSettledAIBudgetAmount(t, s, "first", 55, restartAt)
+		restore()
+		loseShadowSettlements(t, s)
+	}
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 2)
 	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
 	f.count(t, 0)
 }
@@ -492,9 +490,11 @@ func TestCryptoShadowLostUnresolvedHold(t *testing.T) {
 	f.command(t, "--prepare", 0, "prepared", 0)
 	f.command(t, "--paper-observe", 0, "observed", 3)
 	s := f.ledger(t)
+	restore := contaminateObserver(t, s)
 	if err := s.reserveAIUsage(t.Context(), "missing", 7, restartAt); err != nil {
 		t.Fatal(err)
 	}
+	restore()
 	if err := s.markAIUsageUnknown(t.Context(), "missing"); err != nil {
 		t.Fatal(err)
 	}

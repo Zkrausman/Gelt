@@ -28,6 +28,7 @@ var errShadowApproval = errors.New("missing or invalid paper shadow approval")
 // accepts no endpoint, state path, credential, clock or transport flags.
 type cryptoShadowCommand struct {
 	root, approvalPath, revision string
+	checkRelease                 func(string) bool
 	now                          func() time.Time
 	account                      func(context.Context, string, broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error)
 	bars                         func(broker.CryptoShadowGuard) cryptoBarReader
@@ -38,7 +39,7 @@ type cryptoShadowCommand struct {
 func CryptoShadowMain(args []string, out io.Writer) int {
 	cmd := cryptoShadowCommand{
 		root: shadowStateRoot, approvalPath: shadowApprovalPath, revision: shadowRevision(),
-		now: time.Now, account: readShadowAccount,
+		checkRelease: observerRelease, now: time.Now, account: readShadowAccount,
 		bars: func(g broker.CryptoShadowGuard) cryptoBarReader { return g.ReadCryptoBars },
 	}
 	return cmd.execute(args, out)
@@ -142,8 +143,9 @@ func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
 // Retain a private receipt in the same commit as the monotone decision.
 // A crash after commit may lose stdout. A later invocation never republishes.
 type shadowReceipt struct {
-	LocalGross  int64       `json:"local_gross_microusd"`
-	Headroom    int64       `json:"headroom_microusd"`
+	KnownLocal  int64       `json:"known_local_microusd"`
+	Incremental int64       `json:"incremental_spend_microusd"`
+	External    string      `json:"external_exposure"`
 	Revision    string      `json:"revision"`
 	SlotEnd     time.Time   `json:"slot_end_utc"`
 	Started     time.Time   `json:"started_utc"`
@@ -179,8 +181,8 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 		return zero, err
 	}
 	receipt := shadowReceipt{Revision: c.revision, Started: start, SlotEnd: start.Truncate(cryptoStep)}
-	// Resolve an interrupted usage receipt and reject duplicates or a halt
-	// before opening the credential files or attempting any observation.
+	// Never recover AI receipts. Even a fully recorded liability or a
+	// duplicate must pass the zero-activity check before credential access.
 	if err := c.admit(ctx, r, a, &receipt, false); err != nil {
 		return zero, err
 	}
@@ -202,8 +204,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 				!freshCryptoInput(receipt.SlotEnd, now, shadowMaxAge) {
 				return errCryptoInput
 			}
-			_, err = r.readyControl()
-			return err
+			return c.checkRead(readCtx, r, a)
 		},
 		AccountID: a.Account, Equity: a.Equity,
 	}
