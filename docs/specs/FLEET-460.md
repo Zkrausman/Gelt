@@ -1,0 +1,273 @@
+---
+type: Specification
+title: FLEET-460 BTC and ETH paper shadow supervision
+created: 2026-12-17
+status: offline-readiness-candidate
+execution_enabled: false
+---
+
+# FLEET-460 paper shadow observer
+
+The Linux command records one BTC/USD and ETH/USD observation on the last
+completed five-minute UTC slot. The [owner runbook](../../deploy/crypto-shadow-operations.md)
+covers the static timer, custody, authorization, evidence and rollback.
+The operation is observation only. It has no signal, options session filter,
+OPRA dependency, order route, model transport or automatic clearance.
+
+## Evidence boundary
+
+Base `71d2bb6ce6b5e609999926b4d6f65e02ba9db304` includes the
+[offline replay](FLEET-480.md), [crypto reader](FLEET-459.md#crypto)
+and [same-month budget recovery](Offline-OpenAI-Advisory-Budget-Boundary.md#fleet-466-same-month-recovery-for-the-shared-ai-budget-2026-12-14).
+The coordinator reported completion of the Stage 1 smoke. Stage 2 needs
+separate approval.
+The [Stage 1 campaign](FLEET-477.md) and its marker remain outside
+this state directory, command, service identity and recovery path.
+
+[PR 281](https://github.com/Zkrausman/Gelt/pull/281) records two completed
+bars per pair for 01:50–02:00 UTC on December 15. The BTC and ETH reads
+finished at ages 96.569375211 and 101.131593851 seconds. Those individual
+public reads establish neither availability at 30 seconds nor account
+access, continuing entitlement, absence of charges or a 24/7 soak.
+
+[FLEET-467](https://linear.app/geltagentictrading/issue/FLEET-467/owner-gate-approve-stage-2-247-btcusd-and-ethusd-paper-soak)
+requires FLEET-458 Done and the merged FLEET-460 readiness build with
+independent Astra review and green CI. Zack must separately authorize
+Stage 2 before activation. FLEET-460 stays open until the genuine paper
+soak is verified with complete UTC receipts, current rights and costs,
+real restart evidence and independently verified external coverage.
+The dependency change grants no operational authority.
+
+## One bounded invocation
+
+* With no valid action the command exits 2. `--prepare` creates the
+  independent Stage 2 ledger and durable control once. It requires the
+  exact clean build, owner record, private empty state root and current
+  approved window. It never reads account credentials. `--kill-switch`
+  persists an operator halt using the process lock even without approval,
+  working budget or market access. No action clears a halt.
+* `--paper-observe` first checks the owner record and the canonical M18
+  control under the process lock. An uninitialized control, unknown latch,
+  breaker, reconciliation intent, mismatched identity or changed baseline
+  blocks admission. On reopen SQLite uses `mode=rw` and one connection,
+  checks the database identity and approval commitment, and never migrates
+  or initializes missing records.
+* Before network reads and again at commit, settle only a consumed,
+  receipt-bound, consistent known liability for the original UTC month.
+  Check all holds, pause rows, receipt bindings and gross totals under
+  the SQLite writer lock. An unknown, missing, unquantified or overrun
+  liability blocks even a duplicate. An interrupted receipt can settle
+  without granting a fresh permit. A Stage 2 trigger adds each increase
+  in monthly spend to an independent `settled_floor` in the settlement
+  transaction. A second trigger counts every new reservation, including
+  holds with no settled spend. Reopen verifies both trigger definitions.
+  Both admission checks require agreement with the surviving reservation
+  count and verified Stage 2 spend, including before the first observation
+  and after recovering a duplicate. A decrease in reported spend cannot
+  lower the floor. Recovery never calls a model.
+* Let `L` be settled Stage 2 gross plus the reviewed upper bound for prior
+  local exposure, and `O` the independent outside bound. Require positive
+  remaining room under both `90,000,000 - L` and `limit - O - L`, in
+  integer micro-USD, with `0 < limit <= 100,000,000`. Bound operands before
+  arithmetic. No fee, credit, future discount or zero baseline is inferred.
+  The record covers a closed set of liabilities for the whole interval,
+  including enforcement lag. The command cannot establish external truth.
+  A verified backstop and exclusive custody remain independent gates.
+* Before the first account read, commit an `account_pending` marker in
+  Stage 2. A pending check blocks new invocations and paired commits.
+  A completed check without a contradiction clears it. Transient input
+  errors still withhold this slot. An interrupted check or a contradiction
+  leaves a durable block even if the separate lockout write never completes.
+  There is no automatic or command-line reset.
+* Release the operator lock for input reads. Accept only the exact HTTPS
+  paper origin with optional `/v2` and trailing slash, and fixed, direct
+  GETs to `/v2/account`, [open orders](https://docs.alpaca.markets/us/reference/getallorders-1)
+  without an asset filter and `/v2/positions`. One open order is enough to
+  block. Require two explicit empty arrays and a matching active, unblocked
+  USD account with unchanged positive equity. Confirmed exposure or a
+  baseline contradiction latches a reconciliation lockout. Once the
+  account JSON is structurally unambiguous, check each valid identity,
+  status, currency, equity and block flag independently. An explicit EUR
+  currency still contradicts the baseline if buying power is missing.
+  Incomplete evidence without a contradiction blocks this observation
+  and permits a new check on a later slot. No partial snapshot is returned.
+  Cap the read deadline at approval expiry and check authority and
+  durable lockout before every GET, including subsequent pages. Missing or
+  malformed evidence withholds the observation. The options account reader
+  retains its approval-level requirement. Credentials never go to data GETs.
+* Request exactly one historical US bar per pair through the existing
+  public reader. Require valid decimals and chronology, one terminal page,
+  identical UTC end, no clock reversal and age at most 120 seconds through
+  admission. The guard and bar reader share one checked clock. Each
+  transport check must fall between bar request start and body receipt.
+  A cycle has an 80-second context. The service bounds process
+  startup at 95 seconds and stop at 10 seconds, including a stuck lock.
+  A static UTC timer triggers at 30 seconds past each boundary without
+  boot enablement, catch-up or in-process retries.
+* Under the process lock recheck control, approval, liabilities and cursor.
+  Refresh the unchanged flat baseline only from the completed read. This
+  control write can survive an interrupted database commit. It grants
+  no decision. Both exact closes, timing, local gross and headroom commit
+  together with the cursor and latest receipt hash in a single SQLite
+  transaction. Reject a future admission timestamp or a decrease in local
+  gross against the latest receipt before suppressing a duplicate or
+  advancing the cursor. Publishing succeeds only after commit.
+  The same slot, even with revised prices,
+  exits 0 as `already_recorded` only after the final authority, context
+  and time checks. It never publishes a second observation. A successful
+  observation, preparation or halt also exits 0. A blocked action exits 1
+  with an allowlisted reason. Inspect the database after lost output.
+
+The design assumes an intact private directory, stable local filesystem,
+cooperating locks, trusted time, exclusion of independent paper writers and
+unchanged private evidence. It cannot detect privileged replacement,
+whole-filesystem rollback, forged owner assertions or external changes
+between sequential GETs. It does not cross an approval or month boundary.
+
+## Changed files
+
+| Paths | Change |
+| --- | --- |
+| `cmd/gelt-crypto-shadow/main_linux.go` | Fixed Linux entry point |
+| `pkg/ai/crypto_shadow_linux.go`, `crypto_shadow_approval_linux.go`, `crypto_shadow_state_linux.go` | Command, reviewed scope, persistent admission and receipts |
+| `pkg/ai/crypto_budget.go`, `crypto_runner.go` | Shared budget, validation and latch helpers with the sealed replay |
+| `pkg/broker/alpaca_paper_account.go`, `alpaca_crypto_shadow.go` | Bounded paper account and empty-exposure reads, per-request approval |
+| `pkg/ai/crypto_shadow_linux_test.go`, `crypto_shadow_restart_linux_test.go`, `pkg/broker/alpaca_crypto_shadow_test.go` | Fake transports, disposable command tests and independent process races |
+| `deploy/gelt-crypto-shadow.service`, `deploy/gelt-crypto-shadow.timer`, `deploy/crypto-shadow-operations.md` | Static supervisor and owner procedure |
+| `docs/specs/FLEET-460.md` | Scope, constraints and verification |
+
+## Offline verification
+
+From the checkout root on Linux with private disk scratch, Go 1.26.12,
+offline modules, an empty credential environment and isolated networking,
+run the following serially. Only the existing TLS fixture uses loopback.
+
+```sh
+packages='./cmd/gelt-crypto-shadow ./pkg/ai ./pkg/broker ./pkg/shadow'
+cases='^Test(CryptoShadow|CryptoRunner|BudgetStoreExportsOnlyClose|AIBudgetSameMonthRecovery|AIBudgetRestartConsistency|MarketSpotEvidence|MarketReceiptsAreIndependentSnapshots|PaperRunnerControl|WithPaperRunnerLockSerializesStores|PaperAccountReader|PaperPositionReader|MarketCrypto|MarketBars|MarketPagesCancellation|MarketReceiptAtBodyCompletion)'
+go test -race -p 2 -parallel 1 -count=1 -run "$cases" $packages
+go vet -p 2 $packages
+CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=true -o "$OUT/gelt-crypto-shadow" ./cmd/gelt-crypto-shadow
+git diff --check 71d2bb6ce6b5e609999926b4d6f65e02ba9db304 HEAD
+```
+
+At implementation commit `0c65f296a088699ac94c4f9757d3447703e16a59`,
+293 focused race cases and subtests passed, with no skips. Focused vet,
+changed-line golangci-lint, build, diff checks and offline
+`systemd-analyze verify` against a disposable root passed. The ordinary
+binary refused missing approval, preparation without approval and invalid
+mode. A separate private build-time overlay replaced only clock and HTTP
+transport for end-to-end rehearsal. It validated 1,440 simulated GETs,
+288 consecutive paired slots crossing UTC midnight, duplicate starts,
+restart, the durable stop and ledger integrity. Tracing each command and
+its descendants showed no network syscalls. No reservations or dispatches
+were created by the rehearsal. This simulated day was accelerated.
+The overlay cannot be used for deployment.
+
+The local scope is focused. Full repository race, vet, build, vulnerability
+and required CI checks belong to the coordinated delivery gates. No
+credential access, real ledger operation, broker or provider request,
+order, service activation, paid dispatch or deployment was performed.
+
+## Review and correction evidence
+
+Each revision below received independent functional and adversarial
+review of the complete change and the delta. New regression tests first
+reproduced the reported failures in disposable state.
+
+* On `01d9abf` the reviewers found two high-severity issues. Approval
+  could expire between GETs, and an orders or positions outage could hide
+  an account contradiction. Revision `2a7434e` checks authority before
+  each request, bounds the read context by expiry and checks the baseline
+  before any later reads. Both reviewers confirmed the fixes. The change
+  also checks the latest receipt hash and limits the rollback wait.
+  With the lock held the halt timed out after 10 seconds with exit 124 and
+  no false success. The ordinary binary retained a successful halt across
+  restarts. Both credential permission layouts passed with synthetic files.
+* The next reviews found that a non-USD account could be treated as a
+  transient outage and that approval could change during preparation.
+  Revision `095fe08` persists the currency contradiction and leaves partial
+  state quarantined on an expired, withdrawn or changed approval.
+* The next tests reproduced a crash before the lockout write, loss of
+  prior spend despite a surviving receipt and a clock reversal inside one
+  slot. Revision `babd76e` commits a pending account check before the GETs.
+  A competing process and a cold restart both refused the interrupted
+  check. An ordinary transient failure allowed the next slot. This change
+  also checks the last gross receipt and tracks UTC through admission.
+* Tests on `babd76e` then exposed lost spend during a first collection or
+  after duplicate recovery, and a broker clock reversal between request
+  start and the GET guard. Revision `10298840dfdf609c97b414bab0d6a0715e0e1aec`
+  records spend in the settlement transaction and shares the checked clock
+  through transport and body receipt. Tests also reject a missing or
+  replaced trigger and deny a GET on reversed UTC.
+* On `1029884` the reviewers confirmed both fixes. Tests then reproduced
+  a successful duplicate after an unresolved hold vanished or approval
+  expired during recovery. Revision
+  `485f34c189faf8768b1a900fc19352a410edfb28` counts reservations at
+  insertion and checks approval and time again on duplicates. A cold
+  process refused a missing hold even after the reserved total was reset.
+  Additional tests reject an altered reservation trigger or spend floor.
+* Both reviewers of `485f34c` confirmed the lost-hold and expiry fixes.
+  They found that a cold process could acknowledge a duplicate before
+  the receipt’s admission time. The test reproduces collection at 25
+  seconds past the slot, admission at 35 seconds and a restart at 30.
+  Revision `c5de5e6eaed14eada7e29212c399f98199a435a9` rejects the
+  early restart with zero reads and permits duplicate acknowledgement
+  when the clock reaches the admission time.
+
+Five diagnostic traces showed an unidentified detached thread. These
+were two combined traces on `095fe08`, one on `babd76e`, and per-thread
+and summary attempts on `485f34c`. All five remain inconclusive.
+Per-thread traces of the ordinary refusal and the entire simulated day
+on `1029884` showed no network calls.
+
+On `485f34c`, the same detached-thread message appeared even with
+`strace -f -e trace=none -e signal=none`, which selects no syscalls for
+display. Socket and io_uring syscalls were prohibited in the tracer and
+its descendants. That control completed all 288 slots. This reproduces
+the diagnostic without identifying the earlier detached threads.
+
+The independent enforcement check uses a private network namespace and
+a kernel filter that kills any process attempting a socket or io_uring
+syscall. Its local socket-pair control died with SIGSYS. The ordinary
+refusal and the full simulation passed under this filter. The simulated
+run verified 288 paired slots, 1,440 simulated GETs, suppression of
+duplicate starts, database integrity, a persistent halt and zero
+reservations or dispatches.
+
+Both reviewers of `c5de5e6` found no remaining issue. All 322 focused
+race-enabled cases and subtests passed without skips. Focused vet,
+changed-line lint, Linux build, static unit verification, shell syntax,
+relative documentation links and diff checks passed. The UTC calendar
+check produced 23:55:30, 00:00:30 and 00:05:30 across midnight. The
+kernel-filtered rehearsal passed on that exact revision.
+
+The final review and CI receipts belong with the exact PR head. The
+designated Astra review, merged-source build, private release evidence
+and genuine owner-authorized paper soak are separate acceptance gates.
+
+## Designated review follow-up
+
+Astra held `38c493af657fadeea5e94967801a41e7982f3761` because missing
+buying power could hide an explicit currency conflict and the runbook
+listed a stale activation prerequisite. In the offline command rehearsal
+an otherwise matching EUR response left the earlier build free to record
+an observation after five simulated reads on a healthy restart.
+
+Revision `4513f4dccc92832e9e0b13ec12970065f45ef626` checks each explicit
+baseline field independently after rejecting structurally ambiguous JSON.
+A cold process with a healthy USD fixture made zero reads and recorded
+zero observations after the EUR conflict. Both the pending check and
+reconciliation lockout survived. The equally incomplete USD control
+withheld one slot and permitted the next healthy slot with five simulated
+GETs and one observation. The ordinary outage recovery test also passed.
+The options reader still requires complete USD evidence and options
+approval. The runbook and this specification now follow the owner-approved
+FLEET-467 dependency order.
+
+Both local remediation reviewers found the two issues addressed on
+`4513f4d`. The 343 focused race cases and subtests passed without skips,
+as did scoped vet, changed-line lint, Linux build, static unit validation
+and the kernel-filtered 288-slot simulation. All command fixtures used
+disposable state and fake transport. The corrected PR head still requires
+independent designated Astra review and green CI before merge.

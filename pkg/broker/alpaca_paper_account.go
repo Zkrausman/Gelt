@@ -21,6 +21,7 @@ var (
 	ErrPaperAccountConfig      = errors.New("invalid paper account reader configuration")
 	ErrPaperAccountUnavailable = errors.New("paper account read unavailable")
 	ErrPaperAccountResponse    = errors.New("invalid paper account response")
+	ErrPaperAccountNotFlat     = errors.New("paper account contradicts the flat USD baseline")
 )
 
 const paperAccountBodyLimit = 64 * 1024
@@ -39,7 +40,7 @@ type PaperAccountSnapshot struct {
 	TradingBlocked       bool
 }
 
-// PaperAccountReader has only one operation and does not retain credentials,
+// PaperAccountReader is read-only and does not retain credentials,
 // read environment variables, or register a broker or telemetry integration.
 type PaperAccountReader struct {
 	baseURL string
@@ -93,50 +94,63 @@ func validPaperHeader(value string) bool {
 // ReadAccount makes exactly the named account read, never an order request.
 // It returns no raw body or error text from the provider or transport.
 func (r *PaperAccountReader) ReadAccount(ctx context.Context, keyID, secret string) (PaperAccountSnapshot, error) {
+	body, err := r.readPaperGET(ctx, keyID, secret, "/v2/account")
+	if err != nil {
+		return PaperAccountSnapshot{}, err
+	}
+	return decodePaperAccount(body)
+}
+
+func (r *PaperAccountReader) readPaperGET(ctx context.Context, keyID, secret, path string) ([]byte, error) {
 	if r == nil || r.client == nil || ctx == nil || !validPaperHeader(keyID) || !validPaperHeader(secret) {
-		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+		return nil, ErrPaperAccountConfig
 	}
 	if baseURL, err := config.NormalizePaperAlpacaBaseURL(r.baseURL); err != nil || baseURL != r.baseURL {
-		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+		return nil, ErrPaperAccountConfig
 	}
 	if ctx.Err() != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+"/v2/account", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
 	if err != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+		return nil, ErrPaperAccountConfig
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("APCA-API-KEY-ID", keyID)
 	req.Header.Set("APCA-API-SECRET-KEY", secret)
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	encoding := resp.Header.Values("Content-Encoding")
 	if err != nil || mediaType != "application/json" || len(resp.Header.Values("Content-Type")) != 1 ||
 		(len(encoding) != 0 && (len(encoding) != 1 || encoding[0] != "identity")) || resp.ContentLength > paperAccountBodyLimit {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+		return nil, ErrPaperAccountResponse
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, paperAccountBodyLimit+1))
 	if err != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
 	if len(body) > paperAccountBodyLimit {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+		return nil, ErrPaperAccountResponse
 	}
-	return decodePaperAccount(body)
+	return body, nil
 }
 
 var (
 	paperAccountID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	paperCurrency  = regexp.MustCompile(`^[A-Z]{3}$`)
 	paperMoney     = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 )
+
+func validPaperAccountID(id string) bool {
+	return paperAccountID.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
+}
 
 func knownPaperAccountStatus(value string) bool {
 	switch value {
@@ -153,6 +167,10 @@ func knownPaperAccountStatus(value string) bool {
 // required values, trailing data and unbounded or ambiguous decimal syntax.
 // Unknown fields are not exposed and may evolve independently.
 func decodePaperAccount(body []byte) (PaperAccountSnapshot, error) {
+	return decodeAccountFields(body, nil)
+}
+
+func decodeAccountFields(body []byte, baseline *CryptoShadowGuard) (PaperAccountSnapshot, error) {
 	if !utf8.Valid(body) || !json.Valid(body) {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
@@ -195,30 +213,39 @@ func decodePaperAccount(body []byte) (PaperAccountSnapshot, error) {
 		}
 		return *value, true
 	}
+	money := func(name string) (string, bool) {
+		value, ok := stringField(name)
+		return value, ok && len(value) <= 48 && paperMoney.MatchString(value)
+	}
 	var s PaperAccountSnapshot
-	var ok bool
-	if s.ID, ok = stringField("id"); !ok || !paperAccountID.MatchString(s.ID) || s.ID == "00000000-0000-0000-0000-000000000000" {
+	var idOK, statusOK, currencyOK, equityOK, accountOK, tradingOK bool
+	s.ID, idOK = stringField("id")
+	idOK = idOK && validPaperAccountID(s.ID)
+	s.Status, statusOK = stringField("status")
+	statusOK = statusOK && knownPaperAccountStatus(s.Status)
+	s.Currency, currencyOK = stringField("currency")
+	currencyOK = currencyOK && paperCurrency.MatchString(s.Currency)
+	s.Equity, equityOK = money("equity")
+	s.AccountBlocked, accountOK = boolField("account_blocked")
+	s.TradingBlocked, tradingOK = boolField("trading_blocked")
+
+	// A structurally unambiguous response may contain a confirmed conflict
+	// even when other fields are missing or malformed. Never return a partial
+	// snapshot or mistake an absent field for evidence of a conflict.
+	if baseline != nil && ((idOK && s.ID != baseline.AccountID) ||
+		(statusOK && s.Status != "ACTIVE") || (currencyOK && s.Currency != "USD") ||
+		(equityOK && s.Equity != baseline.Equity) || s.AccountBlocked || s.TradingBlocked) {
+		return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
+	}
+	var cashOK, buyingPowerOK bool
+	s.Cash, cashOK = money("cash")
+	s.BuyingPower, buyingPowerOK = money("buying_power")
+	if !idOK || !statusOK || !currencyOK || s.Currency != "USD" || !equityOK ||
+		!accountOK || !tradingOK || !cashOK || !buyingPowerOK {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
-	if s.Status, ok = stringField("status"); !ok || !knownPaperAccountStatus(s.Status) {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	if s.Currency, ok = stringField("currency"); !ok || s.Currency != "USD" {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	for _, field := range []struct {
-		name   string
-		target *string
-	}{{"cash", &s.Cash}, {"equity", &s.Equity}, {"buying_power", &s.BuyingPower}} {
-		if *field.target, ok = stringField(field.name); !ok || len(*field.target) > 48 || !paperMoney.MatchString(*field.target) {
-			return PaperAccountSnapshot{}, ErrPaperAccountResponse
-		}
-	}
-	if s.AccountBlocked, ok = boolField("account_blocked"); !ok {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	if s.TradingBlocked, ok = boolField("trading_blocked"); !ok {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+	if baseline != nil {
+		return s, nil
 	}
 	var optionsLevel *int
 	if err := json.Unmarshal(fields["options_approved_level"], &optionsLevel); err != nil || optionsLevel == nil || *optionsLevel < 0 || *optionsLevel > 3 {

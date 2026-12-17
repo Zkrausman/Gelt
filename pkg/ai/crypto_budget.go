@@ -21,12 +21,19 @@ type cryptoCoverage struct {
 }
 
 func (c cryptoCoverage) fits(now time.Time, maxAge time.Duration, spent int64) bool {
-	const hardLimit = 100_000_000
 	return c.complete && c.lagCovered && freshCryptoInput(c.asOf, now, maxAge) &&
 		c.month == now.UTC().Format("2006-01") && c.month == c.asOf.UTC().Format("2006-01") &&
-		c.limit > 0 && c.limit <= hardLimit && c.other >= 0 && c.other <= c.limit &&
-		spent >= 0 && spent <= aiGrossMonthlyLimitMicroUSD && c.next > 0 &&
-		c.next <= aiGrossMonthlyLimitMicroUSD-spent && c.next <= c.limit-c.other-spent
+		c.next > 0 && c.next <= cryptoHeadroom(c.limit, c.other, spent)
+}
+
+// Both limits apply to gross amounts. Subtract only after checking bounds.
+// Zero headroom also stops the no-dispatch paper observer.
+func cryptoHeadroom(limit, other, local int64) int64 {
+	if limit <= 0 || limit > 100_000_000 || other < 0 || other > limit ||
+		local < 0 || local > aiGrossMonthlyLimitMicroUSD {
+		return 0
+	}
+	return min(aiGrossMonthlyLimitMicroUSD-local, limit-other-local)
 }
 
 // Only the disposable replay initializer uses this schema. Normal budget
@@ -54,6 +61,39 @@ func (r cryptoRunner) record(ctx context.Context, cycle cryptoCycle, control sha
 	if cycle.coverage.scope != account || cycle.coverage.asOf.After(collected) {
 		return errCryptoBudget
 	}
+	return s.withSettledCryptoBudget(ctx, collected, func(tx *sql.Tx, spent int64) error {
+		// Recheck after waiting for both locks. Even an individually fresh
+		// pair of reads must still be the last completed slot at admission.
+		at := r.now().UTC()
+		if at.Before(collected) || !at.Truncate(cryptoStep).Equal(d.SlotEnd) ||
+			!freshCryptoInput(d.SlotEnd, at, cycle.maxAge) ||
+			!freshCryptoInput(cycle.accountAt, at, cycle.maxAge) ||
+			!freshCryptoInput(control.UpdatedAt, at, cycle.maxAge) {
+			return errCryptoInput
+		}
+		if !cycle.coverage.fits(at, cycle.maxAge, spent) {
+			return errCryptoBudget
+		}
+
+		// Both closes and the monotone cursor move in one SQLite commit.
+		// No model or order request exists between admission and publication.
+		result, err := tx.ExecContext(ctx, `UPDATE offline_crypto_checkpoint
+		SET slot_end=?, btc_close=?, eth_close=?
+		WHERE singleton=1 AND account=? AND slot_end < ?`,
+			d.SlotEnd.Unix(), d.BTC.String(), d.ETH.String(), account, d.SlotEnd.Unix())
+		if err != nil {
+			return errCryptoControl
+		}
+		if requireOneAIReservation(result) != nil {
+			return errCryptoRepeat
+		}
+		return nil
+	})
+}
+
+// The caller holds the process lock. Reconcile only a provable existing
+// receipt, then serialize the complete liability check and slot admission.
+func (s *BudgetStore) withSettledCryptoBudget(ctx context.Context, collected time.Time, admit func(*sql.Tx, int64) error) error {
 	if err := s.recoverCryptoReceipt(ctx, collected); err != nil {
 		return errCryptoBudget
 	}
@@ -78,30 +118,8 @@ func (r cryptoRunner) record(ctx context.Context, cycle cryptoCycle, control sha
 		return errCryptoBudget
 	}
 
-	// Recheck after waiting for both locks. Even an individually fresh
-	// pair of reads must still be the last completed slot at admission.
-	at := r.now().UTC()
-	if at.Before(collected) || !at.Truncate(cryptoStep).Equal(d.SlotEnd) ||
-		!freshCryptoInput(d.SlotEnd, at, cycle.maxAge) ||
-		!freshCryptoInput(cycle.accountAt, at, cycle.maxAge) ||
-		!freshCryptoInput(control.UpdatedAt, at, cycle.maxAge) {
-		return errCryptoInput
-	}
-	if !cycle.coverage.fits(at, cycle.maxAge, spent) {
-		return errCryptoBudget
-	}
-
-	// Both closes and the monotone cursor move in one SQLite commit.
-	// No model or order request exists between admission and publication.
-	result, err := tx.ExecContext(ctx, `UPDATE offline_crypto_checkpoint
-		SET slot_end=?, btc_close=?, eth_close=?
-		WHERE singleton=1 AND account=? AND slot_end < ?`,
-		d.SlotEnd.Unix(), d.BTC.String(), d.ETH.String(), account, d.SlotEnd.Unix())
-	if err != nil {
-		return errCryptoControl
-	}
-	if requireOneAIReservation(result) != nil {
-		return errCryptoRepeat
+	if err := admit(tx, spent); err != nil {
+		return err
 	}
 	if tx.Commit() != nil {
 		return errCryptoControl
@@ -157,7 +175,7 @@ func settledCryptoBudget(ctx context.Context, tx *sql.Tx, collected time.Time) (
 	if err != nil {
 		return 0, err
 	}
-	// A total alone is insufficient. This disposable single-month replay
+	// A total alone is insufficient. This single-month observer
 	// requires a complete reservation, dispatch and receipt for every row.
 	// Full joins keep orphaned evidence visible (NULL fails the typed scan).
 	rows, err := tx.QueryContext(ctx, `SELECT r.id, CASE WHEN typeof(r.month)='text' THEN r.month END,
