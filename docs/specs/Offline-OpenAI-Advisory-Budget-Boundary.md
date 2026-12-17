@@ -224,6 +224,10 @@ and aggregate exposure evidence bound to the release, ledger and UTC window.
 All persisted amounts describe conservative exposure. No invoice amount is
 inferred from token usage.
 
+[FLEET-483](FLEET-483.md) validates disjoint cache reads and writes and
+the optional retention split. All input retains the maximum short-context
+rate. A response outside that pricing band cannot settle at that rate.
+
 1. A single-connection SQLite ledger uses immediate write transactions and
    full synchronization. Admission includes unsettled holds, larger observed
    liabilities and settled exposure. The new hold must fit the persistent $2
@@ -243,9 +247,10 @@ inferred from token usage.
    failed writes never refund it. If even the unknown-state update fails,
    the durable consumed permit remains unavailable. There is no reset or
    timeout release. Ordinary distinct-ID retries in `pkg/ai` remain unchanged.
-4. A valid integer count outside signed 64-bit range or an uncomputable
-   exposure latches an unquantified pause with a fixed reason and no invented
-   amount. Malformed or missing counters stay unknown. Quantifiable overages
+4. A valid input or output total outside signed 64-bit range or an
+   uncomputable exposure latches an unquantified pause with a fixed reason
+   and no invented amount. An invalid cache detail prevents settlement
+   while preserving the hold and any clear overrun. Quantifiable overages
    latch the liability pause even on rejected complete responses. An
    unrelated invalid field can disqualify completion while leaving the model
    and two usage counts unambiguous. A duplicate or case alias of any of

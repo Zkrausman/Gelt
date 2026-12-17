@@ -18,8 +18,12 @@ type receipt struct {
 }
 
 func (r receipt) valid() bool {
+	// Beyond this band the whole request reprices. Neither initial
+	// settlement nor recovery may release a hold at the short rate.
+	const shortContextLimit = 272_000
 	cost, ok := liability(r.input, r.output)
-	return ok && r.unquantified == "" && r.response != [32]byte{} && r.input > 0 && r.output > 0 &&
+	return ok && r.unquantified == "" && r.response != [32]byte{} &&
+		r.input > 0 && r.input <= shortContextLimit && r.output > 0 &&
 		r.cached >= 0 && r.cached <= r.input && r.reasoning >= 0 && r.reasoning <= r.output &&
 		cost == r.exposure
 }
@@ -168,6 +172,33 @@ func reportedExposure(root object) (receipt, bool) {
 	return receipt{input: input, output: output, exposure: cost}, true
 }
 
+// Reads and writes are disjoint subsets of input. The short-context card
+// already prices every input at the highest write rate, so the optional
+// retention split can validate the receipt but never change its exposure.
+func cachedReads(details object, input int64) (int64, bool) {
+	reads, ok := tokenCount(details["cached_tokens"])
+	if !ok || reads > input {
+		return 0, false
+	}
+	if len(details) == 1 {
+		return reads, true // Legacy receipt.
+	}
+	writes, ok := tokenCount(details["cache_write_tokens"])
+	if !ok || writes > input-reads {
+		return 0, false
+	}
+	if len(details) == 2 {
+		return reads, true
+	}
+	split, _ := details["cache_write_tokens_details"].(object)
+	if len(details) != 3 || len(split) != 2 {
+		return 0, false
+	}
+	short, shortOK := tokenCount(split["ttl_30m_tokens"])
+	long, longOK := tokenCount(split["ttl_12h_tokens"])
+	return reads, shortOK && longOK && short <= writes && long == writes-short
+}
+
 // A rejected or incomplete exchange can establish extra liability. It
 // cannot establish successful completion or release the original hold.
 func parseReceipt(raw []byte) (receipt, bool) {
@@ -181,7 +212,7 @@ func parseReceipt(raw []byte) (receipt, bool) {
 	inputDetails, _ := usage["input_tokens_details"].(object)
 	outputDetails, _ := usage["output_tokens_details"].(object)
 	var cachedOK, reasoningOK bool
-	r.cached, cachedOK = tokenCount(inputDetails["cached_tokens"])
+	r.cached, cachedOK = cachedReads(inputDetails, r.input)
 	r.reasoning, reasoningOK = tokenCount(outputDetails["reasoning_tokens"])
 	id, _ := root["id"].(string)
 	r.response = sha256.Sum256([]byte(id))
@@ -193,5 +224,5 @@ func parseReceipt(raw []byte) (receipt, bool) {
 		root["store"] == false && root["service_tier"] == "default" && reasoning["effort"] == effort &&
 		metadata["gelt_campaign"] == campaignID && toolsOK && len(tools) == 0 &&
 		len(usage) == 5 && totalOK && total == r.input+r.output && cachedOK && reasoningOK &&
-		len(inputDetails) == 1 && len(outputDetails) == 1 && validOutput(root["output"])
+		len(outputDetails) == 1 && validOutput(root["output"])
 }
