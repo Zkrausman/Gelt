@@ -188,9 +188,12 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	// expiry or revocation, even inside the three-GET account sequence.
 	readCtx, cancel := context.WithTimeout(ctx, a.Until.Sub(c.now().UTC()))
 	defer cancel()
+	var checked time.Time
 	guard := broker.CryptoShadowGuard{
+		Now: c.now,
 		Check: func() error {
-			now := c.now().UTC()
+			now := c.now()
+			checked = now
 			approved, err := c.approval(now)
 			if err != nil || approved != a {
 				return errShadowApproval
@@ -234,7 +237,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	read := c.bars(guard)
 	btcStart := latest
 	btc, err := readCryptoBar(readCtx, read, "BTC/USD", receipt.SlotEnd, shadowMaxAge)
-	if err != nil || btc.Started.Before(btcStart) || btc.Receipts[0].Before(latest) {
+	if err != nil || btc.Started.Before(btcStart) || btc.Started.After(checked) || btc.Receipts[0].Before(checked) {
 		return zero, errCryptoInput
 	}
 	latest = btc.AsOf
@@ -243,7 +246,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	}
 	ethStart := latest
 	eth, err := readCryptoBar(readCtx, read, "ETH/USD", receipt.SlotEnd, shadowMaxAge)
-	if err != nil || eth.Started.Before(ethStart) || eth.Receipts[0].Before(latest) {
+	if err != nil || eth.Started.Before(ethStart) || eth.Started.After(checked) || eth.Receipts[0].Before(checked) {
 		return zero, errCryptoInput
 	}
 	latest = eth.AsOf

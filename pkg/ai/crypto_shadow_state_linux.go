@@ -25,6 +25,7 @@ const (
 		approval BLOB NOT NULL CHECK (length(approval) = 32),
 		file_id TEXT NOT NULL,
 		account_pending INTEGER NOT NULL CHECK (account_pending IN (0,1)),
+		settled_floor INTEGER NOT NULL CHECK (settled_floor >= 0),
 		last_slot INTEGER NOT NULL CHECK (last_slot >= 0 AND last_slot % 300 = 0),
 		observations INTEGER NOT NULL CHECK (observations >= 0),
 		last_hash BLOB,
@@ -35,6 +36,14 @@ const (
 		slot_end INTEGER PRIMARY KEY CHECK (slot_end > 0 AND slot_end % 300 = 0),
 		receipt TEXT NOT NULL
 	) STRICT;`
+	// Keep a second monotone record in the original settlement transaction,
+	// even for crash recovery followed by duplicate suppression. Decreases
+	// cannot restore headroom. Only this single-month Stage 2 DB has the trigger.
+	shadowSettlement = `CREATE TRIGGER shadow_settlement AFTER UPDATE OF spent_microusd ON ai_monthly_budget
+		WHEN NEW.spent_microusd > OLD.spent_microusd BEGIN
+			UPDATE crypto_stage2 SET settled_floor=settled_floor+(NEW.spent_microusd-OLD.spent_microusd)
+			WHERE singleton=1;
+		END`
 )
 
 func shadowFileID(path string) (string, error) {
@@ -132,10 +141,13 @@ func initShadowLedger(ctx context.Context, s *BudgetStore, a shadowApproval, id 
 	if _, err = tx.ExecContext(ctx, shadowSchema); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, shadowSettlement); err != nil {
+		return err
+	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO ai_monthly_budget VALUES (?,0,0)", a.Month); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO crypto_stage2 VALUES (1,?,?,0,0,0,NULL)", a.digest(), id); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO crypto_stage2 VALUES (1,?,?,0,0,0,0,NULL)", a.digest(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -165,7 +177,9 @@ func (c cryptoShadowCommand) openLedger(ctx context.Context, a shadowApproval) (
 	db.SetMaxOpenConns(1)
 	var one int
 	err = db.QueryRowContext(ctx, `SELECT singleton FROM crypto_stage2
-		WHERE singleton=1 AND approval=? AND file_id=?`, a.digest(), id).Scan(&one)
+		WHERE singleton=1 AND approval=? AND file_id=?
+		AND (SELECT sql FROM sqlite_schema WHERE type='trigger' AND name='shadow_settlement')=?`,
+		a.digest(), id, shadowSettlement).Scan(&one)
 	if err != nil || one != 1 {
 		_ = db.Close()
 		return nil, errCryptoControl
@@ -272,14 +286,17 @@ func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRun
 }
 
 func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot time.Time, gross int64) error {
-	var last int64
+	var last, floor int64
 	var binding []byte
 	var raw string
-	if err := tx.QueryRowContext(ctx, `SELECT last_slot,last_hash,coalesce(o.receipt,'')
+	if err := tx.QueryRowContext(ctx, `SELECT last_slot,settled_floor,last_hash,coalesce(o.receipt,'')
 		FROM crypto_stage2 s LEFT JOIN crypto_observations o ON o.slot_end=s.last_slot
 		WHERE singleton=1 AND account_pending=0 AND approval=? AND observations=(SELECT count(*) FROM crypto_observations)
-		AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last, &binding, &raw); err != nil {
+		AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last, &floor, &binding, &raw); err != nil {
 		return errCryptoControl
+	}
+	if floor != gross-a.Prior {
+		return errCryptoBudget
 	}
 	// A count and a cursor alone cannot prove the last paired receipt
 	// survived. Check the bytes bound by the original admission commit.

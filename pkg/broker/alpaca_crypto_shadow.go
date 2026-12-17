@@ -10,6 +10,7 @@ import (
 // CryptoShadowGuard can further restrict the fixed GETs. The application
 // checks the approval window, lockout and approved account baseline.
 type CryptoShadowGuard struct {
+	Now    func() time.Time
 	Check  func() error
 	Accept func(PaperAccountSnapshot) bool
 }
@@ -35,7 +36,11 @@ func (g CryptoShadowGuard) wrap(client *http.Client) *http.Client {
 // ReadCryptoBars checks authorization immediately before each public GET,
 // including a subsequent page. The reader never receives credentials.
 func (g CryptoShadowGuard) ReadCryptoBars(ctx context.Context, pair string, count int) (CryptoWindow, error) {
-	r := observationReader{client: g.wrap(newAlpacaReadOnlyHTTPClient()), now: time.Now}
+	// Use the same checked UTC clock at bar start, GET, receipt and completion.
+	if g.Now == nil || g.Check == nil {
+		return CryptoWindow{}, ErrOptionsReadConfig
+	}
+	r := observationReader{client: g.wrap(newAlpacaReadOnlyHTTPClient()), now: g.Now}
 	return r.cryptoBars(ctx, pair, count)
 }
 

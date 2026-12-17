@@ -53,7 +53,12 @@ No source review, simulation, merge or CI result closes these gates.
   Check all holds, pause rows, receipt bindings and gross totals under
   the SQLite writer lock. An unknown, missing, unquantified or overrun
   liability blocks even a duplicate. An interrupted receipt can settle
-  without granting a fresh permit. Recovery never calls a model.
+  without granting a fresh permit. A Stage 2 trigger adds each increase
+  in monthly spend to an independent `settled_floor` in the settlement
+  transaction. Reopen verifies the trigger. Both admission checks require
+  exact agreement between this floor and verified Stage 2 spend, including
+  before the first observation and after recovering a duplicate. A decrease
+  in reported spend cannot lower the floor. Recovery never calls a model.
 * Let `L` be settled Stage 2 gross plus the reviewed upper bound for prior
   local exposure, and `O` the independent outside bound. Require positive
   remaining room under both `90,000,000 - L` and `limit - O - L`, in
@@ -83,7 +88,9 @@ No source review, simulation, merge or CI result closes these gates.
 * Request exactly one historical US bar per pair through the existing
   public reader. Require valid decimals and chronology, one terminal page,
   identical UTC end, no clock reversal and age at most 120 seconds through
-  admission. A cycle has an 80-second context. The service bounds process
+  admission. The guard and bar reader share one checked clock. Each
+  transport check must fall between bar request start and body receipt.
+  A cycle has an 80-second context. The service bounds process
   startup at 95 seconds and stop at 10 seconds, including a stuck lock.
   A static UTC timer triggers at 30 seconds past each boundary without
   boot enablement, catch-up or in-process retries.

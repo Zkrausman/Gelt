@@ -114,11 +114,16 @@ func TestCryptoShadowReconcileBeforeDuplicate(t *testing.T) {
 		 (SELECT count(*) FROM ai_budget_dispatches WHERE phase='settled') FROM ai_monthly_budget`).Scan(&spent, &held, &settled); err != nil || spent != 7 || held != 0 || settled != 1 {
 		t.Fatal("incorrect recovery", err)
 	}
+	loseShadowSettlements(t, s)
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
 	f.count(t, 1)
 }
 
 func TestCryptoShadowStateRefusals(t *testing.T) {
-	for _, scenario := range []string{"missing ledger", "lost history", "partial write", "policy changed", "revoked mid-read", "symlink", "replacement", "unknown latch", "stale month"} {
+	for _, scenario := range []string{
+		"missing ledger", "lost history", "lost settlement guard", "changed settlement guard", "partial write",
+		"policy changed", "revoked mid-read", "symlink", "replacement", "unknown latch", "stale month",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newShadowFixture(t, t.TempDir())
 			f.command(t, "--prepare", 0, "prepared", 0)
@@ -136,6 +141,13 @@ func TestCryptoShadowStateRefusals(t *testing.T) {
 				f.command(t, "--paper-observe", 0, "observed", 3)
 				f.clock(f.at.Add(cryptoStep))
 				_, err = f.ledger(t).db.Exec("DELETE FROM crypto_observations")
+			case "lost settlement guard", "changed settlement guard":
+				s := f.ledger(t)
+				_, err = s.db.Exec("DROP TRIGGER shadow_settlement")
+				if err == nil && scenario == "changed settlement guard" {
+					_, err = s.db.Exec(`CREATE TRIGGER shadow_settlement AFTER UPDATE ON ai_monthly_budget
+						BEGIN SELECT 1; END`)
+				}
 			case "partial write":
 				_, err = f.ledger(t).db.Exec(`CREATE TRIGGER interrupt BEFORE INSERT ON crypto_observations
 					BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`)
@@ -362,10 +374,7 @@ func TestCryptoShadowLostLiability(t *testing.T) {
 	s := f.ledger(t)
 	seedSettledAIBudgetAmount(t, s, "synthetic", 55, restartAt)
 	f.command(t, "--paper-observe", 0, "observed", 3)
-	if _, err := s.db.Exec(`DELETE FROM ai_usage_receipts; DELETE FROM ai_budget_dispatches;
-		DELETE FROM ai_budget_reservations; UPDATE ai_monthly_budget SET spent_microusd=0`); err != nil {
-		t.Fatal(err)
-	}
+	loseShadowSettlements(t, s)
 	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
 	f.clock(f.at.Add(cryptoStep))
 	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
@@ -407,4 +416,62 @@ func TestCryptoShadowTransientAccountGap(t *testing.T) {
 	f.feed.fail = ""
 	f.command(t, "--paper-observe", 0, "observed", 3)
 	f.count(t, 1)
+}
+
+func loseShadowSettlements(t *testing.T, s *BudgetStore) {
+	t.Helper()
+	if _, err := s.db.Exec(`DELETE FROM ai_usage_receipts; DELETE FROM ai_budget_dispatches;
+		DELETE FROM ai_budget_reservations; UPDATE ai_monthly_budget SET spent_microusd=0`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCryptoShadowSettlementLostDuringCollection(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	s := f.ledger(t)
+	seedSettledAIBudgetAmount(t, s, "first", 55, restartAt)
+	f.feed.afterBTC = func() { loseShadowSettlements(t, s) }
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 3)
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	f.count(t, 0)
+}
+
+func TestCryptoShadowGuardBeforeReportedStart(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	at := f.at
+	f.bars = func(g broker.CryptoShadowGuard) cryptoBarReader {
+		return func(ctx context.Context, pair string, n int) (broker.CryptoWindow, error) {
+			if pair == "BTC/USD" {
+				f.at = at.Add(time.Second)
+				if err := g.Check(); err != nil {
+					t.Fatal(err)
+				}
+				f.clock(at.Add(3 * time.Second))
+				f.feed.btc.Started = at.Add(2 * time.Second)
+			}
+			return f.feed.ReadCryptoBars(ctx, pair, n)
+		}
+	}
+	f.command(t, "--paper-observe", 1, "observation_unavailable", 2)
+	f.count(t, 0)
+}
+
+func TestCryptoShadowTransportClockReversal(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.bars = func(g broker.CryptoShadowGuard) cryptoBarReader {
+		return func(ctx context.Context, pair string, n int) (broker.CryptoWindow, error) {
+			f.at = f.at.Add(2 * time.Second)
+			_ = g.Now() // bar start
+			f.at = f.at.Add(-time.Second)
+			if err := g.Check(); err != nil {
+				return broker.CryptoWindow{}, err
+			}
+			return f.feed.ReadCryptoBars(ctx, pair, n)
+		}
+	}
+	f.command(t, "--paper-observe", 1, "observation_unavailable", 1)
+	f.count(t, 0)
 }
