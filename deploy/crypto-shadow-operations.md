@@ -22,11 +22,14 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
    Require a clean worktree, `vcs.modified=false` and the exact merged
    revision. Record binary and unit hashes again at the destination.
    A PR build is a different release even if its tree matches.
-2. Resolve the acceptance sequence with the owner. FLEET-460 needs an
-   actual soak, while FLEET-467 requires FLEET-460 Done before Stage 2
-   activation. This checklist and an offline pass grant neither. Keep
-   every service and credential operation below pending explicit owner
-   authorization. No order, model call or paid operation is implemented.
+2. Under [FLEET-467](https://linear.app/geltagentictrading/issue/FLEET-467/owner-gate-approve-stage-2-247-btcusd-and-ethusd-paper-soak),
+   require FLEET-458 Done and a merged FLEET-460 readiness build with
+   independent Astra review and green CI. Verify paper-only configuration,
+   restart and lockout rehearsal, budget and overrun checks, and rollback.
+   Keep services and credentials untouched until Zack separately authorizes
+   Stage 2. FLEET-460 stays open through that decision and requires genuine
+   paper soak evidence for completion. This read-only observer cannot
+   place orders, call a model or authorize spending.
 3. Independently confirm paper credential provenance, the dedicated
    ACTIVE USD account, exact equity string, empty positions and open orders,
    trusted UTC clock and exclusion of competing account writers. Validate

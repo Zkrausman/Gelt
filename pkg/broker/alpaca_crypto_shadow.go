@@ -4,15 +4,33 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 )
 
 // CryptoShadowGuard can further restrict the fixed GETs. The application
 // checks the approval window, lockout and approved account baseline.
 type CryptoShadowGuard struct {
-	Now    func() time.Time
-	Check  func() error
-	Accept func(PaperAccountSnapshot) bool
+	Now               func() time.Time
+	Check             func() error
+	AccountID, Equity string
+}
+
+func (g CryptoShadowGuard) validBaseline() bool {
+	return validPaperAccountID(g.AccountID) && len(g.Equity) <= 48 && paperMoney.MatchString(g.Equity) &&
+		!strings.HasPrefix(g.Equity, "-") && strings.ContainsAny(g.Equity, "123456789")
+}
+
+// DecodeAccount checks the reviewed baseline before exposing a complete
+// snapshot. It does not establish the absence of open orders or positions.
+func (g CryptoShadowGuard) DecodeAccount(body []byte) (PaperAccountSnapshot, error) {
+	if !g.validBaseline() {
+		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+	}
+	if len(body) > paperAccountBodyLimit {
+		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+	}
+	return decodeAccountFields(body, &g)
 }
 
 type shadowGET struct {
@@ -48,7 +66,7 @@ func (g CryptoShadowGuard) ReadCryptoBars(ctx context.Context, pair string, coun
 // A single open order of any class disqualifies it. Never use the option
 // adapter's asset filter, parse fractional positions as integers or trade.
 func (r *PaperAccountReader) ReadFlatCryptoAccount(ctx context.Context, keyID, secret string, guard CryptoShadowGuard) (PaperAccountSnapshot, error) {
-	if r == nil || r.client == nil || guard.Check == nil || guard.Accept == nil {
+	if r == nil || r.client == nil || guard.Check == nil || !guard.validBaseline() {
 		return PaperAccountSnapshot{}, ErrPaperAccountConfig
 	}
 	reader := *r
@@ -57,14 +75,9 @@ func (r *PaperAccountReader) ReadFlatCryptoAccount(ctx context.Context, keyID, s
 	if err != nil {
 		return PaperAccountSnapshot{}, err
 	}
-	account, err := decodeAccountFields(body, false)
+	account, err := guard.DecodeAccount(body)
 	if err != nil {
 		return PaperAccountSnapshot{}, err
-	}
-	// Do not let a later orders/positions outage obscure a contradiction
-	// that must latch a halt on this account read.
-	if !guard.Accept(account) {
-		return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
 	}
 	for _, path := range []string{"/v2/orders?status=open&limit=1", "/v2/positions"} {
 		body, err = reader.readPaperGET(ctx, keyID, secret, path)

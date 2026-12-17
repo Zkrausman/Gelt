@@ -10,9 +10,7 @@ import (
 )
 
 func testShadowGuard() CryptoShadowGuard {
-	return CryptoShadowGuard{Check: func() error { return nil }, Accept: func(a PaperAccountSnapshot) bool {
-		return a.ID == "11111111-2222-4333-8444-555555555555" && !a.TradingBlocked && !a.AccountBlocked && a.Equity == "100"
-	}}
+	return CryptoShadowGuard{Check: func() error { return nil }, AccountID: "11111111-2222-4333-8444-555555555555", Equity: "100"}
 }
 
 func TestCryptoShadowFlatPaperReads(t *testing.T) {
@@ -132,5 +130,77 @@ func TestCryptoShadowCurrencyConflict(t *testing.T) {
 	})
 	if _, err = r.ReadFlatCryptoAccount(t.Context(), syntheticPaperKey, syntheticPaperSecret, testShadowGuard()); !errors.Is(err, ErrPaperAccountNotFlat) || calls != 1 {
 		t.Fatalf("currency mismatch did not reach the lockout path: %v after %d calls", err, calls)
+	}
+}
+
+func TestCryptoShadowIncompleteAccount(t *testing.T) {
+	// The account matches the reviewed baseline, but lacks buying_power.
+	const partial = `{"id":"11111111-2222-4333-8444-555555555555","status":"ACTIVE","currency":"USD","cash":"100","equity":"100","account_blocked":false,"trading_blocked":false}`
+	change := func(old, next string) string { return strings.Replace(partial, old, next, 1) }
+	for _, tc := range []struct {
+		name, body string
+		want       error
+	}{
+		{"non-USD", change("USD", "EUR"), ErrPaperAccountNotFlat},
+		{"account blocked", change(`"account_blocked":false`, `"account_blocked":true`), ErrPaperAccountNotFlat},
+		{"trading blocked", change(`"trading_blocked":false`, `"trading_blocked":true`), ErrPaperAccountNotFlat},
+		{"inactive", change("ACTIVE", "INACTIVE"), ErrPaperAccountNotFlat},
+		{"wrong account", change("11111111", "22222222"), ErrPaperAccountNotFlat},
+		{"changed equity", change(`"equity":"100"`, `"equity":"99"`), ErrPaperAccountNotFlat},
+		{"only currency", `{"currency":"EUR"}`, ErrPaperAccountNotFlat},
+		{"only blocked", `{"account_blocked":true}`, ErrPaperAccountNotFlat},
+		{"only equity", `{"equity":"99"}`, ErrPaperAccountNotFlat},
+		{"only account", `{"id":"22222222-2222-4333-8444-555555555555"}`, ErrPaperAccountNotFlat},
+		{"conflict with bad cash", `{"currency":"EUR","cash":null}`, ErrPaperAccountNotFlat},
+		{"incomplete", partial, ErrPaperAccountResponse},
+		{"unknown status", change("ACTIVE", "UNKNOWN"), ErrPaperAccountResponse},
+		{"malformed flags", change(`"trading_blocked":false`, `"trading_blocked":"true"`), ErrPaperAccountResponse},
+		{"invalid currency", change("USD", "??"), ErrPaperAccountResponse},
+		{"missing currency", change(`"currency":"USD",`, ""), ErrPaperAccountResponse},
+		{"ambiguous", change(`"USD"`, `"EUR","currency":"USD"`), ErrPaperAccountResponse},
+		{"trailing", change("USD", "EUR") + "{}", ErrPaperAccountResponse},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := decodePaperAccount([]byte(tc.body)); !errors.Is(err, ErrPaperAccountResponse) {
+				t.Fatal("options decoder changed")
+			}
+			r, err := NewPaperAccountReader(examplePaperOrigin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			r.client.Transport = paperFixtureTransport(func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.Method != http.MethodGet || req.URL.Path != "/v2/account" {
+					t.Fatal("unexpected subsequent read")
+				}
+				return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})
+			got, err := r.ReadFlatCryptoAccount(t.Context(), syntheticPaperKey, syntheticPaperSecret, testShadowGuard())
+			if got != (PaperAccountSnapshot{}) || !errors.Is(err, tc.want) || calls != 1 {
+				t.Fatalf("got %v in %d calls, want %v in one", err, calls, tc.want)
+			}
+		})
+	}
+}
+
+func TestCryptoShadowMissingBaseline(t *testing.T) {
+	r, err := NewPaperAccountReader(examplePaperOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.client.Transport = paperFixtureTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("read despite invalid baseline")
+		return nil, ErrPaperAccountUnavailable
+	})
+	for _, tc := range []struct{ id, equity string }{
+		{"", "100"}, {"00000000-0000-0000-0000-000000000000", "100"},
+		{testShadowGuard().AccountID, ""}, {testShadowGuard().AccountID, "0.00"}, {testShadowGuard().AccountID, "-1"},
+	} {
+		g := testShadowGuard()
+		g.AccountID, g.Equity = tc.id, tc.equity
+		if _, err := r.ReadFlatCryptoAccount(t.Context(), syntheticPaperKey, syntheticPaperSecret, g); !errors.Is(err, ErrPaperAccountConfig) {
+			t.Fatal("invalid baseline accepted")
+		}
 	}
 }

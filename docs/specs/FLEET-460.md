@@ -29,10 +29,14 @@ bars per pair for 01:50–02:00 UTC on December 15. The BTC and ETH reads
 finished at ages 96.569375211 and 101.131593851 seconds. Those individual
 public reads establish neither availability at 30 seconds nor account
 access, continuing entitlement, absence of charges or a 24/7 soak.
-A genuine owner-authorized soak with complete UTC receipts, current rights
-and costs, real restart evidence and independently verified external
-coverage remains open. FLEET-467 is a separate owner activation decision.
-No source review, simulation, merge or CI result closes these gates.
+
+[FLEET-467](https://linear.app/geltagentictrading/issue/FLEET-467/owner-gate-approve-stage-2-247-btcusd-and-ethusd-paper-soak)
+requires FLEET-458 Done and the merged FLEET-460 readiness build with
+independent Astra review and green CI. Zack must separately authorize
+Stage 2 before activation. FLEET-460 stays open until the genuine paper
+soak is verified with complete UTC receipts, current rights and costs,
+real restart evidence and independently verified external coverage.
+The dependency change grants no operational authority.
 
 ## One bounded invocation
 
@@ -81,8 +85,12 @@ No source review, simulation, merge or CI result closes these gates.
   without an asset filter and `/v2/positions`. One open order is enough to
   block. Require two explicit empty arrays and a matching active, unblocked
   USD account with unchanged positive equity. Confirmed exposure or a
-  baseline contradiction latches a reconciliation lockout. Check the
-  decoded account before any later read can obscure a contradiction.
+  baseline contradiction latches a reconciliation lockout. Once the
+  account JSON is structurally unambiguous, check each valid identity,
+  status, currency, equity and block flag independently. An explicit EUR
+  currency still contradicts the baseline if buying power is missing.
+  Incomplete evidence without a contradiction blocks this observation
+  and permits a new check on a later slot. No partial snapshot is returned.
   Cap the read deadline at approval expiry and check authority and
   durable lockout before every GET, including subsequent pages. Missing or
   malformed evidence withholds the observation. The options account reader

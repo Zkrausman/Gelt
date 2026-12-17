@@ -205,9 +205,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 			_, err = r.readyControl()
 			return err
 		},
-		Accept: func(account broker.PaperAccountSnapshot) bool {
-			return validCryptoAccount(account) && account.ID == a.Account && account.Equity == a.Equity
-		},
+		AccountID: a.Account, Equity: a.Equity,
 	}
 	if err := guard.Check(); err != nil {
 		return zero, err
@@ -215,7 +213,8 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	account, err := c.account(readCtx, a.PaperBase, guard)
 	// A confirmed contradiction of the reviewed flat baseline requires
 	// operator reconciliation. A later healthy read cannot clear the halt.
-	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil && !guard.Accept(account)) {
+	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil &&
+		(!validCryptoAccount(account) || account.ID != a.Account || account.Equity != a.Equity)) {
 		if !shadowPrivateRoot(c.root) {
 			return zero, errCryptoControl
 		}

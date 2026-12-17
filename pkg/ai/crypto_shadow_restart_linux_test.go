@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gelt/pkg/broker"
+	"gelt/pkg/shadow"
 )
 
 func TestCryptoShadowLedger(t *testing.T) {
@@ -254,8 +255,7 @@ func TestCryptoShadowChild(t *testing.T) {
 		}
 	case "contradiction":
 		f.account = func(_ context.Context, _ string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
-			f.feed.account.AccountBlocked = true
-			if guard.Accept(f.feed.account) {
+			if _, err := guard.DecodeAccount([]byte(`{"account_blocked":true}`)); err != broker.ErrPaperAccountNotFlat {
 				t.Fatal("accepted blocked account")
 			}
 			// Simulate death after decoding, before returning to the latch writer.
@@ -546,4 +546,27 @@ func TestCryptoShadowRestartBeforeAdmission(t *testing.T) {
 	f.now = func() time.Time { return f.at.Add(10 * time.Second) }
 	f.command(t, "--paper-observe", 0, "already_recorded", 0)
 	f.count(t, 1)
+}
+
+func TestCryptoShadowIncompleteAccountColdRestart(t *testing.T) {
+	const partial = `{"id":"11111111-2222-4333-8444-555555555555","status":"ACTIVE","currency":"EUR","equity":"100.65","cash":"100.65","trading_blocked":false,"account_blocked":false}`
+	marker := newRestartFixture(t)
+	f := newShadowFixture(t, marker.dir)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.account = func(_ context.Context, _ string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+		f.feed.reads = append(f.feed.reads, "account")
+		return guard.DecodeAccount([]byte(partial))
+	}
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 1)
+	var pending int
+	if err := f.ledger(t).db.QueryRow("SELECT account_pending FROM crypto_stage2").Scan(&pending); err != nil || pending != 1 {
+		t.Fatalf("contradiction lost its pending check: %d, %v", pending, err)
+	}
+	control, err := shadow.NewStore(filepath.Join(f.root, "paper"), "").LoadCryptoReplayControl()
+	if err != nil || !control.LockoutLatched || control.LockoutReason != "reconciliation_unhealthy" {
+		t.Fatal("missing reconciliation lockout", err)
+	}
+	// The fresh process would read a healthy USD account if allowed.
+	startShadowChild(t, marker, "halted").finish()
+	f.count(t, 0)
 }

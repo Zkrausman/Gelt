@@ -148,6 +148,10 @@ var (
 	paperMoney     = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 )
 
+func validPaperAccountID(id string) bool {
+	return paperAccountID.MatchString(id) && id != "00000000-0000-0000-0000-000000000000"
+}
+
 func knownPaperAccountStatus(value string) bool {
 	switch value {
 	case "INACTIVE", "PAPER_ONLY", "ONBOARDING", "SUBMISSION_FAILED", "SUBMITTED",
@@ -163,10 +167,10 @@ func knownPaperAccountStatus(value string) bool {
 // required values, trailing data and unbounded or ambiguous decimal syntax.
 // Unknown fields are not exposed and may evolve independently.
 func decodePaperAccount(body []byte) (PaperAccountSnapshot, error) {
-	return decodeAccountFields(body, true)
+	return decodeAccountFields(body, nil)
 }
 
-func decodeAccountFields(body []byte, requireOptions bool) (PaperAccountSnapshot, error) {
+func decodeAccountFields(body []byte, baseline *CryptoShadowGuard) (PaperAccountSnapshot, error) {
 	if !utf8.Valid(body) || !json.Valid(body) {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
@@ -209,35 +213,38 @@ func decodeAccountFields(body []byte, requireOptions bool) (PaperAccountSnapshot
 		}
 		return *value, true
 	}
+	money := func(name string) (string, bool) {
+		value, ok := stringField(name)
+		return value, ok && len(value) <= 48 && paperMoney.MatchString(value)
+	}
 	var s PaperAccountSnapshot
-	var ok bool
-	if s.ID, ok = stringField("id"); !ok || !paperAccountID.MatchString(s.ID) || s.ID == "00000000-0000-0000-0000-000000000000" {
+	var idOK, statusOK, currencyOK, equityOK, accountOK, tradingOK bool
+	s.ID, idOK = stringField("id")
+	idOK = idOK && validPaperAccountID(s.ID)
+	s.Status, statusOK = stringField("status")
+	statusOK = statusOK && knownPaperAccountStatus(s.Status)
+	s.Currency, currencyOK = stringField("currency")
+	currencyOK = currencyOK && paperCurrency.MatchString(s.Currency)
+	s.Equity, equityOK = money("equity")
+	s.AccountBlocked, accountOK = boolField("account_blocked")
+	s.TradingBlocked, tradingOK = boolField("trading_blocked")
+
+	// A structurally unambiguous response may contain a confirmed conflict
+	// even when other fields are missing or malformed. Never return a partial
+	// snapshot or mistake an absent field for evidence of a conflict.
+	if baseline != nil && ((idOK && s.ID != baseline.AccountID) ||
+		(statusOK && s.Status != "ACTIVE") || (currencyOK && s.Currency != "USD") ||
+		(equityOK && s.Equity != baseline.Equity) || s.AccountBlocked || s.TradingBlocked) {
+		return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
+	}
+	var cashOK, buyingPowerOK bool
+	s.Cash, cashOK = money("cash")
+	s.BuyingPower, buyingPowerOK = money("buying_power")
+	if !idOK || !statusOK || !currencyOK || s.Currency != "USD" || !equityOK ||
+		!accountOK || !tradingOK || !cashOK || !buyingPowerOK {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
-	if s.Status, ok = stringField("status"); !ok || !knownPaperAccountStatus(s.Status) {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	if s.Currency, ok = stringField("currency"); !ok || !paperCurrency.MatchString(s.Currency) || (requireOptions && s.Currency != "USD") {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	for _, field := range []struct {
-		name   string
-		target *string
-	}{{"cash", &s.Cash}, {"equity", &s.Equity}, {"buying_power", &s.BuyingPower}} {
-		if *field.target, ok = stringField(field.name); !ok || len(*field.target) > 48 || !paperMoney.MatchString(*field.target) {
-			return PaperAccountSnapshot{}, ErrPaperAccountResponse
-		}
-	}
-	if s.AccountBlocked, ok = boolField("account_blocked"); !ok {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	if s.TradingBlocked, ok = boolField("trading_blocked"); !ok {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
-	}
-	if !requireOptions {
-		if s.Currency != "USD" {
-			return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
-		}
+	if baseline != nil {
 		return s, nil
 	}
 	var optionsLevel *int
