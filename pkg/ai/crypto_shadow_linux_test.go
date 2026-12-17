@@ -329,13 +329,21 @@ func TestCryptoShadowCredentialACL(t *testing.T) {
 }
 
 func TestCryptoShadowContradictionColdRestart(t *testing.T) {
-	marker := newRestartFixture(t)
-	f := newShadowFixture(t, marker.dir)
-	f.command(t, "--prepare", 0, "prepared", 0)
-	f.feed.account.ID = "22222222-2222-4333-8444-555555555555"
-	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 1)
-	startShadowChild(t, marker, "halted").finish()
-	f.count(t, 0)
+	for _, scenario := range []string{"identity", "currency"} {
+		t.Run(scenario, func(t *testing.T) {
+			marker := newRestartFixture(t)
+			f := newShadowFixture(t, marker.dir)
+			f.command(t, "--prepare", 0, "prepared", 0)
+			if scenario == "identity" {
+				f.feed.account.ID = "22222222-2222-4333-8444-555555555555"
+			} else {
+				f.feed.account.Currency = "EUR"
+			}
+			f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 1)
+			startShadowChild(t, marker, "halted").finish()
+			f.count(t, 0)
+		})
+	}
 }
 
 func TestCryptoShadowApprovalDeadline(t *testing.T) {
@@ -357,4 +365,41 @@ func TestCryptoShadowApprovalDeadline(t *testing.T) {
 	}
 	f.command(t, "--paper-observe", 1, "approval_unavailable", 1)
 	f.count(t, 0)
+}
+
+func TestCryptoShadowPrepareApprovalChange(t *testing.T) {
+	for _, scenario := range []string{"expired", "changed", "revoked"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newShadowFixture(t, t.TempDir())
+			normalClock, initial := f.now, f.approvalRecord
+			db := filepath.Join(f.root, shadowDB)
+			f.now = func() time.Time {
+				if _, err := os.Stat(db); err == nil {
+					switch scenario {
+					case "expired":
+						return initial.Until
+					case "changed":
+						f.approvalRecord.Prior++
+						f.save(t)
+					case "revoked":
+						if err := os.Remove(f.approvalPath); err != nil && !os.IsNotExist(err) {
+							t.Fatal(err)
+						}
+					}
+				}
+				return f.at
+			}
+			f.command(t, "--prepare", 1, "approval_unavailable", 0)
+			if _, err := os.Stat(db); err != nil {
+				t.Fatal("partial state was lost")
+			}
+			if _, err := os.Stat(filepath.Join(f.root, shadowControl)); !os.IsNotExist(err) {
+				t.Fatal("ready despite lost approval")
+			}
+			f.now, f.approvalRecord = normalClock, initial
+			f.save(t)
+			f.command(t, "--prepare", 1, "blocked", 0)
+			f.command(t, "--paper-observe", 1, "blocked", 0)
+		})
+	}
 }

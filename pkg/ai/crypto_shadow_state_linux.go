@@ -59,7 +59,9 @@ func (c cryptoShadowCommand) dsn() string {
 // document is the final ready marker. Partial state cannot be initialized
 // again or repaired on start. The supervisor never invokes this action.
 func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error {
-	if _, err := c.approval(c.now().UTC()); err != nil {
+	start := c.now().UTC()
+	initial, err := c.approval(start)
+	if err != nil {
 		return err
 	}
 	if !shadowPrivateRoot(c.root) {
@@ -68,8 +70,8 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 	return r.paper.WithPaperRunnerLock(func() error {
 		at := c.now().UTC()
 		a, err := c.approval(at)
-		if err != nil {
-			return err
+		if err != nil || a != initial || ctx.Err() != nil || at.Before(start) {
+			return errShadowApproval
 		}
 		entries, err := os.ReadDir(c.root)
 		if err != nil || len(entries) != 1 || entries[0].Name() != shadowLock {
@@ -104,10 +106,17 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 		if closeErr := dir.Close(); err != nil || closeErr != nil {
 			return errCryptoControl
 		}
+		// A scope change during bootstrap leaves a quarantined ledger and
+		// no ready control. Do not allow a second preparation to erase it.
+		ready := c.now().UTC()
+		current, err := c.approval(ready)
+		if err != nil || current != a || ctx.Err() != nil || ready.Before(at) {
+			return errShadowApproval
+		}
 		clear := false
 		return r.paper.SavePaperRunnerControl(shadow.PaperRunnerControlState{
 			SchemaVersion: shadow.PaperRunnerControlSchemaVersion, Initialized: true, AccountID: a.Account,
-			UpdatedAt: at, SessionDate: at.Format(time.DateOnly), DayStartEquityUSD: a.equity(),
+			UpdatedAt: ready, SessionDate: ready.Format(time.DateOnly), DayStartEquityUSD: a.equity(),
 			HighWaterEquityUSD: a.equity(), OperatorKillSwitchLatched: &clear,
 		})
 	})

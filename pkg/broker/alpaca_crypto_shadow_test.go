@@ -115,3 +115,22 @@ func TestCryptoShadowApprovalEndsDuringAccountReads(t *testing.T) {
 		}
 	}
 }
+
+func TestCryptoShadowCurrencyConflict(t *testing.T) {
+	r, err := NewPaperAccountReader(examplePaperOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := strings.Replace(strings.Replace(strings.Replace(examplePaperAccount, `"USD"`, `"EUR"`, 1), `"trading_blocked":true`, `"trading_blocked":false`, 1), `"101.25"`, `"100"`, 1)
+	if _, err := decodePaperAccount([]byte(other)); !errors.Is(err, ErrPaperAccountResponse) {
+		t.Fatal("options decoder changed")
+	}
+	calls := 0
+	r.client.Transport = paperFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(other))}, nil
+	})
+	if _, err = r.ReadFlatCryptoAccount(t.Context(), syntheticPaperKey, syntheticPaperSecret, testShadowGuard()); !errors.Is(err, ErrPaperAccountNotFlat) || calls != 1 {
+		t.Fatalf("currency mismatch did not reach the lockout path: %v after %d calls", err, calls)
+	}
+}

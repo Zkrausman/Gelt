@@ -21,7 +21,7 @@ var (
 	ErrPaperAccountConfig      = errors.New("invalid paper account reader configuration")
 	ErrPaperAccountUnavailable = errors.New("paper account read unavailable")
 	ErrPaperAccountResponse    = errors.New("invalid paper account response")
-	ErrPaperAccountNotFlat     = errors.New("paper account has open exposure")
+	ErrPaperAccountNotFlat     = errors.New("paper account contradicts the flat USD baseline")
 )
 
 const paperAccountBodyLimit = 64 * 1024
@@ -144,6 +144,7 @@ func (r *PaperAccountReader) readPaperGET(ctx context.Context, keyID, secret, pa
 
 var (
 	paperAccountID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	paperCurrency  = regexp.MustCompile(`^[A-Z]{3}$`)
 	paperMoney     = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 )
 
@@ -216,7 +217,7 @@ func decodeAccountFields(body []byte, requireOptions bool) (PaperAccountSnapshot
 	if s.Status, ok = stringField("status"); !ok || !knownPaperAccountStatus(s.Status) {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
-	if s.Currency, ok = stringField("currency"); !ok || s.Currency != "USD" {
+	if s.Currency, ok = stringField("currency"); !ok || !paperCurrency.MatchString(s.Currency) || (requireOptions && s.Currency != "USD") {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
 	for _, field := range []struct {
@@ -234,6 +235,9 @@ func decodeAccountFields(body []byte, requireOptions bool) (PaperAccountSnapshot
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
 	if !requireOptions {
+		if s.Currency != "USD" {
+			return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
+		}
 		return s, nil
 	}
 	var optionsLevel *int
