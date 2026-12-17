@@ -245,3 +245,29 @@ kernel-filtered rehearsal passed on that exact revision.
 The final review and CI receipts belong with the exact PR head. The
 designated Astra review, merged-source build, private release evidence
 and genuine owner-authorized paper soak are separate acceptance gates.
+
+## Designated review follow-up
+
+Astra held `38c493af657fadeea5e94967801a41e7982f3761` because missing
+buying power could hide an explicit currency conflict and the runbook
+listed a stale activation prerequisite. In the offline command rehearsal
+an otherwise matching EUR response left the earlier build free to record
+an observation after five simulated reads on a healthy restart.
+
+Revision `4513f4dccc92832e9e0b13ec12970065f45ef626` checks each explicit
+baseline field independently after rejecting structurally ambiguous JSON.
+A cold process with a healthy USD fixture made zero reads and recorded
+zero observations after the EUR conflict. Both the pending check and
+reconciliation lockout survived. The equally incomplete USD control
+withheld one slot and permitted the next healthy slot with five simulated
+GETs and one observation. The ordinary outage recovery test also passed.
+The options reader still requires complete USD evidence and options
+approval. The runbook and this specification now follow the owner-approved
+FLEET-467 dependency order.
+
+Both local remediation reviewers found the two issues addressed on
+`4513f4d`. The 343 focused race cases and subtests passed without skips,
+as did scoped vet, changed-line lint, Linux build, static unit validation
+and the kernel-filtered 288-slot simulation. All command fixtures used
+disposable state and fake transport. The corrected PR head still requires
+independent designated Astra review and green CI before merge.
