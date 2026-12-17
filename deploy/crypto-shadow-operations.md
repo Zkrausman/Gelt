@@ -50,25 +50,25 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
    cannot establish the ceiling. Never open, copy, repurpose or reset
    the Stage 1 database or dispatch marker.
 5. Only the single owner-authorized FLEET-467 supervised 24-hour BTC/USD
-   and ETH/USD observation may use the narrower proof below. It authorizes
-   no paid work, order or further run. If the proof fails, keep the timer
-   off or halt both units. Do not fall back to a different build or mode.
+   and ETH/USD observation may use the separate record below. It gives no
+   spending or order authority. A failed gate keeps both units off or
+   requires an immediate halt. Never fall back to an earlier build or mode.
 
 ## Proof for the single read-only observation
 
-Have an independent reviewer verify and retain the following before setup.
-Keep the evidence private. Require independent review and green CI for
-both the runbook change and the runtime. Check that this change touches
-only this file and `docs/specs/FLEET-460.md`. Use the **original
-merged runtime** in step 1, with Go 1.26.12, Linux amd64 v1, no overlay,
-extra flags or substitutions. Compare a fresh clean rebuild byte for byte
-with the staged binary and check all SHA-256 values again after installation.
+Use the **merged observer v1 release**. The old #289 binary, the
+unversioned #290 approval format and any PR build are ineligible.
+Have an independent reviewer attest the following before setup. Retain
+a private release manifest with the merged SHA, Git tree, exact reviewed
+PR head, both CI receipts, build settings, executable size and all three
+SHA-256 digests. Set `REVIEWED_OBSERVER_SHA256` in the trusted operator
+shell from that independently verified manifest. Never derive the expected
+hash from the installed file. No future merge or executable hash can be
+pinned by this source document.
 
-| Release input | Required value |
+| Release input | Required evidence |
 | --- | --- |
-| Runtime revision | `c646643612f98b2cfbea1ad9384bdf31a74457cf` |
-| Git tree | `47f57b6b2e87748a41fb5e3c666ace1609ee3dec` |
-| `gelt-crypto-shadow` | `2dd9ce11155aabfba60b06ea7ba77efe3db49cd77e43fa1309fc60dc5f1fd611` |
+| `gelt-crypto-shadow` | Step 1 on the accepted merged revision, Go 1.26.12 Linux amd64 v1. Two independent clean builds must match byte for byte. |
 | `gelt-crypto-shadow.service` | `1bea8b8f81366c5e2e0202fd377359e4df57165f4e1a22b1725e2758f9f1026d` |
 | `gelt-crypto-shadow.timer` | `fc1db8381e2eb5652a5e48bd8ca752b6b9d72fc6108a8abcbc53da011914e330` |
 
@@ -78,7 +78,7 @@ with the staged binary and check all SHA-256 values again after installation.
    against the executable. Use `CGO_ENABLED=0 go list -deps ./cmd/gelt-crypto-shadow`,
    `go tool nm`, `go tool objdump` and `readelf -lWd`. Account for
    inlining and indirect calls. Require a static executable with no reachable
-   model credential reader, reservation creation, model dispatch, order
+   model credential reader, reservation creation, settlement, model dispatch, order
    submission, cancellation, plugin, shell, listener or selectable transport.
    The linked [webhook worker](../pkg/notify/notify.go) waits for a queue
    item. Verify neither enqueue method has a caller in this program.
@@ -108,8 +108,8 @@ with the staged binary and check all SHA-256 values again after installation.
 4. Bound the observer's **additional model exposure at zero**. Its private
    fresh ledger must stay free of model activity. Use the checks below
    immediately after preparation, around restart, between completed runs
-   and at stop. Existing recovery code can settle a previously consumed
-   receipt. Never admit a populated budget ledger under this proof.
+   and at stop. This command refuses even a recorded receipt. It has no
+   settlement path. Never admit a populated or migrated budget ledger.
    Missing evidence, any model activity, unexplained change or loss of
    supervision requires an immediate halt and independent reconciliation.
 
@@ -136,49 +136,45 @@ The latter must grant read access only to root and this service user.
 An ordinary group-readable credential is rejected. Never put values in a unit,
 a shell command, logs or the repository. Do not provide any model key.
 
-Keep `approval.json` root-owned, group `gelt-crypto-shadow`, mode 0440.
-The exact wire contract is [shadowApproval](../pkg/ai/crypto_shadow_approval_linux.go).
-Use compact Go `encoding/json` field order with all fields present, optional
-final LF, no aliases or extra fields, and UTC timestamps ending in `Z`.
-Label the private evidence **single FLEET-467 observation**. Match the
-fields in wire order. Only the three budget amounts are integer
-micro-USD. Keep equity as the exact USD string. An independent reviewer
-must verify every row.
-Do not create a real record if a fact is missing, disputed or stale.
+Keep `approval.json` root-owned, group `gelt-crypto-shadow`, mode 0440,
+one link, no additional readers. Keep the executable, units and approval
+under canonical root-owned directories without group or other write
+access. The service must be able to read the executable and unit files.
+The [release check](../pkg/ai/crypto_shadow_release_linux.go) compares
+the running inode to the installed path, hashes all three regular
+single-link files on each approval check and pins both unit hashes in
+code. Independently check the actual loaded units and service environment.
+A file check cannot attest to manager state or authenticate a hostile host.
 
-| Fields in order | Independent evidence required |
+### Observer v1 approval
+
+Only the owner controls the record. Use compact Go `encoding/json` in
+[observerApproval](../pkg/ai/crypto_shadow_approval_linux.go) field order
+with every field present, optional final LF, no extra fields or aliases.
+The ledger binds the canonical record. Never edit it to renew a window.
+A previously issued, unversioned, mixed or paid record is ineligible.
+
+| Fields in wire order | Required evidence and value |
 | --- | --- |
-| `authority`, `revision`, `mode` | Owner decision for `FLEET-467/paper-observation-only`, original clean runtime revision above and literal `paper`. Match all three artifacts and the effective units. |
-| `paper_base`, `paper_account`, `flat_equity_usd` | Exact `https://paper-api.alpaca.markets` with optional `/v2` and trailing slash. Privately match the approved lowercase UUID and positive equity string to fresh, unblocked ACTIVE USD reads. Require no positions or open orders and account for any late fees. |
-| `from_utc`, `until_utc`, `utc_month` | Trusted clock, inclusive start and exclusive end, exactly 24 supervised hours in one UTC month. End no later than the next month's start. Include the stop plan and supervisor. |
-| `evidence_sha256` | Independently recompute the nonzero lowercase SHA-256 of the reviewed private evidence bytes, including scope, artifacts, account, fees, time, liability inventory and rollback. |
-| `feed_approved_no_extra_charge` | Current entitlement and fee terms for both pairs and the scheduled public reads, plus paired freshness checks. |
-| `exclusive_writers` | Dedicated paper account, credential and state custody, one supervisor and exclusion of other account or ledger writers for the interval. |
-| `liabilities_complete` | Independently reconcile prior local receipts and other attributable gross charges, including pending or in-flight work. Require a complete inventory with no unresolved holds. A zero-cost observer cannot establish earlier or outside usage. |
-| `enforcement_lag_covered` | Bound any delayed prior or outside exposure independently. Prove from the artifact and custody that this run cannot originate or queue billable work, including on restart. |
-| `no_overrun_or_pause` | Review existing settlement, hold, pause and incident evidence. Require no overrun or pause. Verify the fresh ledger separately after preparation and throughout the run. |
-| `prior_local_microusd` | Carry the independently settled December Stage 1 **3,135 micro-USD** once plus any additional verified local gross liabilities. Do not deduct credits. |
-| `outside_microusd` | Bound all other attributable gross liabilities once. Zero requires independent exclusion of such charges. Never infer zero from a missing report or the executable alone. |
-| `aggregate_limit_microusd` | Use `100000000` as the hard policy ceiling for this observation. Verify strictly positive room under both the $90 local cutoff and $100 aggregate cap. |
+| `version`, `authority` | Literal `gelt-crypto-observer/v1` and `FLEET-467/supervised-read-only` for the single approved observation. |
+| `revision`, `binary_sha256`, `service_sha256`, `timer_sha256` | Clean merged 40-character Git revision and three exact lowercase SHA-256 digests from the independently reviewed release manifest. |
+| `mode`, `paper_base` | Literal `paper` and `https://paper-api.alpaca.markets` with optional `/v2` and trailing slash. |
+| `paper_account`, `flat_equity_usd` | Privately match the lowercase UUID and exact positive equity string to fresh, unblocked ACTIVE USD reads. Require no positions or open orders and account for late fees. |
+| `from_utc`, `until_utc`, `utc_month` | Trusted UTC instants ending in `Z`, inclusive start and exclusive end exactly 24 hours apart in one `YYYY-MM` month. End may equal the next month's start. |
+| `evidence_sha256` | Nonzero lowercase SHA-256 of the independently reviewed private evidence, including artifacts, custody, account, fees, known local exposure, clock, supervision and rollback. Recompute independently. |
+| `supervised`, `feed_approved_no_extra_charge`, `exclusive_writers` | All true. Document the supervisor, continuous rollback access, current free entitlement for both pairs and exclusion of other paper or state writers across the interval. |
+| `local_no_hold_overrun_or_pause` | True only after independent review of local settlement, hold, overrun, pause and incident evidence. Unresolved local liabilities or a known breach block the run. |
+| `known_local_microusd` | Integer gross known local exposure for this month, at least zero and below 90,000,000. Include the December 2026 Stage 1 settlement of 3,135 micro-USD once for that month. Never deduct credits. |
+| `incremental_spend_microusd`, `external_exposure` | Required integer `0` and literal `unknown`. Verify the zero increment from the exact artifact, free feed, empty budget and custody. No outside amount, aggregate headroom or provider cutoff is asserted. |
 
-This narrower proof changes which evidence is accepted for the
-observer's **incremental** exposure only. It does not change the parser.
-All five booleans must be true. It checks canonical fields, digest format,
-the active UTC month and window, and positive room. It cannot verify the underlying record or enforce a 24-hour duration.
-Reopen checks the saved approval commitment. An independent reviewer
-must enforce the remaining conditions. Missing support for **any**
-assertion blocks even this observer.
-
-Include every charge sharing the cap from UTC month start through
-the approved end, across projects and callers. Independently bound
-pending and delayed charges and exclude concurrent spend throughout
-the run. An expired exclusion cannot cover a later interval. Only
-independently proven disjoint usage may be left outside the inventory.
-Conservative upper bounds suffice. Do not claim exact account-wide
-usage or a provider cutoff from this proof. Apply step 4 in full to
-any model-enabled or spend-capable action.
-Never edit the approval to restore headroom or rotate to empty state.
-Halt on changed evidence, expiry or a month boundary.
+The observer cannot prove outside spending, delayed charges or exclusivity
+of other model callers. These remain unknown. Never translate this record
+into a paid approval, or treat unknown as zero. Every spend-capable path
+still needs the full gross, pending, lag, competing-spend and independent
+backstop evidence in step 4, with the $90 local stop and $100 hard cap.
+Missing or changed observer evidence, any observed hold or overrun,
+loss of supervision or expiry requires a halt. Do not create a real record
+from a rehearsal. Never rotate to empty state to clear a block.
 
 ## Authorized owner procedure only
 
@@ -211,7 +207,12 @@ Require the `prepared` receipt and independently verify the revision,
 private state and zero budget activity. Setup ends with both units off.
 Wait for the coordinator to confirm monitoring is armed. Only then,
 within the approved window, start the timer. Plan enough time before
-the first trigger for preparation and after the last for completion. Never enable it at boot.
+the first trigger for preparation and after the last for completion.
+For example, plan the window to begin two minutes before the first slot
+end and finish two minutes before the corresponding slot end the next
+day. Both the slot end and its admission must lie inside the window.
+Include preparation and the restart rehearsal in the plan. Never enable
+the timer at boot.
 
 ```sh
 sudo -n systemctl start gelt-crypto-shadow.timer
@@ -235,10 +236,10 @@ and reason for any gap. Check the private `stage2.sqlite` read-only after
 stopping writes. A nonzero or missing `account_pending` may mean that an
 interrupted read concealed a contradiction. Keep the timer stopped, preserve
 the state for owner reconciliation and never clear the marker manually.
-Compare the cursor, count and last recorded local gross to the paired rows
-and the reviewed prior bound plus settled spend. Require `settled_floor`
-to equal the monthly Stage 2 spend and `reservations` to match the number
-of surviving reservations. Use these read-only queries.
+Compare the cursor and count to the paired rows. Each receipt must
+report the approved known local amount, zero incremental spend and
+unknown external exposure. Require zero `settled_floor` and zero
+`reservations`. Use these read-only queries.
 
 ```sql
 SELECT observations, last_slot, account_pending, settled_floor, reservations
@@ -257,13 +258,13 @@ For this observer use a consistent read-only transaction while the service
 is idle. Require one approved month with zero reserved and spent, one
 unpaused admission row (1, 0), zero counts for all five activity and
 latch tables, and one control row with zero pending, floor and reservation
-count. Require unchanged reviewed gross and headroom in every receipt.
+count. Require the same approved scope in every receipt.
 Halt on a missing row, query failure or drift. Never reuse this evidence
 for another campaign or extend the run to make up a gap.
 
 Require exactly one row per scheduled slot for continuous coverage (288 for
 a full UTC day), strictly increasing by 300 seconds, both closes, valid
-timestamps and positive headroom. An `already_recorded` exit is a duplicate
+timestamps and unchanged budget state. An `already_recorded` exit is a duplicate
 suppression, never a second observation. A blocked, skipped, failed or lost
 invocation is an evidence gap until reconciled to a durable receipt. Retain
 private evidence under custody. Share only revision, UTC window, counts,
@@ -282,9 +283,10 @@ before the bounded latch. Retain its exit status and private receipt.
 
 ```sh
 bin=/opt/gelt/bin/linux/gelt-crypto-shadow
-expected=2dd9ce11155aabfba60b06ea7ba77efe3db49cd77e43fa1309fc60dc5f1fd611
+expected=${REVIEWED_OBSERVER_SHA256-}
 halt_rc=125
-if test -f "$bin" && test ! -L "$bin" && test -x "$bin" &&
+if printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' &&
+   test -f "$bin" && test ! -L "$bin" && test -x "$bin" &&
    test "$(realpath -e -- "$bin")" = "$bin" &&
    test "$(stat -c %u:%h -- "$bin")" = 0:1 &&
    stat -c %a -- "$bin" | grep -Eq '^(755|750|555|550)$' &&
