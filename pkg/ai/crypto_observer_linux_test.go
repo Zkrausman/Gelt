@@ -1,12 +1,16 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"gelt/pkg/broker"
 )
 
 // The superseded fully populated observer file cannot unlock this command.
@@ -126,4 +130,60 @@ func TestCryptoShadowRejectsUntrustedState(t *testing.T) {
 			f.count(t, 0)
 		})
 	}
+}
+
+func TestCryptoShadowFreshAfterGuardWork(t *testing.T) {
+	// A pre-GET check can block on the paper lock, database or release
+	// hashes. Once that work finishes the previously fresh slot can be stale.
+	f := newShadowFixture(t, t.TempDir())
+	f.clock(restartAt.Add(shadowMaxAge - time.Second))
+	f.command(t, "--prepare", 0, "prepared", 0)
+	advance := false
+	f.feed.afterBTC = func() { advance = true }
+	f.checkRelease = func(string) bool {
+		if advance {
+			f.at = f.at.Add(2 * time.Second)
+			advance = false
+		}
+		return true
+	}
+	f.command(t, "--paper-observe", 1, "blocked", 2)
+	f.count(t, 0)
+}
+
+// Stop a credentialed GET guard at the actual SQLite writer lock. The
+// process admission mutex proves the guard passed its earlier checks.
+func TestCryptoShadowRevokedWhileWaitingForWriter(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	s := f.ledger(t)
+	f.account = func(ctx context.Context, _ string, g broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+		tx, err := s.beginBudgetWrite(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		done := make(chan error, 1)
+		go func() { done <- g.Check() }()
+		deadline := time.Now().Add(3 * time.Second)
+		for s.aiBudgetAdmission.mu.TryLock() {
+			s.aiBudgetAdmission.mu.Unlock()
+			if time.Now().After(deadline) {
+				t.Fatal("GET guard did not reach the SQLite lock")
+			}
+			runtime.Gosched()
+		}
+		if err := os.Remove(f.approvalPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Rollback(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err == nil {
+			return f.feed.ReadAccount(ctx)
+		}
+		return broker.PaperAccountSnapshot{}, errShadowApproval
+	}
+	f.command(t, "--paper-observe", 1, "approval_unavailable", 0)
+	f.count(t, 0)
 }

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"time"
 )
 
 // Complete ordered main schema from the pinned SQLite driver. An intentional
@@ -101,19 +102,32 @@ func (c cryptoShadowCommand) withObserverLedger(ctx context.Context, a observerA
 
 // Do not hold either lock across a GET. A pause or contamination discovered
 // between requests must prevent the next one, including another page.
-func (c cryptoShadowCommand) checkRead(ctx context.Context, r cryptoRunner, a observerApproval) error {
+func (c cryptoShadowCommand) checkRead(ctx context.Context, r cryptoRunner, a observerApproval, start, slot time.Time) (time.Time, error) {
+	var checked time.Time
 	if !shadowPrivateRoot(c.root) {
-		return errCryptoControl
+		return checked, errCryptoControl
 	}
-	return r.paper.WithPaperRunnerLock(func() error {
-		if _, err := r.readyControl(); err != nil {
-			return err
-		}
+	err := r.paper.WithPaperRunnerLock(func() error {
 		return c.withObserverLedger(ctx, a, func(_ *sql.Tx) error {
-			if ctx.Err() != nil || !a.inWindow(c.now().UTC()) {
+			// A writer may have delayed us past revocation, a release change
+			// or the freshness cutoff. Sample after both locks and hash checks.
+			control, err := r.readyControl()
+			if err != nil || control.AccountID != a.Account || control.HighWaterEquityUSD != a.equity() || control.DayStartEquityUSD != a.equity() {
+				return errCryptoControl
+			}
+			approved, err := c.approval(c.now())
+			if err != nil || approved != a {
 				return errShadowApproval
+			}
+			checked = c.now()
+			if !a.inWindow(checked) {
+				return errShadowApproval
+			}
+			if ctx.Err() != nil || !freshCryptoInput(start, checked, shadowReadDeadline) || !freshCryptoInput(slot, checked, shadowMaxAge) {
+				return errCryptoInput
 			}
 			return nil
 		})
 	})
+	return checked, err
 }

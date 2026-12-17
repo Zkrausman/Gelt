@@ -276,11 +276,11 @@ func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRun
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
-		approved, err := c.approval(c.now().UTC())
-		if err != nil || approved != a {
-			return errShadowApproval
-		}
 		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
+			approved, err := c.approval(c.now().UTC())
+			if err != nil || approved != a || !a.inWindow(c.now().UTC()) {
+				return errShadowApproval
+			}
 			result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=0
 				WHERE singleton=1 AND approval=? AND account_pending=1`, a.digest())
 			if err != nil || requireOneAIReservation(result) != nil {

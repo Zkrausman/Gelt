@@ -194,17 +194,9 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	guard := broker.CryptoShadowGuard{
 		Now: c.now,
 		Check: func() error {
-			now := c.now()
-			checked = now
-			approved, err := c.approval(now)
-			if err != nil || approved != a {
-				return errShadowApproval
-			}
-			if readCtx.Err() != nil || !freshCryptoInput(start, now, shadowReadDeadline) ||
-				!freshCryptoInput(receipt.SlotEnd, now, shadowMaxAge) {
-				return errCryptoInput
-			}
-			return c.checkRead(readCtx, r, a)
+			var err error
+			checked, err = c.checkRead(readCtx, r, a, start, receipt.SlotEnd)
+			return err
 		},
 		AccountID: a.Account, Equity: a.Equity,
 	}

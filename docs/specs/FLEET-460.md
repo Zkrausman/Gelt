@@ -381,3 +381,16 @@ the two-unit stop even with a missing pin, failed latch or changed binary.
 This is offline evidence. A merged executable has a distinct revision
 and digest. Require independent release verification, operator control
 and real supervised evidence before any operational acceptance.
+
+### Observer v1 review corrections
+
+On `26d5c13` both reviewers found that the per-request check could wait
+on the process and SQLite locks after validating the release. A regression
+with a real writer lock and a synthetic account confirmed a read after
+withdrawal. A second simulated a slot going stale during hash verification
+and saw an extra ETH read. The guard now reopens the owner record and
+rechecks the running file, units and control under both locks, then
+samples UTC again for expiry, deadline and freshness. The locks are
+released before transport. Clearing a pending account check also verifies
+the approval inside the writer transaction. Both regressions and the
+release-change control passed five consecutive race-enabled runs.
