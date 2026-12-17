@@ -19,8 +19,8 @@ OPRA dependency, order route, model transport or automatic clearance.
 Base `71d2bb6ce6b5e609999926b4d6f65e02ba9db304` includes the
 [offline replay](FLEET-480.md), [crypto reader](FLEET-459.md#crypto)
 and [same-month budget recovery](Offline-OpenAI-Advisory-Budget-Boundary.md#fleet-466-same-month-recovery-for-the-shared-ai-budget-2026-12-14).
-The coordinator reported completion of the Stage 1 smoke. Stage 2 needs
-separate approval.
+FLEET-458 is complete. The owner's limited observation approval
+does not authorize any model-enabled or paid operation.
 The [Stage 1 campaign](FLEET-477.md) and its marker remain outside
 this state directory, command, service identity and recovery path.
 
@@ -32,11 +32,43 @@ access, continuing entitlement, absence of charges or a 24/7 soak.
 
 [FLEET-467](https://linear.app/geltagentictrading/issue/FLEET-467/owner-gate-approve-stage-2-247-btcusd-and-ethusd-paper-soak)
 requires FLEET-458 Done and the merged FLEET-460 readiness build with
-independent Astra review and green CI. Zack must separately authorize
-Stage 2 before activation. FLEET-460 stays open until the genuine paper
-soak is verified with complete UTC receipts, current rights and costs,
-real restart evidence and independently verified external coverage.
-The dependency change grants no operational authority.
+independent Astra review and green CI. The separate owner decision covers
+only the supervised read-only run below. FLEET-460 stays open until the
+genuine paper soak has complete UTC receipts, verified rights and costs,
+real restart and stop evidence, and the applicable independent proof.
+
+## Single supervised FLEET-467 observation
+
+The [runbook proof](../../deploy/crypto-shadow-operations.md#proof-for-the-single-read-only-observation)
+applies once, to the approved 24-hour supervised BTC/USD and ETH/USD
+observation. Pin the original merged [#289](https://github.com/Zkrausman/Gelt/pull/289)
+runtime `c646643612f98b2cfbea1ad9384bdf31a74457cf` and both units to
+the runbook hashes. This documentation revision cannot identify a
+replacement build. Require independent review of the exact artifact,
+private evidence and effective service configuration. A change, unknown
+or failed check stops admission or requires immediate rollback.
+
+Prove the observer adds zero billable model usage. Carry known
+local gross exposure, including the December Stage 1 settlement once,
+and independently bound other attributable charges and their lag.
+A zero increment establishes neither prior nor outside usage. Preserve the
+$90 local cutoff, $100 gross monthly hard cap, pause, overrun and
+unresolved-hold stops. The observer's evidence covers only that closed
+scope. It provides no account-wide usage, provider cutoff or authorization
+for a model-enabled or spend-capable stage. Those stages still require
+[full independent coverage](Offline-OpenAI-Advisory-Budget-Boundary.md#activation-prerequisites)
+including prior, outside and pending gross exposure, exclusion of other
+writers, enforcement lag and the independent provider backstop.
+
+The approval format and runtime are unchanged. The binary still requires
+all five affirmative flags, a nonzero evidence digest, an active same-month
+window and positive room. It checks format and arithmetic. Operators
+must independently verify those facts and
+keep the observer's dedicated ledger free of reservations, dispatches,
+usage, spend and budget latches. Recovery can settle an existing
+consumed receipt. Exclude such ledgers from this run. On drift, stop,
+preserve evidence and obtain independent review. Never repurpose Stage 1
+state.
 
 ## One bounded invocation
 
@@ -70,9 +102,10 @@ The dependency change grants no operational authority.
   remaining room under both `90,000,000 - L` and `limit - O - L`, in
   integer micro-USD, with `0 < limit <= 100,000,000`. Bound operands before
   arithmetic. No fee, credit, future discount or zero baseline is inferred.
-  The record covers a closed set of liabilities for the whole interval,
-  including enforcement lag. The command cannot establish external truth.
-  A verified backstop and exclusive custody remain independent gates.
+  The record covers the applicable liabilities for the entire interval.
+  Use the narrow proof above only for the pinned observer. All spending
+  requires independent aggregate coverage including enforcement lag.
+  The command cannot verify external facts or exclusive custody.
 * Before the first account read, commit an `account_pending` marker in
   Stage 2. A pending check blocks new invocations and paired commits.
   A completed check without a contradiction clears it. Transient input
@@ -269,5 +302,42 @@ Both local remediation reviewers found the two issues addressed on
 `4513f4d`. The 343 focused race cases and subtests passed without skips,
 as did scoped vet, changed-line lint, Linux build, static unit validation
 and the kernel-filtered 288-slot simulation. All command fixtures used
-disposable state and fake transport. The corrected PR head still requires
-independent designated Astra review and green CI before merge.
+disposable state and fake transport. Astra cleared the corrected head
+`cd380a8` and
+[PR CI](https://github.com/Zkrausman/Gelt/actions/runs/50127878466) passed before merge.
+
+## Documentation verification for the supervised observation
+
+Only `deploy/crypto-shadow-operations.md` and `docs/specs/FLEET-460.md`
+change. The runtime source passed [merged CI](https://github.com/Zkrausman/Gelt/actions/runs/50132101793).
+The clean Go 1.26.12 Linux amd64 rebuild matched all 16,816,404 staged
+bytes. The static ELF, Go build metadata, import graph, linked functions,
+disassembly and source agreed on the three fixed actions. The shared
+notification package starts a worker but the program contains neither
+queue producer. Ledger recovery remains linked. Reservation creation,
+model dispatch and order methods have no reachable entry. Units and
+runtime inputs are unchanged.
+
+All 343 focused race cases and subtests passed. The full Linux race
+suite, vet, build and disposable-root unit verification also passed.
+A private loopback-only TLS fixture exercised the exact unmodified
+executable with synthetic credentials and state.
+The fixture checked hosts, methods, paths, queries and credential scope.
+Process traces matched the five expected connections for a new paired
+observation. A cold duplicate made none. The approval binding and halt
+survived restart. The seven budget tables and both budget counters
+retained their prepared values throughout the successful case.
+The same binary committed two synthetic slots 300 seconds apart across
+cold processes with ten GETs and unchanged budget state. The runbook
+queries passed after preparation, observation, duplicate and halt.
+A synthetic 24-hour record passed. Twenty invalid variants failed before
+initialization, including each false flag, bad digest, nonpositive room,
+wrong month, future start and expiry. A hold, a pause, pending account
+reconciliation or missing credentials blocked before
+network access. Redirect, outage, a currency conflict, a position,
+stale data, access denial and extra pagination yielded no paired row.
+The ETH second-page case stopped at six GETs.
+
+These are offline checks. Private operator access, actual setup, monitored
+restart, the 288 scheduled pairs and final stop remain operational evidence.
+This change grants no new permission to install or start anything.
