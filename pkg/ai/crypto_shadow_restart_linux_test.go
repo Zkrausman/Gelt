@@ -524,3 +524,26 @@ func TestCryptoShadowDuplicateExpiry(t *testing.T) {
 	f.command(t, "--paper-observe", 1, "approval_unavailable", 0)
 	f.count(t, 1)
 }
+
+func TestCryptoShadowRestartBeforeAdmission(t *testing.T) {
+	marker := newRestartFixture(t)
+	f := newShadowFixture(t, marker.dir)
+	f.clock(restartAt.Add(25 * time.Second))
+	f.command(t, "--prepare", 0, "prepared", 0)
+	path := filepath.Join(f.root, shadowControl)
+	before, err := shadowFileID(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = func() time.Time {
+		if id, err := shadowFileID(path); err == nil && id != before {
+			return f.at.Add(10 * time.Second)
+		}
+		return f.at
+	}
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	startShadowChild(t, marker, "halted").finish()
+	f.now = func() time.Time { return f.at.Add(10 * time.Second) }
+	f.command(t, "--paper-observe", 0, "already_recorded", 0)
+	f.count(t, 1)
+}

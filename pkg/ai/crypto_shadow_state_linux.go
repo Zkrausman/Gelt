@@ -220,7 +220,7 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 			if !a.room(spent) {
 				return errCryptoBudget
 			}
-			repeat, err := checkShadowSlot(ctx, tx, a, d.SlotEnd, a.Prior+spent)
+			repeat, err := checkShadowSlot(ctx, tx, a, d.SlotEnd, at, a.Prior+spent)
 			if err != nil {
 				return err
 			}
@@ -295,7 +295,7 @@ func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRun
 	})
 }
 
-func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot time.Time, gross int64) (bool, error) {
+func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot, at time.Time, gross int64) (bool, error) {
 	var last, floor int64
 	var intact bool
 	var binding []byte
@@ -318,7 +318,7 @@ func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot tim
 		if !bytes.Equal(hash[:], binding) || json.Unmarshal([]byte(raw), &receipt) != nil ||
 			receipt.Revision != a.Revision || !receipt.SlotEnd.Equal(time.Unix(last, 0)) ||
 			receipt.BTC == "" || receipt.ETH == "" || !a.inWindow(receipt.Admitted) ||
-			!freshCryptoInput(receipt.SlotEnd, receipt.Admitted, shadowMaxAge) {
+			receipt.Admitted.After(at) || !freshCryptoInput(receipt.SlotEnd, receipt.Admitted, shadowMaxAge) {
 			return false, errCryptoControl
 		}
 		// A self-consistent ledger can still have lost settled rows.

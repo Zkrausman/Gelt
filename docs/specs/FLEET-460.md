@@ -101,9 +101,10 @@ No source review, simulation, merge or CI result closes these gates.
   control write can survive an interrupted database commit. It grants
   no decision. Both exact closes, timing, local gross and headroom commit
   together with the cursor and latest receipt hash in a single SQLite
-  transaction. Check the latest receipt and reject a decrease in local
-  gross before duplicate suppression or cursor advancement. Publishing
-  succeeds only after commit. The same slot, even with revised prices,
+  transaction. Reject a future admission timestamp or a decrease in local
+  gross against the latest receipt before suppressing a duplicate or
+  advancing the cursor. Publishing succeeds only after commit.
+  The same slot, even with revised prices,
   exits 0 as `already_recorded` only after the final authority, context
   and time checks. It never publishes a second observation. A successful
   observation, preparation or halt also exits 0. A blocked action exits 1
