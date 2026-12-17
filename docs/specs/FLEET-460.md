@@ -39,37 +39,37 @@ real restart and stop evidence, and the applicable independent proof.
 
 ## Single supervised FLEET-467 observation
 
-The [runbook proof](../../deploy/crypto-shadow-operations.md#proof-for-the-single-read-only-observation)
-applies once, to the approved 24-hour supervised BTC/USD and ETH/USD
-observation. Pin the original merged [#289](https://github.com/Zkrausman/Gelt/pull/289)
-runtime `c646643612f98b2cfbea1ad9384bdf31a74457cf` and both units to
-the runbook hashes. This documentation revision cannot identify a
-replacement build. Require independent review of the exact artifact,
-private evidence and effective service configuration. A change, unknown
-or failed check stops admission or requires immediate rollback.
+The [owner runbook](../../deploy/crypto-shadow-operations.md#observer-v1-approval)
+defines a separate, canonical `gelt-crypto-observer/v1` record for a
+single supervised 24-hour BTC/USD and ETH/USD observation. This change
+supersedes the unversioned observer file and deployment pins from
+[#290](https://github.com/Zkrausman/Gelt/pull/290). Use the independently
+reviewed clean build from this change's eventual merge, with matching
+tree, toolchain, CI and private release manifest. The command checks the
+running executable against the fixed installed inode and approved hash.
+Both static unit hashes are also compiled in. The approval must be
+root-controlled, readable by the service group and bound to a nonzero
+private evidence digest. The operator independently verifies effective
+units, absence of overrides, credential custody and the underlying facts.
 
-Prove the observer adds zero billable model usage. Carry known
-local gross exposure, including the December Stage 1 settlement once,
-and independently bound every charge sharing the cap across projects
-and callers, including pending exposure and lag. Exclude concurrent spend.
-A zero increment establishes neither prior nor outside usage. Preserve the
-$90 local cutoff, $100 gross monthly hard cap, pause, overrun and
-unresolved-hold stops. The observer's evidence covers only that closed
-scope. It provides no account-wide usage, provider cutoff or authorization
-for a model-enabled or spend-capable stage. Those stages still require
-[full independent coverage](Offline-OpenAI-Advisory-Budget-Boundary.md#activation-prerequisites)
-including prior, outside and pending gross exposure, exclusion of other
-writers, enforcement lag and the independent provider backstop.
+The record requires supervision, exclusive paper and state writers, a
+free feed, a clear local history, zero incremental spend and explicit
+`unknown` external exposure. It carries the known gross local amount,
+including the December 2026 settlement of 3,135 micro-USD once for that
+month. At or above $90 local gross the observer stops. It never computes
+aggregate room from an unknown value. The $100 gross hard cap, $90 local
+cutoff and [full paid gates](Offline-OpenAI-Advisory-Budget-Boundary.md#activation-prerequisites)
+remain unchanged for every spend-capable path. They require independent
+prior, outside, pending and lag bounds, competing-spend exclusion, no
+unresolved holds and a verified provider backstop. The observer record
+can supply none of that authority.
 
-The approval format and runtime are unchanged. The binary still requires
-all five affirmative flags, a nonzero evidence digest, an active same-month
-window and positive room. It checks format and arithmetic. Operators
-must independently verify those facts and
-keep the observer's dedicated ledger free of reservations, dispatches,
-usage, spend and budget latches. Recovery can settle an existing
-consumed receipt. Exclude such ledgers from this run. On drift, stop,
-preserve evidence and obtain independent review. Never repurpose Stage 1
-state.
+Only this command parses this file. Stage 1 uses its own compiled,
+reviewed authority and independent ledger. The sealed FLEET-480 replay
+retains its own aggregate coverage and settlement rules. No observer
+record can be converted to their inputs. Mixed or unversioned approvals
+fail before preparation. The single window and each slot end must stay
+within one UTC month. An exclusive end at next-month midnight is valid.
 
 ## One bounded invocation
 
@@ -85,28 +85,17 @@ state.
   blocks admission. On reopen SQLite uses `mode=rw` and one connection,
   checks the database identity and approval commitment, and never migrates
   or initializes missing records.
-* Before network reads and again at commit, settle only a consumed,
-  receipt-bound, consistent known liability for the original UTC month.
-  Check all holds, pause rows, receipt bindings and gross totals under
-  the SQLite writer lock. An unknown, missing, unquantified or overrun
-  liability blocks even a duplicate. An interrupted receipt can settle
-  without granting a fresh permit. A Stage 2 trigger adds each increase
-  in monthly spend to an independent `settled_floor` in the settlement
-  transaction. A second trigger counts every new reservation, including
-  holds with no settled spend. Reopen verifies both trigger definitions.
-  Both admission checks require agreement with the surviving reservation
-  count and verified Stage 2 spend, including before the first observation
-  and after recovering a duplicate. A decrease in reported spend cannot
-  lower the floor. Recovery never calls a model.
-* Let `L` be settled Stage 2 gross plus the reviewed upper bound for prior
-  local exposure, and `O` the independent outside bound. Require positive
-  remaining room under both `90,000,000 - L` and `limit - O - L`, in
-  integer micro-USD, with `0 < limit <= 100,000,000`. Bound operands before
-  arithmetic. No fee, credit, future discount or zero baseline is inferred.
-  The record covers the applicable liabilities for the entire interval.
-  Use the narrow proof above only for the pinned observer. All spending
-  requires independent aggregate coverage including enforcement lag.
-  The command cannot verify external facts or exclusive custody.
+* The observer never calls replay settlement or recovery. Bootstrap pins
+  the ordered SQLite schema, including a trigger that rejects new
+  reservations. Recheck the schema, database identity, approval and
+  pristine budget under the writer lock before a read, when clearing
+  the pending marker and at publication. A single matching zero month,
+  one healthy admission row, empty reservation, dispatch, receipt and
+  latch tables and zero monotone counters are mandatory. Even settled
+  usage, an interrupted consumed receipt or a duplicate with a hold
+  blocks without reconciliation. Unexpected triggers, missing controls
+  and lost reservations or settlements also block. Never repair the
+  state from an observer process.
 * Before the first account read, commit an `account_pending` marker in
   Stage 2. A pending check blocks new invocations and paired commits.
   A completed check without a contradiction clears it. Transient input
@@ -141,11 +130,11 @@ state.
 * Under the process lock recheck control, approval, liabilities and cursor.
   Refresh the unchanged flat baseline only from the completed read. This
   control write can survive an interrupted database commit. It grants
-  no decision. Both exact closes, timing, local gross and headroom commit
-  together with the cursor and latest receipt hash in a single SQLite
-  transaction. Reject a future admission timestamp or a decrease in local
-  gross against the latest receipt before suppressing a duplicate or
-  advancing the cursor. Publishing succeeds only after commit.
+  no decision. Both exact closes, timing, known local exposure, zero
+  increment and unknown external exposure commit atomically with the cursor
+  and latest receipt hash. Reject a future timestamp, changed scope or
+  noncanonical latest receipt before suppressing a duplicate or advancing.
+  Publishing succeeds only after commit.
   The same slot, even with revised prices,
   exits 0 as `already_recorded` only after the final authority, context
   and time checks. It never publishes a second observation. A successful
@@ -158,7 +147,20 @@ unchanged private evidence. It cannot detect privileged replacement,
 whole-filesystem rollback, forged owner assertions or external changes
 between sequential GETs. It does not cross an approval or month boundary.
 
-## Changed files
+## Observer v1 changed files
+
+| Paths | Change |
+| --- | --- |
+| `pkg/ai/crypto_shadow_approval_linux.go` and `crypto_shadow_release_linux.go` | Separate wire type, fixed version, clock, file trust and artifact pins |
+| `pkg/ai/crypto_shadow_linux.go`, `crypto_shadow_state_linux.go` and `crypto_observer_ledger_linux.go` | Explicit exposure receipts, reservation veto and zero-activity admission without settlement |
+| `pkg/ai/crypto_budget.go` | Clarify two replay comments. No change to aggregate checks or settlement logic. |
+| `pkg/ai/crypto_observer_linux_test.go`, `crypto_shadow_linux_test.go` and `crypto_shadow_restart_linux_test.go` | Approval, isolation, contamination, restart and stop regressions |
+| `deploy/crypto-shadow-operations.md` and `docs/specs/FLEET-460.md` | Operator procedure, release evidence and verification |
+
+The static units, broker, spending code and Stage 1 files are unchanged.
+The following earlier history describes the original readiness release.
+
+## Original readiness files
 
 | Paths | Change |
 | --- | --- |
@@ -182,7 +184,7 @@ cases='^Test(CryptoShadow|CryptoRunner|BudgetStoreExportsOnlyClose|AIBudgetSameM
 go test -race -p 2 -parallel 1 -count=1 -run "$cases" $packages
 go vet -p 2 $packages
 CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=true -o "$OUT/gelt-crypto-shadow" ./cmd/gelt-crypto-shadow
-git diff --check 71d2bb6ce6b5e609999926b4d6f65e02ba9db304 HEAD
+git diff --check d6fd8e3ba60f95531cd155440ccbc3bed6ff9d3f HEAD
 ```
 
 At implementation commit `0c65f296a088699ac94c4f9757d3447703e16a59`,
@@ -307,7 +309,7 @@ disposable state and fake transport. Astra cleared the corrected head
 `cd380a8` and
 [PR CI](https://github.com/Zkrausman/Gelt/actions/runs/50127878466) passed before merge.
 
-## Documentation verification for the supervised observation
+## Prior documentation verification for the unversioned observer
 
 Only `deploy/crypto-shadow-operations.md` and `docs/specs/FLEET-460.md`
 change. The runtime source passed [merged CI](https://github.com/Zkrausman/Gelt/actions/runs/50132101793).
@@ -355,3 +357,57 @@ fixtures verified both-unit stop attempts after a skipped latch,
 changed executable or latch timeout. They also exposed a failed stop
 in the receipt. No real privilege or service operation was involved.
 Final independent review and CI apply to the complete documentation head.
+
+## Observer v1 verification
+
+On base `d6fd8e3ba60f95531cd155440ccbc3bed6ff9d3f` the new regressions
+reproduced acceptance of an unversioned file and settlement before a
+duplicate response. Candidate `f641508` rejected both. All 363 focused
+race cases and subtests passed without skips. The full Linux race suite,
+vet, build, changed-line lint and disposable-root unit verification passed.
+
+The clean candidate binary ran unmodified against loopback-only TLS
+fixtures and disposable state. It rejected the old authority, 29 invalid
+records and nine file checks before initialization. A changed service,
+timer or schema blocked a prepared ledger before any GET. A clean paired
+slot required five GETs. An extra ETH page stopped at six without a row.
+The budget tables and monotone counters stayed unchanged. A duplicate
+made no request, a changed proof blocked and both halt latches persisted.
+Static inspection found no linked model reservation, settlement, dispatch
+or order submission method. The separately staged preflight accepted
+the matching fixture and refused missing pins, a wrong revision, a
+wrong binary digest and a modified timer. Inert command fixtures exercised
+the two-unit stop even with a missing pin, failed latch or changed binary.
+
+This is offline evidence. A merged executable has a distinct revision
+and digest. Require independent release verification, operator control
+and real supervised evidence before any operational acceptance.
+
+### Observer v1 review corrections
+
+On `26d5c13` both reviewers found that the per-request check could wait
+on the process and SQLite locks after validating the release. A regression
+with a real writer lock and a synthetic account confirmed a read after
+withdrawal. A second simulated a slot going stale during hash verification
+and saw an extra ETH read. The guard now reopens the owner record and
+rechecks the running file, units and control under both locks, then
+samples UTC again for expiry, deadline and freshness. The locks are
+released before transport. Clearing a pending account check also verifies
+the approval inside the writer transaction. Both regressions and the
+release-change control passed five consecutive race-enabled runs.
+
+The corrected implementation at `fc51b22` passed 365 focused race
+cases and subtests without skips, full Linux race, vet, build and
+changed-line lint. The original unmodified candidate recorded two
+synthetic slots 300 seconds apart in cold processes. The corrected
+CLI passed the isolated five-GET observation, extra-page rejection,
+artifact and approval refusals, budget checks, restart and persistent
+stop tests. Both AI command-line tools rejected an observer approval
+argument without a network call. The separate private operator handoff
+now requires a successful positive UID lookup. Ten isolated management
+fixtures exercised missing identity, attached overrides, untrusted
+time and unavailable rollback. No real service or privilege command ran.
+
+Fresh functional and adversarial review of the correction and private
+handoff found no blocker or high-severity issue. The full documentation
+head requires its own independent review and CI before merge.

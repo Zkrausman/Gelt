@@ -18,12 +18,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// This owner record covers an entire closed set of liabilities for a
-// bounded interval. It cannot be inferred from a balance, a first read,
-// or an empty Stage 2 ledger. The referenced evidence stays in custody.
-type shadowApproval struct {
+// This version is solely for the unarmed paper observer. It carries no
+// aggregate headroom, outside amount, lag attestation or spend permit.
+// The old unversioned file and mixed records fail the canonical round trip.
+type observerApproval struct {
+	Version      string    `json:"version"`
 	Authority    string    `json:"authority"`
 	Revision     string    `json:"revision"`
+	Binary       string    `json:"binary_sha256"`
+	Service      string    `json:"service_sha256"`
+	Timer        string    `json:"timer_sha256"`
 	Mode         string    `json:"mode"`
 	PaperBase    string    `json:"paper_base"`
 	Account      string    `json:"paper_account"`
@@ -32,14 +36,13 @@ type shadowApproval struct {
 	Until        time.Time `json:"until_utc"`
 	Month        string    `json:"utc_month"`
 	Evidence     string    `json:"evidence_sha256"`
+	Supervised   bool      `json:"supervised"`
 	FeedApproved bool      `json:"feed_approved_no_extra_charge"`
 	Exclusive    bool      `json:"exclusive_writers"`
-	Complete     bool      `json:"liabilities_complete"`
-	LagCovered   bool      `json:"enforcement_lag_covered"`
-	Clear        bool      `json:"no_overrun_or_pause"`
-	Prior        int64     `json:"prior_local_microusd"`
-	Other        int64     `json:"outside_microusd"`
-	Limit        int64     `json:"aggregate_limit_microusd"`
+	Clear        bool      `json:"local_no_hold_overrun_or_pause"`
+	Prior        int64     `json:"known_local_microusd"`
+	Incremental  int64     `json:"incremental_spend_microusd"`
+	External     string    `json:"external_exposure"`
 }
 
 var (
@@ -48,22 +51,27 @@ var (
 	shadowAccountID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 )
 
-func (a shadowApproval) inWindow(at time.Time) bool {
+func (a observerApproval) inWindow(at time.Time) bool {
 	return !at.Before(a.From) && at.Before(a.Until) && at.UTC().Format("2006-01") == a.Month
 }
 
-func (a shadowApproval) room(spent int64) bool {
-	return spent >= 0 && spent <= aiGrossMonthlyLimitMicroUSD && a.Prior >= 0 &&
-		a.Prior <= aiGrossMonthlyLimitMicroUSD-spent && cryptoHeadroom(a.Limit, a.Other, a.Prior+spent) > 0
+// This is only a stop on known local exposure. No subtraction of an
+// unknown outside amount and no assertion of positive aggregate room.
+func (a observerApproval) localClear() bool {
+	// This campaign's known December settlement must not disappear on restart.
+	const decemberSettlement = 3_135
+	return a.Clear && a.Prior >= 0 && a.Prior < aiGrossMonthlyLimitMicroUSD &&
+		(a.Month != "2026-12" || a.Prior >= decemberSettlement) &&
+		a.Incremental == 0 && a.External == "unknown"
 }
 
-func (a shadowApproval) digest() []byte {
+func (a observerApproval) digest() []byte {
 	b, _ := json.Marshal(a) // only called for a successfully round-tripped record
 	digest := sha256.Sum256(b)
 	return digest[:]
 }
 
-func (a shadowApproval) equity() float64 {
+func (a observerApproval) equity() float64 {
 	equity, err := strconv.ParseFloat(a.Equity, 64)
 	if err != nil {
 		return 0
@@ -71,11 +79,11 @@ func (a shadowApproval) equity() float64 {
 	return equity
 }
 
-func (c cryptoShadowCommand) approval(at time.Time) (shadowApproval, error) {
-	var a shadowApproval
+func (c cryptoShadowCommand) approval(at time.Time) (observerApproval, error) {
+	var a observerApproval
 	raw, err := shadowPrivateInput(c.approvalPath, 8192)
 	if err != nil || json.Unmarshal(raw, &a) != nil {
-		return shadowApproval{}, errShadowApproval
+		return observerApproval{}, errShadowApproval
 	}
 	// Strict, explicit encoding also rejects aliases, nulls, omitted zero
 	// amounts and duplicate keys. Neither a hash nor these declarations
@@ -83,15 +91,19 @@ func (c cryptoShadowCommand) approval(at time.Time) (shadowApproval, error) {
 	b, err := json.Marshal(a)
 	_, baseErr := config.NormalizePaperAlpacaBaseURL(a.PaperBase)
 	if err != nil || !bytes.Equal(bytes.TrimSuffix(raw, []byte("\n")), b) ||
-		a.Authority != "FLEET-467/paper-observation-only" || a.Mode != "paper" || baseErr != nil ||
-		!shadowCommit.MatchString(a.Revision) || a.Revision != c.revision ||
+		a.Version != "gelt-crypto-observer/v1" || a.Authority != "FLEET-467/supervised-read-only" ||
+		a.Mode != "paper" || baseErr != nil || !a.Supervised ||
+		!shadowEvidence.MatchString(a.Binary) || a.Binary == strings.Repeat("0", 64) ||
+		a.Service != observerServiceSHA || a.Timer != observerTimerSHA ||
+		!shadowCommit.MatchString(a.Revision) || a.Revision != c.revision || a.Revision == strings.Repeat("0", 40) ||
 		!shadowAccountID.MatchString(a.Account) || a.Account == "00000000-0000-0000-0000-000000000000" ||
 		len(a.Equity) > 48 || !cryptoEquity.MatchString(a.Equity) || a.equity() <= 0 ||
 		a.From.Location() != time.UTC || a.Until.Location() != time.UTC ||
-		!a.inWindow(at) || a.From.Format("2006-01") != a.Month || a.Until.Add(-time.Nanosecond).Format("2006-01") != a.Month ||
+		a.From.IsZero() || !a.Until.Equal(a.From.Add(24*time.Hour)) || !a.inWindow(at) ||
+		a.From.Format("2006-01") != a.Month || a.Until.Add(-time.Nanosecond).Format("2006-01") != a.Month ||
 		!shadowEvidence.MatchString(a.Evidence) || a.Evidence == strings.Repeat("0", 64) ||
-		!a.FeedApproved || !a.Exclusive || !a.Complete || !a.LagCovered || !a.Clear || !a.room(0) {
-		return shadowApproval{}, errShadowApproval
+		!a.FeedApproved || !a.Exclusive || !a.localClear() || c.checkRelease == nil || !c.checkRelease(a.Binary) {
+		return observerApproval{}, errShadowApproval
 	}
 	return a, nil
 }
@@ -116,7 +128,7 @@ func shadowPrivateInput(path string, limit int64) ([]byte, error) {
 	private := int(st.Uid) == os.Geteuid() && (info.Mode() == 0400 || info.Mode() == 0600)
 	switch path {
 	case shadowApprovalPath:
-		private = st.Uid == 0 && info.Mode() == 0440
+		private = st.Uid == 0 && int(st.Gid) == os.Getegid() && info.Mode() == 0440 && observerTrustedParents(path)
 	case shadowCredentialDir + "paper-key", shadowCredentialDir + "paper-secret":
 		private = int(st.Uid) == os.Geteuid() && info.Mode() == 0400
 		if st.Uid == 0 && info.Mode() == 0440 {

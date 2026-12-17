@@ -19,25 +19,26 @@ import (
 
 type shadowFixture struct {
 	cryptoShadowCommand
-	approvalRecord shadowApproval
+	approvalRecord observerApproval
 	feed           *fakeCrypto
 	at             time.Time
 }
 
 func syntheticShadow(dir string, at time.Time) *shadowFixture {
-	a := shadowApproval{
-		Authority: "FLEET-467/paper-observation-only", Revision: strings.Repeat("a", 40), Mode: "paper", PaperBase: cryptoBase,
+	a := observerApproval{
+		Version: "gelt-crypto-observer/v1", Authority: "FLEET-467/supervised-read-only", Revision: strings.Repeat("a", 40), Mode: "paper", PaperBase: cryptoBase,
 		Account: "11111111-2222-4333-8444-555555555555", Equity: "100.65", From: restartAt.Add(-time.Hour),
-		Until: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), Month: "2026-12", Evidence: strings.Repeat("b", 64),
-		FeedApproved: true, Exclusive: true, Complete: true, LagCovered: true, Clear: true,
-		Prior: 1_000_000, Other: 10_000_000, Limit: 100_000_000,
+		Until: restartAt.Add(23 * time.Hour), Month: "2026-12", Evidence: strings.Repeat("b", 64),
+		FeedApproved: true, Exclusive: true, Supervised: true, Clear: true,
+		Binary: strings.Repeat("d", 64), Service: observerServiceSHA, Timer: observerTimerSHA,
+		Prior: 1_000_000, External: "unknown",
 	}
 	f := &shadowFixture{approvalRecord: a, feed: &fakeCrypto{account: broker.PaperAccountSnapshot{
 		ID: a.Account, Equity: a.Equity, Status: "ACTIVE", Currency: "USD",
 	}}}
 	f.cryptoShadowCommand = cryptoShadowCommand{
 		root: filepath.Join(dir, "shadow"), approvalPath: filepath.Join(dir, "approval.json"), revision: a.Revision,
-		now: func() time.Time { return f.at },
+		checkRelease: func(digest string) bool { return digest == a.Binary }, now: func() time.Time { return f.at },
 		account: func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
 			if base != cryptoBase {
 				return broker.PaperAccountSnapshot{}, errors.New("unexpected origin")
@@ -142,7 +143,7 @@ func TestCryptoShadowCommand(t *testing.T) {
 	}
 	f.clock(f.at.Add(cryptoStep))
 	f.command(t, "--paper-observe", 0, "observed", 3)
-	f.clock(f.at.Add(24 * time.Hour))
+	f.clock(f.at.Add(22 * time.Hour))
 	f.command(t, "--paper-observe", 0, "observed", 3)
 	f.count(t, 3)
 	f.clock(f.approvalRecord.Until)
@@ -154,30 +155,38 @@ func TestCryptoShadowCommand(t *testing.T) {
 func TestCryptoShadowApproval(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		mutate func(*shadowApproval)
+		mutate func(*observerApproval)
 	}{
-		{"approval", func(a *shadowApproval) { a.Authority = "" }},
-		{"mode", func(a *shadowApproval) { a.Mode = "live" }},
-		{"origin", func(a *shadowApproval) { a.PaperBase = "https://api.alpaca.markets" }},
-		{"ambiguity", func(a *shadowApproval) { a.PaperBase += "/v2?" }},
-		{"source", func(a *shadowApproval) { a.Revision = strings.Repeat("c", 40) }},
-		{"scope", func(a *shadowApproval) { a.Account = "unknown" }},
-		{"equity", func(a *shadowApproval) { a.Equity = "0.00" }},
-		{"future", func(a *shadowApproval) { a.From = restartAt.Add(time.Minute) }},
-		{"expired", func(a *shadowApproval) { a.Until = restartAt }},
-		{"month", func(a *shadowApproval) { a.Month = "2027-01" }},
-		{"cross month", func(a *shadowApproval) { a.Until = a.Until.Add(time.Second) }},
-		{"unknown evidence", func(a *shadowApproval) { a.Evidence = "" }},
-		{"fee", func(a *shadowApproval) { a.FeedApproved = false }},
-		{"other writers", func(a *shadowApproval) { a.Exclusive = false }},
-		{"unknown liability", func(a *shadowApproval) { a.Complete = false }},
-		{"lag", func(a *shadowApproval) { a.LagCovered = false }},
-		{"overrun", func(a *shadowApproval) { a.Clear = false }},
-		{"local cutoff", func(a *shadowApproval) { a.Prior = 90_000_000 }},
-		{"aggregate cutoff", func(a *shadowApproval) { a.Other = 99_000_000 }},
-		{"over hard cap", func(a *shadowApproval) { a.Limit++ }},
-		{"negative", func(a *shadowApproval) { a.Other = -1 }},
-		{"overflow", func(a *shadowApproval) { a.Prior = math.MaxInt64 }},
+		{"approval", func(a *observerApproval) { a.Authority = "" }},
+		{"mode", func(a *observerApproval) { a.Mode = "live" }},
+		{"origin", func(a *observerApproval) { a.PaperBase = "https://api.alpaca.markets" }},
+		{"ambiguity", func(a *observerApproval) { a.PaperBase += "/v2?" }},
+		{"source", func(a *observerApproval) { a.Revision = strings.Repeat("c", 40) }},
+		{"scope", func(a *observerApproval) { a.Account = "unknown" }},
+		{"equity", func(a *observerApproval) { a.Equity = "0.00" }},
+		{"future", func(a *observerApproval) { a.From = restartAt.Add(time.Minute) }},
+		{"expired", func(a *observerApproval) { a.Until = restartAt }},
+		{"month", func(a *observerApproval) { a.Month = "2027-01" }},
+		{"cross month", func(a *observerApproval) { a.Until = a.Until.Add(time.Second) }},
+		{"unknown evidence", func(a *observerApproval) { a.Evidence = "" }},
+		{"fee", func(a *observerApproval) { a.FeedApproved = false }},
+		{"other writers", func(a *observerApproval) { a.Exclusive = false }},
+		{"version", func(a *observerApproval) { a.Version = "gelt-crypto-observer/v2" }},
+		{"supervisor", func(a *observerApproval) { a.Supervised = false }},
+		{"wrong build", func(a *observerApproval) { a.Binary = strings.Repeat("e", 64) }},
+		{"missing build", func(a *observerApproval) { a.Binary = "" }},
+		{"service", func(a *observerApproval) { a.Service = strings.Repeat("e", 64) }},
+		{"timer", func(a *observerApproval) { a.Timer = strings.Repeat("d", 64) }},
+		{"long", func(a *observerApproval) { a.Until = a.Until.Add(time.Nanosecond) }},
+		{"short", func(a *observerApproval) { a.Until = a.Until.Add(-time.Nanosecond) }},
+		{"missing settlement", func(a *observerApproval) { a.Prior = 3134 }},
+		{"external", func(a *observerApproval) { a.External = "zero" }},
+		{"paid", func(a *observerApproval) { a.Incremental = 1 }},
+		{"negative increment", func(a *observerApproval) { a.Incremental = -1 }},
+		{"overrun", func(a *observerApproval) { a.Clear = false }},
+		{"local cutoff", func(a *observerApproval) { a.Prior = 90_000_000 }},
+		{"negative", func(a *observerApproval) { a.Prior = -1 }},
+		{"overflow", func(a *observerApproval) { a.Prior = math.MaxInt64 }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newShadowFixture(t, t.TempDir())
@@ -200,10 +209,16 @@ func TestCryptoShadowApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, invalid := range []string{
+		strings.TrimSuffix(string(b), "}") + `,"aggregate_limit_microusd":100000000}`,
+		strings.TrimSuffix(string(b), "}") + `,"liabilities_complete":true,"enforcement_lag_covered":true,"outside_microusd":0}`,
+		strings.Replace(string(b), `"external_exposure"`, `"External_exposure"`, 1),
 		strings.Replace(string(b), `"mode":"paper"`, `"mode":"live","mode":"paper"`, 1),
-		strings.Replace(string(b), `"outside_microusd":10000000,`, "", 1),
-		strings.Replace(string(b), `"outside_microusd":10000000`, `"outside_microusd":null`, 1),
+		strings.Replace(string(b), `"incremental_spend_microusd":0,`, "", 1),
+		strings.Replace(string(b), `"incremental_spend_microusd":0`, `"incremental_spend_microusd":null`, 1),
 	} {
+		if invalid == string(b) {
+			t.Fatal("invalid case did not mutate input")
+		}
 		if err := root.WriteFile("approval.json", []byte(invalid), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -286,6 +301,7 @@ func TestCryptoShadowPersistentNonFlat(t *testing.T) {
 func TestCryptoShadowExpiryBeforeETH(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.approvalRecord.Until = f.at.Add(time.Second)
+	f.approvalRecord.From = f.approvalRecord.Until.Add(-24 * time.Hour)
 	f.save(t)
 	f.command(t, "--prepare", 0, "prepared", 0)
 	f.feed.afterBTC = func() { f.at = f.approvalRecord.Until }
@@ -349,6 +365,7 @@ func TestCryptoShadowContradictionColdRestart(t *testing.T) {
 func TestCryptoShadowApprovalDeadline(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.approvalRecord.Until = f.at.Add(5 * time.Second)
+	f.approvalRecord.From = f.approvalRecord.Until.Add(-24 * time.Hour)
 	f.save(t)
 	f.command(t, "--prepare", 0, "prepared", 0)
 	account := f.account

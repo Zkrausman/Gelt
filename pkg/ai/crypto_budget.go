@@ -27,7 +27,7 @@ func (c cryptoCoverage) fits(now time.Time, maxAge time.Duration, spent int64) b
 }
 
 // Both limits apply to gross amounts. Subtract only after checking bounds.
-// Zero headroom also stops the no-dispatch paper observer.
+// Zero headroom stops this replay. Observer v1 never infers aggregate room.
 func cryptoHeadroom(limit, other, local int64) int64 {
 	if limit <= 0 || limit > 100_000_000 || other < 0 || other > limit ||
 		local < 0 || local > aiGrossMonthlyLimitMicroUSD {
@@ -175,7 +175,7 @@ func settledCryptoBudget(ctx context.Context, tx *sql.Tx, collected time.Time) (
 	if err != nil {
 		return 0, err
 	}
-	// A total alone is insufficient. This single-month observer
+	// A total alone is insufficient. This single-month replay
 	// requires a complete reservation, dispatch and receipt for every row.
 	// Full joins keep orphaned evidence visible (NULL fails the typed scan).
 	rows, err := tx.QueryContext(ctx, `SELECT r.id, CASE WHEN typeof(r.month)='text' THEN r.month END,
