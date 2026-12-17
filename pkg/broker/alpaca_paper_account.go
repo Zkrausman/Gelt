@@ -101,34 +101,6 @@ func (r *PaperAccountReader) ReadAccount(ctx context.Context, keyID, secret stri
 	return decodePaperAccount(body)
 }
 
-// ReadFlatCryptoAccount requires positive evidence of an empty account.
-// A single open order of any class disqualifies it. Never use the option
-// adapter's asset filter, parse fractional positions as integers or trade.
-func (r *PaperAccountReader) ReadFlatCryptoAccount(ctx context.Context, keyID, secret string) (PaperAccountSnapshot, error) {
-	body, err := r.readPaperGET(ctx, keyID, secret, "/v2/account")
-	if err != nil {
-		return PaperAccountSnapshot{}, err
-	}
-	account, err := decodeAccountFields(body, false)
-	if err != nil {
-		return PaperAccountSnapshot{}, err
-	}
-	for _, path := range []string{"/v2/orders?status=open&limit=1", "/v2/positions"} {
-		body, err = r.readPaperGET(ctx, keyID, secret, path)
-		if err != nil {
-			return PaperAccountSnapshot{}, err
-		}
-		var entries []json.RawMessage
-		if json.Unmarshal(body, &entries) != nil || entries == nil {
-			return PaperAccountSnapshot{}, ErrPaperAccountResponse
-		}
-		if len(entries) != 0 {
-			return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
-		}
-	}
-	return account, nil
-}
-
 func (r *PaperAccountReader) readPaperGET(ctx context.Context, keyID, secret, path string) ([]byte, error) {
 	if r == nil || r.client == nil || ctx == nil || !validPaperHeader(keyID) || !validPaperHeader(secret) {
 		return nil, ErrPaperAccountConfig

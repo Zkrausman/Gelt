@@ -147,7 +147,7 @@ func TestCryptoShadowStateRefusals(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				reads = 3
+				reads = 2
 			case "symlink", "replacement":
 				copyPath := path + ".copy"
 				if err := os.Rename(path, copyPath); err != nil {
@@ -222,7 +222,7 @@ func TestCryptoShadowChild(t *testing.T) {
 			f.feed.afterBTC = func() { barrier(); os.Exit(42) }
 		}
 		if action == "stop" {
-			f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 3)
+			f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 2)
 			return
 		}
 		if rc := f.execute([]string{"--paper-observe"}, crashOnPublish{}); rc != 0 {

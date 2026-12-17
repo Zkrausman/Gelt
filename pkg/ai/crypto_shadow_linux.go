@@ -29,8 +29,8 @@ var errShadowApproval = errors.New("missing or invalid paper shadow approval")
 type cryptoShadowCommand struct {
 	root, approvalPath, revision string
 	now                          func() time.Time
-	account                      func(context.Context, string) (broker.PaperAccountSnapshot, error)
-	bars                         cryptoBarReader
+	account                      func(context.Context, string, broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error)
+	bars                         func(broker.CryptoShadowGuard) cryptoBarReader
 }
 
 // CryptoShadowMain is the Linux one-shot command. It never reads .env,
@@ -38,7 +38,8 @@ type cryptoShadowCommand struct {
 func CryptoShadowMain(args []string, out io.Writer) int {
 	cmd := cryptoShadowCommand{
 		root: shadowStateRoot, approvalPath: shadowApprovalPath, revision: shadowRevision(),
-		now: time.Now, account: readShadowAccount, bars: broker.ReadCryptoBars,
+		now: time.Now, account: readShadowAccount,
+		bars: func(g broker.CryptoShadowGuard) cryptoBarReader { return g.ReadCryptoBars },
 	}
 	return cmd.execute(args, out)
 }
@@ -64,7 +65,7 @@ func shadowRevision() string {
 	return rev
 }
 
-func readShadowAccount(ctx context.Context, base string) (broker.PaperAccountSnapshot, error) {
+func readShadowAccount(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
 	reader, err := broker.NewPaperAccountReader(base)
 	if err != nil {
 		return broker.PaperAccountSnapshot{}, errCryptoMode
@@ -77,7 +78,7 @@ func readShadowAccount(ctx context.Context, base string) (broker.PaperAccountSna
 	if err != nil {
 		return broker.PaperAccountSnapshot{}, errCryptoInput
 	}
-	return reader.ReadFlatCryptoAccount(ctx, string(key), string(secret))
+	return reader.ReadFlatCryptoAccount(ctx, string(key), string(secret), guard)
 }
 
 func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
@@ -168,11 +169,35 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	if err := c.admit(ctx, r, a, &receipt, false); err != nil {
 		return zero, err
 	}
-	account, err := c.account(ctx, a.PaperBase)
+	// Bound in-flight reads as well as rejecting any new request after
+	// expiry or revocation, even inside the three-GET account sequence.
+	readCtx, cancel := context.WithTimeout(ctx, a.Until.Sub(c.now().UTC()))
+	defer cancel()
+	guard := broker.CryptoShadowGuard{
+		Check: func() error {
+			now := c.now().UTC()
+			approved, err := c.approval(now)
+			if err != nil || approved != a {
+				return errShadowApproval
+			}
+			if readCtx.Err() != nil || !freshCryptoInput(start, now, shadowReadDeadline) ||
+				!freshCryptoInput(receipt.SlotEnd, now, shadowMaxAge) {
+				return errCryptoInput
+			}
+			_, err = r.readyControl()
+			return err
+		},
+		Accept: func(account broker.PaperAccountSnapshot) bool {
+			return validCryptoAccount(account) && account.ID == a.Account && account.Equity == a.Equity
+		},
+	}
+	if err := guard.Check(); err != nil {
+		return zero, err
+	}
+	account, err := c.account(readCtx, a.PaperBase, guard)
 	// A confirmed contradiction of the reviewed flat baseline requires
 	// operator reconciliation. A later healthy read cannot clear the halt.
-	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil &&
-		(!validCryptoAccount(account) || account.ID != a.Account || account.Equity != a.Equity)) {
+	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil && !guard.Accept(account)) {
 		if !shadowPrivateRoot(c.root) {
 			return zero, errCryptoControl
 		}
@@ -185,11 +210,18 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	if receipt.FlatAt.Before(start) {
 		return zero, errCryptoInput
 	}
-	btc, err := readCryptoBar(ctx, c.bars, "BTC/USD", receipt.SlotEnd, shadowMaxAge)
+	if err := guard.Check(); err != nil {
+		return zero, err
+	}
+	read := c.bars(guard)
+	btc, err := readCryptoBar(readCtx, read, "BTC/USD", receipt.SlotEnd, shadowMaxAge)
 	if err != nil || btc.Started.Before(receipt.FlatAt) {
 		return zero, errCryptoInput
 	}
-	eth, err := readCryptoBar(ctx, c.bars, "ETH/USD", receipt.SlotEnd, shadowMaxAge)
+	if err := guard.Check(); err != nil {
+		return zero, err
+	}
+	eth, err := readCryptoBar(readCtx, read, "ETH/USD", receipt.SlotEnd, shadowMaxAge)
 	receipt.Collected = c.now().UTC()
 	if err != nil || eth.Started.Before(btc.AsOf) || receipt.Collected.Before(eth.AsOf) {
 		return zero, errCryptoInput

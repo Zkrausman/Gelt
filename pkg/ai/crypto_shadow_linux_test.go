@@ -38,12 +38,12 @@ func syntheticShadow(dir string, at time.Time) *shadowFixture {
 	f.cryptoShadowCommand = cryptoShadowCommand{
 		root: filepath.Join(dir, "shadow"), approvalPath: filepath.Join(dir, "approval.json"), revision: a.Revision,
 		now: func() time.Time { return f.at },
-		account: func(ctx context.Context, base string) (broker.PaperAccountSnapshot, error) {
+		account: func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
 			if base != cryptoBase {
 				return broker.PaperAccountSnapshot{}, errors.New("unexpected origin")
 			}
 			return f.feed.ReadAccount(ctx)
-		}, bars: f.feed.ReadCryptoBars,
+		}, bars: func(broker.CryptoShadowGuard) cryptoBarReader { return f.feed.ReadCryptoBars },
 	}
 	f.clock(at)
 	return f
@@ -224,8 +224,8 @@ func TestCryptoShadowObservationDenials(t *testing.T) {
 		{"stale BTC", func(f *shadowFixture) { f.feed.btc.Bars[0].Start = restartAt.Add(-2 * cryptoStep) }, 2},
 		{"mismatch", func(f *shadowFixture) { f.feed.eth.Bars[0].Start = restartAt }, 3},
 		{"late start", func(f *shadowFixture) { f.clock(restartAt.Add(shadowMaxAge + time.Nanosecond)) }, 0},
-		{"crossing slot", func(f *shadowFixture) { f.feed.afterBTC = func() { f.at = f.at.Add(cryptoStep) } }, 3},
-		{"clock reversal", func(f *shadowFixture) { f.feed.afterBTC = func() { f.at = f.at.Add(-time.Second) } }, 3},
+		{"crossing slot", func(f *shadowFixture) { f.feed.afterBTC = func() { f.at = f.at.Add(cryptoStep) } }, 2},
+		{"clock reversal", func(f *shadowFixture) { f.feed.afterBTC = func() { f.at = f.at.Add(-time.Second) } }, 2},
 		{"stop in flight", func(f *shadowFixture) {
 			f.feed.afterBTC = func() {
 				var out bytes.Buffer
@@ -233,7 +233,7 @@ func TestCryptoShadowObservationDenials(t *testing.T) {
 					t.Error("latch failed")
 				}
 			}
-		}, 3},
+		}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newShadowFixture(t, t.TempDir())
@@ -271,8 +271,8 @@ func TestCryptoShadowPersistentNonFlat(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.command(t, "--prepare", 0, "prepared", 0)
 	account := f.account
-	f.account = func(ctx context.Context, base string) (broker.PaperAccountSnapshot, error) {
-		_, _ = account(ctx, base)
+	f.account = func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+		_, _ = account(ctx, base, guard)
 		return broker.PaperAccountSnapshot{}, broker.ErrPaperAccountNotFlat
 	}
 	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 1)
@@ -280,5 +280,81 @@ func TestCryptoShadowPersistentNonFlat(t *testing.T) {
 	f.clock(f.at.Add(cryptoStep))
 	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
 	f.command(t, "--kill-switch", 0, "halt_latched", 0)
+	f.count(t, 0)
+}
+
+func TestCryptoShadowExpiryBeforeETH(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.approvalRecord.Until = f.at.Add(time.Second)
+	f.save(t)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.feed.afterBTC = func() { f.at = f.approvalRecord.Until }
+	f.command(t, "--paper-observe", 1, "blocked", 2)
+	f.count(t, 0)
+}
+
+func TestCryptoShadowLostReceipt(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	if _, err := f.ledger(t).db.Exec("UPDATE crypto_observations SET receipt='{}'"); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
+	f.clock(f.at.Add(cryptoStep))
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
+	f.count(t, 1)
+}
+
+func TestCryptoShadowCredentialACL(t *testing.T) {
+	// Linux v2 ACL: owner and uid 1000 read, group and other none.
+	acl := []byte{
+		2, 0, 0, 0,
+		1, 0, 4, 0, 255, 255, 255, 255,
+		2, 0, 4, 0, 232, 3, 0, 0,
+		4, 0, 0, 0, 255, 255, 255, 255,
+		16, 0, 4, 0, 255, 255, 255, 255,
+		32, 0, 0, 0, 255, 255, 255, 255,
+	}
+	if !shadowCredentialACL(acl, 1000) || shadowCredentialACL(acl, 999) || shadowCredentialACL(acl[:36], 1000) || shadowCredentialACL(append(acl, 0), 1000) {
+		t.Fatal("credential access control failed")
+	}
+	for i := range acl {
+		acl[i] ^= 4
+		if shadowCredentialACL(acl, 1000) {
+			t.Fatalf("altered ACL byte %d accepted", i)
+		}
+		acl[i] ^= 4
+	}
+}
+
+func TestCryptoShadowContradictionColdRestart(t *testing.T) {
+	marker := newRestartFixture(t)
+	f := newShadowFixture(t, marker.dir)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.feed.account.ID = "22222222-2222-4333-8444-555555555555"
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 1)
+	startShadowChild(t, marker, "halted").finish()
+	f.count(t, 0)
+}
+
+func TestCryptoShadowApprovalDeadline(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.approvalRecord.Until = f.at.Add(5 * time.Second)
+	f.save(t)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	account := f.account
+	f.account = func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+		if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 5*time.Second {
+			t.Fatal("account read can outlive approval")
+		}
+		snapshot, err := account(ctx, base, guard)
+		f.at = f.approvalRecord.Until
+		if guard.Check() == nil {
+			t.Fatal("stale read guard")
+		}
+		return snapshot, err
+	}
+	f.command(t, "--paper-observe", 1, "approval_unavailable", 1)
 	f.count(t, 0)
 }

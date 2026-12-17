@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"gelt/pkg/config"
+	"golang.org/x/sys/unix"
 )
 
 // This owner record covers an entire closed set of liabilities for a
@@ -112,8 +114,16 @@ func shadowPrivateInput(path string, limit int64) ([]byte, error) {
 	}
 	st := info.Sys().(*syscall.Stat_t)
 	private := int(st.Uid) == os.Geteuid() && (info.Mode() == 0400 || info.Mode() == 0600)
-	if path == shadowApprovalPath {
+	switch path {
+	case shadowApprovalPath:
 		private = st.Uid == 0 && info.Mode() == 0440
+	case shadowCredentialDir + "paper-key", shadowCredentialDir + "paper-secret":
+		private = int(st.Uid) == os.Geteuid() && info.Mode() == 0400
+		if st.Uid == 0 && info.Mode() == 0440 {
+			var acl [44]byte
+			n, err := unix.Fgetxattr(int(f.Fd()), "system.posix_acl_access", acl[:])
+			private = err == nil && n == len(acl) && shadowCredentialACL(acl[:], os.Geteuid())
+		}
 	}
 	if st.Nlink != 1 || !private {
 		return nil, errShadowApproval
@@ -123,6 +133,31 @@ func shadowPrivateInput(path string, limit int64) ([]byte, error) {
 		return nil, errShadowApproval
 	}
 	return data, nil
+}
+
+// systemd LoadCredential prefers a root-owned file with a single named
+// user ACL. The group bits in stat report the ACL mask, not group access.
+// Match exactly the Linux POSIX ACL v2 header and five little-endian entries
+// (owner, named service user, owning group, mask, other). No extra readers.
+func shadowCredentialACL(data []byte, uid int) bool {
+	const undefined = 0xffffffff
+	const read = 4
+	order := binary.LittleEndian
+	if len(data) != 44 || order.Uint32(data) != 2 {
+		return false
+	}
+	for i, entry := range []struct {
+		tag, perm uint16
+		id        int64
+	}{
+		{1, read, undefined}, {2, read, int64(uid)}, {4, 0, undefined}, {16, read, undefined}, {32, 0, undefined},
+	} {
+		b := data[4+i*8:]
+		if order.Uint16(b) != entry.tag || order.Uint16(b[2:]) != entry.perm || int64(order.Uint32(b[4:])) != entry.id {
+			return false
+		}
+	}
+	return true
 }
 
 func canonicalShadowPath(path string) bool {

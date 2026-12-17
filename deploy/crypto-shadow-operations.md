@@ -62,7 +62,11 @@ Under root-controlled `/etc/gelt-crypto-shadow`, keep `paper-key` and
 `paper-secret` as separate root-private, single-line files without newlines.
 Only the fixed service reads them through systemd `LoadCredential`. Verify
 the service has private read access to its two credential copies under
-`/run/credentials/gelt-crypto-shadow.service/`. Never put values in a unit,
+`/run/credentials/gelt-crypto-shadow.service/`. The
+[systemd credential writer](https://github.com/systemd/systemd/blob/v259/src/core/exec-credential.c#L308-L329)
+can use service-owned 0400 files or root-owned files with a named read ACL.
+The latter must grant read access only to root and this service user.
+An ordinary group-readable credential is rejected. Never put values in a unit,
 a shell command, logs or the repository. Do not provide any model key.
 
 Keep `approval.json` root-owned, group `gelt-crypto-shadow`, mode 0440.
@@ -138,12 +142,17 @@ data, paths, identities, private digests, raw responses or journal dumps.
 
 ## Safety halt and rollback
 
-Run the halt first. Stop the timer and service even if latching fails.
+Use an authorized operator session with working noninteractive sudo. Bound
+the halt attempt so even a stuck lock cannot prevent the service stop.
+Stop both units regardless of the latch result.
 
 ```sh
-sudo -u gelt-crypto-shadow /opt/gelt/bin/linux/gelt-crypto-shadow --kill-switch
-sudo systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service
-systemctl is-active gelt-crypto-shadow.timer gelt-crypto-shadow.service
+halt_rc=0
+sudo -n -u gelt-crypto-shadow timeout -k 2s 10s /opt/gelt/bin/linux/gelt-crypto-shadow --kill-switch || halt_rc=$?
+stop_rc=0
+sudo -n systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service || stop_rc=$?
+printf 'halt=%s stop=%s\n' "$halt_rc" "$stop_rc"
+systemctl show -p Id -p ActiveState -p SubState gelt-crypto-shadow.timer gelt-crypto-shadow.service
 ```
 
 Confirm both units are inactive and retain the exit codes, `halt_latched`

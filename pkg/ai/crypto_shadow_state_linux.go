@@ -1,7 +1,9 @@
 package ai
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -23,7 +25,10 @@ const (
 		approval BLOB NOT NULL CHECK (length(approval) = 32),
 		file_id TEXT NOT NULL,
 		last_slot INTEGER NOT NULL CHECK (last_slot >= 0 AND last_slot % 300 = 0),
-		observations INTEGER NOT NULL CHECK (observations >= 0)
+		observations INTEGER NOT NULL CHECK (observations >= 0),
+		last_hash BLOB,
+		CHECK ((last_slot = 0 AND observations = 0 AND last_hash IS NULL) OR
+			(last_slot > 0 AND observations > 0 AND last_hash IS NOT NULL AND length(last_hash) = 32))
 	) STRICT;
 	CREATE TABLE crypto_observations (
 		slot_end INTEGER PRIMARY KEY CHECK (slot_end > 0 AND slot_end % 300 = 0),
@@ -120,7 +125,7 @@ func initShadowLedger(ctx context.Context, s *BudgetStore, a shadowApproval, id 
 	if _, err = tx.ExecContext(ctx, "INSERT INTO ai_monthly_budget VALUES (?,0,0)", a.Month); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO crypto_stage2 VALUES (1,?,?,0,0)", a.digest(), id); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO crypto_stage2 VALUES (1,?,?,0,0,NULL)", a.digest(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -230,10 +235,25 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 
 func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot time.Time) error {
 	var last int64
-	if err := tx.QueryRowContext(ctx, `SELECT last_slot FROM crypto_stage2 WHERE singleton=1 AND approval=?
-				AND observations=(SELECT count(*) FROM crypto_observations)
-				AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last); err != nil {
+	var binding []byte
+	var raw string
+	if err := tx.QueryRowContext(ctx, `SELECT last_slot,last_hash,coalesce(o.receipt,'')
+		FROM crypto_stage2 s LEFT JOIN crypto_observations o ON o.slot_end=s.last_slot
+		WHERE singleton=1 AND approval=? AND observations=(SELECT count(*) FROM crypto_observations)
+		AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last, &binding, &raw); err != nil {
 		return errCryptoControl
+	}
+	// A count and a cursor alone cannot prove the last paired receipt
+	// survived. Check the bytes bound by the original admission commit.
+	if last != 0 {
+		var receipt shadowReceipt
+		hash := sha256.Sum256([]byte(raw))
+		if !bytes.Equal(hash[:], binding) || json.Unmarshal([]byte(raw), &receipt) != nil ||
+			receipt.Revision != a.Revision || !receipt.SlotEnd.Equal(time.Unix(last, 0)) ||
+			receipt.BTC == "" || receipt.ETH == "" || !a.inWindow(receipt.Admitted) ||
+			!freshCryptoInput(receipt.SlotEnd, receipt.Admitted, shadowMaxAge) {
+			return errCryptoControl
+		}
 	}
 	if last > slot.Unix() {
 		return errCryptoControl
@@ -250,8 +270,9 @@ func appendShadowReceipt(ctx context.Context, tx *sql.Tx, d shadowReceipt) error
 		return errCryptoInput
 	}
 	slot := d.SlotEnd.Unix()
-	result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET last_slot=?, observations=observations+1
-		WHERE singleton=1 AND last_slot < ?`, slot, slot)
+	hash := sha256.Sum256(data)
+	result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET last_slot=?, observations=observations+1, last_hash=?
+		WHERE singleton=1 AND last_slot < ?`, slot, hash[:], slot)
 	if err != nil || requireOneAIReservation(result) != nil {
 		return errCryptoControl
 	}

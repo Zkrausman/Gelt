@@ -67,7 +67,10 @@ No source review, simulation, merge or CI result closes these gates.
   without an asset filter and `/v2/positions`. One open order is enough to
   block. Require two explicit empty arrays and a matching active, unblocked
   USD account with unchanged positive equity. Confirmed exposure or a
-  baseline contradiction latches a reconciliation lockout. Missing or
+  baseline contradiction latches a reconciliation lockout. Check the
+  decoded account before any later read can obscure a contradiction.
+  Cap the read deadline at approval expiry and check authority and
+  durable lockout before every GET, including subsequent pages. Missing or
   malformed evidence withholds the observation. The options account reader
   retains its approval-level requirement. Credentials never go to data GETs.
 * Request exactly one historical US bar per pair through the existing
@@ -81,7 +84,9 @@ No source review, simulation, merge or CI result closes these gates.
   Refresh the unchanged flat baseline only from the completed read. This
   control write can survive an interrupted database commit. It grants
   no decision. Both exact closes, timing, local gross and headroom commit
-  together with the cursor in a single SQLite transaction. Publishing
+  together with the cursor and latest receipt hash in a single SQLite
+  transaction. Check the latest receipt before duplicate suppression or
+  cursor advancement. Publishing
   succeeds only after commit. The same slot, even with revised prices,
   exits 0 as `already_recorded` without another publication. A successful
   observation, preparation or halt also exits 0. A blocked action exits 1
@@ -100,7 +105,7 @@ between sequential GETs. It does not cross an approval or month boundary.
 | `cmd/gelt-crypto-shadow/main_linux.go` | Fixed Linux entry point |
 | `pkg/ai/crypto_shadow_linux.go`, `crypto_shadow_approval_linux.go`, `crypto_shadow_state_linux.go` | Command, reviewed scope, persistent admission and receipts |
 | `pkg/ai/crypto_budget.go`, `crypto_runner.go` | Shared budget, validation and latch helpers with the sealed replay |
-| `pkg/broker/alpaca_paper_account.go` | Bounded paper account and empty-exposure reads |
+| `pkg/broker/alpaca_paper_account.go`, `alpaca_crypto_shadow.go` | Bounded paper account and empty-exposure reads, per-request approval |
 | `pkg/ai/crypto_shadow_linux_test.go`, `crypto_shadow_restart_linux_test.go`, `pkg/broker/alpaca_crypto_shadow_test.go` | Fake transports, disposable command tests and independent process races |
 | `deploy/gelt-crypto-shadow.service`, `deploy/gelt-crypto-shadow.timer`, `deploy/crypto-shadow-operations.md` | Static supervisor and owner procedure |
 | `docs/specs/FLEET-460.md` | Scope, constraints and verification |
