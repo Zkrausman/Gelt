@@ -50,7 +50,8 @@ or failed check stops admission or requires immediate rollback.
 
 Prove the observer adds zero billable model usage. Carry known
 local gross exposure, including the December Stage 1 settlement once,
-and independently bound other attributable charges and their lag.
+and independently bound every charge sharing the cap across projects
+and callers, including pending exposure and lag. Exclude concurrent spend.
 A zero increment establishes neither prior nor outside usage. Preserve the
 $90 local cutoff, $100 gross monthly hard cap, pause, overrun and
 unresolved-hold stops. The observer's evidence covers only that closed
@@ -341,3 +342,9 @@ The ETH second-page case stopped at six GETs.
 These are offline checks. Private operator access, actual setup, monitored
 restart, the 288 scheduled pairs and final stop remain operational evidence.
 This change grants no new permission to install or start anything.
+
+The first documentation review flagged a rollback that could invoke the
+binary after losing trust in its bytes or path. The corrected procedure
+skips that latch, requires the separate two-unit stop and escalates an
+unconfirmed halt. Review also clarified the exact USD equity string and
+the independent evidence required for all callers sharing the cap.

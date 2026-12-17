@@ -141,7 +141,9 @@ The exact wire contract is [shadowApproval](../pkg/ai/crypto_shadow_approval_lin
 Use compact Go `encoding/json` field order with all fields present, optional
 final LF, no aliases or extra fields, and UTC timestamps ending in `Z`.
 Label the private evidence **single FLEET-467 observation**. Match the
-fields in wire order. All monetary fields are integer micro-USD. An independent reviewer must verify every row.
+fields in wire order. Only the three budget amounts are integer
+micro-USD. Keep equity as the exact USD string. An independent reviewer
+must verify every row.
 Do not create a real record if a fact is missing, disputed or stale.
 
 | Fields in order | Independent evidence required |
@@ -167,9 +169,14 @@ Reopen checks the saved approval commitment. An independent reviewer
 must enforce the remaining conditions. Missing support for **any**
 assertion blocks even this observer.
 
-Record unrelated account-wide usage and provider cutoff timing as
-unverified. These values cannot establish account headroom or authorize
-a model-enabled or spend-capable action. Apply step 4 in full to those.
+Include every charge sharing the cap from UTC month start through
+the approved end, across projects and callers. Independently bound
+pending and delayed charges and exclude concurrent spend throughout
+the run. An expired exclusion cannot cover a later interval. Only
+independently proven disjoint usage may be left outside the inventory.
+Conservative upper bounds suffice. Do not claim exact account-wide
+usage or a provider cutoff from this proof. Apply step 4 in full to
+any model-enabled or spend-capable action.
 Never edit the approval to restore headroom or rotate to empty state.
 Halt on changed evidence, expiry or a month boundary.
 
@@ -265,26 +272,47 @@ data, paths, identities, private digests, raw responses or journal dumps.
 
 ## Safety halt and rollback
 
-Use an authorized operator session with working noninteractive sudo. Bound
-the halt attempt so even a stuck lock cannot prevent the service stop.
-Stop both units regardless of the latch result.
+At the exclusive end or any broken gate, stop both units from a trusted
+operator session. **If binary, path, unit or state custody is in doubt,
+skip the latch and go directly to the stop block.** Never run an
+untrusted executable. Treat a skipped latch as unconfirmed.
+
+Only with custody intact, recheck the root-controlled path and bytes
+before the bounded latch. Retain its exit status and private receipt.
 
 ```sh
-halt_rc=0
-sudo -n -u gelt-crypto-shadow timeout -k 2s 10s /opt/gelt/bin/linux/gelt-crypto-shadow --kill-switch || halt_rc=$?
-stop_rc=0
-sudo -n systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service || stop_rc=$?
-printf 'halt=%s stop=%s\n' "$halt_rc" "$stop_rc"
-systemctl show -p Id -p ActiveState -p SubState gelt-crypto-shadow.timer gelt-crypto-shadow.service
+bin=/opt/gelt/bin/linux/gelt-crypto-shadow
+expected=2dd9ce11155aabfba60b06ea7ba77efe3db49cd77e43fa1309fc60dc5f1fd611
+halt_rc=125
+if test -f "$bin" && test ! -L "$bin" && test -x "$bin" &&
+   test "$(realpath -e -- "$bin")" = "$bin" &&
+   test "$(stat -c %u:%h -- "$bin")" = 0:1 &&
+   stat -c %a -- "$bin" | grep -Eq '^(755|750|555|550)$' &&
+   test "$(timeout -k 1s 3s sha256sum < "$bin")" = "$expected  -"; then
+  halt_rc=0
+  timeout -k 2s 15s sudo -n -u gelt-crypto-shadow /usr/bin/timeout -k 2s 10s "$bin" --kill-switch || halt_rc=$?
+fi
+printf 'halt=%s\n' "$halt_rc"
 ```
 
-At the exclusive end or any broken gate, use the halt above. Confirm
-both units are inactive. Retain the exit codes, `halt_latched`
-receipt and private control state showing both operator and lockout latches.
-A failed latch means the halt is unconfirmed. Keep supervision stopped,
-withdraw approval under owner custody and escalate. A stop never cancels
-anything or confirms an account is flat. Independently reconcile any open
-exposure. Preserve the database, control, locks and incident evidence.
+**Always run this independent stop**, even on a timeout, skipped latch,
+missing receipt or failed integrity check.
+
+```sh
+stop_rc=0
+timeout -k 2s 30s sudo -n systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service || stop_rc=$?
+printf 'stop=%s\n' "$stop_rc"
+systemctl show -p Id -p LoadState -p ActiveState -p SubState gelt-crypto-shadow.timer gelt-crypto-shadow.service
+```
+
+Require both units loaded and inactive, both command exits zero,
+a matching `halt_latched` receipt and both durable latches set. If stop
+is uncertain, use the independent operator immediately. If any check
+fails, keep supervision stopped, withdraw approval under owner custody
+and escalate.
+A stop never cancels anything or confirms the account is flat. Reconcile
+open exposure independently. Preserve the database, control, locks and
+incident evidence.
 Retire the reviewed units and binary from use under the owner’s change
 procedure. Never delete state, unlock by hand, restore a stale database,
 start an older binary against this ledger or use the legacy daemon as a
