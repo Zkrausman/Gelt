@@ -21,6 +21,7 @@ var (
 	ErrPaperAccountConfig      = errors.New("invalid paper account reader configuration")
 	ErrPaperAccountUnavailable = errors.New("paper account read unavailable")
 	ErrPaperAccountResponse    = errors.New("invalid paper account response")
+	ErrPaperAccountNotFlat     = errors.New("paper account has open exposure")
 )
 
 const paperAccountBodyLimit = 64 * 1024
@@ -39,7 +40,7 @@ type PaperAccountSnapshot struct {
 	TradingBlocked       bool
 }
 
-// PaperAccountReader has only one operation and does not retain credentials,
+// PaperAccountReader is read-only and does not retain credentials,
 // read environment variables, or register a broker or telemetry integration.
 type PaperAccountReader struct {
 	baseURL string
@@ -93,44 +94,80 @@ func validPaperHeader(value string) bool {
 // ReadAccount makes exactly the named account read, never an order request.
 // It returns no raw body or error text from the provider or transport.
 func (r *PaperAccountReader) ReadAccount(ctx context.Context, keyID, secret string) (PaperAccountSnapshot, error) {
+	body, err := r.readPaperGET(ctx, keyID, secret, "/v2/account")
+	if err != nil {
+		return PaperAccountSnapshot{}, err
+	}
+	return decodePaperAccount(body)
+}
+
+// ReadFlatCryptoAccount requires positive evidence of an empty account.
+// A single open order of any class disqualifies it. Never use the option
+// adapter's asset filter, parse fractional positions as integers or trade.
+func (r *PaperAccountReader) ReadFlatCryptoAccount(ctx context.Context, keyID, secret string) (PaperAccountSnapshot, error) {
+	body, err := r.readPaperGET(ctx, keyID, secret, "/v2/account")
+	if err != nil {
+		return PaperAccountSnapshot{}, err
+	}
+	account, err := decodeAccountFields(body, false)
+	if err != nil {
+		return PaperAccountSnapshot{}, err
+	}
+	for _, path := range []string{"/v2/orders?status=open&limit=1", "/v2/positions"} {
+		body, err = r.readPaperGET(ctx, keyID, secret, path)
+		if err != nil {
+			return PaperAccountSnapshot{}, err
+		}
+		var entries []json.RawMessage
+		if json.Unmarshal(body, &entries) != nil || entries == nil {
+			return PaperAccountSnapshot{}, ErrPaperAccountResponse
+		}
+		if len(entries) != 0 {
+			return PaperAccountSnapshot{}, ErrPaperAccountNotFlat
+		}
+	}
+	return account, nil
+}
+
+func (r *PaperAccountReader) readPaperGET(ctx context.Context, keyID, secret, path string) ([]byte, error) {
 	if r == nil || r.client == nil || ctx == nil || !validPaperHeader(keyID) || !validPaperHeader(secret) {
-		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+		return nil, ErrPaperAccountConfig
 	}
 	if baseURL, err := config.NormalizePaperAlpacaBaseURL(r.baseURL); err != nil || baseURL != r.baseURL {
-		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+		return nil, ErrPaperAccountConfig
 	}
 	if ctx.Err() != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+"/v2/account", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+path, nil)
 	if err != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountConfig
+		return nil, ErrPaperAccountConfig
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("APCA-API-KEY-ID", keyID)
 	req.Header.Set("APCA-API-SECRET-KEY", secret)
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	encoding := resp.Header.Values("Content-Encoding")
 	if err != nil || mediaType != "application/json" || len(resp.Header.Values("Content-Type")) != 1 ||
 		(len(encoding) != 0 && (len(encoding) != 1 || encoding[0] != "identity")) || resp.ContentLength > paperAccountBodyLimit {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+		return nil, ErrPaperAccountResponse
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, paperAccountBodyLimit+1))
 	if err != nil {
-		return PaperAccountSnapshot{}, ErrPaperAccountUnavailable
+		return nil, ErrPaperAccountUnavailable
 	}
 	if len(body) > paperAccountBodyLimit {
-		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+		return nil, ErrPaperAccountResponse
 	}
-	return decodePaperAccount(body)
+	return body, nil
 }
 
 var (
@@ -153,6 +190,10 @@ func knownPaperAccountStatus(value string) bool {
 // required values, trailing data and unbounded or ambiguous decimal syntax.
 // Unknown fields are not exposed and may evolve independently.
 func decodePaperAccount(body []byte) (PaperAccountSnapshot, error) {
+	return decodeAccountFields(body, true)
+}
+
+func decodeAccountFields(body []byte, requireOptions bool) (PaperAccountSnapshot, error) {
 	if !utf8.Valid(body) || !json.Valid(body) {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
 	}
@@ -219,6 +260,9 @@ func decodePaperAccount(body []byte) (PaperAccountSnapshot, error) {
 	}
 	if s.TradingBlocked, ok = boolField("trading_blocked"); !ok {
 		return PaperAccountSnapshot{}, ErrPaperAccountResponse
+	}
+	if !requireOptions {
+		return s, nil
 	}
 	var optionsLevel *int
 	if err := json.Unmarshal(fields["options_approved_level"], &optionsLevel); err != nil || optionsLevel == nil || *optionsLevel < 0 || *optionsLevel > 3 {

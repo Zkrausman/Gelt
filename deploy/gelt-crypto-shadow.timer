@@ -1,0 +1,10 @@
+[Unit]
+Description=Observe the last completed crypto slot 30 seconds after each UTC boundary
+After=time-sync.target
+
+[Timer]
+Unit=gelt-crypto-shadow.service
+OnCalendar=*-*-* *:00/5:30 UTC
+AccuracySec=1s
+RandomizedDelaySec=0
+Persistent=false

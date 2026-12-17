@@ -1,0 +1,329 @@
+package ai
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCryptoShadowLedger(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		other, local int64
+		ok           bool
+	}{
+		{"one micro remaining", 10_000_000, 88_999_999, true},
+		{"local cutoff", 0, 89_000_000, false},
+		{"external cutoff", 10_000_001, 88_999_999, false},
+		{"over local", 0, 89_000_001, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newShadowFixture(t, t.TempDir())
+			f.approvalRecord.Other = tc.other
+			f.save(t)
+			f.command(t, "--prepare", 0, "prepared", 0)
+			seedSettledAIBudgetAmount(t, f.ledger(t), "synthetic", tc.local, restartAt)
+			if tc.ok {
+				f.command(t, "--paper-observe", 0, "observed", 3)
+				f.count(t, 1)
+			} else {
+				f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+				f.count(t, 0)
+			}
+		})
+	}
+	for _, scenario := range []string{"unknown", "pause", "lost admission", "inconsistent", "unquantified", "overrun", "held mid-read", "pause mid-read"} {
+		t.Run(scenario, func(t *testing.T) {
+			marker := newRestartFixture(t)
+			f := newShadowFixture(t, marker.dir)
+			f.command(t, "--prepare", 0, "prepared", 0)
+			s := f.ledger(t)
+			change := func() {
+				ctx := t.Context()
+				var err error
+				switch scenario {
+				case "pause", "pause mid-read":
+					_, err = s.db.Exec("UPDATE ai_budget_admission_state SET paused=1")
+				case "lost admission":
+					_, err = s.db.Exec("DELETE FROM ai_budget_admission_state")
+				case "inconsistent":
+					_, err = s.db.Exec("UPDATE ai_monthly_budget SET spent_microusd=1")
+				default:
+					if err := s.reserveAIUsage(ctx, "mock", 2, restartAt); err != nil {
+						t.Fatal(err)
+					}
+					switch scenario {
+					case "unknown":
+						err = s.markAIUsageUnknown(ctx, "mock")
+					case "overrun":
+						err = s.recordKnownAIUsageOverrun(ctx, "mock", 2, 3)
+					case "unquantified":
+						err = s.recordUnquantifiedAIUsage(ctx, "mock", 2, aiUnquantifiedReasonCost)
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if strings.HasSuffix(scenario, "mid-read") {
+				f.feed.afterBTC = change
+				f.command(t, "--paper-observe", 1, "budget_unavailable", 3)
+			} else {
+				change()
+			}
+			f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+			startShadowChild(t, marker, "blocked").finish()
+			f.count(t, 0)
+		})
+	}
+}
+
+func TestCryptoShadowReconcileBeforeDuplicate(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	s := f.ledger(t)
+	ctx := t.Context()
+	at := restartAt.Add(time.Second)
+	p, err := s.reserveAIDispatch(ctx, "interrupted", 20, at, graderSnapshot(at))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.consumeAIDispatch(ctx, p, func() time.Time { return at }); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	receipt := aiUsageReceipt{ReservationID: p.id, SnapshotVersion: p.snapshot, Model: p.model, Effort: p.effort, EstimatedMicroUSD: 7}
+	if err := s.recordAIReceipt(ctx, receipt, 7, at, &p); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--paper-observe", 0, "already_recorded", 0)
+	f.command(t, "--paper-observe", 0, "already_recorded", 0)
+	var spent, held, settled int
+	if err := s.db.QueryRow(`SELECT spent_microusd,reserved_microusd,
+		 (SELECT count(*) FROM ai_budget_dispatches WHERE phase='settled') FROM ai_monthly_budget`).Scan(&spent, &held, &settled); err != nil || spent != 7 || held != 0 || settled != 1 {
+		t.Fatal("incorrect recovery", err)
+	}
+	f.count(t, 1)
+}
+
+func TestCryptoShadowStateRefusals(t *testing.T) {
+	for _, scenario := range []string{"missing ledger", "lost history", "partial write", "policy changed", "revoked mid-read", "symlink", "replacement", "unknown latch", "stale month"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newShadowFixture(t, t.TempDir())
+			f.command(t, "--prepare", 0, "prepared", 0)
+			path := filepath.Join(f.root, shadowDB)
+			root, err := os.OpenRoot(filepath.Clean(f.root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = root.Close() })
+			reads := 0
+			switch scenario {
+			case "missing ledger":
+				err = os.Remove(path)
+			case "lost history":
+				f.command(t, "--paper-observe", 0, "observed", 3)
+				f.clock(f.at.Add(cryptoStep))
+				_, err = f.ledger(t).db.Exec("DELETE FROM crypto_observations")
+			case "partial write":
+				_, err = f.ledger(t).db.Exec(`CREATE TRIGGER interrupt BEFORE INSERT ON crypto_observations
+					BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`)
+				reads = 3
+			case "policy changed":
+				f.approvalRecord.Prior++
+				f.save(t)
+			case "revoked mid-read":
+				f.feed.afterBTC = func() {
+					if err := os.Remove(f.approvalPath); err != nil {
+						t.Fatal(err)
+					}
+				}
+				reads = 3
+			case "symlink", "replacement":
+				copyPath := path + ".copy"
+				if err := os.Rename(path, copyPath); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "symlink" {
+					err = os.Symlink(copyPath, path)
+				} else {
+					b, readErr := root.ReadFile(shadowDB + ".copy")
+					if readErr != nil {
+						t.Fatal(readErr)
+					}
+					err = root.WriteFile(shadowDB, b, 0600)
+				}
+			case "unknown latch":
+				b, readErr := root.ReadFile(shadowControl)
+				if readErr != nil {
+					t.Fatal(readErr)
+				}
+				err = root.WriteFile(shadowControl, bytes.Replace(b, []byte(`"lockout_latched": false`), []byte(`"lockout_latched": null`), 1), 0600)
+			case "stale month":
+				_, err = f.ledger(t).db.Exec("UPDATE ai_monthly_budget SET month='2026-11'")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.command(t, "--paper-observe", 1, "blocked", reads)
+			f.command(t, "--prepare", 1, "blocked", 0)
+			if reads > 0 {
+				f.count(t, 0)
+			}
+			if scenario == "missing ledger" {
+				if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Fatal("restart created a replacement")
+				}
+			}
+		})
+	}
+}
+
+// Kill the winner at its first stdout write. The parent must be able to
+// recover a single committed pair with no second read after reopening.
+type crashOnPublish struct{}
+
+func (crashOnPublish) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte(`"msg":"observed"`)) {
+		os.Exit(42)
+	}
+	return len(b), nil
+}
+
+func TestCryptoShadowChild(t *testing.T) {
+	action := os.Getenv(restartChildEnv)
+	if action == "" {
+		return
+	}
+	dir := os.Getenv(knownOverrunChildDir)
+	if _, err := validateKnownOverrunChildFixture(dir, os.Getenv(knownOverrunChildIdentity)); err != nil {
+		t.Fatal(err)
+	}
+	f := syntheticShadow(dir, restartAt.Add(30*time.Second))
+	barrier := func() {
+		fmt.Println("ready")
+		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	switch action {
+	case "race", "stop", "crash":
+		f.feed.afterBTC = barrier
+		if action == "crash" {
+			f.feed.afterBTC = func() { barrier(); os.Exit(42) }
+		}
+		if action == "stop" {
+			f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 3)
+			return
+		}
+		if rc := f.execute([]string{"--paper-observe"}, crashOnPublish{}); rc != 0 {
+			t.Fatalf("race exit %d", rc)
+		}
+	case "duplicate":
+		barrier()
+		f.command(t, "--paper-observe", 0, "already_recorded", 0)
+	case "blocked":
+		barrier()
+		f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	case "halted":
+		barrier()
+		f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
+	default:
+		t.Fatal("unknown synthetic child action")
+	}
+}
+
+type shadowChild struct {
+	release func()
+	wait    func() bool
+}
+
+func (c shadowChild) finish() bool {
+	c.release()
+	return c.wait()
+}
+
+func startShadowChild(t *testing.T, marker restartFixture, action string) shadowChild {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "/proc/self/exe", "-test.run=^TestCryptoShadowChild$")
+	cmd.Env = []string{restartChildEnv + "=" + action, knownOverrunChildDir + "=" + marker.dir, knownOverrunChildIdentity + "=" + marker.identity,
+		"TMPDIR=" + os.TempDir(), "GOMAXPROCS=1", "GORACE=atexit_sleep_ms=0"}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	})
+	reader := bufio.NewReader(out)
+	if line, err := reader.ReadString('\n'); err != nil || line != "ready\n" {
+		t.Fatalf("child %s before barrier: %s %v", action, line, err)
+	}
+	release := func() {
+		if err := in.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wait := func() bool {
+		tail, readErr := io.ReadAll(reader)
+		exitErr := cmd.Wait()
+		if readErr == nil && ctx.Err() == nil && cmd.ProcessState.ExitCode() == 42 && (action == "crash" || action == "race") {
+			return true
+		}
+		if readErr != nil || exitErr != nil || strings.TrimSpace(string(tail)) != "PASS" {
+			t.Fatalf("child %s: %v %v %s %s", action, readErr, exitErr, tail, stderr.String())
+		}
+		return false
+	}
+	return shadowChild{release: release, wait: wait}
+}
+
+func TestCryptoShadowProcessRecovery(t *testing.T) {
+	marker := newRestartFixture(t)
+	f := newShadowFixture(t, marker.dir)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	if !startShadowChild(t, marker, "crash").finish() {
+		t.Fatal("expected interrupted collection")
+	}
+	f.count(t, 0)
+	a, b := startShadowChild(t, marker, "race"), startShadowChild(t, marker, "race")
+	a.release()
+	b.release()
+	if a.wait() == b.wait() {
+		t.Fatal("expected a single winner")
+	}
+	startShadowChild(t, marker, "duplicate").finish()
+	f.count(t, 1)
+
+	marker = newRestartFixture(t)
+	f = newShadowFixture(t, marker.dir)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	child := startShadowChild(t, marker, "stop")
+	f.command(t, "--kill-switch", 0, "halt_latched", 0)
+	child.finish()
+	startShadowChild(t, marker, "halted").finish()
+	f.count(t, 0)
+}

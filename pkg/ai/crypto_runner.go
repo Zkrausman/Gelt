@@ -82,9 +82,7 @@ func (r cryptoRunner) run(ctx context.Context, cycle cryptoCycle) (cryptoDecisio
 		return zero, err
 	}
 	account, err := cycle.replay.ReadAccount(ctx)
-	if err != nil || account.Status != "ACTIVE" || account.Currency != "USD" ||
-		account.TradingBlocked || account.AccountBlocked || account.ID == "" || account.ID == "00000000-0000-0000-0000-000000000000" ||
-		len(account.Equity) > 48 || !cryptoEquity.MatchString(account.Equity) || !strings.ContainsAny(account.Equity, "123456789") {
+	if err != nil || !validCryptoAccount(account) {
 		return zero, errCryptoInput
 	}
 	if account.ID != initial.AccountID {
@@ -119,6 +117,15 @@ func (r cryptoRunner) run(ctx context.Context, cycle cryptoCycle) (cryptoDecisio
 	return decision, nil
 }
 
+func validCryptoAccount(account broker.PaperAccountSnapshot) bool {
+	if account.Status != "ACTIVE" || account.Currency != "USD" ||
+		account.TradingBlocked || account.AccountBlocked || account.ID == "" || account.ID == "00000000-0000-0000-0000-000000000000" ||
+		len(account.Equity) > 48 || !cryptoEquity.MatchString(account.Equity) || !strings.ContainsAny(account.Equity, "123456789") {
+		return false
+	}
+	return true
+}
+
 func (r cryptoRunner) readyControl() (shadow.PaperRunnerControlState, error) {
 	control, err := r.paper.LoadCryptoReplayControl()
 	if err != nil || !control.Initialized || control.OperatorKillSwitchLatched == nil ||
@@ -133,11 +140,17 @@ func freshCryptoInput(at, now time.Time, maxAge time.Duration) bool {
 }
 
 func (cycle cryptoCycle) observe(ctx context.Context, pair string, end time.Time) (shadow.MarketObservation, error) {
-	window, err := cycle.replay.ReadCryptoBars(ctx, pair, 1)
+	return readCryptoBar(ctx, cycle.replay.ReadCryptoBars, pair, end, cycle.maxAge)
+}
+
+type cryptoBarReader func(context.Context, string, int) (broker.CryptoWindow, error)
+
+func readCryptoBar(ctx context.Context, read cryptoBarReader, pair string, end time.Time, maxAge time.Duration) (shadow.MarketObservation, error) {
+	window, err := read(ctx, pair, 1)
 	if err != nil || len(window.Bars) != 1 || len(window.Receipts) != 1 {
 		return shadow.MarketObservation{}, errCryptoInput
 	}
-	observation, err := shadow.ObserveCryptoBars(pair, 1, cycle.maxAge, window)
+	observation, err := shadow.ObserveCryptoBars(pair, 1, maxAge, window)
 	if err != nil || observation.Status != "observed" || !observation.LastEnd.Equal(end) {
 		return shadow.MarketObservation{}, errCryptoInput
 	}
@@ -147,6 +160,10 @@ func (cycle cryptoCycle) observe(ctx context.Context, pair string, end time.Time
 // A stop is independent of input availability, budget health and the
 // breaker. Recovery has no clear operation.
 func (r cryptoRunner) stop() error {
+	return r.latch("operator_kill_switch")
+}
+
+func (r cryptoRunner) latch(reason string) error {
 	if r.paper == nil || r.now == nil {
 		return errCryptoControl
 	}
@@ -154,6 +171,6 @@ func (r cryptoRunner) stop() error {
 		if _, err := r.paper.LoadCryptoReplayControl(); err != nil && !errors.Is(err, shadow.ErrPaperRunnerControlMissing) {
 			return errCryptoControl
 		}
-		return r.paper.LatchPaperRunnerLockout(r.now().UTC(), "operator_kill_switch")
+		return r.paper.LatchPaperRunnerLockout(r.now().UTC(), reason)
 	})
 }

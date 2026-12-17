@@ -1,0 +1,284 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"gelt/pkg/broker"
+	"gelt/pkg/shadow"
+)
+
+type shadowFixture struct {
+	cryptoShadowCommand
+	approvalRecord shadowApproval
+	feed           *fakeCrypto
+	at             time.Time
+}
+
+func syntheticShadow(dir string, at time.Time) *shadowFixture {
+	a := shadowApproval{
+		Authority: "FLEET-467/paper-observation-only", Revision: strings.Repeat("a", 40), Mode: "paper", PaperBase: cryptoBase,
+		Account: "11111111-2222-4333-8444-555555555555", Equity: "100.65", From: restartAt.Add(-time.Hour),
+		Until: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), Month: "2026-12", Evidence: strings.Repeat("b", 64),
+		FeedApproved: true, Exclusive: true, Complete: true, LagCovered: true, Clear: true,
+		Prior: 1_000_000, Other: 10_000_000, Limit: 100_000_000,
+	}
+	f := &shadowFixture{approvalRecord: a, feed: &fakeCrypto{account: broker.PaperAccountSnapshot{
+		ID: a.Account, Equity: a.Equity, Status: "ACTIVE", Currency: "USD",
+	}}}
+	f.cryptoShadowCommand = cryptoShadowCommand{
+		root: filepath.Join(dir, "shadow"), approvalPath: filepath.Join(dir, "approval.json"), revision: a.Revision,
+		now: func() time.Time { return f.at },
+		account: func(ctx context.Context, base string) (broker.PaperAccountSnapshot, error) {
+			if base != cryptoBase {
+				return broker.PaperAccountSnapshot{}, errors.New("unexpected origin")
+			}
+			return f.feed.ReadAccount(ctx)
+		}, bars: f.feed.ReadCryptoBars,
+	}
+	f.clock(at)
+	return f
+}
+
+func (f *shadowFixture) clock(at time.Time) {
+	f.at = at
+	slot := at.Truncate(cryptoStep)
+	f.feed.btc = cryptoBarAt("BTC/USD", slot, "62000.1234")
+	f.feed.eth = cryptoBarAt("ETH/USD", slot, "2800.0004")
+	for _, w := range []*broker.CryptoWindow{&f.feed.btc, &f.feed.eth} {
+		w.Started, w.Receipts[0], w.AsOf = at, at, at
+	}
+}
+
+func newShadowFixture(t *testing.T, dir string) *shadowFixture {
+	t.Helper()
+	f := syntheticShadow(dir, restartAt.Add(30*time.Second))
+	if err := os.Mkdir(f.root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.save(t)
+	return f
+}
+
+func (f *shadowFixture) save(t *testing.T) {
+	t.Helper()
+	data, err := json.Marshal(f.approvalRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.approvalPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *shadowFixture) command(t *testing.T, arg string, code int, what string, reads int) {
+	t.Helper()
+	var output bytes.Buffer
+	f.feed.reads = nil
+	rc := f.execute([]string{arg}, &output)
+	log := output.String()
+	if rc != code || !json.Valid(output.Bytes()) || !strings.Contains(log, `"`+what+`"`) || len(f.feed.reads) != reads ||
+		strings.Contains(log, f.approvalRecord.Account) || strings.Contains(log, "private fixture") || strings.Contains(log, f.root) ||
+		strings.Contains(log, "62000.1234") || (code != 0 && strings.Contains(log, "slot_end_utc")) {
+		t.Fatalf("%s exited %d on %v, output %s", arg, rc, f.feed.reads, log)
+	}
+}
+
+func (f *shadowFixture) ledger(t *testing.T) *BudgetStore {
+	t.Helper()
+	s, err := f.openLedger(t.Context(), f.approvalRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return s
+}
+
+func (f *shadowFixture) count(t *testing.T, want int) {
+	t.Helper()
+	var n, cursor int
+	var maxSlot, last int64
+	if err := f.ledger(t).db.QueryRow(`SELECT observations,last_slot,(SELECT count(*) FROM crypto_observations),
+		(SELECT coalesce(max(slot_end),0) FROM crypto_observations) FROM crypto_stage2`).Scan(&cursor, &last, &n, &maxSlot); err != nil || n != want || cursor != n || maxSlot != last {
+		t.Fatalf("cursor %d, rows %d, last %d, max %d, err %v", cursor, n, last, maxSlot, err)
+	}
+}
+
+func TestCryptoShadowCommand(t *testing.T) {
+	for _, args := range [][]string{nil, {"--live"}, {"--paper-observe", "--prepare"}, {"--clear-kill-switch"}, {"--paper-observe", "--base=https://example.invalid"}} {
+		var b bytes.Buffer
+		if CryptoShadowMain(args, &b) != 2 || strings.Contains(b.String(), "example.invalid") {
+			t.Fatal("unexpected CLI admission")
+		}
+	}
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--paper-observe", 1, "blocked", 0)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.command(t, "--prepare", 1, "blocked", 0)
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	if fmt.Sprint(f.feed.reads) != "[account BTC/USD ETH/USD]" {
+		t.Fatal(f.feed.reads)
+	}
+	f.command(t, "--paper-observe", 0, "already_recorded", 0)
+	var raw string
+	var receipt shadowReceipt
+	if err := f.ledger(t).db.QueryRow("SELECT receipt FROM crypto_observations WHERE slot_end=?", restartAt.Unix()).Scan(&raw); err != nil ||
+		json.Unmarshal([]byte(raw), &receipt) != nil || receipt.BTC != "62000.1234" || receipt.ETH != "2800.0004" ||
+		!receipt.Admitted.Equal(f.at) || !receipt.SlotEnd.Equal(restartAt) || receipt.Revision != f.revision {
+		t.Fatal("incomplete receipt", err)
+	}
+	f.clock(f.at.Add(cryptoStep))
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	f.clock(f.at.Add(24 * time.Hour))
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	f.count(t, 3)
+	f.clock(f.approvalRecord.Until)
+	f.command(t, "--paper-observe", 1, "approval_unavailable", 0)
+	f.command(t, "--prepare", 1, "blocked", 0)
+	f.count(t, 3)
+}
+
+func TestCryptoShadowApproval(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*shadowApproval)
+	}{
+		{"approval", func(a *shadowApproval) { a.Authority = "" }},
+		{"mode", func(a *shadowApproval) { a.Mode = "live" }},
+		{"origin", func(a *shadowApproval) { a.PaperBase = "https://api.alpaca.markets" }},
+		{"ambiguity", func(a *shadowApproval) { a.PaperBase += "/v2?" }},
+		{"source", func(a *shadowApproval) { a.Revision = strings.Repeat("c", 40) }},
+		{"scope", func(a *shadowApproval) { a.Account = "unknown" }},
+		{"equity", func(a *shadowApproval) { a.Equity = "0.00" }},
+		{"future", func(a *shadowApproval) { a.From = restartAt.Add(time.Minute) }},
+		{"expired", func(a *shadowApproval) { a.Until = restartAt }},
+		{"month", func(a *shadowApproval) { a.Month = "2027-01" }},
+		{"cross month", func(a *shadowApproval) { a.Until = a.Until.Add(time.Second) }},
+		{"unknown evidence", func(a *shadowApproval) { a.Evidence = "" }},
+		{"fee", func(a *shadowApproval) { a.FeedApproved = false }},
+		{"other writers", func(a *shadowApproval) { a.Exclusive = false }},
+		{"unknown liability", func(a *shadowApproval) { a.Complete = false }},
+		{"lag", func(a *shadowApproval) { a.LagCovered = false }},
+		{"overrun", func(a *shadowApproval) { a.Clear = false }},
+		{"local cutoff", func(a *shadowApproval) { a.Prior = 90_000_000 }},
+		{"aggregate cutoff", func(a *shadowApproval) { a.Other = 99_000_000 }},
+		{"over hard cap", func(a *shadowApproval) { a.Limit++ }},
+		{"negative", func(a *shadowApproval) { a.Other = -1 }},
+		{"overflow", func(a *shadowApproval) { a.Prior = math.MaxInt64 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newShadowFixture(t, t.TempDir())
+			tc.mutate(&f.approvalRecord)
+			f.save(t)
+			f.command(t, "--prepare", 1, "approval_unavailable", 0)
+			if _, err := os.Lstat(filepath.Join(f.root, shadowDB)); !os.IsNotExist(err) {
+				t.Fatal("unexpected database")
+			}
+		})
+	}
+	f := newShadowFixture(t, t.TempDir())
+	root, err := os.OpenRoot(filepath.Dir(f.approvalPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	b, err := root.ReadFile("approval.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(b), `"mode":"paper"`, `"mode":"live","mode":"paper"`, 1),
+		strings.Replace(string(b), `"outside_microusd":10000000,`, "", 1),
+		strings.Replace(string(b), `"outside_microusd":10000000`, `"outside_microusd":null`, 1),
+	} {
+		if err := root.WriteFile("approval.json", []byte(invalid), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.command(t, "--prepare", 1, "approval_unavailable", 0)
+	}
+}
+
+func TestCryptoShadowObservationDenials(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*shadowFixture)
+		reads  int
+	}{
+		{"account mismatch", func(f *shadowFixture) { f.feed.account.ID = "mismatch" }, 1},
+		{"equity change", func(f *shadowFixture) { f.feed.account.Equity = "100.64" }, 1},
+		{"account unavailable", func(f *shadowFixture) { f.feed.fail = "account" }, 1},
+		{"missing ETH", func(f *shadowFixture) { f.feed.fail = "ETH/USD" }, 3},
+		{"stale BTC", func(f *shadowFixture) { f.feed.btc.Bars[0].Start = restartAt.Add(-2 * cryptoStep) }, 2},
+		{"mismatch", func(f *shadowFixture) { f.feed.eth.Bars[0].Start = restartAt }, 3},
+		{"late start", func(f *shadowFixture) { f.clock(restartAt.Add(shadowMaxAge + time.Nanosecond)) }, 0},
+		{"crossing slot", func(f *shadowFixture) { f.feed.afterBTC = func() { f.at = f.at.Add(cryptoStep) } }, 3},
+		{"clock reversal", func(f *shadowFixture) { f.feed.afterBTC = func() { f.at = f.at.Add(-time.Second) } }, 3},
+		{"stop in flight", func(f *shadowFixture) {
+			f.feed.afterBTC = func() {
+				var out bytes.Buffer
+				if f.execute([]string{"--kill-switch"}, &out) != 0 {
+					t.Error("latch failed")
+				}
+			}
+		}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newShadowFixture(t, t.TempDir())
+			f.command(t, "--prepare", 0, "prepared", 0)
+			tc.mutate(f)
+			f.command(t, "--paper-observe", 1, "blocked", tc.reads)
+			f.count(t, 0)
+		})
+	}
+}
+
+func TestCryptoShadowPersistentStop(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	if err := os.Remove(f.approvalPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.root, shadowDB)); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--kill-switch", 0, "halt_latched", 0)
+	f.save(t)
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
+	f.command(t, "--prepare", 1, "blocked", 0)
+	control, err := shadow.NewStore(filepath.Join(f.root, "paper"), "").LoadCryptoReplayControl()
+	if err != nil || !control.LockoutLatched || control.OperatorKillSwitchLatched == nil || !*control.OperatorKillSwitchLatched {
+		t.Fatal("halt lost", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.root, shadowDB)); !os.IsNotExist(err) {
+		t.Fatal("missing ledger recreated")
+	}
+}
+
+func TestCryptoShadowPersistentNonFlat(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	account := f.account
+	f.account = func(ctx context.Context, base string) (broker.PaperAccountSnapshot, error) {
+		_, _ = account(ctx, base)
+		return broker.PaperAccountSnapshot{}, broker.ErrPaperAccountNotFlat
+	}
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 1)
+	f.account = account
+	f.clock(f.at.Add(cryptoStep))
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
+	f.command(t, "--kill-switch", 0, "halt_latched", 0)
+	f.count(t, 0)
+}

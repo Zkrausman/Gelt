@@ -1,0 +1,36 @@
+[Unit]
+Description=Gelt BTC/USD and ETH/USD paper shadow observation
+After=network-online.target time-sync.target
+RefuseManualStart=yes
+ConditionPathExists=/etc/gelt-crypto-shadow/approval.json
+ConditionPathExists=/var/lib/gelt-crypto-shadow/stage2.sqlite
+ConditionPathExists=/var/lib/gelt-crypto-shadow/paper.paper-runner-control.json
+
+[Service]
+Type=oneshot
+User=gelt-crypto-shadow
+Group=gelt-crypto-shadow
+UMask=0077
+ExecStart=/opt/gelt/bin/linux/gelt-crypto-shadow --paper-observe
+LoadCredential=paper-key:/etc/gelt-crypto-shadow/paper-key
+LoadCredential=paper-secret:/etc/gelt-crypto-shadow/paper-secret
+TimeoutStartSec=95s
+TimeoutStopSec=10s
+Restart=no
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/gelt-crypto-shadow
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+StandardOutput=journal
+StandardError=journal
