@@ -42,7 +42,7 @@ func TestCryptoShadowLedger(t *testing.T) {
 			}
 		})
 	}
-	for _, scenario := range []string{"unknown", "pause", "lost admission", "inconsistent", "unquantified", "overrun", "held mid-read", "pause mid-read"} {
+	for _, scenario := range []string{"unknown", "pause", "lost admission", "inconsistent", "floor mismatch", "unquantified", "overrun", "held mid-read", "pause mid-read"} {
 		t.Run(scenario, func(t *testing.T) {
 			marker := newRestartFixture(t)
 			f := newShadowFixture(t, marker.dir)
@@ -58,6 +58,8 @@ func TestCryptoShadowLedger(t *testing.T) {
 					_, err = s.db.Exec("DELETE FROM ai_budget_admission_state")
 				case "inconsistent":
 					_, err = s.db.Exec("UPDATE ai_monthly_budget SET spent_microusd=1")
+				case "floor mismatch":
+					_, err = s.db.Exec("UPDATE crypto_stage2 SET settled_floor=1")
 				default:
 					if err := s.reserveAIUsage(ctx, "mock", 2, restartAt); err != nil {
 						t.Fatal(err)
@@ -121,7 +123,8 @@ func TestCryptoShadowReconcileBeforeDuplicate(t *testing.T) {
 
 func TestCryptoShadowStateRefusals(t *testing.T) {
 	for _, scenario := range []string{
-		"missing ledger", "lost history", "lost settlement guard", "changed settlement guard", "partial write",
+		"missing ledger", "lost history", "lost settlement guard", "changed settlement guard",
+		"lost reservation guard", "changed reservation guard", "partial write",
 		"policy changed", "revoked mid-read", "symlink", "replacement", "unknown latch", "stale month",
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -141,6 +144,13 @@ func TestCryptoShadowStateRefusals(t *testing.T) {
 				f.command(t, "--paper-observe", 0, "observed", 3)
 				f.clock(f.at.Add(cryptoStep))
 				_, err = f.ledger(t).db.Exec("DELETE FROM crypto_observations")
+			case "lost reservation guard", "changed reservation guard":
+				s := f.ledger(t)
+				_, err = s.db.Exec("DROP TRIGGER shadow_reservation")
+				if err == nil && scenario == "changed reservation guard" {
+					_, err = s.db.Exec(`CREATE TRIGGER shadow_reservation AFTER INSERT ON ai_budget_reservations
+						BEGIN SELECT 1; END`)
+				}
 			case "lost settlement guard", "changed settlement guard":
 				s := f.ledger(t)
 				_, err = s.db.Exec("DROP TRIGGER shadow_settlement")
@@ -474,4 +484,43 @@ func TestCryptoShadowTransportClockReversal(t *testing.T) {
 	}
 	f.command(t, "--paper-observe", 1, "observation_unavailable", 1)
 	f.count(t, 0)
+}
+
+func TestCryptoShadowLostUnresolvedHold(t *testing.T) {
+	marker := newRestartFixture(t)
+	f := newShadowFixture(t, marker.dir)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	s := f.ledger(t)
+	if err := s.reserveAIUsage(t.Context(), "missing", 7, restartAt); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.markAIUsageUnknown(t.Context(), "missing"); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	if _, err := s.db.Exec(`DELETE FROM ai_budget_dispatches; DELETE FROM ai_budget_reservations;
+		UPDATE ai_monthly_budget SET reserved_microusd=0`); err != nil {
+		t.Fatal(err)
+	}
+	startShadowChild(t, marker, "blocked").finish()
+	f.clock(f.at.Add(cryptoStep))
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	f.count(t, 1)
+}
+
+func TestCryptoShadowDuplicateExpiry(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	samples := 0
+	f.now = func() time.Time {
+		samples++
+		if samples > 2 { // entry and initial check under the process lock
+			return f.approvalRecord.Until
+		}
+		return f.at
+	}
+	f.command(t, "--paper-observe", 1, "approval_unavailable", 0)
+	f.count(t, 1)
 }

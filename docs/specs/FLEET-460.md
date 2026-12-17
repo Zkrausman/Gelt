@@ -55,10 +55,12 @@ No source review, simulation, merge or CI result closes these gates.
   liability blocks even a duplicate. An interrupted receipt can settle
   without granting a fresh permit. A Stage 2 trigger adds each increase
   in monthly spend to an independent `settled_floor` in the settlement
-  transaction. Reopen verifies the trigger. Both admission checks require
-  exact agreement between this floor and verified Stage 2 spend, including
-  before the first observation and after recovering a duplicate. A decrease
-  in reported spend cannot lower the floor. Recovery never calls a model.
+  transaction. A second trigger counts every new reservation, including
+  holds with no settled spend. Reopen verifies both trigger definitions.
+  Both admission checks require agreement with the surviving reservation
+  count and verified Stage 2 spend, including before the first observation
+  and after recovering a duplicate. A decrease in reported spend cannot
+  lower the floor. Recovery never calls a model.
 * Let `L` be settled Stage 2 gross plus the reviewed upper bound for prior
   local exposure, and `O` the independent outside bound. Require positive
   remaining room under both `90,000,000 - L` and `limit - O - L`, in
@@ -102,7 +104,8 @@ No source review, simulation, merge or CI result closes these gates.
   transaction. Check the latest receipt and reject a decrease in local
   gross before duplicate suppression or cursor advancement. Publishing
   succeeds only after commit. The same slot, even with revised prices,
-  exits 0 as `already_recorded` without another publication. A successful
+  exits 0 as `already_recorded` only after the final authority, context
+  and time checks. It never publishes a second observation. A successful
   observation, preparation or halt also exits 0. A blocked action exits 1
   with an allowlisted reason. Inspect the database after lost output.
 

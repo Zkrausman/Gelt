@@ -129,10 +129,13 @@ interrupted read concealed a contradiction. Keep the timer stopped, preserve
 the state for owner reconciliation and never clear the marker manually.
 Compare the cursor, count and last recorded local gross to the paired rows
 and the reviewed prior bound plus settled spend. Require `settled_floor`
-to equal the monthly Stage 2 spend. Use these read-only queries.
+to equal the monthly Stage 2 spend and `reservations` to match the number
+of surviving reservations. Use these read-only queries.
 
 ```sql
-SELECT observations, last_slot, account_pending, settled_floor FROM crypto_stage2;
+SELECT observations, last_slot, account_pending, settled_floor, reservations
+FROM crypto_stage2;
+SELECT count(*) FROM ai_budget_reservations;
 SELECT slot_end, receipt FROM crypto_observations ORDER BY slot_end;
 SELECT month, reserved_microusd, spent_microusd FROM ai_monthly_budget;
 ```
