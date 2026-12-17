@@ -160,3 +160,80 @@ The local scope is focused. Full repository race, vet, build, vulnerability
 and required CI checks belong to the coordinated delivery gates. No
 credential access, real ledger operation, broker or provider request,
 order, service activation, paid dispatch or deployment was performed.
+
+## Review and correction evidence
+
+Each revision below received independent functional and adversarial
+review of the complete change and the delta. New regression tests first
+reproduced the reported failures in disposable state.
+
+* On `01d9abf` the reviewers found two high-severity issues. Approval
+  could expire between GETs, and an orders or positions outage could hide
+  an account contradiction. Revision `2a7434e` checks authority before
+  each request, bounds the read context by expiry and checks the baseline
+  before any later reads. Both reviewers confirmed the fixes. The change
+  also checks the latest receipt hash and limits the rollback wait.
+  With the lock held the halt timed out after 10 seconds with exit 124 and
+  no false success. The ordinary binary retained a successful halt across
+  restarts. Both credential permission layouts passed with synthetic files.
+* The next reviews found that a non-USD account could be treated as a
+  transient outage and that approval could change during preparation.
+  Revision `095fe08` persists the currency contradiction and leaves partial
+  state quarantined on an expired, withdrawn or changed approval.
+* The next tests reproduced a crash before the lockout write, loss of
+  prior spend despite a surviving receipt and a clock reversal inside one
+  slot. Revision `babd76e` commits a pending account check before the GETs.
+  A competing process and a cold restart both refused the interrupted
+  check. An ordinary transient failure allowed the next slot. This change
+  also checks the last gross receipt and tracks UTC through admission.
+* Tests on `babd76e` then exposed lost spend during a first collection or
+  after duplicate recovery, and a broker clock reversal between request
+  start and the GET guard. Revision `10298840dfdf609c97b414bab0d6a0715e0e1aec`
+  records spend in the settlement transaction and shares the checked clock
+  through transport and body receipt. Tests also reject a missing or
+  replaced trigger and deny a GET on reversed UTC.
+* On `1029884` the reviewers confirmed both fixes. Tests then reproduced
+  a successful duplicate after an unresolved hold vanished or approval
+  expired during recovery. Revision
+  `485f34c189faf8768b1a900fc19352a410edfb28` counts reservations at
+  insertion and checks approval and time again on duplicates. A cold
+  process refused a missing hold even after the reserved total was reset.
+  Additional tests reject an altered reservation trigger or spend floor.
+* Both reviewers of `485f34c` confirmed the lost-hold and expiry fixes.
+  They found that a cold process could acknowledge a duplicate before
+  the receipt’s admission time. The test reproduces collection at 25
+  seconds past the slot, admission at 35 seconds and a restart at 30.
+  Revision `c5de5e6eaed14eada7e29212c399f98199a435a9` rejects the
+  early restart with zero reads and permits duplicate acknowledgement
+  when the clock reaches the admission time.
+
+Five diagnostic traces showed an unidentified detached thread. These
+were two combined traces on `095fe08`, one on `babd76e`, and per-thread
+and summary attempts on `485f34c`. All five remain inconclusive.
+Per-thread traces of the ordinary refusal and the entire simulated day
+on `1029884` showed no network calls.
+
+On `485f34c`, the same detached-thread message appeared even with
+`strace -f -e trace=none -e signal=none`, which selects no syscalls for
+display. Socket and io_uring syscalls were prohibited in the tracer and
+its descendants. That control completed all 288 slots. This reproduces
+the diagnostic without identifying the earlier detached threads.
+
+The independent enforcement check uses a private network namespace and
+a kernel filter that kills any process attempting a socket or io_uring
+syscall. Its local socket-pair control died with SIGSYS. The ordinary
+refusal and the full simulation passed under this filter. The simulated
+run verified 288 paired slots, 1,440 simulated GETs, suppression of
+duplicate starts, database integrity, a persistent halt and zero
+reservations or dispatches.
+
+Both reviewers of `c5de5e6` found no remaining issue. All 322 focused
+race-enabled cases and subtests passed without skips. Focused vet,
+changed-line lint, Linux build, static unit verification, shell syntax,
+relative documentation links and diff checks passed. The UTC calendar
+check produced 23:55:30, 00:00:30 and 00:05:30 across midnight. The
+kernel-filtered rehearsal passed on that exact revision.
+
+The final review and CI receipts belong with the exact PR head. The
+designated Astra review, merged-source build, private release evidence
+and genuine owner-authorized paper soak are separate acceptance gates.
