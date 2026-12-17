@@ -348,3 +348,10 @@ binary after losing trust in its bytes or path. The corrected procedure
 skips that latch, requires the separate two-unit stop and escalates an
 unconfirmed halt. Review also clarified the exact USD equity string and
 the independent evidence required for all callers sharing the cap.
+
+Fresh functional and adversarial review of the correction at
+`b5c4c9a` found no blocker or high-severity issue. Isolated command
+fixtures verified both-unit stop attempts after a skipped latch,
+changed executable or latch timeout. They also exposed a failed stop
+in the receipt. No real privilege or service operation was involved.
+Final independent review and CI apply to the complete documentation head.
