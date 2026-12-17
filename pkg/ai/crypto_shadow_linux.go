@@ -158,7 +158,22 @@ type shadowReceipt struct {
 
 func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shadowReceipt, error) {
 	var zero shadowReceipt
-	start := c.now().UTC()
+	// The guard and admission use the same invocation-local UTC clock.
+	// A reversal even within the slot invalidates all subsequent reads
+	// and writes. Keep the independent stop path usable.
+	ctx, invalidate := context.WithCancel(ctx)
+	defer invalidate()
+	var latest time.Time
+	clock := c.now
+	c.now = func() time.Time {
+		at := clock().UTC()
+		if at.Before(latest) {
+			invalidate()
+		}
+		latest = at
+		return at
+	}
+	start := c.now()
 	a, err := c.approval(start)
 	if err != nil {
 		return zero, err
@@ -203,6 +218,9 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 		}
 		return zero, errors.Join(errCryptoControl, r.latch("reconciliation_unhealthy"))
 	}
+	if clearErr := c.finishAccountCheck(ctx, r, a); clearErr != nil {
+		return zero, clearErr
+	}
 	if err != nil {
 		return zero, errCryptoInput
 	}
@@ -214,18 +232,22 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 		return zero, err
 	}
 	read := c.bars(guard)
+	btcStart := latest
 	btc, err := readCryptoBar(readCtx, read, "BTC/USD", receipt.SlotEnd, shadowMaxAge)
-	if err != nil || btc.Started.Before(receipt.FlatAt) {
+	if err != nil || btc.Started.Before(btcStart) || btc.Receipts[0].Before(latest) {
 		return zero, errCryptoInput
 	}
+	latest = btc.AsOf
 	if err := guard.Check(); err != nil {
 		return zero, err
 	}
+	ethStart := latest
 	eth, err := readCryptoBar(readCtx, read, "ETH/USD", receipt.SlotEnd, shadowMaxAge)
-	receipt.Collected = c.now().UTC()
-	if err != nil || eth.Started.Before(btc.AsOf) || receipt.Collected.Before(eth.AsOf) {
+	if err != nil || eth.Started.Before(ethStart) || eth.Receipts[0].Before(latest) {
 		return zero, errCryptoInput
 	}
+	latest = eth.AsOf
+	receipt.Collected = c.now()
 	receipt.BTC, receipt.ETH = btc.Bars[0].Close, eth.Bars[0].Close
 	receipt.BTCReceived, receipt.ETHReceived = btc.Receipts[0], eth.Receipts[0]
 	// A stop can complete during any read. Recheck every durable gate under

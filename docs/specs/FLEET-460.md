@@ -19,7 +19,8 @@ OPRA dependency, order route, model transport or automatic clearance.
 Base `71d2bb6ce6b5e609999926b4d6f65e02ba9db304` includes the
 [offline replay](FLEET-480.md), [crypto reader](FLEET-459.md#crypto)
 and [same-month budget recovery](Offline-OpenAI-Advisory-Budget-Boundary.md#fleet-466-same-month-recovery-for-the-shared-ai-budget-2026-12-14).
-The separately completed Stage 1 smoke does not authorize Stage 2.
+The coordinator reported completion of the Stage 1 smoke. Stage 2 needs
+separate approval.
 The [Stage 1 campaign](FLEET-477.md) and its marker remain outside
 this state directory, command, service identity and recovery path.
 
@@ -61,6 +62,12 @@ No source review, simulation, merge or CI result closes these gates.
   The record covers a closed set of liabilities for the whole interval,
   including enforcement lag. The command cannot establish external truth.
   A verified backstop and exclusive custody remain independent gates.
+* Before the first account read, commit an `account_pending` marker in
+  Stage 2. A pending check blocks new invocations and paired commits.
+  A completed check without a contradiction clears it. Transient input
+  errors still withhold this slot. An interrupted check or a contradiction
+  leaves a durable block even if the separate lockout write never completes.
+  There is no automatic or command-line reset.
 * Release the operator lock for input reads. Accept only the exact HTTPS
   paper origin with optional `/v2` and trailing slash, and fixed, direct
   GETs to `/v2/account`, [open orders](https://docs.alpaca.markets/us/reference/getallorders-1)
@@ -85,8 +92,8 @@ No source review, simulation, merge or CI result closes these gates.
   control write can survive an interrupted database commit. It grants
   no decision. Both exact closes, timing, local gross and headroom commit
   together with the cursor and latest receipt hash in a single SQLite
-  transaction. Check the latest receipt before duplicate suppression or
-  cursor advancement. Publishing
+  transaction. Check the latest receipt and reject a decrease in local
+  gross before duplicate suppression or cursor advancement. Publishing
   succeeds only after commit. The same slot, even with revised prices,
   exits 0 as `already_recorded` without another publication. A successful
   observation, preparation or halt also exits 0. A blocked action exits 1

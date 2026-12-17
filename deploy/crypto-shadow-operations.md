@@ -124,9 +124,14 @@ Keep one private receipt per invocation with the UTC trigger and end, unit
 result, exact release hashes, read outcome, shared slot end, BTC and ETH
 receipt times, bar ages, paper reconciliation, budget coverage, halt state
 and reason for any gap. Check the private `stage2.sqlite` read-only after
-stopping writes. Compare `crypto_stage2.observations` and `last_slot` with
+stopping writes. A nonzero or missing `account_pending` may mean that an
+interrupted read concealed a contradiction. Keep the timer stopped, preserve
+the state for owner reconciliation and never clear the marker manually.
+Compare the cursor, count and last recorded local gross to the paired rows
+and the reviewed prior bound plus settled spend. Use these read-only queries.
 
 ```sql
+SELECT observations, last_slot, account_pending FROM crypto_stage2;
 SELECT slot_end, receipt FROM crypto_observations ORDER BY slot_end;
 SELECT month, reserved_microusd, spent_microusd FROM ai_monthly_budget;
 ```

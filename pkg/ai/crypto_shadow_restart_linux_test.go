@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gelt/pkg/broker"
 )
 
 func TestCryptoShadowLedger(t *testing.T) {
@@ -228,6 +230,18 @@ func TestCryptoShadowChild(t *testing.T) {
 		if rc := f.execute([]string{"--paper-observe"}, crashOnPublish{}); rc != 0 {
 			t.Fatalf("race exit %d", rc)
 		}
+	case "contradiction":
+		f.account = func(_ context.Context, _ string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+			f.feed.account.AccountBlocked = true
+			if guard.Accept(f.feed.account) {
+				t.Fatal("accepted blocked account")
+			}
+			// Simulate death after decoding, before returning to the latch writer.
+			barrier()
+			os.Exit(42)
+			return broker.PaperAccountSnapshot{}, broker.ErrPaperAccountNotFlat
+		}
+		f.command(t, "--paper-observe", 1, "blocked", 0)
 	case "duplicate":
 		barrier()
 		f.command(t, "--paper-observe", 0, "already_recorded", 0)
@@ -290,7 +304,7 @@ func startShadowChild(t *testing.T, marker restartFixture, action string) shadow
 	wait := func() bool {
 		tail, readErr := io.ReadAll(reader)
 		exitErr := cmd.Wait()
-		if readErr == nil && ctx.Err() == nil && cmd.ProcessState.ExitCode() == 42 && (action == "crash" || action == "race") {
+		if readErr == nil && ctx.Err() == nil && cmd.ProcessState.ExitCode() == 42 && (action == "crash" || action == "race" || action == "contradiction") {
 			return true
 		}
 		if readErr != nil || exitErr != nil || strings.TrimSpace(string(tail)) != "PASS" {
@@ -326,4 +340,71 @@ func TestCryptoShadowProcessRecovery(t *testing.T) {
 	child.finish()
 	startShadowChild(t, marker, "halted").finish()
 	f.count(t, 0)
+}
+
+func TestCryptoShadowInterruptedContradiction(t *testing.T) {
+	marker := newRestartFixture(t)
+	f := newShadowFixture(t, marker.dir)
+	f.command(t, "--prepare", 0, "prepared", 0)
+	child := startShadowChild(t, marker, "contradiction")
+	f.command(t, "--paper-observe", 1, "state_unavailable_or_halted", 0)
+	if !child.finish() {
+		t.Fatal("expected interrupted contradiction")
+	}
+	startShadowChild(t, marker, "halted").finish()
+	f.command(t, "--kill-switch", 0, "halt_latched", 0)
+	f.count(t, 0)
+}
+
+func TestCryptoShadowLostLiability(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	s := f.ledger(t)
+	seedSettledAIBudgetAmount(t, s, "synthetic", 55, restartAt)
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	if _, err := s.db.Exec(`DELETE FROM ai_usage_receipts; DELETE FROM ai_budget_dispatches;
+		DELETE FROM ai_budget_reservations; UPDATE ai_monthly_budget SET spent_microusd=0`); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	f.clock(f.at.Add(cryptoStep))
+	f.command(t, "--paper-observe", 1, "budget_unavailable", 0)
+	f.count(t, 1)
+}
+
+func TestCryptoShadowWithinSlotReversal(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	path := filepath.Join(f.root, shadowControl)
+	before, err := shadowFileID(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples := 0
+	f.now = func() time.Time {
+		if id, err := shadowFileID(path); err == nil && id != before {
+			samples++
+			if samples == 1 {
+				return f.at.Add(10 * time.Second)
+			}
+			return f.at.Add(5 * time.Second)
+		}
+		return f.at
+	}
+	f.command(t, "--paper-observe", 1, "blocked", 3)
+	if samples < 2 {
+		t.Fatal("reversal never exercised")
+	}
+	f.count(t, 0)
+}
+
+func TestCryptoShadowTransientAccountGap(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	f.feed.fail = "account"
+	f.command(t, "--paper-observe", 1, "observation_unavailable", 1)
+	f.clock(f.at.Add(cryptoStep))
+	f.feed.fail = ""
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	f.count(t, 1)
 }

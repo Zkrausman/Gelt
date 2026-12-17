@@ -24,6 +24,7 @@ const (
 		singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
 		approval BLOB NOT NULL CHECK (length(approval) = 32),
 		file_id TEXT NOT NULL,
+		account_pending INTEGER NOT NULL CHECK (account_pending IN (0,1)),
 		last_slot INTEGER NOT NULL CHECK (last_slot >= 0 AND last_slot % 300 = 0),
 		observations INTEGER NOT NULL CHECK (observations >= 0),
 		last_hash BLOB,
@@ -134,7 +135,7 @@ func initShadowLedger(ctx context.Context, s *BudgetStore, a shadowApproval, id 
 	if _, err = tx.ExecContext(ctx, "INSERT INTO ai_monthly_budget VALUES (?,0,0)", a.Month); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO crypto_stage2 VALUES (1,?,?,0,0,NULL)", a.digest(), id); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO crypto_stage2 VALUES (1,?,?,0,0,0,NULL)", a.digest(), id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -199,7 +200,7 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 			if !a.room(spent) {
 				return errCryptoBudget
 			}
-			if err := checkShadowSlot(ctx, tx, a, d.SlotEnd); err != nil {
+			if err := checkShadowSlot(ctx, tx, a, d.SlotEnd, a.Prior+spent); err != nil {
 				return err
 			}
 			if at.Before(d.Started) || !freshCryptoInput(d.SlotEnd, at, shadowMaxAge) {
@@ -228,6 +229,13 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 				return errCryptoInput
 			}
 			if !publish {
+				// Before the first GET, persist that a crash could hide a
+				// contradiction. Only this reader can resolve the check.
+				result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=1
+					WHERE singleton=1 AND account_pending=0`)
+				if err != nil || requireOneAIReservation(result) != nil {
+					return errCryptoControl
+				}
 				return nil
 			}
 			d.Admitted = now
@@ -242,13 +250,34 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a shadow
 	})
 }
 
-func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot time.Time) error {
+// The broker reports known contradictions before any later error. Ordinary
+// unavailability withholds this observation but permits a future check.
+// An interruption before resolution or a contradiction leaves a durable block.
+func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRunner, a shadowApproval) error {
+	if !shadowPrivateRoot(c.root) {
+		return errCryptoControl
+	}
+	return r.paper.WithPaperRunnerLock(func() error {
+		s, err := c.openLedger(ctx, a)
+		if err != nil {
+			return err
+		}
+		result, err := s.db.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=0
+			WHERE singleton=1 AND approval=? AND account_pending=1`, a.digest())
+		if closeErr := s.Close(); err != nil || closeErr != nil || requireOneAIReservation(result) != nil {
+			return errCryptoControl
+		}
+		return nil
+	})
+}
+
+func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot time.Time, gross int64) error {
 	var last int64
 	var binding []byte
 	var raw string
 	if err := tx.QueryRowContext(ctx, `SELECT last_slot,last_hash,coalesce(o.receipt,'')
 		FROM crypto_stage2 s LEFT JOIN crypto_observations o ON o.slot_end=s.last_slot
-		WHERE singleton=1 AND approval=? AND observations=(SELECT count(*) FROM crypto_observations)
+		WHERE singleton=1 AND account_pending=0 AND approval=? AND observations=(SELECT count(*) FROM crypto_observations)
 		AND last_slot=(SELECT coalesce(max(slot_end),0) FROM crypto_observations)`, a.digest()).Scan(&last, &binding, &raw); err != nil {
 		return errCryptoControl
 	}
@@ -262,6 +291,12 @@ func checkShadowSlot(ctx context.Context, tx *sql.Tx, a shadowApproval, slot tim
 			receipt.BTC == "" || receipt.ETH == "" || !a.inWindow(receipt.Admitted) ||
 			!freshCryptoInput(receipt.SlotEnd, receipt.Admitted, shadowMaxAge) {
 			return errCryptoControl
+		}
+		// A self-consistent ledger can still have lost settled rows.
+		// The last admitted gross is a durable lower bound for this month.
+		if gross < receipt.LocalGross || receipt.LocalGross < a.Prior ||
+			receipt.Headroom != cryptoHeadroom(a.Limit, a.Other, receipt.LocalGross) {
+			return errCryptoBudget
 		}
 	}
 	if last > slot.Unix() {
