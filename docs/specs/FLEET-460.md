@@ -153,6 +153,7 @@ between sequential GETs. It does not cross an approval or month boundary.
 | --- | --- |
 | `pkg/ai/crypto_shadow_approval_linux.go` and `crypto_shadow_release_linux.go` | Separate wire type, fixed version, clock, file trust and artifact pins |
 | `pkg/ai/crypto_shadow_linux.go`, `crypto_shadow_state_linux.go` and `crypto_observer_ledger_linux.go` | Explicit exposure receipts, reservation veto and zero-activity admission without settlement |
+| `pkg/ai/crypto_budget.go` | Clarify two replay comments. No change to aggregate checks or settlement logic. |
 | `pkg/ai/crypto_observer_linux_test.go`, `crypto_shadow_linux_test.go` and `crypto_shadow_restart_linux_test.go` | Approval, isolation, contamination, restart and stop regressions |
 | `deploy/crypto-shadow-operations.md` and `docs/specs/FLEET-460.md` | Operator procedure, release evidence and verification |
 
@@ -394,3 +395,19 @@ samples UTC again for expiry, deadline and freshness. The locks are
 released before transport. Clearing a pending account check also verifies
 the approval inside the writer transaction. Both regressions and the
 release-change control passed five consecutive race-enabled runs.
+
+The corrected implementation at `fc51b22` passed 365 focused race
+cases and subtests without skips, full Linux race, vet, build and
+changed-line lint. The original unmodified candidate recorded two
+synthetic slots 300 seconds apart in cold processes. The corrected
+CLI passed the isolated five-GET observation, extra-page rejection,
+artifact and approval refusals, budget checks, restart and persistent
+stop tests. Both AI command-line tools rejected an observer approval
+argument without a network call. The separate private operator handoff
+now requires a successful positive UID lookup. Ten isolated management
+fixtures exercised missing identity, attached overrides, untrusted
+time and unavailable rollback. No real service or privilege command ran.
+
+Fresh functional and adversarial review of the correction and private
+handoff found no blocker or high-severity issue. The full documentation
+head requires its own independent review and CI before merge.
