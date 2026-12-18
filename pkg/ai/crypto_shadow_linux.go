@@ -29,17 +29,20 @@ var errShadowApproval = errors.New("missing or invalid paper shadow approval")
 type cryptoShadowCommand struct {
 	root, approvalPath, revision string
 	checkRelease                 func(string) bool
+	checkWatch                   func(observerApproval) bool
+	request                      func() (bool, bool)
+	observing                    bool
 	now                          func() time.Time
 	account                      func(context.Context, string, broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error)
 	bars                         func(broker.CryptoShadowGuard) cryptoBarReader
 }
 
-// CryptoShadowMain is the Linux one-shot command. It never reads .env,
+// CryptoShadowMain runs the Linux observer and its campaign guard. It never reads .env,
 // inherits an API client, initializes an order adapter or dispatches a model.
 func CryptoShadowMain(args []string, out io.Writer) int {
 	cmd := cryptoShadowCommand{
 		root: shadowStateRoot, approvalPath: shadowApprovalPath, revision: shadowRevision(),
-		checkRelease: observerRelease, now: time.Now, account: readShadowAccount,
+		checkRelease: observerRelease, checkWatch: liveCampaign, request: ownerRequest, now: time.Now, account: readShadowAccount,
 		bars: func(g broker.CryptoShadowGuard) cryptoBarReader { return g.ReadCryptoBars },
 	}
 	return cmd.execute(args, out)
@@ -85,7 +88,7 @@ func readShadowAccount(ctx context.Context, base string, guard broker.CryptoShad
 func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
 	logger := slog.New(slog.NewJSONHandler(out, nil))
 	if len(args) != 1 {
-		logger.Error("usage", "arguments", "--prepare | --paper-observe | --kill-switch")
+		logger.Error("usage", "arguments", "--prepare | --paper-observe | --kill-switch | --campaign-watch")
 		return 2
 	}
 	r := cryptoRunner{paper: shadow.NewStore(filepath.Join(c.root, "paper"), ""), now: c.now}
@@ -100,16 +103,16 @@ func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
 		err = c.prepare(ctx, r)
 	case "--kill-switch":
 		result = "halt_latched"
-		if !shadowPrivateRoot(c.root) {
-			err = errCryptoControl
-		} else {
-			err = r.stop()
-		}
+		err = c.manualHalt(r)
+	case "--campaign-watch":
+		result = "halt_latched"
+		err = c.watchCampaign(ctx, r, c.request, notifyManager)
 	case "--paper-observe":
+		c.observing = true
 		result = "observed"
 		receipt, err = c.observe(ctx, r)
 	default:
-		logger.Error("usage", "arguments", "--prepare | --paper-observe | --kill-switch")
+		logger.Error("usage", "arguments", "--prepare | --paper-observe | --kill-switch | --campaign-watch")
 		return 2
 	}
 	if err != nil {
@@ -208,10 +211,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	// operator reconciliation. A later healthy read cannot clear the halt.
 	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil &&
 		(!validCryptoAccount(account) || account.ID != a.Account || account.Equity != a.Equity)) {
-		if !shadowPrivateRoot(c.root) {
-			return zero, errCryptoControl
-		}
-		return zero, errors.Join(errCryptoControl, r.latch("reconciliation_unhealthy"))
+		return zero, errors.Join(errCryptoControl, c.haltContradiction(r, a))
 	}
 	if clearErr := c.finishAccountCheck(ctx, r, a); clearErr != nil {
 		return zero, clearErr

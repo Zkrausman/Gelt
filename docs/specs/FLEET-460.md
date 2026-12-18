@@ -8,7 +8,7 @@ execution_enabled: false
 
 # FLEET-460 paper shadow observer
 
-The Linux command records one BTC/USD and ETH/USD observation on the last
+The Linux observation command records one BTC/USD and ETH/USD observation on the last
 completed five-minute UTC slot. The [owner runbook](../../deploy/crypto-shadow-operations.md)
 covers the static timer, custody, authorization, evidence and rollback.
 The operation is observation only. It has no signal, options session filter,
@@ -47,7 +47,7 @@ supersedes the unversioned observer file and deployment pins from
 reviewed clean build from this change's eventual merge, with matching
 tree, toolchain, CI and private release manifest. The command checks the
 running executable against the fixed installed inode and approved hash.
-Both static unit hashes are also compiled in. The approval must be
+All three static unit hashes are also compiled in. The approval must be
 root-controlled, readable by the service group and bound to a nonzero
 private evidence digest. The operator independently verifies effective
 units, absence of overrides, credential custody and the underlying facts.
@@ -71,14 +71,15 @@ record can be converted to their inputs. Mixed or unversioned approvals
 fail before preparation. The single window and each slot end must stay
 within one UTC month. An exclusive end at next-month midnight is valid.
 
-## One bounded invocation
+## One bounded observation
 
 * With no valid action the command exits 2. `--prepare` creates the
   independent Stage 2 ledger and durable control once. It requires the
   exact clean build, owner record, private empty state root and current
-  approved window. It never reads account credentials. `--kill-switch`
-  persists an operator halt using the process lock even without approval,
-  working budget or market access. No action clears a halt.
+  approved window. It never reads account credentials. Before the watch
+  claims the permit, `--kill-switch` can persist an operator halt even
+  without approval, working budget or market access. Once claimed, the
+  owner channel and manager enforce stop. No action clears a halt.
 * `--paper-observe` first checks the owner record and the canonical M18
   control under the process lock. An uninitialized control, unknown latch,
   breaker, reconciliation intent, mismatched identity or changed baseline
@@ -147,7 +148,154 @@ unchanged private evidence. It cannot detect privileged replacement,
 whole-filesystem rollback, forged owner assertions or external changes
 between sequential GETs. It does not cross an approval or month boundary.
 
-## Observer v1 changed files
+## Single-use campaign stop after #291
+
+The supervised window stays on one logged-in Linux host. The former
+interactive rollback listing gave no proof of uncached stop authority.
+A disposable manager also showed that a symmetric conflicting stop target
+could be displaced by a later start. This release uses an ordered
+dependency on one unprivileged watch instead. No change to sudoers,
+account access, timer cadence, provider transport or spending gates.
+
+* After saving the initial control, `--prepare` creates one synced
+  `campaign.ready` binding the canonical approval digest, approved start,
+  flat account baseline and both original private journal locks. A nonempty root blocks another preparation before
+  the store can create a missing lock. On watch entry an
+  atomic no-replace rename to `campaign.used` and directory sync consume
+  the permit before ancillary lock checks, approval and readiness. Under
+  the paper lock the watch checks the account baseline, ledger and pending
+  state. After consumption even a rejected start has no reset path. If
+  the command cannot enter a trusted private directory or consume the
+  permit, keep it off and quarantine the state for owner review.
+* The watch holds an exclusive flock. The observer checks the same
+  approval and journal commitment, conflicting lease, owner channel and
+  absence of `campaign.halt` at every approval gate including each GET and
+  paired publication. It checks the locks before calling the shared store,
+  including during account reconciliation. Shared probes cannot impersonate
+  the exclusive lease.
+  The timer and one-shot both require the watch via `BindsTo` and `After`.
+  The watch and one-shot refuse manual starts. Only the timer may pause
+  and resume with the same live watch. The owner must keep any stop
+  request in place. The state directory remains private to cooperating
+  processes. A privileged replacement or hostile service identity is
+  outside this guarantee.
+* The watch sends only readiness and heartbeat datagrams to the fixed
+  local manager socket. It has no IP access or credential source. It
+  checks UTC, monotonic lifetime, approval bytes, lease and the fixed
+  ordinary-owner directory each second. Reversed time, lost evidence or
+  any unexpected entry stops supervision without asserting a latch.
+  The ordinary owner creates `STOP` to stop and latch, or `STOP_ONLY`
+  to skip the write if custody is uncertain. No marker content, command,
+  path, arguments or environment enter the control flow from a file.
+* At trusted stop or exclusive expiry the watch releases its lease,
+  exclusively creates and syncs the shared attempt file, then waits for
+  the paper lock. It checks the original release, account, control and
+  owner veto again under lock before latching. The original start instant
+  is used only for validating custody at expiry. No observation is
+  authorized that way. Success requires readback of both durable bits.
+  A late veto only protects a write that has yet to pass the locked
+  check. The manual switch shares the same attempt fence. It requires
+  positive evidence of the intact unclaimed permit, both original locks
+  and the existing control, then checks again under lock with the owner
+  veto. Losing the used file cannot restore the ready permit. Never retry.
+* The manager bounds readiness to 20 seconds, watch stop to two seconds,
+  missed heartbeat to 12 seconds and runtime to 24 hours. On any watch
+  exit it stops both dependents, including on a skipped, failed or stuck
+  latch. The operator independently checks jobs, process IDs, cgroups,
+  permit, latch receipt, original control, pending checks and budget.
+  An interrupted observer may end failed with no surviving processes.
+  This requires intervention and cannot certify a clean stop. The
+  [rollback procedure](../../deploy/crypto-shadow-operations.md#safety-halt-and-rollback)
+  retains a separate emergency operator. No reboot continuity is claimed.
+
+### Changed files and verification
+
+* `pkg/ai/crypto_shadow_campaign_linux.go` implements the watch, owner
+  channel, lease and bounded single-use latch. `crypto_shadow_linux.go`,
+  `crypto_shadow_approval_linux.go`, `crypto_shadow_release_linux.go` and
+  `crypto_shadow_state_linux.go` wire the action, permit and release checks.
+  `crypto_observer_ledger_linux.go` checks custody before acquiring the
+  paper lock for each read and checks the original baseline under lock.
+* `deploy/gelt-crypto-shadow-watch.service`, `gelt-crypto-shadow.service`
+  and `gelt-crypto-shadow.timer` define the static dependency and containment.
+  `deploy/crypto-shadow-operations.md` and this specification record the
+  revised procedure. The v1 wire format is unchanged. The compiled watch
+  hash is covered by the executable and private evidence commitment.
+* `pkg/ai/crypto_shadow_campaign_linux_test.go` exercises contention,
+  release pins, lease loss, expiry, veto, rejected start and durable
+  no-replay. `crypto_shadow_linux_test.go` supplies the existing synthetic
+  transport fixture with an isolated lease check. No production seam
+  accepts a caller-selected dependency.
+
+The initial isolated manager trials used the unmodified candidate
+`5dec4ce` in Linux 7.0.14 guests with systemd 259.9 as PID 1, no NIC,
+no disk and only disposable state. All 11 scenarios completed. Normal
+stop, duplicate activation and deadline produced both durable bits.
+Stale marker, veto, late veto, revoked approval, damaged control, watcher
+loss and two watchdog trials withheld success. A held paper lock during
+a scheduled one-shot left a failed service with no live process. Direct
+and queued timer starts after termination produced no second campaign.
+The deadline trial used a synthetic clock near expiry. None of these
+checks represents 24 elapsed hours or a paper account observation.
+
+The initial focused race suite passed 377 tests and subtests with no
+skips and focused vet passed. Regression tests reproduced a missing
+control being recreated, a late veto being ignored and reuse after an
+approval failure at start. The watch now checks custody under lock and
+consumes the permit before inspecting approval. All three targeted
+regressions passed after correction. Final exact-source review, CI,
+installation checks and the actual FLEET-467 window remain separate.
+
+
+At `4a51bab`, 378 focused race tests and subtests, scoped vet, changed-line
+lint and 12 disposable manager trials passed. Both independent local
+reviewers then found two high-severity failures. Regression tests
+reproduced reuse after restoring a malformed journal lock and a false
+halt after a canonical control lost its explicit operator bit, changed
+equity or carried invalid dates. The watch now checks directory custody
+before the no-replace rename and requires both original private lock
+files afterwards. It checks the original baseline, explicit latch,
+session date and in-window nonfuture timestamp under lock before the
+write. The new refusal tests passed alongside valid breaker and
+reconciliation controls. Changed-line lint passed. A re-review applies
+to the entire corrected change before delivery.
+
+Both local reviewers confirmed those two corrections on `0d5a30e`.
+All 14 guest scenarios completed. A further adversarial review identified
+that the shared store could create a missing journal lock before the
+observer checked it. Tests reproduced an extra ETH read and publication
+after losing or replacing the runner lock following BTC. A manual halt
+could also follow a veto. The observer now checks the original locks before
+opening the store lock. The corrected cases withhold publication and
+preserve the missing or substituted evidence. A manual attempt after
+a veto is rejected. These are offline fixtures. A fresh independent
+review and the real host gates still apply.
+
+At `302816d` full Linux race, vet, build and 15 disposable manager
+scenarios passed. Independent review found that a standalone switch
+could mistake a lost used file for an unclaimed campaign or recreate
+missing pre-start state. Negative fixtures reproduced these failures.
+The pre-start switch now checks a positive sealed permit, initialized
+control, unchanged account and equity, both locks and the owner veto.
+The watch and standalone switch share one irreversible attempt path.
+Neither action may use missing evidence as authorization. Re-review
+confirmed the lock correction and exposed a stale pre-start control.
+The permit now binds the original UTC window. The standalone switch
+rejects a control dated before the start or at or after the exclusive
+end, without requiring current approval to perform a safety stop.
+
+At `f710b42` full Linux race, vet, build and 21 isolated manager
+checks passed. Further review found that an account contradiction after
+UTC midnight could leave a mismatched session date or overwrite damaged
+timestamps. All three regressions reproduced. The observer now validates
+the journal and original control under the paper lock before recording
+the contradiction. It updates the session and timestamp together and
+keeps account reconciliation pending. Invalid control remains untouched.
+The 23:55 to 00:00 rollback and two damaged timestamp cases passed among
+162 focused observer cases and subtests with no skips. Changed-line lint
+passed. Independent review and exact release gates still apply.
+
+## Historical observer v1 changed files
 
 | Paths | Change |
 | --- | --- |
@@ -157,7 +305,7 @@ between sequential GETs. It does not cross an approval or month boundary.
 | `pkg/ai/crypto_observer_linux_test.go`, `crypto_shadow_linux_test.go` and `crypto_shadow_restart_linux_test.go` | Approval, isolation, contamination, restart and stop regressions |
 | `deploy/crypto-shadow-operations.md` and `docs/specs/FLEET-460.md` | Operator procedure, release evidence and verification |
 
-The static units, broker, spending code and Stage 1 files are unchanged.
+The #291 change left the static units, broker, spending code and Stage 1 files unchanged.
 The following earlier history describes the original readiness release.
 
 ## Original readiness files

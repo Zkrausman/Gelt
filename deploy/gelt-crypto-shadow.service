@@ -1,6 +1,11 @@
 [Unit]
 Description=Gelt BTC/USD and ETH/USD paper shadow observation
 After=network-online.target time-sync.target
+BindsTo=gelt-crypto-shadow-watch.service
+After=gelt-crypto-shadow-watch.service
+ConditionPathExists=!/run/gelt-crypto-shadow-stop/STOP
+ConditionPathExists=!/run/gelt-crypto-shadow-stop/STOP_ONLY
+ConditionPathExists=!/var/lib/gelt-crypto-shadow/campaign.halt
 RefuseManualStart=yes
 ConditionPathExists=/etc/gelt-crypto-shadow/approval.json
 ConditionPathExists=/var/lib/gelt-crypto-shadow/stage2.sqlite

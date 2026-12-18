@@ -1,7 +1,7 @@
 # BTC/USD and ETH/USD paper shadow operations
 
 **Disabled.** This is the owner runbook for the [FLEET-460 observer](../docs/specs/FLEET-460.md).
-The repository supplies two static units. Neither has an install target. No
+The repository supplies three static units. None has an install target. No
 setup script installs them. Keep the legacy `gelt-shadow.service` separate.
 
 ## Before a supervised release
@@ -16,7 +16,7 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
    git rev-parse HEAD 'HEAD^{tree}'
    CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=true -o "$OUT/gelt-crypto-shadow" ./cmd/gelt-crypto-shadow
    go version -m "$OUT/gelt-crypto-shadow"
-   sha256sum "$OUT/gelt-crypto-shadow" deploy/gelt-crypto-shadow.{service,timer}
+   sha256sum "$OUT/gelt-crypto-shadow" deploy/gelt-crypto-shadow.{service,timer} deploy/gelt-crypto-shadow-watch.service
    ```
 
    Require a clean worktree, `vcs.modified=false` and the exact merged
@@ -27,7 +27,7 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
    independent Astra review and green CI. Verify paper-only configuration,
    restart and lockout rehearsal, budget and overrun checks, and rollback.
    Zack authorized one conditional, supervised, read-only soak and scoped
-   setup. Keep both units off until all gates pass and the coordinator
+   setup. Keep all three units off until all gates pass and the coordinator
    confirms monitoring. FLEET-460 requires genuine soak evidence. The
    observer cannot place orders, call a model or authorize spending.
 3. Independently confirm paper credential provenance, the dedicated
@@ -51,26 +51,26 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
    the Stage 1 database or dispatch marker.
 5. Only the single owner-authorized FLEET-467 supervised 24-hour BTC/USD
    and ETH/USD observation may use the separate record below. It gives no
-   spending or order authority. A failed gate keeps both units off or
+   spending or order authority. A failed gate keeps all three units off or
    requires an immediate halt. Never fall back to an earlier build or mode.
 
 ## Proof for the single read-only observation
 
-Use the **merged observer v1 release**. The old #289 binary, the
-unversioned #290 approval format and any PR build are ineligible.
+Use the **merged observer with the single-use campaign watch**. The
+#291 build, older releases and PR binaries are ineligible.
 Have an independent reviewer attest the following before setup. Retain
 a private release manifest with the merged SHA, Git tree, exact reviewed
-PR head, both CI receipts, build settings, executable size and all three
-SHA-256 digests. Set `REVIEWED_OBSERVER_SHA256` in the trusted operator
-shell from that independently verified manifest. Never derive the expected
-hash from the installed file. No future merge or executable hash can be
+PR head, both CI receipts, build settings, executable size and all four
+SHA-256 digests. Verify against the independent manifest. Never derive
+the expected hash from the installed file. No future merge or executable hash can be
 pinned by this source document.
 
 | Release input | Required evidence |
 | --- | --- |
 | `gelt-crypto-shadow` | Step 1 on the accepted merged revision, Go 1.26.12 Linux amd64 v1. Two independent clean builds must match byte for byte. |
-| `gelt-crypto-shadow.service` | `1bea8b8f81366c5e2e0202fd377359e4df57165f4e1a22b1725e2758f9f1026d` |
-| `gelt-crypto-shadow.timer` | `fc1db8381e2eb5652a5e48bd8ca752b6b9d72fc6108a8abcbc53da011914e330` |
+| `gelt-crypto-shadow.service` | `ab76d9f688de7a260524ad913673f3ff60947098851c3a8287814334458175ee` |
+| `gelt-crypto-shadow.timer` | `d8c12cf9b817529925b0991f1d406bbe57432189e9fa28e27ae0d3ba92876322` |
+| `gelt-crypto-shadow-watch.service` | `7c11ebfc3e1ca924ba163d1642e80cc256fa8b0be277f46f0b38491e0fe7e9b5` |
 
 1. Inspect the [entry point](../cmd/gelt-crypto-shadow/main_linux.go),
    [command](../pkg/ai/crypto_shadow_linux.go), package initialization,
@@ -82,12 +82,16 @@ pinned by this source document.
    submission, cancellation, plugin, shell, listener or selectable transport.
    The linked [webhook worker](../pkg/notify/notify.go) waits for a queue
    item. Verify neither enqueue method has a caller in this program.
+   The [campaign watch](../pkg/ai/crypto_shadow_campaign_linux.go) can send
+   only readiness and watchdog notifications to `/run/systemd/notify`.
+   Verify its private network namespace, AF_UNIX restriction and absence
+   of credential mounts. It has no manager command or subprocess.
    Neither an import list nor a symbol search alone establishes reachability.
 2. Exercise **these same bytes** in an isolated network namespace with
    only loopback, private TLS fixtures for the two exact hosts, fake paper
    credentials and disposable state. Retain process/connection traces,
    sanitized request and exit counts, and before/after ledger comparisons.
-   Require direct HTTPS GETs. Reject proxying, redirect following, retries
+   For external traffic require direct HTTPS GETs. Reject proxying, redirect following, retries
    and child programs.
    A successful fresh slot reads `/v2/account`, `/v2/orders?status=open&limit=1`
    and `/v2/positions` on `paper-api.alpaca.markets`, then one completed
@@ -104,7 +108,13 @@ pinned by this source document.
    alternate trust roots, proxies or extra credential sources. Use only
    the two named paper credentials. Verify local custody, rollback access and independent
    supervision for the whole window. Preserve the paper, fee, time,
-   restart and lockout gates in this runbook.
+   restart and lockout gates in this runbook. Use a separate disposable
+   Linux manager to exercise the exact units, permit and owner channel.
+   Verify normal and vetoed stop, expiration, stalled lock, interrupted
+   one-shot, abrupt watch loss, late marker and direct and queued rearm
+   attempts. Check the unit states, jobs, PIDs, cgroups, control and
+   attempt evidence independently. A successful start exit can mean
+   a skipped condition.
 4. Bound the observer's **additional model exposure at zero**. Its private
    fresh ledger must stay free of model activity. Use the checks below
    immediately after preparation, around restart, between completed runs
@@ -141,9 +151,9 @@ one link, no additional readers. Keep the executable, units and approval
 under canonical root-owned directories without group or other write
 access. The service must be able to read the executable and unit files.
 The [release check](../pkg/ai/crypto_shadow_release_linux.go) compares
-the running inode to the installed path, hashes all three regular
-single-link files on each approval check and pins both unit hashes in
-code. Independently check the actual loaded units and service environment.
+the running inode to the installed path, hashes all four regular
+single-link files on each approval check and pins all three unit hashes
+in code. Independently check the actual loaded units and service environment.
 A file check cannot attest to manager state or authenticate a hostile host.
 
 ### Observer v1 approval
@@ -161,7 +171,7 @@ A previously issued, unversioned, mixed or paid record is ineligible.
 | `mode`, `paper_base` | Literal `paper` and `https://paper-api.alpaca.markets` with optional `/v2` and trailing slash. |
 | `paper_account`, `flat_equity_usd` | Privately match the lowercase UUID and exact positive equity string to fresh, unblocked ACTIVE USD reads. Require no positions or open orders and account for late fees. |
 | `from_utc`, `until_utc`, `utc_month` | Trusted UTC instants ending in `Z`, inclusive start and exclusive end exactly 24 hours apart in one `YYYY-MM` month. End may equal the next month's start. |
-| `evidence_sha256` | Nonzero lowercase SHA-256 of the independently reviewed private evidence, including artifacts, custody, account, fees, known local exposure, clock, supervision and rollback. Recompute independently. |
+| `evidence_sha256` | Nonzero lowercase SHA-256 of the independently reviewed private evidence, including all four artifacts, stop directory owner, custody, account, fees, known local exposure, clock, supervision and rollback. Recompute independently. |
 | `supervised`, `feed_approved_no_extra_charge`, `exclusive_writers` | All true. Document the supervisor, continuous rollback access, current free entitlement for both pairs and exclusion of other paper or state writers across the interval. |
 | `local_no_hold_overrun_or_pause` | True only after independent review of local settlement, hold, overrun, pause and incident evidence. Unresolved local liabilities or a known breach block the run. |
 | `known_local_microusd` | Integer gross known local exposure for this month, at least zero and below 90,000,000. Include the December 2026 Stage 1 settlement of 3,135 micro-USD once for that month. Never deduct credits. |
@@ -178,56 +188,95 @@ from a rehearsal. Never rotate to empty state to clear a block.
 
 ## Authorized owner procedure only
 
-Before installation, complete the independent proof and private checks.
-Require scoped setup authority and a trusted operator session with a
-working noninteractive rollback for the entire interval. A policy listing
-or expiring password cache alone is insufficient. Keep both units off.
-Stop on any failure and retain each exit status.
+Complete the independent proof and private checks first. The owner
+authenticates locally for setup, preparation, start and any planned
+timer pause. No standing manager grant, cached authorization or sudoers
+change is needed for a terminal stop. Keep an independent operator
+available for emergency intervention. Stop on any failed step. Record
+each exit privately. No setup step starts a unit.
 
-After authorized installation verify the destination hashes and unit
-files. Check that no overrides or pending starts exist before reload.
+During authorized setup create **once** an empty, real directory
+`/run/gelt-crypto-shadow-stop` mode 0755 owned by the verified ordinary
+supervisor, distinct from root and the isolated service identity. Require
+root-controlled ancestors with no non-root writes, no added ACLs,
+links, nested mounts or other
+writers. Refuse any existing entry at the proposed path. Verify from
+the supervisor session that it owns the directory and can create
+directories there. Prove creation in a separate disposable location
+under identical permissions. Never test by adding a marker to the
+campaign directory. The supervisor must retain this ordinary
+session, an independent means to inspect the manager, and access to a
+trusted operator for private readback. Ubuntu remains logged in. Loss
+of supervision or any reboot ends the run.
+
+After authorized installation verify the destination hashes and check
+for overrides and pending starts before reload. In a trusted operator
+session run each command separately, stopping on failure.
 
 ```sh
-systemd-analyze verify /etc/systemd/system/gelt-crypto-shadow.{service,timer} &&
-  sudo -n systemctl daemon-reload
+systemd-analyze verify /etc/systemd/system/gelt-crypto-shadow.{service,timer} /etc/systemd/system/gelt-crypto-shadow-watch.service
+sudo systemctl daemon-reload
 ```
 
-Verify the loaded fragments, empty drop-in lists, fixed command, credential
-sources, service identity, static schedule and inactive state. Recheck
-both rollback permissions. Agree on the exact UTC start, exclusive end,
-supervisor and stop plan with the coordinator. Within the approved window
-use the named identity for **one-time** preparation. The service never
-prepares state.
+Check all three effective fragments, empty drop-in lists, credentials,
+identity, fixed commands, static schedule and inactive states. Require
+both timer and one-shot to have `BindsTo` and `After` for the watch.
+Check notify readiness, 12-second watchdog, SIGKILL, no restart and
+24-hour runtime limit. Confirm the stop directory is still empty and
+writable only by the expected owner. Verify journal, cgroup and private
+receipt access before proceeding.
+
+Agree on the exact UTC window, supervision and stop plan with the
+coordinator. Plan the window to start two minutes before the first slot
+end and finish two minutes before the corresponding slot end next day.
+Allow enough time for preparation and verification before the first
+trigger and for completion after the last. Both slot end and admission
+must lie inside the window. Within it, prepare **once**.
 
 ```sh
-sudo -n -u gelt-crypto-shadow /opt/gelt/bin/linux/gelt-crypto-shadow --prepare
+sudo -u gelt-crypto-shadow /opt/gelt/bin/linux/gelt-crypto-shadow --prepare
 ```
 
-Require the `prepared` receipt and independently verify the revision,
-private state and zero budget activity. Setup ends with both units off.
-Wait for the coordinator to confirm monitoring is armed. Only then,
-within the approved window, start the timer. Plan enough time before
-the first trigger for preparation and after the last for completion.
-For example, plan the window to begin two minutes before the first slot
-end and finish two minutes before the corresponding slot end the next
-day. Both the slot end and its admission must lie inside the window.
-Include preparation and the restart rehearsal in the plan. Never enable
-the timer at boot.
+Require `prepared`, the expected revision, canonical private state,
+zero budget activity and a single private `campaign.ready` containing
+the 94-byte campaign commitment. Independently verify the original empty
+0600 single-link journal locks and commitment under private custody.
+The first 32 bytes are the raw SHA-256 of the canonical approval.
+The next 30 bytes are the approved UTC start in the fixed Go layout
+`2006-01-02T15:04:05.000000000Z`. The last 32 are SHA-256 over those
+62 bytes, ASCII `/account/equity` using
+Go `%s` and `%g` for the approved UUID and parsed float64, then ASCII
+`/device/inode/ctime_seconds/ctime_nanoseconds` for each lock in order.
+Use decimal integers without padding or newline, runner lock then control
+lock, as in the [watch](../pkg/ai/crypto_shadow_campaign_linux.go).
+Never change their permissions or recreate a file. Require no used or
+halt file. Setup ends with all three units off. Wait for the coordinator to confirm
+monitoring is armed. Only then, within the approved window, start the
+timer once. Never enable boot start.
 
 ```sh
-sudo -n systemctl start gelt-crypto-shadow.timer
+sudo systemctl start gelt-crypto-shadow.timer
 systemctl show gelt-crypto-shadow.timer -p ActiveState -p NextElapseUSecRealtime -p LastTriggerUSec
+systemctl show gelt-crypto-shadow-watch.service -p ActiveState -p MainPID -p InvocationID -p WatchdogUSec
 systemctl show gelt-crypto-shadow.service -p Result -p ExecMainStatus -p InvocationID
-journalctl --utc -u gelt-crypto-shadow.service --since "$FROM_UTC" --until "$UNTIL_UTC" -o cat
 ```
 
-Bound the journal query to the approved interval. The static timer has no
-boot enablement, catch-up or immediate retry. A supervised restart within
-the approved month reuses the same identity, version, approval and state.
-Stop the timer, wait for the current one-shot to exit, retain the cursor
-and check the account, exposure and evidence before starting that same timer
-again. Rehearse between triggers without losing a slot or adding reads.
-Never prepare again or restart after a safety halt.
+Require an active timer with the expected next tick and one ready watch
+with a live PID. Verify that `campaign.used` replaced `campaign.ready`
+and carries the same commitment. There must be no `campaign.halt`. Any
+ambiguous start is terminal. Follow the stop procedure immediately.
+If the manager could not run the watch or the trusted state directory
+was unavailable, the permit may still exist. Quarantine it. Never
+retry a start or treat the file as evidence of permission.
+Record both service cgroup paths. Check bounded journal intervals for
+both services during supervision.
+
+A rehearsal may pause **only the timer** between ticks. Let any one-shot
+finish, verify the cursor, account, exposure and evidence, then resume
+the same timer before the next tick. Require the same live watch PID and
+invocation ID, identity, approval and state. No catch-up, extra reads,
+re-preparation, watch restart or resumption after a terminal event.
+Report a missed slot as a gap.
 
 Keep one private receipt per invocation with the UTC trigger and end, unit
 result, exact release hashes, read outcome, shared slot end, BTC and ETH
@@ -273,49 +322,73 @@ data, paths, identities, private digests, raw responses or journal dumps.
 
 ## Safety halt and rollback
 
-At the exclusive end or any broken gate, stop both units from a trusted
-operator session. **If binary, path, unit or state custody is in doubt,
-skip the latch and go directly to the stop block.** Never run an
-untrusted executable. Treat a skipped latch as unconfirmed.
-
-Only with custody intact, recheck the root-controlled path and bytes
-before the bounded latch. Retain its exit status and private receipt.
+At the exclusive end the watch stops automatically. On a broken gate
+or early stop the ordinary supervisor posts **one** request immediately.
+With custody intact, request the durable latch and stop.
 
 ```sh
-bin=/opt/gelt/bin/linux/gelt-crypto-shadow
-expected=${REVIEWED_OBSERVER_SHA256-}
-halt_rc=125
-if printf '%s\n' "$expected" | grep -Eq '^[0-9a-f]{64}$' &&
-   test -f "$bin" && test ! -L "$bin" && test -x "$bin" &&
-   test "$(realpath -e -- "$bin")" = "$bin" &&
-   test "$(stat -c %u:%h -- "$bin")" = 0:1 &&
-   stat -c %a -- "$bin" | grep -Eq '^(755|750|555|550)$' &&
-   test "$(timeout -k 1s 3s sha256sum < "$bin")" = "$expected  -"; then
-  halt_rc=0
-  timeout -k 2s 15s sudo -n -u gelt-crypto-shadow /usr/bin/timeout -k 2s 10s "$bin" --kill-switch || halt_rc=$?
-fi
-printf 'halt=%s\n' "$halt_rc"
+request_rc=0
+mkdir -m 0700 -- /run/gelt-crypto-shadow-stop/STOP || request_rc=$?
+printf 'stop_request=%s\n' "$request_rc"
 ```
 
-**Always run this independent stop**, even on a timeout, skipped latch,
-missing receipt or failed integrity check.
+**If executable, path, unit or state custody is suspect**, use the
+following stop-only request instead. Never run an untrusted executable.
+A missing or malformed directory, unexpected entry or stop-only marker
+vetoes the latch. A late veto cannot undo an already committed write.
 
 ```sh
-stop_rc=0
-timeout -k 2s 30s sudo -n systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service || stop_rc=$?
-printf 'stop=%s\n' "$stop_rc"
-systemctl show -p Id -p LoadState -p ActiveState -p SubState gelt-crypto-shadow.timer gelt-crypto-shadow.service
+request_rc=0
+mkdir -m 0700 -- /run/gelt-crypto-shadow-stop/STOP_ONLY || request_rc=$?
+printf 'stop_only_request=%s\n' "$request_rc"
 ```
 
-Require both units loaded and inactive, both command exits zero,
-a matching `halt_latched` receipt and both durable latches set. If stop
-is uncertain, use the independent operator immediately. If any check
-fails, keep supervision stopped, withdraw approval under owner custody
-and escalate.
-A stop never cancels anything or confirms the account is flat. Reconcile
-open exposure independently. Preserve the database, control, locks and
-incident evidence.
-Retire the reviewed units and binary from use under the owner’s change
-procedure. Never delete state, unlock by hand, restore a stale database,
-start an older binary against this ledger or use the legacy daemon as a
-fallback. A new release or clearance requires separate review.
+Never remove a marker. No request content is read. The watch checks
+every second, releases its lease and, only on a trusted ordinary stop
+or expiry, consumes `campaign.halt` before waiting for the paper lock.
+It rechecks custody and veto under the lock. This file records one
+attempt, never proof of success. The standalone `--kill-switch` is for
+an intact prepared, unclaimed permit only. It requires the original
+locks, explicit control and a trusted owner channel even without the
+approval file or database. It refuses after claim, watch loss or a veto. Use the owner channel for an active campaign.
+A stuck watch loses its heartbeat.
+PID 1 stops both dependent units on watch loss regardless of latch
+outcome. The single-use permit prevents rearm even if the marker goes
+away. Neither an early request nor a deadline guarantees instantaneous
+completion of work already admitted.
+
+**Always verify drain independently**, including after a failed request,
+skipped latch or timeout. Record the first observation and repeat within
+a 30-second total deadline from request or expiry. Bound each query by
+the remaining deadline and retain its exit. Never wait to escalate a
+failed request or lost manager. These checks grant no startup authority.
+
+```sh
+timeout -k 1s 3s systemctl show gelt-crypto-shadow.timer gelt-crypto-shadow.service gelt-crypto-shadow-watch.service \
+  -p Id -p LoadState -p ActiveState -p SubState -p Result -p Job -p MainPID -p ControlGroup -p InvocationID
+```
+
+Require all three loaded and inactive, no pending jobs, no surviving
+main PIDs and no live processes in either service cgroup. Check the
+previously recorded cgroup paths for absence or `populated 0` in
+`cgroup.events` on the same mounted hierarchy. Verify no new invocation.
+A failed unit is an incident even if drained. If the request failed,
+the channel or manager is uncertain or drain is unconfirmed, engage
+the independent authorized operator immediately to stop **all three**
+units and verify again. Never depend on an authentication cache.
+
+```sh
+sudo systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service gelt-crypto-shadow-watch.service
+```
+
+Require successful exits, one matching watch `halt_latched` journal
+receipt, consumed permit and attempt, and both `lockout_latched` and
+`operator_kill_switch_latched` true in the original private control.
+Check pending state and budget again. Missing evidence, skipped or
+failed latch, watchdog termination or any other uncertainty leaves the
+campaign closed and unconfirmed. Withdraw approval under owner custody,
+retain incident evidence and escalate. No automatic or manual retry,
+clear, unit reset or alternate binary. A stop never cancels anything
+or establishes account flatness. Reconcile separately. Preserve the
+ledger, control, locks and campaign files. Retire the release under the
+owner's change procedure. Any future release needs separate review.

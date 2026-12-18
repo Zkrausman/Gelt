@@ -104,7 +104,7 @@ func (c cryptoShadowCommand) withObserverLedger(ctx context.Context, a observerA
 // between requests must prevent the next one, including another page.
 func (c cryptoShadowCommand) checkRead(ctx context.Context, r cryptoRunner, a observerApproval, start, slot time.Time) (time.Time, error) {
 	var checked time.Time
-	if !shadowPrivateRoot(c.root) {
+	if !c.checkJournal(a) {
 		return checked, errCryptoControl
 	}
 	err := r.paper.WithPaperRunnerLock(func() error {
@@ -122,6 +122,9 @@ func (c cryptoShadowCommand) checkRead(ctx context.Context, r cryptoRunner, a ob
 			checked = c.now()
 			if !a.inWindow(checked) {
 				return errShadowApproval
+			}
+			if !a.campaignControl(control, checked) {
+				return errCryptoControl
 			}
 			if ctx.Err() != nil || !freshCryptoInput(start, checked, shadowReadDeadline) || !freshCryptoInput(slot, checked, shadowMaxAge) {
 				return errCryptoInput

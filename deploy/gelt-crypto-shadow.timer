@@ -1,6 +1,11 @@
 [Unit]
 Description=Observe the last completed crypto slot 30 seconds after each UTC boundary
 After=time-sync.target
+BindsTo=gelt-crypto-shadow-watch.service
+After=gelt-crypto-shadow-watch.service
+ConditionPathExists=!/run/gelt-crypto-shadow-stop/STOP
+ConditionPathExists=!/run/gelt-crypto-shadow-stop/STOP_ONLY
+ConditionPathExists=!/var/lib/gelt-crypto-shadow/campaign.halt
 
 [Timer]
 Unit=gelt-crypto-shadow.service

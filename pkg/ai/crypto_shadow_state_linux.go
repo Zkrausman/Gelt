@@ -73,8 +73,8 @@ func (c cryptoShadowCommand) dsn() string {
 	return u.String()
 }
 
-// Bootstrap is a distinct, offline, one-time action. The initial control
-// document is the final ready marker. Partial state cannot be initialized
+// Bootstrap is a distinct, offline, one-time action. The synced campaign
+// commitment is the final ready marker. Partial state cannot be initialized
 // again or repaired on start. The supervisor never invokes this action.
 func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error {
 	start := c.now().UTC()
@@ -83,6 +83,10 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 		return err
 	}
 	if !shadowPrivateRoot(c.root) {
+		return errCryptoControl
+	}
+	// Do not recreate a missing journal lock on a repeated preparation.
+	if entries, err := os.ReadDir(c.root); err != nil || len(entries) != 0 {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
@@ -132,11 +136,18 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 			return errShadowApproval
 		}
 		clear := false
-		return r.paper.SavePaperRunnerControl(shadow.PaperRunnerControlState{
+		if err := r.paper.SavePaperRunnerControl(shadow.PaperRunnerControlState{
 			SchemaVersion: shadow.PaperRunnerControlSchemaVersion, Initialized: true, AccountID: a.Account,
 			UpdatedAt: ready, SessionDate: ready.Format(time.DateOnly), DayStartEquityUSD: a.equity(),
 			HighWaterEquityUSD: a.equity(), OperatorKillSwitchLatched: &clear,
-		})
+		}); err != nil {
+			return err
+		}
+		seal, err := a.campaignSeal(c.root)
+		if err != nil {
+			return err
+		}
+		return createCampaignFile(c.root, campaignReady, seal)
 	})
 }
 
@@ -200,7 +211,7 @@ func (c cryptoShadowCommand) openLedger(ctx context.Context, a observerApproval)
 }
 
 func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a observerApproval, d *shadowReceipt, publish bool) error {
-	if !shadowPrivateRoot(c.root) {
+	if !c.checkJournal(a) {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
@@ -268,18 +279,47 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a observ
 	})
 }
 
+// Keep account_pending on every contradiction. Never give damaged
+// control a fresh timestamp. A valid midnight lockout must carry the
+// matching UTC session so the owner can still add the operator latch.
+func (c cryptoShadowCommand) haltContradiction(r cryptoRunner, a observerApproval) error {
+	if !c.checkJournal(a) {
+		return errCryptoControl
+	}
+	return r.paper.WithPaperRunnerLock(func() error {
+		if !c.checkJournal(a) {
+			return errCryptoControl
+		}
+		control, err := r.readyControl()
+		at := c.now().UTC()
+		if err != nil || !a.inWindow(at) || !a.campaignControl(control, at) {
+			return errCryptoControl
+		}
+		control.LockoutLatched = true
+		control.LockoutReason = "reconciliation_unhealthy"
+		control.UpdatedAt = at
+		control.SessionDate = at.Format(time.DateOnly)
+		return r.paper.SavePaperRunnerControl(control)
+	})
+}
+
 // The broker reports known contradictions before any later error. Ordinary
 // unavailability withholds this observation but permits a future check.
 // An interruption before resolution or a contradiction leaves a durable block.
 func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRunner, a observerApproval) error {
-	if !shadowPrivateRoot(c.root) {
+	if !c.checkJournal(a) {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
 		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
 			approved, err := c.approval(c.now().UTC())
-			if err != nil || approved != a || !a.inWindow(c.now().UTC()) {
+			if err != nil || approved != a {
 				return errShadowApproval
+			}
+			control, err := r.readyControl()
+			at := c.now().UTC()
+			if err != nil || !a.inWindow(at) || !a.campaignControl(control, at) {
+				return errCryptoControl
 			}
 			result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=0
 				WHERE singleton=1 AND approval=? AND account_pending=1`, a.digest())
