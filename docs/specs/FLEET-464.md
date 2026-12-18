@@ -14,19 +14,10 @@ from the review record as the independent comparison value.
 
 ## Check the built file
 
-`scripts/gelt-verify-build REVIEWED_FULL_SHA BINARY` reads a regular file
-on Linux with Python 3 and the local Go toolchain. It passes the open
-descriptor to `go version -m -json` through `/proc/self/fd`. Each of
-`vcs=git`, `vcs.revision=<reviewed SHA>` and `vcs.modified=false` must occur
-exactly once. The verifier hashes the same open file and rechecks the path's
-device, inode, size and nanosecond modification and change times.
-
-Success exits 0 and prints the three settings and SHA-256 on one line.
-A missing, dirty, ambiguous or mismatched stamp, failed inspection or
-detected file change exits 1 without a receipt. Incorrect argument count
-or a revision other than 40 lowercase hex digits exits 2. Keep exclusive
-custody of the artifact and recheck its checksum before use. Embedded
-metadata cannot prove source integrity against a malicious builder.
+[FLEET-486](FLEET-486.md) supersedes the Python and Go CLI inspection
+step. Use the prebuilt reader with independently reviewed pins and a
+clean environment. Keep exclusive custody of each file. Embedded metadata
+cannot prove source integrity against a malicious builder.
 
 ## Build from a nested checkout
 
@@ -48,21 +39,22 @@ each build. A linked checkout's `.git` can be a file.
     changes=$(git status --porcelain)
     test -z "$changes"
     out=$(mktemp -d "$ARTIFACT_DIR/gelt-stage1.XXXXXXXX")
+    : "${READER:?}" "${TOOLCHAIN:?}" "${ORDINARY_SHA256:?}" "${PREPARE_SHA256:?}"
     build_variant() {
         binary="$out/$1"
-        shift
+        profile=$2
+        digest=$3
+        shift 3
         GIT_DIR="$git_dir" GIT_WORK_TREE="$root" \
             go build -p 1 -buildvcs=true "$@" -o "$binary" ./cmd/gelt-ai-stage1
-        go version -m "$binary"
-        scripts/gelt-verify-build "$REVIEWED_SHA" "$binary"
+        "$READER" "$REVIEWED_SHA" "$TOOLCHAIN" "$profile" "$binary" "$digest"
     }
-    build_variant ordinary
-    build_variant prepare -tags=gelt_stage1_offline_prepare
+    build_variant ordinary ai-stage1 "$ORDINARY_SHA256"
+    build_variant prepare ai-stage1-prepare "$PREPARE_SHA256" -tags=gelt_stage1_offline_prepare
 )
 ```
 
-Check the command path, compiler, platform and expected tags separately
-in the displayed output. Preserve the checksum for each variant. Never
+The reader checks the command path, compiler, platform and expected tags. Preserve the checksum for each variant. Never
 accept a binary with a failed check or disable stamping to hide a mismatch.
 The verifier does not execute either file, authorize provisioning or
 dispatch, or change any [activation prerequisite](Offline-OpenAI-Advisory-Budget-Boundary.md#activation-prerequisites).

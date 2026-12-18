@@ -49,7 +49,7 @@ class VerifyBuild(unittest.TestCase):
         cls.clean = cls.root / "clean binary"
         cls.dirty = cls.root / "dirty"
         cls.unstamped = cls.root / "unstamped"
-        run("go", "build", "-p", "1", "-buildvcs=true", "-o", cls.clean, ".")
+        run("go", "build", "-p", "1", "-buildvcs=true", "-ldflags=-s -w -buildid=fixture", "-o", cls.clean, ".")
         run("go", "build", "-p", "1", "-buildvcs=false", "-o", cls.unstamped, ".")
         main.write_text(main.read_text() + "// changed\n")
         run("go", "build", "-p", "1", "-buildvcs=true", "-o", cls.dirty, ".")
@@ -64,11 +64,11 @@ class VerifyBuild(unittest.TestCase):
         # Build once, outside the measured inspection. No Go or Git on the inspection PATH.
         for key in ("GIT_DIR", "GIT_WORK_TREE"):
             del env[key]
-        subprocess.run(["go", "build", "-o", cls.reader, "./cmd/gelt-verify-build"],
+        subprocess.run(["go", "build", "-buildvcs=false", "-o", cls.reader, "./cmd/gelt-verify-build"],
                        cwd=ROOT, env=env, check=True)
 
     def check_candidate(self, path, *, revision=None, tool=None, sha=None, hashes=None,
-                        profile="shadow", success=False, units=None):
+                        profile="crypto-shadow", success=False, units=None):
         with tempfile.TemporaryDirectory(dir=self.root) as directory:
             watched = Path(directory)
             env = {"PATH": "/absent"}
@@ -100,7 +100,7 @@ class VerifyBuild(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(result.stdout, f"vcs=git vcs.revision={self.revision} vcs.modified=false "
-                                 f"toolchain={self.tool} profile=shadow sha256={digest(path)} "
+                                 f"toolchain={self.tool} profile=crypto-shadow sha256={digest(path)} "
                                  + " ".join(f"{n}={h}" for n, h in zip(UNITS, self.hashes)) + "\n")
             else:
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -137,14 +137,16 @@ class VerifyBuild(unittest.TestCase):
     def test_matching_hash_bad_metadata(self):
         clean = self.clean.read_bytes()
         stamp = b"build\tvcs.revision=" + self.revision.encode()
-        self.assertEqual(clean.count(stamp), 1)
+        self.assertIn(stamp, clean)
+        optional = re.search(rb"build\t-ldflags=[^\n]+", clean).group()
         duplicate = b"build\tvcs=git\n" + b"build\tx="
         bad = self.root / "bad"
         for name, data in (
             ("nested", clean.replace(stamp, b"build\tvcs.revision=" + b"1"*40)),
             ("wrong-key", clean.replace(stamp, stamp.replace(b"revision", b"revisioN"))),
             ("malformed", clean.replace(stamp, stamp.replace(b"=", b"!"))),
-            ("duplicate", clean.replace(stamp, duplicate.ljust(len(stamp), b"x"))),
+            ("duplicate", clean.replace(optional, duplicate.ljust(len(optional), b"x"))),
+            ("ignored-line", clean.replace(optional, b"?" * len(optional))),
             ("truncated", clean[:64]), ("tail", clean[:-1]),
         ):
             with self.subTest(name=name):

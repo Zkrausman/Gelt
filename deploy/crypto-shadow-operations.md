@@ -4,6 +4,12 @@
 The repository supplies three static units. None has an install target. No
 setup script installs them. Keep the legacy `gelt-shadow.service` separate.
 
+For every release check use the trusted absolute path `READER` to the
+[prebuilt offline verifier](../docs/specs/FLEET-486.md) and independent
+reviewed manifest values. Keep a clean environment and exclusive artifact
+custody. Stop release acceptance on any failed command, missing receipt,
+unexpected side effect or mismatch. Never substitute a local Go inspection.
+
 ## Separate attended public-data trial · inactive
 
 ### Replacement 1 only
@@ -38,8 +44,7 @@ with review evidence before handing the executable to the owner.
 
 ```sh
 CGO_ENABLED=0 GOAMD64=v1 GOPROXY=off go build -trimpath -buildvcs=true -o "${OUT:?}/gelt-attended" ./cmd/gelt-attended
-go version -m "$OUT/gelt-attended"
-sha256sum "$OUT/gelt-attended"
+"${READER:?}" "${REVIEWED_SHA:?}" "${TOOLCHAIN:?}" attended "$OUT/gelt-attended" "${ATTENDED_SHA256:?}"
 ```
 
 Only after those gates pass, the owner runs this in a new foreground
@@ -90,8 +95,7 @@ completion unconfirmed. There is no automatic retry or restart.
    git status --porcelain
    git rev-parse HEAD 'HEAD^{tree}'
    CGO_ENABLED=0 go build -p 2 -trimpath -buildvcs=true -o "$OUT/gelt-crypto-shadow" ./cmd/gelt-crypto-shadow
-   go version -m "$OUT/gelt-crypto-shadow"
-   sha256sum "$OUT/gelt-crypto-shadow" deploy/gelt-crypto-shadow.{service,timer} deploy/gelt-crypto-shadow-watch.service
+   "${READER:?}" "${REVIEWED_SHA:?}" "${TOOLCHAIN:?}" crypto-shadow "$OUT/gelt-crypto-shadow" "${SHADOW_SHA256:?}" deploy "${SERVICE_SHA256:?}" "${TIMER_SHA256:?}" "${WATCH_SHA256:?}"
    ```
 
    Require a clean worktree, `vcs.modified=false` and the exact merged
@@ -297,7 +301,12 @@ cached sudo. Restore and verify remote access before starting. Preserve
 independent manager inspection and trusted private readback throughout.
 Loss of supervision or any reboot ends the run.
 
-After authorized installation verify the destination hashes and check
+After authorized installation repeat the source verification with the
+same pins, substituting the installed binary path and `/etc/systemd/system`
+for the source binary and unit directory. Require identical receipts.
+Verify the operator binary separately at source and destination with
+profile `crypto-observer-operator` and its own reviewed binary digest.
+Check
 for overrides and pending starts before reload. In a trusted operator
 session run each command separately, stopping on failure.
 
