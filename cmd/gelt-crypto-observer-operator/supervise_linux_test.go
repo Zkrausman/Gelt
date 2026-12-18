@@ -232,6 +232,34 @@ func (f *mockManager) show(context.Context) (units, error) {
 	}
 	if f.stopped {
 		f.drains++
+		if f.drains == 1 {
+			switch f.fault {
+			case "transient-id":
+				u.watch = lifecycle(watch, true)
+				u.watch["InvocationID"] = strings.Repeat("2", 32)
+			case "transient-oneshot":
+				u.job["ActiveState"] = "activating"
+				u.job["InvocationID"] = strings.Repeat("3", 32)
+			case "transient-stamp":
+				u.watch = lifecycle(watch, true)
+				u.watch["ExecMainStartTimestampMonotonic"] = "423"
+			case "transient-pid":
+				u.watch = lifecycle(watch, true)
+				u.watch["MainPID"] = "712"
+			case "transient-failed":
+				u.job["ActiveState"] = "failed"
+				u.job["Result"] = "exit-code"
+			case "transient-exit":
+				u.job["ExecMainStatus"] = "1"
+			case "transient-job":
+				u.timer["Job"] = "42"
+			case "normal-drain":
+				u.watch = lifecycle(watch, true)
+				u.watch["ActiveState"] = "deactivating"
+				u.watch["SubState"] = "stop-sigterm"
+				u.watch["Job"] = "42"
+			}
+		}
 		switch f.fault {
 		case "pending-job":
 			u.timer["Job"] = "1"
@@ -296,7 +324,9 @@ func (f *mockManager) veto(_ context.Context, unsafe bool) error {
 	return os.Mkdir(f.c.path(stopDir+"/"+name), 0700)
 }
 func (f *mockManager) force(context.Context) error { f.forced++; f.stopped = true; return nil }
-func (f *mockManager) empty() bool                 { return !f.stopped || f.fault != "survivor" }
+func (f *mockManager) empty() bool {
+	return !f.stopped || (f.fault != "survivor" && (f.fault != "transient-cgroup" || f.drains != 1))
+}
 func (f *mockManager) journal(_ context.Context, id string, since int64) bool {
 	return validInvocation(id) && since > 0 && f.fault != "journal"
 }
@@ -445,6 +475,29 @@ func (r *raced) show(ctx context.Context) (units, error) {
 			case "lost-query-expiry":
 				r.at = time.UnixMilli(r.c.m.Until)
 				return units{}, errEvidence
+			case "startup-failed", "startup-tick", "startup-changed-pid", "startup-normal", "startup-queued":
+				v, e := r.mockManager.show(ctx)
+				switch r.fault {
+				case "startup-failed":
+					v.job["ActiveState"] = "failed"
+					v.job["Result"] = "exit-code"
+				case "startup-tick":
+					v.timer["NextElapseUSecRealtime"] = "Fri 2026-12-18 14:05:30 UTC"
+				case "startup-queued":
+					v.timer = lifecycle(timer, false)
+					v.watch = lifecycle(watch, false)
+					v.timer["Job"] = "31"
+					v.watch["Job"] = "32"
+				default:
+					v.timer = lifecycle(timer, false)
+					v.timer["Job"] = "31"
+					v.watch["ActiveState"] = "activating"
+					v.watch["SubState"] = "start"
+					if r.fault == "startup-changed-pid" {
+						v.watch["MainPID"] = "999"
+					}
+				}
+				return v, e
 			case "mixed-read":
 				v, err := r.mockManager.show(ctx)
 				v.timer["SubState"] = "running"
@@ -599,6 +652,54 @@ func TestBoundStopAtPublication(t *testing.T) {
 			if (err != nil) != (fault == "interrupted-stop") || sim.markers != 1 || missing(op.path(stopDir+"/STOP")) ||
 				(fault != "interrupted-stop" && sim.forced != 0) {
 				t.Fatal("pending stop must halt but never prove success until fully published")
+			}
+		})
+	}
+}
+
+func TestNeverDiscardFirstDrainContradiction(t *testing.T) {
+	for _, fault := range []string{"transient-id", "transient-oneshot", "transient-stamp", "transient-pid", "transient-failed", "transient-exit", "transient-job", "transient-cgroup", "normal-drain"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			err := op.run(t.Context())
+			clean := fault == "normal-drain"
+			if (err == nil) != clean || (sim.forced == 0) != clean || sim.forced > 1 || sim.starts != 1 || sim.markers != 1 || sim.drains < 3 {
+				t.Fatal("contradictory sample was lost or normal drain was rejected")
+			}
+			raw, e := os.ReadFile(op.path(outputDir + "/snapshot.json"))
+			must(t, e)
+			var record snapshot
+			if !canonical(raw, &record) || (record.State == terminal) != clean || (record.Stop != nil) != clean {
+				t.Fatal("incorrect independent receipt")
+			}
+		})
+	}
+}
+
+func TestNeverDiscardFirstStartupContradiction(t *testing.T) {
+	for _, fault := range []string{"startup-failed", "startup-tick", "startup-changed-pid", "startup-normal", "startup-queued"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim, faultAt: 1}
+			op.machine = r
+			op.pause = func(ctx context.Context, d time.Duration) {
+				if sim.starts == 1 && !sim.stopped && r.queries == 1 {
+					sim.at = sim.at.Add(d)
+					return
+				}
+				sim.advance(ctx, d)
+			}
+			clean := fault == "startup-normal" || fault == "startup-queued"
+			err := op.run(t.Context())
+			if (err == nil) != clean || (sim.forced == 0) != clean || sim.forced > 1 || sim.starts != 1 || sim.markers != 1 {
+				t.Fatal("startup uncertainty was cleared or normal queue failed")
+			}
+			want := 1
+			if fault == "startup-changed-pid" {
+				want = 2
+			}
+			if !clean && r.queries != want {
+				t.Fatal("did not escalate immediately")
 			}
 		})
 	}

@@ -195,23 +195,106 @@ func (v units) same(other units) bool {
 		v.timer["InvocationID"] == other.timer["InvocationID"]
 }
 
-// An unloaded inactive unit may clear its ID. Reject any positive evidence
-// of reactivation, including an intervening short-lived one-shot.
-func (v units) ended(last units) bool {
-	if !v.idle() {
+// Queued jobs and a watch awaiting READY are normal. Once a positive
+// activation identity appears it cannot disappear or change before ready.
+func (v units) starting(previous units, idleJob unit, first time.Time) bool {
+	if !v.job.idle() || !v.job.retained(idleJob) {
 		return false
 	}
-	for _, pair := range [][2]unit{{v.timer, last.timer}, {v.job, last.job}, {v.watch, last.watch}} {
+	for _, pair := range [][2]unit{{v.timer, previous.timer}, {v.watch, previous.watch}} {
 		u, prev := pair[0], pair[1]
-		if id := u["InvocationID"]; id != "" && id != prev["InvocationID"] {
+		if u["Result"] != "success" || (u["Id"] == watch && u["ExecMainStatus"] != "0") {
 			return false
 		}
-		if at := u["ExecMainStartTimestampMonotonic"]; at != "" && at != "0" && at != prev["ExecMainStartTimestampMonotonic"] {
+		if prev["ActiveState"] == active && u["ActiveState"] != active {
+			return false
+		}
+		if prev["ActiveState"] == "activating" || prev["ActiveState"] == active {
+			if u["ActiveState"] == "inactive" {
+				return false
+			}
+			for _, k := range []string{"InvocationID", "MainPID", "ExecMainStartTimestampMonotonic"} {
+				if old := prev[k]; old != "" && old != "0" && u[k] != old {
+					return false
+				}
+			}
+		}
+		switch u["ActiveState"] {
+		case "inactive":
+			if u["SubState"] != "dead" {
+				return false
+			}
+		case "activating":
+			if id := u["InvocationID"]; id != "" && !validInvocation(id) {
+				return false
+			}
+		case active:
+			if !validInvocation(u["InvocationID"]) {
+				return false
+			}
+			if u["Id"] == timer && (u["SubState"] != "waiting" || u["NextElapseUSecRealtime"] != first.UTC().Format("Mon 2006-01-02 15:04:05 UTC")) {
+				return false
+			}
+			if u["Id"] == watch && (u["SubState"] != "running" || u["MainPID"] == "0" || u["MainPID"] == "") {
+				return false
+			}
+		default:
 			return false
 		}
 	}
 	return true
 }
+
+// An unloaded inactive unit may clear its IDs. Check positive identity
+// evidence during every transition, before the manager can discard it.
+func (u unit) retained(prev unit) bool {
+	for _, key := range []string{"InvocationID", "MainPID", "ControlPID", "ExecMainStartTimestampMonotonic"} {
+		if current := u[key]; current != "" && current != "0" && current != prev[key] {
+			return false
+		}
+	}
+	return true
+}
+
+func (v units) draining(last units) bool {
+	for _, pair := range [][2]unit{{v.timer, last.timer}, {v.job, last.job}, {v.watch, last.watch}} {
+		u, prev := pair[0], pair[1]
+		if !u.retained(prev) || u["Result"] != "success" || (u["Id"] != timer && u["ExecMainStatus"] != "0") {
+			return false
+		}
+		switch u["ActiveState"] {
+		case "inactive":
+			if !u.idle() {
+				return false
+			}
+		case "deactivating":
+			if prev["ActiveState"] == "inactive" {
+				return false
+			}
+		case active, "activating":
+			if !validInvocation(u["InvocationID"]) || u["ActiveState"] != prev["ActiveState"] || u["MainPID"] != prev["MainPID"] {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// Cleanup still needs independent process readback when a unit failed.
+// A failed result may be quiet but can never prove a successful stop.
+func (v units) quiet() bool {
+	for _, u := range []unit{v.timer, v.job, v.watch} {
+		if (u["ActiveState"] != "inactive" && u["ActiveState"] != "failed") || u["Job"] != "" ||
+			(u["Id"] != timer && (u["MainPID"] != "0" || u["ControlPID"] != "0")) {
+			return false
+		}
+	}
+	return true
+}
+
+func (v units) ended(last units) bool { return v.idle() && v.draining(last) }
 
 func (h *host) empty() bool {
 	const base = "/sys/fs/cgroup/system.slice"

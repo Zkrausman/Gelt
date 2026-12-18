@@ -37,6 +37,7 @@ type supervisor struct {
 	claimed         signedStart
 	prior           inspection
 	last            units
+	idleJob         unit
 	owned           bool
 }
 
@@ -119,7 +120,11 @@ func (s *supervisor) verifyReady(ctx context.Context) bool {
 		return false
 	}
 	again, err := s.machine.show(ctx)
-	return err == nil && again.idle() && s.machine.empty() && s.intact() && s.open() && s.noVeto()
+	if err != nil || !again.idle() || !again.job.retained(v.job) || !s.machine.empty() || !s.intact() || !s.open() || !s.noVeto() {
+		return false
+	}
+	s.idleJob = again.job
+	return true
 }
 
 func (s *supervisor) validClaim() bool {
@@ -176,14 +181,16 @@ func (s *supervisor) arm(ctx context.Context) error {
 func (s *supervisor) confirm(ctx context.Context) error {
 	// Start is asynchronous so a pending watch cannot block the veto poll.
 	limit := s.now().Add(21 * time.Second)
+	var previous units
 	for ctx.Err() == nil && s.now().Before(limit) && s.now().Before(s.first) {
 		if !s.noVeto() || !s.intact() || !s.bound(s.claimed) {
 			return errEvidence
 		}
 		v, err := s.machine.show(ctx)
-		if err != nil || v.watch["ActiveState"] == "failed" || v.timer["ActiveState"] == "failed" {
+		if err != nil || !v.starting(previous, s.idleJob, s.first) {
 			return errEvidence
 		}
+		previous = v
 		if v.ready(s.first) {
 			s.last = v
 			return nil
@@ -315,6 +322,11 @@ func (s *supervisor) monitor(ctx context.Context) (string, time.Time, bool) {
 				return "", now, err != errDetached
 			}
 			next = s.now().Add(refresh)
+			// Resume sampling promptly past an edge without touching the
+			// running transaction or extending the UI freshness bound.
+			if s.nearEdge() || s.last.reading() {
+				next = s.now().Add(time.Second)
+			}
 			continue
 		}
 		s.pause(ctx, poll)
@@ -395,20 +407,30 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 	}
 	for !expired() {
 		before, err := s.machine.show(ctx)
-		if err != nil {
-			escalate()
-		} else if before.idle() && s.machine.empty() {
-			s.pause(ctx, poll)
-			after, e := s.machine.show(ctx)
-			if e == nil && after.idle() && s.machine.empty() {
-				if forced || reason == "" {
+		// A failed or replaced invocation and uncertain idle cgroups are
+		// terminal on first observation, even if the manager later clears IDs.
+		if forced {
+			// Check twice after escalation. A failed unit can be quiet without
+			// earning a successful receipt.
+			if err == nil && before.quiet() && s.machine.empty() {
+				s.pause(ctx, poll)
+				after, e := s.machine.show(ctx)
+				if e == nil && after.quiet() && s.machine.empty() {
 					return errEvidence
 				}
-				if before.ended(s.last) && after.ended(s.last) && s.complete(ctx, reason, at, expired) == nil {
+			}
+		} else if err != nil || !before.draining(s.last) || (before.idle() && !s.machine.empty()) {
+			escalate()
+		} else if before.idle() {
+			s.pause(ctx, poll)
+			after, e := s.machine.show(ctx)
+			if e == nil && after.ended(s.last) && s.machine.empty() {
+				if reason == "" {
+					return errEvidence
+				}
+				if s.complete(ctx, reason, at, expired) == nil {
 					return nil
 				}
-				// A newly lost manager, changed invocation or failed final readback
-				// cannot leave the last known good drain as the final authority.
 			}
 			escalate()
 		}
