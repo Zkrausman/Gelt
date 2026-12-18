@@ -65,6 +65,7 @@ func publicBars(ctx context.Context, g broker.CryptoShadowGuard, symbol string) 
 
 type session struct {
 	mu              sync.Mutex
+	workers         sync.WaitGroup
 	logger          *slog.Logger
 	now             func() instant
 	read            reader
@@ -189,8 +190,8 @@ func (s *session) poll() {
 	if !s.allowedLocked(t, slot) {
 		s.v.Next = s.v.Next.Add(period)
 		v := s.gapLocked(slot, "both", "missed slot")
+		s.workers.Go(func() { s.logGap(v) })
 		s.mu.Unlock()
-		s.logGap(v)
 		return
 	}
 	// Keep the last read deadline strictly inside both lifetime clocks.
@@ -206,8 +207,10 @@ func (s *session) poll() {
 	if !s.v.Next.Before(s.v.End.Add(-lag)) {
 		s.v.Next = time.Time{}
 	}
+	// Register under the Stop lock. Busy tracks market reads only, while
+	// shutdown also waits for the worker's terminal log write.
+	s.workers.Go(func() { s.collect(ctx, cancel, slot, t) })
 	s.mu.Unlock()
-	go s.collect(ctx, cancel, slot, t)
 }
 func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot time.Time, started instant) {
 	defer cancel()

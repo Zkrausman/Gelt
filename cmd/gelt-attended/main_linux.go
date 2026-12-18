@@ -205,6 +205,12 @@ func run() error {
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- server.Serve(ln) }()
+	return supervise(ctx, app, server, exited, foreground)
+}
+
+var errDrainTimeout = errors.New("attended shutdown unconfirmed")
+
+func supervise(ctx context.Context, app *session, server *http.Server, exited <-chan error, inForeground func() bool) error {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var failure error
@@ -217,7 +223,7 @@ running:
 			failure = errors.Join(errClosed, failure)
 			break running
 		case <-ticker.C:
-			if !foreground() {
+			if !inForeground() {
 				failure = errClosed
 				break running
 			}
@@ -225,21 +231,42 @@ running:
 		}
 	}
 	app.stop()
-	_ = server.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for app.status().Busy && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	// Stop prevents any further worker registration. Bound both the drain
+	// and summary write, including when the terminal itself is blocked.
+	drain, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	finished := make(chan error, 1)
+	go func() {
+		_ = server.Close()
+		app.workers.Wait()
+		v := app.status()
+		if drain.Err() != nil {
+			return
+		}
+		if v.Busy || v.State != "stopped" && v.State != "expired" {
+			finished <- errClosed
+			return
+		}
+		app.logger.Info("attended session closed", "result", v.State, "pairs", v.Samples, "gaps", v.Gaps, "get_admissions", v.GETs)
+		finished <- failure
+	}()
+	select {
+	case <-drain.Done():
+		return errDrainTimeout
+	case err := <-finished:
+		if drain.Err() != nil {
+			return errDrainTimeout
+		}
+		return err
 	}
-	v := app.status()
-	if v.Busy || v.State != "stopped" && v.State != "expired" {
-		return errClosed
-	}
-	slog.Info("attended session closed", "result", v.State, "pairs", v.Samples, "gaps", v.Gaps, "get_admissions", v.GETs)
-	return failure
 }
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if run() != nil {
+	if err := run(); err != nil {
+		// Do not re-enter a blocked stdout handler on the timeout path.
+		if errors.Is(err, errDrainTimeout) {
+			os.Exit(1)
+		}
 		slog.Error("attended session unavailable or unconfirmed")
 		os.Exit(1)
 	}

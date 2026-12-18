@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gelt/pkg/broker"
@@ -82,24 +85,107 @@ func TestAttendedBrowser(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	go func() {
-		timer := time.NewTicker(25 * time.Millisecond)
-		defer timer.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-timer.C:
-				s.poll()
-			}
-		}
-	}()
+	var log bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&log, nil))
+	result := make(chan error, 1)
+	go func() { result <- supervise(ctx, s, server.Config, nil, func() bool { return true }) }()
 	cmd := exec.CommandContext(ctx, "node", "../../tests/research-browser/attended.mjs", "--offline-test-only")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + t.TempDir(), "TMPDIR=/tmp", "ATTENDED_FIXTURE_URL=" + server.URL, "GELT_ATTENDED_SHOTS=" + os.Getenv("GELT_ATTENDED_SHOTS")}
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, b)
 	}
+	cancel()
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	t.Log(log.String())
 	if v := s.status(); v.State != "stopped" || v.Samples != 1 || v.GETs != 4 || v.Gaps != 1 {
 		t.Fatal(v)
+	}
+}
+
+type blockedWarning struct {
+	entered, release chan struct{}
+	log              bytes.Buffer
+}
+
+func (w *blockedWarning) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("sample gap")) {
+		close(w.entered)
+		<-w.release
+	}
+	return w.log.Write(p)
+}
+
+// Observe summary admission before the JSON handler's own writer lock.
+// Handler serialization alone must not be mistaken for a drained worker.
+type summaryProbe struct {
+	slog.Handler
+	attempted chan struct{}
+}
+
+func (p summaryProbe) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "attended session closed" {
+		close(p.attempted)
+	}
+	return p.Handler.Handle(ctx, r)
+}
+
+func TestForegroundGapDrain(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			s, _ := fixture()
+			w := &blockedWarning{entered: make(chan struct{}), release: make(chan struct{})}
+			attempted := make(chan struct{})
+			s.logger = slog.New(summaryProbe{slog.NewJSONHandler(w, nil), attempted})
+			s.read = missingETH
+			if !s.start(s.now()) {
+				t.Fatal("start")
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan error, 1)
+			go func() {
+				result <- supervise(ctx, s, &http.Server{ReadHeaderTimeout: 3 * time.Second}, nil, func() bool { return true })
+			}()
+			<-w.entered
+			cancel()
+			synctest.Wait()
+			if v := s.status(); v.State != "stopped" || v.Gaps != 1 || v.GETs != 2 {
+				t.Fatal(v)
+			}
+			select {
+			case <-attempted:
+				close(w.release)
+				t.Fatal("closing summary attempted before warning returned")
+			case err := <-result:
+				close(w.release)
+				t.Fatalf("shutdown returned before warning: %v", err)
+			default:
+			}
+			if timeout {
+				start := time.Now()
+				err := <-result
+				close(w.release)
+				synctest.Wait()
+				if err != errDrainTimeout || time.Since(start) != 5*time.Second || strings.Contains(w.log.String(), "session closed") {
+					t.Fatal(err, w.log.String())
+				}
+				return
+			}
+			close(w.release)
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(w.log.String()), "\n")
+			if len(lines) != 2 || !strings.Contains(lines[1], "attended session closed") {
+				t.Fatal(lines)
+			}
+			for _, field := range []string{`"reason":"missing"`, `"pair":"ETH/USD"`, `"slot":"2030-01-01T00:00:00Z"`} {
+				if !strings.Contains(lines[0], field) {
+					t.Fatal(lines)
+				}
+			}
+		})
 	}
 }

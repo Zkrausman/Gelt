@@ -27,7 +27,11 @@ The trial cannot produce a supervised paper receipt or qualify a later stage.
   accepted Start plus 24 hours, exclusive. Clock reversal, divergence over
   one second or a supervision gap over ten seconds ends collection early.
   Stop and expiry cancel requests and discard incomplete or late results.
-  A pending worker keeps status at stopping until it returns.
+  A pending read keeps status at stopping until it returns. Foreground
+  shutdown in `main_linux.go` cancels reads immediately and waits for
+  registered workers, including gap warnings, before the closing summary.
+  The five-second limit includes logging. A timeout exits nonzero without
+  attempting another write to a potentially blocked output stream.
 - The scheduler targets UTC five-minute closes plus 30 seconds. A recent
   close up to 90 seconds before acceptance can qualify. Pairs have a
   25-second deadline and a maximum age of 120 seconds from close. No new
@@ -51,7 +55,7 @@ The race-enabled `main_linux_test.go` and `session_linux_test.go` in the
 command package cover owner controls, stale or concurrent Start, durable
 refusal, clock faults, malformed receipts, pending Stop and expiry, plus an
 accelerated arbitrary-start day with 288 synthetic pairs. Frozen-clock
-regressions cover recovery, repeated gaps, redacted logging, a missed slot
+and blocked-writer shutdown regressions cover warning order, timeout, recovery, repeated gaps, redacted logging, a missed slot
 with healthy supervision, a transient receipt clock reversal, age and deadline rejection, and pending expiry. The opt-in
 `tests/research-browser/attended.mjs` check passed in Chrome at 1360 and 390
 pixels with synthetic prices, degraded reload retaining the previous pair, Stop and disabled restart. Source
