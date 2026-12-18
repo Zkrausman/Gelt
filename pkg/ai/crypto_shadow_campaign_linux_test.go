@@ -383,7 +383,7 @@ func TestCryptoShadowCampaignNoManualLatchAfterVeto(t *testing.T) {
 }
 
 func TestCryptoShadowCampaignManualNeedsPositivePermit(t *testing.T) {
-	for _, action := range []string{"empty", "lost-used", "lost-ready", "corrupt-ready", "control", "lock", "sidecar", "replaced", "legacy", "wrong-equity", "veto", "veto-under-lock"} {
+	for _, action := range []string{"empty", "lost-used", "lost-ready", "corrupt-ready", "control", "lock", "sidecar", "replaced", "legacy", "wrong-equity", "prior", "after-window", "veto", "veto-under-lock"} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 			f := newShadowFixture(t, t.TempDir())
@@ -440,14 +440,22 @@ func TestCryptoShadowCampaignManualNeedsPositivePermit(t *testing.T) {
 				if err := root.WriteFile(shadowLock, nil, 0600); err != nil {
 					t.Fatal(err)
 				}
-			case "legacy", "wrong-equity":
+			case "legacy", "wrong-equity", "prior", "after-window":
 				state, err := shadow.NewStore(filepath.Join(f.root, "paper"), "").LoadCryptoReplayControl()
 				if err != nil {
 					t.Fatal(err)
 				}
-				if action == "legacy" {
+				switch action {
+				case "legacy":
 					state.OperatorKillSwitchLatched = nil
-				} else {
+				case "prior":
+					state.UpdatedAt = f.approvalRecord.From.Add(-time.Second)
+					state.SessionDate = state.UpdatedAt.Format(time.DateOnly)
+				case "after-window":
+					f.at = f.approvalRecord.Until.Add(time.Second)
+					state.UpdatedAt = f.approvalRecord.Until
+					state.SessionDate = state.UpdatedAt.Format(time.DateOnly)
+				default:
 					state.DayStartEquityUSD++
 					state.HighWaterEquityUSD++
 				}

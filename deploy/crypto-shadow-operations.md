@@ -239,10 +239,12 @@ sudo -u gelt-crypto-shadow /opt/gelt/bin/linux/gelt-crypto-shadow --prepare
 
 Require `prepared`, the expected revision, canonical private state,
 zero budget activity and a single private `campaign.ready` containing
-the 64-byte campaign commitment. Independently verify the original empty
+the 94-byte campaign commitment. Independently verify the original empty
 0600 single-link journal locks and commitment under private custody.
-The first 32 bytes are the raw SHA-256 of the canonical approval. The
-second 32 are SHA-256 over those bytes, ASCII `/account/equity` using
+The first 32 bytes are the raw SHA-256 of the canonical approval.
+The next 30 bytes are the approved UTC start in the fixed Go layout
+`2006-01-02T15:04:05.000000000Z`. The last 32 are SHA-256 over those
+62 bytes, ASCII `/account/equity` using
 Go `%s` and `%g` for the approved UUID and parsed float64, then ASCII
 `/device/inode/ctime_seconds/ctime_nanoseconds` for each lock in order.
 Use decimal integers without padding or newline, runner lock then control

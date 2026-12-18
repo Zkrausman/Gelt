@@ -158,8 +158,8 @@ dependency on one unprivileged watch instead. No change to sudoers,
 account access, timer cadence, provider transport or spending gates.
 
 * After saving the initial control, `--prepare` creates one synced
-  `campaign.ready` binding the canonical approval digest, flat account
-  baseline and both original private journal locks. A nonempty root blocks another preparation before
+  `campaign.ready` binding the canonical approval digest, approved start,
+  flat account baseline and both original private journal locks. A nonempty root blocks another preparation before
   the store can create a missing lock. On watch entry an
   atomic no-replace rename to `campaign.used` and directory sync consume
   the permit before ancillary lock checks, approval and readiness. Under
@@ -278,7 +278,11 @@ missing pre-start state. Negative fixtures reproduced these failures.
 The pre-start switch now checks a positive sealed permit, initialized
 control, unchanged account and equity, both locks and the owner veto.
 The watch and standalone switch share one irreversible attempt path.
-Neither action may use missing evidence as authorization.
+Neither action may use missing evidence as authorization. Re-review
+confirmed the lock correction and exposed a stale pre-start control.
+The permit now binds the original UTC window. The standalone switch
+rejects a control dated before the start or at or after the exclusive
+end, without requiring current approval to perform a safety stop.
 
 ## Historical observer v1 changed files
 

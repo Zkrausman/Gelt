@@ -19,10 +19,13 @@ import (
 )
 
 const (
-	campaignReady = "campaign.ready"
-	campaignUsed  = "campaign.used"
-	campaignHalt  = "campaign.halt"
-	stopDirectory = "/run/gelt-crypto-shadow-stop"
+	campaignTimeLayout = "2006-01-02T15:04:05.000000000Z"
+	campaignHeaderSize = sha256.Size + len(campaignTimeLayout)
+	campaignPermitSize = campaignHeaderSize + sha256.Size
+	campaignReady      = "campaign.ready"
+	campaignUsed       = "campaign.used"
+	campaignHalt       = "campaign.halt"
+	stopDirectory      = "/run/gelt-crypto-shadow-stop"
 )
 
 // The only writer is the already confined observer identity. A partial write
@@ -52,17 +55,18 @@ func syncCampaignDir(dir *os.Root) bool {
 // Pin the original empty locks as well as the approved record. A new
 // private file at the same name is not the journal we prepared.
 func (a observerApproval) campaignSeal(root string) ([]byte, error) {
-	return bindCampaign(root, a.digest(), a.Account, a.equity())
+	return bindCampaign(root, a.digest(), a.From, a.Account, a.equity())
 }
 
 // Retain the approval commitment, never the account or a credential.
 // Before claim the original baseline and the two locks can be verified
 // even if the separate approval or budget database has been withdrawn.
-func bindCampaign(root string, auth []byte, account string, equity float64) ([]byte, error) {
-	if len(auth) != sha256.Size || !shadowPrivateDirectory(root) {
+func bindCampaign(root string, auth []byte, from time.Time, account string, equity float64) ([]byte, error) {
+	if len(auth) != sha256.Size || from.IsZero() || !shadowPrivateDirectory(root) {
 		return nil, errCryptoControl
 	}
-	binding := fmt.Appendf(bytes.Clone(auth), "/%s/%g", account, equity)
+	header := from.UTC().AppendFormat(bytes.Clone(auth), campaignTimeLayout)
+	binding := fmt.Appendf(bytes.Clone(header), "/%s/%g", account, equity)
 	for _, name := range []string{shadowLock, shadowControl + ".lock"} {
 		info, err := os.Lstat(filepath.Join(root, name))
 		if err != nil || info.Mode() != 0600 || info.Size() != 0 {
@@ -75,7 +79,7 @@ func bindCampaign(root string, auth []byte, account string, equity float64) ([]b
 		binding = fmt.Appendf(binding, "/%d/%d/%d/%d", st.Dev, st.Ino, st.Ctim.Sec, st.Ctim.Nsec)
 	}
 	sum := sha256.Sum256(binding)
-	return append(bytes.Clone(auth), sum[:]...), nil
+	return append(header, sum[:]...), nil
 }
 
 // Check *before* opening a cooperative journal lock. The shared store
@@ -239,11 +243,17 @@ func (c cryptoShadowCommand) manualHalt(r cryptoRunner) error {
 				control.HighWaterEquityUSD != control.DayStartEquityUSD {
 				return false
 			}
-			permit, err := shadowPrivateInput(ready, 2*sha256.Size)
-			if err != nil || len(permit) != 2*sha256.Size {
+			permit, err := shadowPrivateInput(ready, int64(campaignPermitSize))
+			if err != nil || len(permit) != campaignPermitSize {
 				return false
 			}
-			want, err := bindCampaign(c.root, permit[:sha256.Size], control.AccountID, control.DayStartEquityUSD)
+			// The original control must belong to this window. Expiry
+			// cannot disable an otherwise valid pre-claim emergency stop.
+			from, err := time.Parse(campaignTimeLayout, string(permit[sha256.Size:campaignHeaderSize]))
+			if err != nil || control.UpdatedAt.Before(from) || !control.UpdatedAt.Before(from.Add(24*time.Hour)) {
+				return false
+			}
+			want, err := bindCampaign(c.root, permit[:sha256.Size], from, control.AccountID, control.DayStartEquityUSD)
 			return err == nil && bytes.Equal(permit, want) && unclaimed()
 		}
 		if !check() {
