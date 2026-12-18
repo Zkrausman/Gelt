@@ -5284,6 +5284,14 @@
       "path": "web/lib/observer-start.ts",
       "sha256": "03f6d690169b8bc57ef3fd49e909761c7f0818cde20509e8b11c81c34f58de63",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/components/observer_style_linux.go",
+      "sha256": "05274aaec85343e0f382a1394f4cb33a41cd8009327da35ea8474c097724729a",
+      "reason": "FLEET-460 embed the existing observer stylesheet in the separate Linux attended viewer."
     }
   ],
   "retiredLocalEntries": []

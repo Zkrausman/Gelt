@@ -8,6 +8,64 @@ execution_enabled: false
 
 # FLEET-460 paper shadow observer
 
+## Attended public-data MVP · separate Linux candidate
+
+The owner requested one attended 24-hour market-data trial starting on demand.
+This is a separate foreground command. Existing paper supervision, signatures,
+release pins, evidence requirements and disabled defaults remain unchanged.
+The trial cannot produce a supervised paper receipt or qualify a later stage.
+
+- `cmd/gelt-attended/main_linux.go` serves a private loopback page only with
+  the explicit flag in a non-root foreground terminal. One random link unlocks
+  a tab. Owner POSTs require the exact Host, Origin and session. Start also
+  consumes a challenge younger than five seconds. A single directory creation
+  and parent sync precede acceptance. Stop can veto a pending claim.
+- `cmd/gelt-attended/session_linux.go` uses the existing credential-free
+  CryptoShadowGuard public reader with a single GET admission per asset per
+  slot. No broker account, execution, model or service controls are exposed.
+  Elapsed Linux boottime and UTC independently cap reads and publication at
+  accepted Start plus 24 hours, exclusive. Clock reversal, divergence over
+  one second or a supervision gap over ten seconds ends collection early.
+  Stop and expiry cancel requests and discard incomplete or late results.
+  A pending read keeps status at stopping until it returns. Foreground
+  shutdown in `main_linux.go` cancels reads immediately and waits for
+  registered workers, including gap warnings, before the closing summary.
+  The five-second limit includes the success summary or terminal fault report. A timeout exits nonzero without
+  attempting another write to a potentially blocked output stream.
+- The scheduler targets UTC five-minute closes plus 30 seconds. A recent
+  close up to 90 seconds before acceptance can qualify. Pairs have a
+  25-second deadline and a maximum age of 120 seconds from close. No new
+  pair starts in the last 30 seconds. A missing, invalid, stale, late, unavailable
+  or timed-out sample or a missed slot under healthy supervision records
+  one gap. The scheduler continues at the next scheduled close plus 30
+  seconds without a retry, partial publication or expiry extension.
+  The terminal warning and viewer identify the scheduled close, affected
+  asset (or both), bounded reason, cumulative gaps and consecutive gaps.
+  Transport errors masked by the reader appear as unavailable. Only a
+  complete pair resets the streak and updates last-good prices and times.
+- `cmd/gelt-attended/observer.html` and `observer.js` adapt the standalone
+  Observer layout with its original stylesheet embedded by
+  `v2/web/components/observer_style_linux.go` and tracked in
+  `v2/IMPORT-MANIFEST.json`. The viewer runs independently of Next and the
+  worker. Times are displayed to seconds. Only the Go clock authorizes work.
+
+### Offline verification and review scope
+
+The race-enabled `main_linux_test.go` and `session_linux_test.go` in the
+command package cover owner controls, stale or concurrent Start, durable
+refusal, clock faults, malformed receipts, pending Stop and expiry, plus an
+accelerated arbitrary-start day with 288 synthetic pairs. Frozen-clock
+and blocked-writer shutdown regressions cover warning order, fault reporting,
+timeout, recovery, repeated gaps, redacted logging, a missed slot
+with healthy supervision, a transient receipt clock reversal, age and deadline rejection, and pending expiry. The opt-in
+`tests/research-browser/attended.mjs` check passed in Chrome at 1360 and 390
+pixels with synthetic prices, degraded reload retaining the previous pair, Stop and disabled restart. Source
+inspection covered the fixed GET and denial before transport. Exact revision
+reviews and suite receipts belong with the candidate. No provider success,
+host readiness, billing evidence or real elapsed run is claimed.
+
+## Existing supervised paper path
+
 The Linux observation command records one BTC/USD and ETH/USD observation on the last
 completed five-minute UTC slot. The [owner runbook](../../deploy/crypto-shadow-operations.md)
 covers the static timer, custody, authorization, evidence and rollback.

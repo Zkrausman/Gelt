@@ -4,6 +4,60 @@
 The repository supplies three static units. None has an install target. No
 setup script installs them. Keep the legacy `gelt-shadow.service` separate.
 
+## Separate attended public-data trial · inactive
+
+This one-shot viewer provides public bars only. It neither runs the paper
+observer nor changes its approval gates. Use only on an approved clean Linux
+revision, in a trusted owner session with a private browser profile and local
+home. Confirm the anonymous data path is allowed at no cost before actual
+use. No credentials, paid fallback, account reads, order submission, model
+calls, admin rights, service installation or reboot support are involved.
+
+From the checkout root with cached dependencies, Node 22 and local Chrome,
+first rehearse in isolation. This test uses an ephemeral loopback server,
+temporary marker, fake clock and synthetic reader. It leaves the trial unused.
+
+```sh
+GOPROXY=off GELT_ATTENDED_BROWSER_TEST=fixture-only go test -race -count=1 -v ./cmd/gelt-attended
+```
+
+Retain the passing browser and clock results. Set OUT to a private directory
+outside the checkout. Build and compare the revision, clean stamp and hash
+with review evidence before handing the executable to the owner.
+
+```sh
+CGO_ENABLED=0 GOAMD64=v1 GOPROXY=off go build -trimpath -buildvcs=true -o "${OUT:?}/gelt-attended" ./cmd/gelt-attended
+go version -m "$OUT/gelt-attended"
+sha256sum "$OUT/gelt-attended"
+```
+
+Only after separate owner approval, run `"$OUT/gelt-attended" --attended-public-bars`
+in a normal foreground terminal. Open its single-use private link locally on
+the same desktop (including over RDP). Keep the fragment, tab and terminal
+private. Do not forward port 8765. Check Ready with zero GET admissions.
+Click Start once when ready. The command consumes
+`~/.gelt-fleet-460-attended-used` in the OS account home. Never remove it or
+switch users to retry. A failed claim can consume the attempt.
+
+Keep the desktop awake and terminal open. Closing a tab does not stop the
+collector. Check Start, expiry, advancing supervisor UTC, paired close and
+both receipt times. **Observing · Degraded** means the last slot was skipped.
+Check the last gap time, asset, reason and consecutive count. The last good
+pair stays historical until a complete sample arrives. Collection continues
+on the normal five-minute schedule without retrying the skipped slot.
+A good pair clears the streak. Total gaps remain visible. Clock faults,
+supervision loss, Stop and expiry still end collection. GET admissions
+count permitted attempts. Zero model
+spend and orders describe this executable's absent capabilities only.
+Provider availability and external billing are unverified. Use Emergency
+Stop on that desktop or Ctrl+C in the terminal without sudo. A lost tab or
+unconfirmed Stop requires terminal fallback. Stopping is pending. Record
+the final state, paired count and total gaps privately. The local page stays available
+after collection ends until Ctrl+C. Fault, interruption or missing confirmation
+cannot prove a full day. On Ctrl+C, allow up to five seconds for pending
+warnings and the closing summary or fault report. A timeout exits nonzero and leaves log
+completion unconfirmed. There is no automatic retry or restart.
+
 ## Before a supervised release
 
 1. Retain the reviewed Git revision, tree, exact-head review, required CI
