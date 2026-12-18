@@ -10,6 +10,32 @@ execution_enabled: false
 
 ## Attended public-data MVP · separate Linux candidate
 
+### Replacement 1 after #295
+
+The owner requested preparation of a separate one-use replacement. Launch
+requires a new owner decision under the [attended runbook](../../deploy/crypto-shadow-operations.md#replacement-1-only).
+This revision accepts only `--attended-public-bars --attempt=replacement-1`.
+The fixed scope identifies the trial. Authority comes from the trusted
+owner terminal and fresh authenticated **Start replacement** click. There
+is no external identity verifier. The operator must establish that earlier
+collection has ended independently, without probing it from this command.
+
+`cmd/gelt-attended/main_linux.go` binds only 127.0.0.1:8766, rejects an
+absent, ambiguous or different Start scope, and exclusively creates and
+syncs the replacement-specific directory before any GET. Only that claim
+is inspected. No override or restart is available. `observer.html` and
+`observer.js` identify the attempt and send the fixed scope with Start.
+The existing Stop remains available without a new challenge or scope.
+
+`main_linux_test.go` checks exact argument and request scope, challenge
+replay, concurrent claims and cold refusal. The synthetic Chrome fixture
+in `tests/research-browser/attended.mjs` passed the labeled Start, durable
+temporary claim, degraded reload and Stop checks at desktop and mobile
+widths. Frozen-clock session tests passed unchanged. Exact review and
+verification logs accompany the local candidate. No launch is claimed.
+
+### Attended session invariants
+
 The owner requested one attended 24-hour market-data trial starting on demand.
 This is a separate foreground command. Existing paper supervision, signatures,
 release pins, evidence requirements and disabled defaults remain unchanged.

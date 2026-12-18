@@ -26,8 +26,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-const address = "127.0.0.1:8765"
-const marker = ".gelt-fleet-460-attended-used"
+// One reviewed replacement only. Never derive a port or a marker from input.
+const attempt = "replacement-1"
+const address = "127.0.0.1:8766"
+const marker = ".gelt-fleet-460-attended-" + attempt + "-used"
 
 //go:embed observer.html
 var page string
@@ -137,7 +139,8 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/start":
-		if len(r.Header.Values("X-Start")) != 1 || !same(r.Header.Get("X-Start"), c.nonce) {
+		if len(r.Header.Values("X-Attempt")) != 1 || r.Header.Get("X-Attempt") != attempt ||
+			len(r.Header.Values("X-Start")) != 1 || !same(r.Header.Get("X-Start"), c.nonce) {
 			c.mu.Unlock()
 			reject()
 			return
@@ -174,8 +177,12 @@ func foreground() bool {
 	group, err := unix.IoctlGetInt(0, unix.TIOCGPGRP)
 	return err == nil && group == unix.Getpgrp()
 }
+func replacementArgs(args []string) bool {
+	return len(args) == 2 && args[0] == "--attended-public-bars" && args[1] == "--attempt="+attempt
+}
+
 func run() error {
-	if len(os.Args) != 2 || os.Args[1] != "--attended-public-bars" || !foreground() {
+	if !replacementArgs(os.Args[1:]) || !foreground() {
 		return errClosed
 	}
 	home, err := privateHome()
@@ -200,7 +207,7 @@ func run() error {
 	server := &http.Server{Handler: ctrl, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096}
 	ctx, done := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 	defer done()
-	if _, err = fmt.Fprintf(tty, "Private single-use link (keep local) http://%s/observer#%s\nCtrl+C stops the session.\n", address, ctrl.bootstrap); err != nil {
+	if _, err = fmt.Fprintf(tty, "Replacement 1 · Private single-use link (keep local) http://%s/observer#%s\nCtrl+C stops the session.\n", address, ctrl.bootstrap); err != nil {
 		return errClosed
 	}
 	exited := make(chan error, 1)

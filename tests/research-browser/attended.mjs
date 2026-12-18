@@ -18,6 +18,8 @@ try {
   await page.goto(origin + '/observer#' + 'b'.repeat(43))
   await expect(el('state')).toHaveText('Ready')
   expect(page.url()).toBe(origin + '/observer')
+  await expect(el('start')).toContainText('Start replacement')
+  await expect(el('detail')).toContainText('replacement 1 for BTC/USD and ETH/USD')
   await el('start').click()
   await expect(el('state')).toHaveText('Observing')
   await expect(el('count')).toHaveText('1')

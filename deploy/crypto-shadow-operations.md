@@ -6,6 +6,16 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
 
 ## Separate attended public-data trial · inactive
 
+### Replacement 1 only
+
+Preparation grants no launch authority. Record fresh owner approval for
+`replacement-1`, the exact reviewed release and one 24-hour public
+BTC/USD and ETH/USD observation. Require owner confirmation that previous
+collection has ended. If uncertain, stay offline. This build cannot check
+the earlier session and must leave its process, port, tab and marker alone.
+The original command line and arbitrary attempt names are refused. Never
+change OS accounts, redirect the home, or remove a claim to obtain a retry.
+
 This one-shot viewer provides public bars only. It neither runs the paper
 observer nor changes its approval gates. Use only on an approved clean Linux
 revision, in a trusted owner session with a private browser profile and local
@@ -14,7 +24,8 @@ use. No credentials, paid fallback, account reads, order submission, model
 calls, admin rights, service installation or reboot support are involved.
 
 From the checkout root with cached dependencies, Node 22 and local Chrome,
-first rehearse in isolation. This test uses an ephemeral loopback server,
+first verify a clean tree at the reviewed merged revision, matching CI
+and release evidence. Rehearse in isolation. This test uses an ephemeral loopback server,
 temporary marker, fake clock and synthetic reader. It leaves the trial unused.
 
 ```sh
@@ -31,13 +42,23 @@ go version -m "$OUT/gelt-attended"
 sha256sum "$OUT/gelt-attended"
 ```
 
-Only after separate owner approval, run `"$OUT/gelt-attended" --attended-public-bars`
-in a normal foreground terminal. Open its single-use private link locally on
+Only after those gates pass, the owner runs this in a new foreground
+terminal under the same trusted non-root account.
+
+```sh
+"$OUT/gelt-attended" --attended-public-bars --attempt=replacement-1
+```
+
+Check the terminal says **Replacement 1**. Open its single-use private link locally on
 the same desktop (including over RDP). Keep the fragment, tab and terminal
-private. Do not forward port 8765. Check Ready with zero GET admissions.
-Click Start once when ready. The command consumes
-`~/.gelt-fleet-460-attended-used` in the OS account home. Never remove it or
-switch users to retry. A failed claim can consume the attempt.
+private. Use only the new 127.0.0.1:8766 link. Never forward the port.
+Verify **Ready**, replacement 1, both markets and zero GET admissions.
+Click **Start replacement** once to authorize this attempt. Check the
+accepted start and expiry. The exclusive claim creates
+`~/.gelt-fleet-460-attended-replacement-1-used` in the OS account home.
+A failed claim can consume the attempt. A refused launch, missing
+confirmation or occupied port requires operator review. Never retry it
+under a different name or address.
 
 Keep the desktop awake and terminal open. Closing a tab does not stop the
 collector. Check Start, expiry, advancing supervisor UTC, paired close and
