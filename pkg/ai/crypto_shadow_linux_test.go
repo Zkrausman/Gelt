@@ -39,6 +39,7 @@ func syntheticShadow(dir string, at time.Time) *shadowFixture {
 	f.cryptoShadowCommand = cryptoShadowCommand{
 		root: filepath.Join(dir, "shadow"), approvalPath: filepath.Join(dir, "approval.json"), revision: a.Revision,
 		checkWatch:   func(observerApproval) bool { return true },
+		request:      func() (bool, bool) { return false, false },
 		checkRelease: func(digest string) bool { return digest == a.Binary }, now: func() time.Time { return f.at },
 		account: func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
 			if base != cryptoBase {

@@ -381,3 +381,101 @@ func TestCryptoShadowCampaignNoManualLatchAfterVeto(t *testing.T) {
 		t.Fatal("vetoed control changed")
 	}
 }
+
+func TestCryptoShadowCampaignManualNeedsPositivePermit(t *testing.T) {
+	for _, action := range []string{"empty", "lost-used", "lost-ready", "corrupt-ready", "control", "lock", "sidecar", "replaced", "legacy", "wrong-equity", "veto", "veto-under-lock"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			f := newShadowFixture(t, t.TempDir())
+			if action != "empty" {
+				f.command(t, "--prepare", 0, "prepared", 0)
+			}
+			root, err := os.OpenRoot(filepath.Clean(f.root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			drop := func(name string) {
+				if err := root.Remove(name); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch action {
+			case "veto", "veto-under-lock":
+				checks := 0
+				f.request = func() (bool, bool) {
+					checks++
+					return true, action == "veto" || checks >= 3
+				}
+			case "lost-used":
+				lease, _, err := f.claimCampaign(f.now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := lease.Close(); err != nil {
+					t.Fatal(err)
+				}
+				drop(campaignUsed)
+			case "lost-ready":
+				drop(campaignReady)
+			case "corrupt-ready":
+				b, err := root.ReadFile(campaignReady)
+				if err != nil {
+					t.Fatal(err)
+				}
+				b[0] ^= 1
+				if err := root.WriteFile(campaignReady, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "control":
+				drop(shadowControl)
+			case "lock":
+				drop(shadowLock)
+			case "sidecar":
+				drop(shadowControl + ".lock")
+			case "replaced":
+				if err := root.Rename(shadowLock, "original.lock"); err != nil {
+					t.Fatal(err)
+				}
+				if err := root.WriteFile(shadowLock, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "legacy", "wrong-equity":
+				state, err := shadow.NewStore(filepath.Join(f.root, "paper"), "").LoadCryptoReplayControl()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if action == "legacy" {
+					state.OperatorKillSwitchLatched = nil
+				} else {
+					state.DayStartEquityUSD++
+					state.HighWaterEquityUSD++
+				}
+				b, err := json.MarshalIndent(state, "", "  ")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := root.WriteFile(shadowControl, b, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := []string{shadowControl, shadowLock, shadowControl + ".lock"}
+			before := map[string][]byte{}
+			for _, name := range files {
+				if b, err := root.ReadFile(name); err == nil {
+					before[name] = b
+				} else if !os.IsNotExist(err) {
+					t.Fatal(err)
+				}
+			}
+			f.command(t, "--kill-switch", 1, "blocked", 0)
+			for _, name := range files {
+				b, err := root.ReadFile(name)
+				want, exists := before[name]
+				if (exists && (err != nil || !bytes.Equal(want, b))) || (!exists && !os.IsNotExist(err)) {
+					t.Fatal("manual halt repaired state", name)
+				}
+			}
+		})
+	}
+}

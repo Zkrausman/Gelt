@@ -143,7 +143,7 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 		}); err != nil {
 			return err
 		}
-		seal, err := campaignSeal(c.root, a)
+		seal, err := a.campaignSeal(c.root)
 		if err != nil {
 			return err
 		}

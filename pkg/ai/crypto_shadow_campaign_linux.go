@@ -51,11 +51,18 @@ func syncCampaignDir(dir *os.Root) bool {
 
 // Pin the original empty locks as well as the approved record. A new
 // private file at the same name is not the journal we prepared.
-func campaignSeal(root string, a observerApproval) ([]byte, error) {
-	if !shadowPrivateDirectory(root) {
+func (a observerApproval) campaignSeal(root string) ([]byte, error) {
+	return bindCampaign(root, a.digest(), a.Account, a.equity())
+}
+
+// Retain the approval commitment, never the account or a credential.
+// Before claim the original baseline and the two locks can be verified
+// even if the separate approval or budget database has been withdrawn.
+func bindCampaign(root string, auth []byte, account string, equity float64) ([]byte, error) {
+	if len(auth) != sha256.Size || !shadowPrivateDirectory(root) {
 		return nil, errCryptoControl
 	}
-	binding := a.digest()
+	binding := fmt.Appendf(bytes.Clone(auth), "/%s/%g", account, equity)
 	for _, name := range []string{shadowLock, shadowControl + ".lock"} {
 		info, err := os.Lstat(filepath.Join(root, name))
 		if err != nil || info.Mode() != 0600 || info.Size() != 0 {
@@ -68,7 +75,7 @@ func campaignSeal(root string, a observerApproval) ([]byte, error) {
 		binding = fmt.Appendf(binding, "/%d/%d/%d/%d", st.Dev, st.Ino, st.Ctim.Sec, st.Ctim.Nsec)
 	}
 	sum := sha256.Sum256(binding)
-	return sum[:], nil
+	return append(bytes.Clone(auth), sum[:]...), nil
 }
 
 // Check *before* opening a cooperative journal lock. The shared store
@@ -77,14 +84,14 @@ func (c cryptoShadowCommand) checkJournal(a observerApproval) bool {
 	if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {
 		return false
 	}
-	if _, err := campaignSeal(c.root, a); err != nil {
+	if _, err := a.campaignSeal(c.root); err != nil {
 		return false
 	}
 	return c.checkWatch != nil && c.checkWatch(a)
 }
 
 func campaignFile(root string, a observerApproval, halting bool) (*os.File, error) {
-	seal, err := campaignSeal(root, a)
+	seal, err := a.campaignSeal(root)
 	if err != nil {
 		return nil, errCryptoControl
 	}
@@ -101,7 +108,7 @@ func campaignFile(root string, a observerApproval, halting bool) (*os.File, erro
 	if err != nil {
 		return nil, errCryptoControl
 	}
-	digest, err := io.ReadAll(io.LimitReader(f, 33))
+	digest, err := io.ReadAll(io.LimitReader(f, int64(len(seal)+1)))
 	if err != nil || !bytes.Equal(digest, seal) {
 		_ = f.Close()
 		return nil, errCryptoControl
@@ -201,24 +208,53 @@ func notifyManager(ready bool) error {
 	return unix.Sendto(fd, []byte(payload), 0, &unix.SockaddrUnix{Name: "/run/systemd/notify"})
 }
 
-// Once the watch consumes the permit, including a refused or lost start,
-// only that watch may latch it. A manual invocation cannot undo a veto.
+// Only an intact, unclaimed permit can authorize the standalone switch.
+// Loss of the used file is never evidence that the watch did not run.
 func (c cryptoShadowCommand) manualHalt(r cryptoRunner) error {
-	if !shadowPrivateRoot(c.root) {
+	if !shadowPrivateRoot(c.root) || c.request == nil {
 		return errCryptoControl
 	}
+	ready := filepath.Join(c.root, campaignReady)
 	unclaimed := func() bool {
-		_, err := os.Lstat(filepath.Join(c.root, campaignUsed))
-		return os.IsNotExist(err)
+		_, usedErr := os.Lstat(filepath.Join(c.root, campaignUsed))
+		_, readyErr := shadowFileID(ready)
+		_, veto := c.request()
+		return os.IsNotExist(usedErr) && readyErr == nil && !veto
 	}
 	if !unclaimed() {
 		return errCryptoControl
 	}
 	return c.haltOnce(r, func() error {
-		if !unclaimed() {
+		check := func() bool {
+			if !shadowPrivateDirectory(c.root) {
+				return false
+			}
+			if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {
+				return false
+			}
+			control, err := r.paper.LoadCryptoReplayControl()
+			if err != nil || !control.Initialized || control.OperatorKillSwitchLatched == nil ||
+				*control.OperatorKillSwitchLatched || control.UpdatedAt.After(c.now()) ||
+				control.SessionDate != control.UpdatedAt.Format(time.DateOnly) ||
+				control.HighWaterEquityUSD != control.DayStartEquityUSD {
+				return false
+			}
+			permit, err := shadowPrivateInput(ready, 2*sha256.Size)
+			if err != nil || len(permit) != 2*sha256.Size {
+				return false
+			}
+			want, err := bindCampaign(c.root, permit[:sha256.Size], control.AccountID, control.DayStartEquityUSD)
+			return err == nil && bytes.Equal(permit, want) && unclaimed()
+		}
+		if !check() {
 			return errCryptoControl
 		}
-		return r.stop()
+		return r.paper.WithPaperRunnerLock(func() error {
+			if !check() {
+				return errCryptoControl
+			}
+			return r.paper.LatchPaperRunnerLockout(r.now().UTC(), "operator_kill_switch")
+		})
 	})
 }
 

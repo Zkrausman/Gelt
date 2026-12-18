@@ -158,8 +158,8 @@ dependency on one unprivileged watch instead. No change to sudoers,
 account access, timer cadence, provider transport or spending gates.
 
 * After saving the initial control, `--prepare` creates one synced
-  `campaign.ready` binding the canonical approval digest and both original
-  private journal locks. A nonempty root blocks another preparation before
+  `campaign.ready` binding the canonical approval digest, flat account
+  baseline and both original private journal locks. A nonempty root blocks another preparation before
   the store can create a missing lock. On watch entry an
   atomic no-replace rename to `campaign.used` and directory sync consume
   the permit before ancillary lock checks, approval and readiness. Under
@@ -194,8 +194,10 @@ account access, timer cadence, provider transport or spending gates.
   is used only for validating custody at expiry. No observation is
   authorized that way. Success requires readback of both durable bits.
   A late veto only protects a write that has yet to pass the locked
-  check. The manual switch shares the same attempt fence and refuses a
-  consumed permit, including after watch loss or a veto. Never retry.
+  check. The manual switch shares the same attempt fence. It requires
+  positive evidence of the intact unclaimed permit, both original locks
+  and the existing control, then checks again under lock with the owner
+  veto. Losing the used file cannot restore the ready permit. Never retry.
 * The manager bounds readiness to 20 seconds, watch stop to two seconds,
   missed heartbeat to 12 seconds and runtime to 24 hours. On any watch
   exit it stops both dependents, including on a skipped, failed or stuck
@@ -268,6 +270,15 @@ opening the store lock. The corrected cases withhold publication and
 preserve the missing or substituted evidence. A manual attempt after
 a veto is rejected. These are offline fixtures. A fresh independent
 review and the real host gates still apply.
+
+At `302816d` full Linux race, vet, build and 15 disposable manager
+scenarios passed. Independent review found that a standalone switch
+could mistake a lost used file for an unclaimed campaign or recreate
+missing pre-start state. Negative fixtures reproduced these failures.
+The pre-start switch now checks a positive sealed permit, initialized
+control, unchanged account and equity, both locks and the owner veto.
+The watch and standalone switch share one irreversible attempt path.
+Neither action may use missing evidence as authorization.
 
 ## Historical observer v1 changed files
 

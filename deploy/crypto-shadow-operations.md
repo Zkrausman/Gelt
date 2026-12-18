@@ -239,12 +239,14 @@ sudo -u gelt-crypto-shadow /opt/gelt/bin/linux/gelt-crypto-shadow --prepare
 
 Require `prepared`, the expected revision, canonical private state,
 zero budget activity and a single private `campaign.ready` containing
-the 32-byte campaign commitment. Independently verify the original empty
+the 64-byte campaign commitment. Independently verify the original empty
 0600 single-link journal locks and commitment under private custody.
-The commitment is SHA-256 over the raw canonical approval digest followed
-by ASCII `/device/inode/ctime_seconds/ctime_nanoseconds` for each lock
-in order, all decimal with no padding or newline. Use the runner lock
-then the control lock as in the [watch](../pkg/ai/crypto_shadow_campaign_linux.go).
+The first 32 bytes are the raw SHA-256 of the canonical approval. The
+second 32 are SHA-256 over those bytes, ASCII `/account/equity` using
+Go `%s` and `%g` for the approved UUID and parsed float64, then ASCII
+`/device/inode/ctime_seconds/ctime_nanoseconds` for each lock in order.
+Use decimal integers without padding or newline, runner lock then control
+lock, as in the [watch](../pkg/ai/crypto_shadow_campaign_linux.go).
 Never change their permissions or recreate a file. Require no used or
 halt file. Setup ends with all three units off. Wait for the coordinator to confirm
 monitoring is armed. Only then, within the approved window, start the
@@ -344,8 +346,9 @@ every second, releases its lease and, only on a trusted ordinary stop
 or expiry, consumes `campaign.halt` before waiting for the paper lock.
 It rechecks custody and veto under the lock. This file records one
 attempt, never proof of success. The standalone `--kill-switch` is for
-an unclaimed permit only. It refuses after claim, including after
-watch loss or a veto. Use the owner channel for an active campaign.
+an intact prepared, unclaimed permit only. It requires the original
+locks, explicit control and a trusted owner channel even without the
+approval file or database. It refuses after claim, watch loss or a veto. Use the owner channel for an active campaign.
 A stuck watch loses its heartbeat.
 PID 1 stops both dependent units on watch loss regardless of latch
 outcome. The single-use permit prevents rearm even if the marker goes

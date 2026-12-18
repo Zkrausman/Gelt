@@ -30,6 +30,7 @@ type cryptoShadowCommand struct {
 	root, approvalPath, revision string
 	checkRelease                 func(string) bool
 	checkWatch                   func(observerApproval) bool
+	request                      func() (bool, bool)
 	observing                    bool
 	now                          func() time.Time
 	account                      func(context.Context, string, broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error)
@@ -41,7 +42,7 @@ type cryptoShadowCommand struct {
 func CryptoShadowMain(args []string, out io.Writer) int {
 	cmd := cryptoShadowCommand{
 		root: shadowStateRoot, approvalPath: shadowApprovalPath, revision: shadowRevision(),
-		checkRelease: observerRelease, checkWatch: liveCampaign, now: time.Now, account: readShadowAccount,
+		checkRelease: observerRelease, checkWatch: liveCampaign, request: ownerRequest, now: time.Now, account: readShadowAccount,
 		bars: func(g broker.CryptoShadowGuard) cryptoBarReader { return g.ReadCryptoBars },
 	}
 	return cmd.execute(args, out)
@@ -105,7 +106,7 @@ func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
 		err = c.manualHalt(r)
 	case "--campaign-watch":
 		result = "halt_latched"
-		err = c.watchCampaign(ctx, r, ownerRequest, notifyManager)
+		err = c.watchCampaign(ctx, r, c.request, notifyManager)
 	case "--paper-observe":
 		c.observing = true
 		result = "observed"
