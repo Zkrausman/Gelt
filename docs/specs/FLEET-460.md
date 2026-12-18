@@ -157,8 +157,8 @@ verified expiry. This example confers no permission to run.
   worker measures from that value to `verifiedAt` and requires an exact
   match with the emergency request or fixed end on every reload.
   Neither the countdown, HTTP success nor a terminal request supplies
-  those facts. Follow the independent emergency
-  procedure immediately on any ambiguity.
+  those facts. Follow the independent emergency procedure immediately
+  on any ambiguity.
 * The host still needs separate owner approval for local operator
   installation and use. The #292 service and three static units remain
   unchanged. The foreground operator below supplies the handoff.
@@ -243,10 +243,10 @@ expiry independently of this process, the web session and the browser.
   preserve the previous unit identities and move only toward inactivity.
   The operator verifies cgroups, watch journal, attempt, both latches,
   control and budget, then rechecks the original request and marker.
-  A failed or ambiguous result remains unconfirmed. The final verified timestamp persists
-  after exit as historical evidence. Never infer current host status
-  from it. An expired or disconnected owner session cannot replace
-  independent terminal rollback.
+  A failed or ambiguous result remains unconfirmed. The final verified
+  timestamp persists after exit as historical evidence. Never infer
+  current host status from it. An expired or disconnected owner session
+  cannot replace independent terminal rollback.
 
 ### Evidence displayed
 
@@ -367,6 +367,75 @@ The existing operator, systemd, service identity, credentials, private
 approval, actual data, spend, real drain, 24-hour supervision and order
 paths were not exercised by this UI test. Delivery review and genuine
 campaign acceptance remain separate.
+
+### Signed Start and independent stop review
+
+The initial integration at `4fa154ad` trusted a file writer for Start
+and could lose a failed manager query when Stop or expiry arrived.
+The operator now independently verifies the authenticated Start signature
+against the trusted public pin. Unsigned, altered, wrong-owner and
+wrong-operation requests, expired grants and exact-cutoff consumption
+cause zero starts. The operator checks the time again at dispatch.
+The ordinary emergency veto remains independent of the signing session.
+
+Reviews of `592fee4d`, `016cff8a` and `9689da90` reproduced transient
+manager contradictions, a masked unknown result, unexpected one-shot
+activity and malformed stop staging. The operator retains positive
+identity evidence through startup, mixed samples and drain. A new
+service invocation needs a distinct eligible tick. An inactive unit
+can clear its IDs. The supervisor checks both sides of the temporary
+stop link and rejects a replacement inode. Failed evidence stays
+unconfirmed even on a later clean read. Suspect custody selects
+`STOP_ONLY`, including at expiry. A late veto cannot undo an already
+committed latch. A trusted expiry still needs no marker.
+
+Review of `4e4b7a86` confirmed the signed Start and manager error
+corrections and found the emergency request could change while final
+proof was being collected. The independent reviews also identified a
+partial drain reversing under the same IDs, custody loss during terminal
+detachment and an existing ordinary marker masking a later veto. Eleven
+Go regressions reproduced these cases. Changing the emergency request
+by one millisecond also incorrectly preserved the stopped label.
+
+The correction binds the initial request, the marker and the root-owned
+trigger timestamp through the last read and the next browser session.
+Each drain read must preserve the preceding identities and states.
+Any conflict triggers one fixed fallback and remains unconfirmed. A
+trusted ordinary stop and trusted expiry still receive independent
+verification.
+
+The focused Go run passed 180 cases and subtests. All 56 focused V2
+tests passed. Linux Go race, vet, build, changed-line lint and the text
+vulnerability check passed locally. The vulnerability check used the
+cached December 11 database.
+
+On `515c59cc` both fresh local reviewers reported no blocker or high
+finding. [Go CI](https://github.com/Zkrausman/Gelt/actions/runs/50262651256)
+and [both V2 checks](https://github.com/Zkrausman/Gelt/actions/runs/50262651349)
+passed. The desktop expiry exercise passed. On a phone-sized viewport
+the built UI also withheld confirmation after the emergency timestamp
+changed by one millisecond and the page reloaded.
+
+Two clean Linux builds of that foreground operator matched. A protected
+browser and a test-only serial relay exercised its signed handoff
+against the original #292 observer in a diskless, network-isolated
+systemd guest. The first active snapshot arrived 3,418 ms after signing.
+Status briefly became unconfirmed while waiting for the first pair, then
+showed one accepted pair after five synthetic loopback GETs. Both
+latches and drain were verified 3,172 ms after the recorded emergency
+request. The guest rejected rearm and reported no pending account check
+or budget activity. These intervals exclude browser time before issuance.
+They give no host latency guarantee.
+
+Stop staging vetoes Start immediately. The worker syncs the file and
+its staging directory before publishing the final name, then syncs
+the directory again. The operator verifies the final file identity
+and timestamp. It does not attest that the writer's last directory
+sync returned. A missing final name withholds emergency confirmation
+on reload. There is no reboot recovery claim. Independent rollback,
+owner custody and every runbook prerequisite remain mandatory. These
+results do not establish real prices, operator readiness or a scored
+observation window.
 
 ## Single supervised FLEET-467 observation
 
