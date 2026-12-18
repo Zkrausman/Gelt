@@ -1,0 +1,246 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	observerstyle "gelt/v2/web/components"
+	"golang.org/x/sys/unix"
+)
+
+const address = "127.0.0.1:8765"
+const marker = ".gelt-fleet-460-attended-used"
+
+//go:embed observer.html
+var page string
+
+//go:embed observer.js
+var script string
+
+func privateHome() (string, error) {
+	uid := os.Getuid()
+	if uid <= 0 || uid != os.Geteuid() {
+		return "", errClosed
+	}
+	u, err := user.LookupId(strconv.Itoa(uid))
+	if err != nil || !filepath.IsAbs(u.HomeDir) {
+		return "", errClosed
+	}
+	h := u.HomeDir
+	real, err := filepath.EvalSymlinks(h)
+	if err != nil || real != h {
+		return "", errClosed
+	}
+	st, err := os.Lstat(h)
+	if err != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 || int(st.Sys().(*syscall.Stat_t).Uid) != uid {
+		return "", errClosed
+	}
+	if _, err = os.Lstat(filepath.Join(h, marker)); !os.IsNotExist(err) {
+		return "", errClosed
+	}
+	return h, nil
+}
+func burn(home string) error {
+	d, err := os.Open(filepath.Clean(home))
+	if err != nil {
+		return errClosed
+	}
+	if unix.Mkdirat(int(d.Fd()), marker, 0700) != nil {
+		_ = d.Close()
+		return errClosed
+	}
+	return errors.Join(d.Sync(), d.Close())
+}
+
+func random() string {
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+
+type controller struct {
+	mu                                sync.Mutex
+	app                               *session
+	host, bootstrap, sessionID, nonce string
+	issued                            instant
+}
+type reply struct {
+	View               view
+	Session, Challenge string
+}
+
+func same(a, b string) bool {
+	return len(a) == 43 && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "same-origin")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src data:; connect-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'")
+	reject := func() { w.WriteHeader(http.StatusForbidden) }
+	if r.Host != c.host || r.RequestURI != r.URL.Path || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		reject()
+		return
+	}
+	if r.Method == http.MethodGet {
+		switch r.URL.Path {
+		case "/observer":
+			h.Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, page)
+		case "/observer.js":
+			h.Set("Content-Type", "text/javascript")
+			_, _ = io.WriteString(w, script)
+		case "/observer.css":
+			h.Set("Content-Type", "text/css")
+			_, _ = io.WriteString(w, observerstyle.CSS)
+		default:
+			reject()
+		}
+		return
+	}
+	if r.Method != http.MethodPost || len(r.Header.Values("Origin")) != 1 || r.Header.Get("Origin") != "http://"+c.host ||
+		len(r.Header.Values("X-Owner")) != 1 {
+		reject()
+		return
+	}
+	token := r.Header.Get("X-Owner")
+	var out reply
+	c.mu.Lock()
+	if r.URL.Path == "/unlock" && same(token, c.bootstrap) {
+		c.bootstrap = ""
+		c.sessionID = random()
+		out.Session = c.sessionID
+	} else if !same(token, c.sessionID) || r.URL.Path == "/unlock" {
+		c.mu.Unlock()
+		reject()
+		return
+	}
+	switch r.URL.Path {
+	case "/start":
+		if len(r.Header.Values("X-Start")) != 1 || !same(r.Header.Get("X-Start"), c.nonce) {
+			c.mu.Unlock()
+			reject()
+			return
+		}
+		issued := c.issued
+		c.nonce = ""
+		c.mu.Unlock()
+		if !c.app.start(issued) {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+	case "/stop":
+		c.nonce = ""
+		c.app.stop()
+		c.mu.Unlock()
+	case "/status", "/unlock":
+		if c.app.status().State == "ready" {
+			c.nonce = random()
+			c.issued = c.app.now()
+			out.Challenge = c.nonce
+		}
+		c.mu.Unlock()
+	default:
+		c.mu.Unlock()
+		reject()
+		return
+	}
+	out.View = c.app.status()
+	h.Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(out)
+}
+
+func foreground() bool {
+	group, err := unix.IoctlGetInt(0, unix.TIOCGPGRP)
+	return err == nil && group == unix.Getpgrp()
+}
+func run() error {
+	if len(os.Args) != 2 || os.Args[1] != "--attended-public-bars" || !foreground() {
+		return errClosed
+	}
+	home, err := privateHome()
+	if err != nil {
+		return errClosed
+	}
+	if unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}) != nil {
+		return errClosed
+	}
+	tty, err := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
+	if err != nil {
+		return errClosed
+	}
+	defer func() { _ = tty.Close() }()
+	ln, err := net.Listen("tcp4", address)
+	if err != nil {
+		return errClosed
+	}
+	defer func() { _ = ln.Close() }()
+	app := &session{now: clock, logger: slog.Default(), claim: func() error { return burn(home) }, read: publicBars, v: view{State: "ready"}}
+	ctrl := &controller{app: app, host: address, bootstrap: random()}
+	server := &http.Server{Handler: ctrl, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 4096}
+	ctx, done := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	defer done()
+	if _, err = fmt.Fprintf(tty, "Private single-use link (keep local) http://%s/observer#%s\nCtrl+C stops the session.\n", address, ctrl.bootstrap); err != nil {
+		return errClosed
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- server.Serve(ln) }()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	var failure error
+running:
+	for {
+		select {
+		case <-ctx.Done():
+			break running
+		case failure = <-exited:
+			failure = errors.Join(errClosed, failure)
+			break running
+		case <-ticker.C:
+			if !foreground() {
+				failure = errClosed
+				break running
+			}
+			app.poll()
+		}
+	}
+	app.stop()
+	_ = server.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for app.status().Busy && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	v := app.status()
+	if v.Busy || v.State != "stopped" && v.State != "expired" {
+		return errClosed
+	}
+	slog.Info("attended session closed", "result", v.State, "pairs", v.Samples, "get_admissions", v.GETs)
+	return failure
+}
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	if run() != nil {
+		slog.Error("attended session unavailable or unconfirmed")
+		os.Exit(1)
+	}
+}

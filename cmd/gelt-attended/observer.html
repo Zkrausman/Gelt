@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gelt · 24h observer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/observer.css">
+<style>
+*{box-sizing:border-box;margin:0}body{--amber:#8ce5c8;--text-dim:#b2c5c4;--border:#344446;--panel:#121d20;background:#0a1114;color:#edf7f5;font:16px/1.55 system-ui,sans-serif;padding-top:4vh}button{font:inherit;border:1px solid;cursor:pointer}button:disabled{cursor:default}.heading{padding-bottom:1rem}.status{display:flex;align-items:center}.asset strong{white-space:nowrap}.panel dd{text-align:right}.panel dl div{gap:.8rem}.screen footer{color:var(--text-dim);font-size:.9rem}.fixture{margin-top:.8rem}#actions{padding-top:.4rem}#detail{max-width:50ch}.primary>div{min-width:0}.screen .asset p{overflow-wrap:anywhere}@media(max-width:560px){body{padding-top:0}.screen .actions button{padding:.4rem;font-size:.93rem}}
+</style><script defer src="/observer.js"></script></head>
+<body><main class="screen">
+<header class="heading"><div><p class="eyebrow">GELT &nbsp; / &nbsp; PUBLIC MARKET DATA</p><h1>24h observer</h1></div>
+<p class="boundary">Read only <span>·</span> No orders <span>·</span> No model calls</p></header>
+<section class="hero" aria-label="Run controls">
+<div class="primary"><div><p class="status" role="status"><i id="light"></i><span id="state">Checking access</span></p>
+<p class="note" id="detail">Open the private link from the attended terminal.</p></div>
+<div class="actions" id="actions"><button class="start" id="start" disabled>▶ Start</button><button class="stop" id="stop" disabled>■ Emergency Stop</button></div></div>
+<div class="metrics"><div><h2>Time remaining</h2><p class="big" role="timer" id="left">—</p><p class="note" id="end">24 hours from accepted Start</p></div>
+<div><h2>Paired observations</h2><p class="big" id="count">—</p><p class="note" id="next">Completed five-minute bars only</p></div></div></section>
+<div class="panels"><section class="panel"><h2>Latest accepted pair</h2><p class="note" id="slot">Waiting for the first pair</p>
+<div class="asset"><span class="btc">₿</span><strong>BTC/USD</strong><b id="BTC">—</b><p id="BTCtime">No receipt yet</p></div>
+<div class="asset"><span class="eth">♦</span><strong>ETH/USD</strong><b id="ETH">—</b><p id="ETHtime">No receipt yet</p></div>
+<p class="note" id="health">No samples received</p></section>
+<section class="panel"><h2>Session health</h2><dl>
+<div><dt>Start UTC</dt><dd id="accepted">—</dd></div>
+<div><dt>Supervisor UTC</dt><dd id="heartbeat">—</dd></div>
+<div><dt>Last pair UTC</dt><dd id="last">—</dd></div>
+<div><dt>GET admissions</dt><dd id="gets">—</dd></div>
+<div><dt>Model calls / spend</dt><dd>0 / $0.00</dd></div>
+<div><dt>Broker orders</dt><dd>0</dd></div></dl>
+<p class="note">This viewer has no model or order client. External spend and account state are unknown.</p></section></div>
+<footer>Attended session · Keep the terminal open. Ctrl+C stops the viewer. No automatic restart.</footer>
+</main></body></html>
