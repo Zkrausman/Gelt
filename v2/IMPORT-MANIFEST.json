@@ -2544,7 +2544,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "scripts/runtime.mjs",
-      "sha256": "4e062d89de6a710b4f1e83988ab0d09a897ab4cace01ba32fa43ea33386ba78c",
+      "sha256": "ba0c1b9cd89c4d8f89d6777c2a4aceb35ed1778226cacb94784a3fea4249b297",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -2552,7 +2552,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "scripts/runtime.test.mjs",
-      "sha256": "961c7aa70132b214146f4f5ed57a2514a5c30e989b8ba01b3052f409c74e4b59",
+      "sha256": "fd0bfce33d233ef095ed87defdf7eeda6ae6ce5902f031d4cf5f43a0aee0117c",
       "reason": "Gelt focused evidence workspace; owner-approved simplification, provenance retained"
     },
     {
@@ -2600,7 +2600,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/index.ts",
-      "sha256": "8b0fc35b4ffe68c9a967d428f5ce45b5f102a4de6753f13fc8c61358cc2890cf",
+      "sha256": "2922ede52ee8e55326bc81745a43e91342760e5712e81433228d1d93fb1f6c5f",
       "reason": "Gelt local M2/M3 foundation plus M4 durable execution ledger; ZAR-218 history operations"
     },
     {
@@ -2688,7 +2688,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/connection-bff.test.ts",
-      "sha256": "2638dc325e13d9b0ab4cd485ce8269370c02cad7023724f7c4176ca0db2e1b1d",
+      "sha256": "cf9daf81cf693a33ccca7d972ba5325f02e34b3b064e85cfc6ff1b3940b32568",
       "reason": "ZAR-219 BFF authorization, strict fixture DTO and actual loopback worker round-trip regression tests"
     },
     {
@@ -2696,7 +2696,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/connection-bff.ts",
-      "sha256": "6911ddf02b9bc43f5555da4bcac9cb0c26e45cff6fd38dc3f2258f04d283ea3c",
+      "sha256": "f3fdb339998e9db1d997308b217af0aafe3084a2193cfb0f36c3930521528096",
       "reason": "G03 retained terminal shell and protected read-only recorded fixture view"
     },
     {
@@ -2736,7 +2736,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/private-files.ts",
-      "sha256": "6beba0d38a1d73f8c6cec4faaf8712f9928891b72492dd53298f913a16818433",
+      "sha256": "2c4bf18a81b868a6e84915803510f1d35850def791d4d7b5ac77e4085117541c",
       "reason": "Preserved shared foundations with an explicit opt-in nonblocking file-validation path for observed evidence; legacy defaults unchanged."
     },
     {
@@ -5250,7 +5250,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer-receipt.ts",
-      "sha256": "984b4913f45537555e2bdbb07b75662e0b58d7b640a8b8a87c8b97e9f5b57c13",
+      "sha256": "6386ddcf5e9e9a8f2569b3a7a21eab16c69d2b431ebe6fb90ddb4f1adc6c8b3e",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {
@@ -5258,7 +5258,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer.test.ts",
-      "sha256": "e7cfcc340206637ceca8d43f7a265dce537fb759dd56e188199c14ffe08dbb15",
+      "sha256": "4c76da51656bba320a66ab3d6953c75cf6949657d46478a58b5f2b52bca67f4b",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {
@@ -5266,7 +5266,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer.ts",
-      "sha256": "9e2b1c2ed2d27874f3174b5e480f15f0ab86470f02ae04a5c6b8547e6a283662",
+      "sha256": "f61a7433629022d860b0cd92469209c914184aadd26868b37c315985e8426740",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     }
   ],

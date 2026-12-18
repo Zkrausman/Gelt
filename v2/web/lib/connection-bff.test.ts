@@ -251,3 +251,15 @@ it('binds each observer reply to the private worker, action and campaign without
   expect(await rejected.text()).not.toContain('never display');
   expect(posted.length).toBe(4);
 });
+
+it('closes the local observer session on authenticated disconnect, without contacting a provider', async () => {
+  vi.stubEnv('GELT_OBSERVER_ONLY', '1');
+  const f = fixture();
+  await f.login();
+  expect((await f.call('disconnect', {}, { 'x-gelt-csrf': '' })).status).toBe(403);
+  const res = await f.call('disconnect');
+  expect(res.status).toBe(200);
+  expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
+  expect((await f.call('observer-status')).status).toBe(401);
+  expect(f.transport).not.toHaveBeenCalled();
+});

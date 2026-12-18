@@ -119,3 +119,17 @@ test('observer-only mode isolates worker custody, suppresses provider configurat
     assert.equal(childEnvironment('worker').GELT_OBSERVER_CONFIG, undefined);
   } finally { process.env = original; }
 });
+
+test('observer startup accepts only both owned bind acknowledgements, never HTTP text from occupied ports', async () => {
+  const originalFetch = globalThis.fetch;
+  let probes = 0;
+  globalThis.fetch = async () => { probes++; return new Response('execution-worker GELT WORKSPACE SAFETY GATE'); };
+  const children = [{ bound: false }, { bound: true }];
+  const group = { observer: true, children, assertAlive() {} };
+  try {
+    await assert.rejects(ready(group, 30), /readiness timeout/);
+    children[0].bound = true;
+    await ready(group, 200);
+    assert.equal(probes, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});

@@ -72,12 +72,14 @@ verified expiry. This example confers no permission to run.
   runs just the existing loopback web and private worker with the offline
   guard. It requires an ordinary user, separate private `GELT_BFF_CONFIG`
   and `GELT_OBSERVER_CONFIG` inputs and no `GELT_WORKER_CONFIG`.
+  Both processes must acknowledge their own bind over parent IPC.
   No provider configuration, market process, account lookup, service
   manager command, shell bridge or additional listener is available.
   This starts a UI only. It is not a host launch procedure.
 * The existing one-use owner bootstrap, one-hour session, Host, raw
   ingress, same-origin, cookie and CSRF checks protect reads and
-  mutations. Expiry requires owner reauthentication. Neither the page nor
+  mutations. Local Disconnect clears the session without a provider call.
+  Expiry requires owner reauthentication. Neither the page nor
   a phone viewport supplies remote network access or replaces the ordinary
   terminal stop path. The browser can post only status, start or stop.
   Inputs are empty for status and an opaque run handle otherwise.
@@ -106,6 +108,10 @@ verified expiry. This example confers no permission to run.
   authorize launch. A damaged snapshot still permits an emergency veto.
 * The worker syncs exclusive `start.request` and `stop.request` files
   bound to the window and issue time. It never deletes or retries them.
+  The synced Start intent needs a separately synced, atomically published
+  matching `start.request.committed` and no pending record. The claim
+  syncs the directory again before returning. A missing or replaced
+  custody directory also vetoes activation.
   Only the separately trusted operator may call `claimStart()` within five
   seconds and consume `start.claimed` once. Recheck the stop veto and
   every real prerequisite at consumption. A lost claim, expired request or
@@ -137,7 +143,8 @@ cursor, last SHA-256 and exact latest receipt text from one consistent
 idle read. It independently reconciles the entire ledger. The worker
 checks count, uniqueness, cadence, bounds, cursor, last hash, exact
 revision, known local amount, zero increment, unknown external exposure
-and nanosecond order through admission. Only accepted paired closes,
+and nanosecond order through admission and terminal verification. It
+checks the separate 80-second invocation and 120-second slot limits. Only accepted paired closes,
 receipt times and count reach the protected owner. The page distinguishes
 the 120-second admission age from current freshness and snapshot age.
 No sample is fabricated during a feed or evidence gap.
@@ -156,7 +163,7 @@ or proof of account-wide enforcement. No API call fills a missing value.
 | --- | --- |
 | `v2/web/app/observer/page.tsx`, `components/Observer.tsx`, `components/Observer.module.css`, `components/WorkspaceNavigation.tsx`, `next.config.ts` | Protected standalone surface, responsive controls and framing restrictions |
 | `v2/web/lib/observer-view.ts`, `use-observer.ts`, `connection-bff.ts` and the view, BFF and navigation tests | Clock, exact display, polling and authenticated request handling |
-| `v2/worker/src/observer.ts`, `observer-auth.ts`, `observer-contract.ts`, `observer-receipt.ts`, `observer.test.ts`, `contract.ts`, `index.ts`, `service.ts` | Private supervised handoff, admission, readback and named routes |
+| `v2/worker/src/observer.ts`, `observer-auth.ts`, `observer-contract.ts`, `observer-receipt.ts`, `observer.test.ts`, `contract.ts`, `private-files.ts`, `index.ts`, `service.ts` | Private supervised handoff, admission, readback and named routes |
 | `v2/scripts/runtime.mjs`, `runtime.test.mjs`, `start.mjs`, `v2/IMPORT-MANIFEST.json` | Isolated opt-in launch and tracked import inventory |
 | `tests/research-browser/observer.mjs`, `docs/specs/FLEET-460.md` | Built browser verification and operational limits |
 
@@ -169,6 +176,16 @@ NODE_ENV=test GELT_OFFLINE_OBSERVER=fixture-only \
   GELT_TEST_BROWSER_PATH="$(command -v google-chrome)" \
   node tests/research-browser/observer.mjs --offline-test-only
 ```
+
+Initial local review of `f1b7196` found premature Start visibility,
+unowned HTTP startup probes, and missing invocation and sub-millisecond
+evidence checks. Regression tests reproduced the premature publication,
+spoofable bind, overlong receipt and blocked local logout. The corrected
+tests include paused readers across all four sync operations, failure
+at each sync, a single successful claim, simulated occupied ports,
+exactly 80 seconds and one nanosecond over, and an admission one
+nanosecond after independent drain. The 47 focused Vitest cases and
+two observer runtime tests passed.
 
 Linux build and browser verification passed with Node 22 on disposable
 data. At 1360 pixels the page showed an authenticated, bounded start,

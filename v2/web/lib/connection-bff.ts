@@ -43,7 +43,7 @@ export class ConnectionBff {
       if ([...req.headers].some(([k, v]) => (k === 'forwarded' || k.startsWith('x-forwarded-')) && generated[k] !== v)) return respond({ error: 'forbidden' }, 403);
       const callback = operation === 'callback';
       const observer = operation === 'observer-status' || operation === 'observer-start' || operation === 'observer-stop';
-      if (process.env.GELT_OBSERVER_ONLY === '1' && !observer && operation !== 'bootstrap') {
+      if (process.env.GELT_OBSERVER_ONLY === '1' && !observer && operation !== 'bootstrap' && operation !== 'disconnect') {
         return respond({ error: 'unsupported_operation' }, 404);
       }
       if (!callback && req.headers.get('origin') !== ORIGIN) return respond({ error: 'forbidden' }, 403);
@@ -101,6 +101,12 @@ export class ConnectionBff {
       const s = this.session;
       if (!s || s.expires <= this.now() || cookies.length !== 1 || !equalSecret(cookies[0].slice(COOKIE.length + 1), s.id)) return respond({ error: 'unauthorized' }, 401);
       if (!callback && !equalSecret(req.headers.get('x-gelt-csrf'), s.csrf)) return respond({ error: 'forbidden' }, 403);
+      if (operation === 'disconnect' && process.env.GELT_OBSERVER_ONLY === '1') {
+        empty.parse(input);
+        this.session = null;
+        return respond({ state: 'disconnected', reason: 'offline', expiresAt: null, accounts: [], selected: null, execution: false },
+          200, { 'Set-Cookie': COOKIE + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0' });
+      }
       if (observer && process.env.GELT_OBSERVER_ONLY !== '1') {
         return operation === 'observer-status' ? respond({ source: 'unavailable' }) : respond({ error: 'unavailable' }, 409);
       }

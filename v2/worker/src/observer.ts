@@ -2,7 +2,7 @@ import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { opaque } from './connection-contract.js';
-import { privateDirectory, readPrivate, writePrivateNew } from './private-files.js';
+import { privateDirectory, publishPrivateIntent, readPrivate, writePrivateNew } from './private-files.js';
 import { budget, clearLocal, LOCAL_LIMIT, observerResponse, SNAPSHOT_TTL, FIRST_TICK,
   utcMonth, validWindow, windowFields, type ObserverStatus } from './observer-contract.js';
 import { acceptedPair, AUTHORITY, RELEASE } from './observer-receipt.js';
@@ -58,7 +58,7 @@ export class ObserverControl {
     return candidate.run === w.run && candidate.from === w.from && candidate.until === w.until;
   }
 
-  private read(name: 'start.request' | 'start.claimed' | 'stop.request') {
+  private read(name: 'start.request' | 'start.request.pending' | 'start.request.committed' | 'start.claimed' | 'stop.request') {
     this.checkDirectory();
     try {
       const value = request.parse(decode(readPrivate(join(this.root, name), 256, true)));
@@ -88,10 +88,15 @@ export class ObserverControl {
     const { run, from, until, knownLocalMicros } = this.window;
     const f = facts.parse(decode(readPrivate(join(this.root, 'snapshot.json'), 16384, true)));
     const start = this.read('start.request'), claimed = this.read('start.claimed'), stop = this.read('stop.request');
+    const committed = this.read('start.request.committed');
+    if (this.read('start.request.pending') || committed?.issued !== start?.issued) throw new Error('unpublished intent');
     const now = this.clock();
     if (!this.matches(f) || f.source !== this.source || f.asOf > now ||
         (claimed && claimed.issued !== start?.issued)) throw new Error('snapshot binding');
-    const history = acceptedPair(f.evidence, this.window, f.asOf, knownLocalMicros);
+    const verified = proof.safeParse(f.stop);
+    // Bound raw admission nanoseconds before converting times for the screen.
+    const cutoff = verified.success && f.state === 'terminal' ? Math.min(f.asOf, verified.data.verifiedAt) : f.asOf;
+    const history = acceptedPair(f.evidence, this.window, cutoff, knownLocalMicros);
     const spend = budget.safeParse(f.budget);
     const usage = spend.success && spend.data.month === utcMonth(from) ? spend.data : null;
     if (usage?.local && (usage.local.settledMicros < knownLocalMicros ||
@@ -102,12 +107,10 @@ export class ObserverControl {
     let phase: ObserverStatus['phase'] = 'unconfirmed';
     if (fresh && claimed && f.state === 'terminal' && history && accounted &&
         f.gates.release && f.gates.clock && f.gates.noLocalIncident) {
-      const verified = proof.safeParse(f.stop);
       if (verified.success) {
         const { reason, verifiedAt } = verified.data;
         const at = reason === 'expiry' ? until : stop?.issued;
-        if (at && at >= claimed.issued && verifiedAt >= at &&
-            (!history.latest || history.latest.admitted <= verifiedAt) && verifiedAt - at <= 30000 && verifiedAt <= f.asOf &&
+        if (at && at >= claimed.issued && verifiedAt >= at && verifiedAt - at <= 30000 && verifiedAt <= f.asOf &&
             (reason === 'expiry' ? !stop || stop.issued >= until : at < until)) {
           phase = reason === 'expiry' ? 'expired' : 'halted';
         }
@@ -146,7 +149,9 @@ export class ObserverControl {
     if (action === 'start' && (issued < from || issued >= from + FIRST_TICK)) throw new Error('closed window');
     this.checkDirectory();
     try {
-      writePrivateNew(join(this.root, file), JSON.stringify({ run, from, until, issued }), true);
+      const bytes = JSON.stringify({ run, from, until, issued });
+      if (action === 'start') publishPrivateIntent(join(this.root, file), bytes);
+      else writePrivateNew(join(this.root, file), bytes, true);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || !this.read(file)) throw e;
     }

@@ -1,4 +1,6 @@
-import { afterEach, expect, it } from 'vitest';
+import fsMutable from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { afterEach, expect, it, vi } from 'vitest';
 import { request as post } from 'node:http';
 import { createWorker } from './service.js';
 import { observerReply, observerRequest } from './observer-auth.js';
@@ -184,8 +186,23 @@ it('verifies the exact cursor, raw last hash, decimal lexemes and nanosecond adm
     return acceptedPair({ observations: 2, slots: [lastSlot - 300, lastSlot], lastSlot,
       lastHash: createHash('sha256').update(receipt).digest('hex'), receipt, ...overrides }, w, lastSlot * 1000 + 125000, 3135);
   }
+  expect(pair(raw.replace('14:05:35Z', '14:06:50Z'))?.count).toBe(2);
+  expect(pair(raw.replace('14:05:35Z', '14:06:50.000000001Z'))).toBeNull();
   expect(pair(raw)?.latest?.btc.close).toBe('102030.0123456789012');
   expect(pair(raw)?.latest?.eth.close).toBe('0.999900');
+  const f = fixture();
+  f.control.request('start', run); f.control.claimStart();
+  const at = lastSlot * 1000 + 35000;
+  f.at(at);
+  f.control.request('stop', run);
+  f.at(at + 1000);
+  const terminal = (receipt: string) => f.publish({ state: 'terminal', stop: { ...drain, reason: 'emergency', verifiedAt: at },
+    evidence: { observations: 2, slots: [lastSlot - 300, lastSlot], lastSlot,
+      lastHash: createHash('sha256').update(receipt).digest('hex'), receipt } });
+  terminal(raw);
+  expect(f.control.status().phase).toBe('halted');
+  terminal(raw.replace('14:05:35Z', '14:05:35.000000001Z'));
+  expect(f.control.status().phase).toBe('unconfirmed');
   expect(pair(raw, { observations: 1, slots: [lastSlot] })?.count).toBe(1);
   for (const fields of [{ slots: [lastSlot, lastSlot] }, { observations: 3 }, { slots: [lastSlot - 299, lastSlot] },
     { lastSlot: lastSlot - 300 }, { lastHash: 'f'.repeat(64) }]) expect(pair(raw, fields)).toBeNull();
@@ -275,4 +292,33 @@ it('vetoes launch and stops on disappearance or replacement of the bound private
   expect(f.control.status().phase).toBe('unconfirmed');
   expect(() => f.control.request('start', run)).toThrow();
   expect(existsSync(join(f.dir, 'start.request'))).toBe(false);
+});
+
+it('cannot claim Start before durable publication or after any failed file or directory sync', () => {
+  for (const failAt of [1, 2, 3, 4, 0]) {
+    const f = fixture();
+    const sync = fsMutable.fsyncSync;
+    let calls = 0;
+    const seen: string[] = [];
+    const spy = vi.spyOn(fsMutable, 'fsyncSync').mockImplementation(fd => {
+      // Inspect from an independent reader while the publishing writer is paused.
+      calls++;
+      seen.push(f.bound().status().phase);
+      if (calls === failAt) throw new Error('synthetic sync failure');
+      sync(fd);
+    });
+    syncBuiltinESMExports();
+    try {
+      if (failAt) expect(() => f.control.request('start', run)).toThrow();
+      else expect(f.control.request('start', run).phase).toBe('starting');
+    } finally { spy.mockRestore(); syncBuiltinESMExports(); }
+    expect(seen).not.toContain('starting');
+    if (failAt) {
+      expect(f.bound().status().phase).toBe('unconfirmed');
+      expect(() => f.bound().claimStart()).toThrow();
+      expect(f.bound().request('start', run).phase).toBe('unconfirmed');
+      expect(f.control.request('stop', run).phase).not.toBe('halted');
+      expect(f.bound().stopRequested()).toBe(true);
+    } else expect(f.bound().claimStart()).toBe(run);
+  }
 });

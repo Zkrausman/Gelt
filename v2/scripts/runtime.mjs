@@ -37,7 +37,10 @@ export function launch(commands = [
     const official = process.env.GELT_MODE === 'official-worker' && role === 'worker';
     const preload = official ? new URL('official-worker-guard.mjs', import.meta.url).href : guard;
     const child = spawn(process.execPath, ['--import', preload, ...args], { cwd: root, env: childEnvironment(role), stdio: ['inherit', 'inherit', 'inherit', 'ipc'] });
-    const entry = { child, exited: false, result: null, done: null };
+    const entry = { child, exited: false, result: null, done: null, bound: false };
+    if (observer) child.on('message', message => {
+      if (message?.type === 'gelt:' + role + '-listening') entry.bound = true;
+    });
     entry.done = new Promise(resolve => {
       child.once('error', error => { entry.exited = true; entry.result = error.message; resolve(); });
       child.once('exit', (code, signal) => { entry.exited = true; entry.result = `${code}/${signal}`; resolve(); });
@@ -65,15 +68,22 @@ export function launch(commands = [
 export async function ready(group, timeout = 20000) {
   const end = Date.now() + timeout;
   const urls = ['http://127.0.0.1:4000/v1/health', 'http://127.0.0.1:4100/v1/health', 'http://127.0.0.1:3000/'];
-  if (group.observer) urls.shift();
+  if (group.observer) {
+    // Never probe, follow redirects or send owner setup to an unidentified listener.
+    while (Date.now() < end) {
+      group.assertAlive();
+      if (group.children.length === 2 && group.children.every(c => c.bound)) return;
+      await delay(25);
+    }
+    throw new Error('Observer readiness timeout');
+  }
   while (Date.now() < end) {
     group.assertAlive();
     try {
       const responses = await Promise.all(urls.map(url => fetch(url, { signal: AbortSignal.timeout(1000) })));
       const texts = await Promise.all(responses.map(r => r.text()));
-      const homeReady = texts.at(-1).includes('GELT WORKSPACE') && texts.at(-1).includes('SAFETY GATE');
-      if (responses.every(r => r.ok) && (group.observer || texts[0].includes('market-analysis')) &&
-          texts.at(-2).includes('execution-worker') && homeReady) {
+      const homeReady = texts[2].includes('GELT WORKSPACE') && texts[2].includes('SAFETY GATE');
+      if (responses.every(r => r.ok) && texts[0].includes('market-analysis') && texts[1].includes('execution-worker') && homeReady) {
         // An occupied port might briefly answer before our child reports EADDRINUSE.
         await delay(200); group.assertAlive(); return;
       }

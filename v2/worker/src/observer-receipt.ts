@@ -44,9 +44,9 @@ export function acceptedPair(input: unknown, w: WindowSpec, asOf: number, knownL
     if (JSON.stringify(r) !== header || r.known_local_microusd !== knownLocal) return null;
     const times = [r.slot_end_utc, r.started_utc, r.paper_flat_utc, r.btc_received_utc,
       r.eth_received_utc, r.collected_utc, r.admitted_utc].map(nanos);
-    const [slot, , , btc, eth, , admitted] = times;
+    const [slot, started, , btc, eth, , admitted] = times;
     if (times.some((t, i) => i && t < times[i - 1]) || slot !== BigInt(lastSlot) * 1_000_000_000n ||
-        admitted - slot > BigInt(MAX_AGE) * 1_000_000n || admitted > BigInt(asOf) * 1_000_000n) return null;
+        admitted - started > 80_000_000_000n || admitted - slot > BigInt(MAX_AGE) * 1_000_000n || admitted > BigInt(asOf) * 1_000_000n) return null;
     const ms = (t: bigint) => Number(t / 1_000_000n);
     const result = samples.parse({ count, latest: { slot: ms(slot), admitted: ms(admitted),
       btc: { close: prices[1], received: ms(btc) }, eth: { close: prices[2], received: ms(eth) } } });
