@@ -106,3 +106,26 @@ func TestCorrection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReopenKeepsRejection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rejected.sqlite")
+	db := store(t, path, true)
+	in := sample("100.01")
+	ts := &in.Signal.Pages[0].Received.UTC
+	*ts = ts.In(time.FixedZone("not UTC", 0))
+	r, err := freeze(db, in)
+	if err != nil || r.Verdict != missing {
+		t.Fatal(err, r.Verdict)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cold := store(t, path, false)
+	r, err = frozen(cold)
+	if err != nil || r.Verdict != missing || r.InputDigest != "" {
+		t.Fatal(err, r.Verdict)
+	}
+	if _, err = freeze(cold, sample("100.01")); err == nil {
+		t.Fatal("replaced rejection")
+	}
+}

@@ -194,7 +194,7 @@ func qualify(in evidence) receipt {
 // Exactly one immutable receipt in a disposable fixture, including a
 // no-decision. Reopening never refetches or replaces a corrected price.
 const evidenceSchema = `
-CREATE TABLE frozen(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL, hash TEXT NOT NULL) STRICT;
+CREATE TABLE frozen(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL, verdict TEXT NOT NULL, hash TEXT NOT NULL) STRICT;
 CREATE TRIGGER keep_frozen BEFORE UPDATE ON frozen BEGIN SELECT RAISE(ABORT,'frozen'); END;
 CREATE TRIGGER no_delete BEFORE DELETE ON frozen BEGIN SELECT RAISE(ABORT,'frozen'); END;
 CREATE TRIGGER single_freeze BEFORE INSERT ON frozen WHEN EXISTS(SELECT 1 FROM frozen) BEGIN SELECT RAISE(ABORT,'frozen'); END;`
@@ -205,7 +205,7 @@ func freeze(db *sql.DB, in evidence) (receipt, error) {
 	if err != nil {
 		return receipt{}, errRefused
 	}
-	if _, err = db.Exec("INSERT INTO frozen VALUES(1,?,?)", body, digest(body)); err != nil {
+	if _, err = db.Exec("INSERT INTO frozen VALUES(1,?,?,?)", body, r.Verdict, digest(append([]byte(r.Verdict), body...))); err != nil {
 		return receipt{}, errRefused
 	}
 	return r, nil
@@ -215,13 +215,18 @@ type queryer interface{ QueryRow(string, ...any) *sql.Row }
 
 func frozen(q queryer) (receipt, error) {
 	var raw []byte
-	var hash string
+	var hash, verdict string
 	var in evidence
-	if q.QueryRow("SELECT body,hash FROM frozen WHERE id=1").Scan(&raw, &hash) != nil || digest(raw) != hash || json.Unmarshal(raw, &in) != nil {
+	if q.QueryRow("SELECT body,verdict,hash FROM frozen WHERE id=1").Scan(&raw, &verdict, &hash) != nil || digest(append([]byte(verdict), raw...)) != hash || json.Unmarshal(raw, &in) != nil {
 		return receipt{}, errRefused
 	}
+	// JSON can normalize a rejected zero-offset location to UTC. A
+	// rejection is final even if the decoded input now appears eligible.
+	if verdict == missing {
+		return receipt{Synthetic: true, Verdict: missing, ETHObservationOnly: true}, nil
+	}
 	r := qualify(in)
-	if r.Verdict != missing && r.InputDigest != hash {
+	if r.Verdict != verdict || r.InputDigest != digest(raw) {
 		return receipt{}, errRefused
 	}
 	return r, nil

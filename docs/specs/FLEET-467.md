@@ -39,7 +39,8 @@ or discontinuous clocks, explicit suspension, different boot epochs and
 over one second of wall versus boot divergence. The inherited synthetic
 decision window is [close + 30s, close + 120s). No operational daily timing
 contract is inferred. SQLite freezes the first evidence, including failures,
-and recomputes the receipt on reopen. The digest checks integrity within
+and binds the verdict to the stored body. Reopening never requalifies
+a rejection, even when JSON normalizes an invalid timezone to UTC. The digest checks integrity within
 an intact trusted fixture, not wholesale database replacement.
 
 The synthetic cases `below`, `tie` and `above` compare 99.99, 100 and 100.01
