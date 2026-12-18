@@ -180,10 +180,14 @@ func canonicalShadowPath(path string) bool {
 	return err == nil && filepath.IsAbs(path) && path == resolved
 }
 
-func shadowPrivateRoot(path string) bool {
+func shadowPrivateDirectory(path string) bool {
 	fi, err := os.Lstat(path)
-	if err != nil || !canonicalShadowPath(path) || fi.Mode() != os.ModeDir|0700 ||
-		int(fi.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+	return err == nil && canonicalShadowPath(path) && fi.Mode() == os.ModeDir|0700 &&
+		int(fi.Sys().(*syscall.Stat_t).Uid) == os.Geteuid()
+}
+
+func shadowPrivateRoot(path string) bool {
+	if !shadowPrivateDirectory(path) {
 		return false
 	}
 	// The journal implementation opens these two cooperative locks with

@@ -255,6 +255,9 @@ Require an active timer with the expected next tick and one ready watch
 with a live PID. Verify that `campaign.used` replaced `campaign.ready`
 and carries the same commitment. There must be no `campaign.halt`. Any
 ambiguous start is terminal. Follow the stop procedure immediately.
+If the manager could not run the watch or the trusted state directory
+was unavailable, the permit may still exist. Quarantine it. Never
+retry a start or treat the file as evidence of permission.
 Record both service cgroup paths. Check bounded journal intervals for
 both services during supervision.
 

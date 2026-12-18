@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gelt/pkg/shadow"
 )
@@ -189,5 +191,96 @@ func TestCryptoShadowCampaignRefusedStartIsTerminal(t *testing.T) {
 	if lease, _, err := f.claimCampaign(f.now()); err == nil {
 		_ = lease.Close()
 		t.Fatal("campaign rearmed after rejected start")
+	}
+}
+
+func TestCryptoShadowCampaignBadLockConsumesStart(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	lock := filepath.Join(f.root, shadowLock)
+	if err := os.Chmod(lock, 0400); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--campaign-watch", 1, "blocked", 0)
+	if err := os.Chmod(lock, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if lease, _, err := f.claimCampaign(f.now()); err == nil {
+		_ = lease.Close()
+		t.Fatal("restoring an ancillary lock rearmed a rejected campaign")
+	}
+}
+
+func TestCryptoShadowCampaignControlCustody(t *testing.T) {
+	for _, change := range []string{"legacy", "equity", "session", "future", "prior", "breaker", "reconciliation"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			f := newShadowFixture(t, t.TempDir())
+			f.command(t, "--prepare", 0, "prepared", 0)
+			root, err := os.OpenRoot(filepath.Clean(f.root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			r := cryptoRunner{paper: shadow.NewStore(filepath.Join(f.root, "paper"), ""), now: f.now}
+			ready := false
+			var original []byte
+			notify := func(first bool) error {
+				if !first || ready {
+					return errors.New("duplicate readiness")
+				}
+				state, err := r.paper.LoadCryptoReplayControl()
+				if err != nil {
+					return err
+				}
+				switch change {
+				case "legacy":
+					state.OperatorKillSwitchLatched = nil
+				case "equity":
+					state.HighWaterEquityUSD++
+				case "session":
+					state.SessionDate = state.UpdatedAt.Add(-24 * time.Hour).Format(time.DateOnly)
+				case "future":
+					state.UpdatedAt = f.at.Add(time.Second)
+				case "prior":
+					state.UpdatedAt = f.approvalRecord.From.Add(-time.Second)
+					state.SessionDate = state.UpdatedAt.Format(time.DateOnly)
+				case "breaker":
+					state.BreakerTripped, state.LockoutLatched, state.LockoutReason = true, true, "breaker_tripped"
+				case "reconciliation":
+					state.LockoutLatched, state.LockoutReason = true, "reconciliation_unhealthy"
+				}
+				original, err = json.MarshalIndent(state, "", "  ")
+				if err != nil {
+					return err
+				}
+				if err := root.WriteFile(shadowControl, original, 0600); err != nil {
+					return err
+				}
+				if _, err := r.paper.LoadCryptoReplayControl(); err != nil {
+					return err
+				}
+				ready = true
+				return nil
+			}
+			err = f.watchCampaign(t.Context(), r, func() (bool, bool) { return ready, false }, notify)
+			want := change == "breaker" || change == "reconciliation"
+			if !ready || (err == nil) != want {
+				t.Fatalf("monitored halt result %v", err)
+			}
+			if want {
+				state, err := r.paper.LoadCryptoReplayControl()
+				if err != nil || !state.LockoutLatched || state.OperatorKillSwitchLatched == nil || !*state.OperatorKillSwitchLatched ||
+					(change == "breaker" && (!state.BreakerTripped || state.LockoutReason != "breaker_tripped")) {
+					t.Fatal("existing lockout was lost")
+				}
+			} else if after, err := root.ReadFile(shadowControl); err != nil || !bytes.Equal(after, original) {
+				t.Fatal("untrusted control repaired")
+			}
+			f.command(t, "--kill-switch", 1, "blocked", 0)
+			if _, _, err := f.claimCampaign(f.now()); err == nil {
+				t.Fatal("reusable start")
+			}
+		})
 	}
 }

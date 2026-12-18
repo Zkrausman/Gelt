@@ -159,9 +159,11 @@ account access, timer cadence, provider transport or spending gates.
 * `--prepare` creates one synced `campaign.ready` containing the canonical
   approval digest before saving the initial control. On watch entry an
   atomic no-replace rename to `campaign.used` and directory sync consume
-  the permit before approval validation and readiness. Under the paper
-  lock the watch checks the account baseline, ledger and pending state.
-  An existing used file, incomplete start or lost watch has no reset path.
+  the permit before ancillary lock checks, approval and readiness. Under
+  the paper lock the watch checks the account baseline, ledger and pending
+  state. After consumption even a rejected start has no reset path. If
+  the command cannot enter a trusted private directory or consume the
+  permit, keep it off and quarantine the state for owner review.
 * The watch holds an exclusive flock. The observer checks the same
   approval commitment, conflicting lease, owner channel and absence of
   `campaign.halt` at every approval gate including each GET and paired
@@ -234,6 +236,19 @@ consumes the permit before inspecting approval. All three targeted
 regressions passed after correction. Final exact-source review, CI,
 installation checks and the actual FLEET-467 window remain separate.
 
+
+At `4a51bab`, 378 focused race tests and subtests, scoped vet, changed-line
+lint and 12 disposable manager trials passed. Both independent local
+reviewers then found two high-severity failures. Regression tests
+reproduced reuse after restoring a malformed journal lock and a false
+halt after a canonical control lost its explicit operator bit, changed
+equity or carried invalid dates. The watch now checks directory custody
+before the no-replace rename and requires both original private lock
+files afterwards. It checks the original baseline, explicit latch,
+session date and in-window nonfuture timestamp under lock before the
+write. The new refusal tests passed alongside valid breaker and
+reconciliation controls. Changed-line lint passed. A re-review applies
+to the entire corrected change before delivery.
 
 ## Historical observer v1 changed files
 

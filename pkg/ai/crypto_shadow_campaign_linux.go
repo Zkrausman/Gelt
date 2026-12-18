@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/pkg/shadow"
+
 	"golang.org/x/sys/unix"
 )
 
@@ -46,8 +48,22 @@ func syncCampaignDir(dir *os.Root) bool {
 	return err == nil && errors.Join(f.Sync(), f.Close()) == nil
 }
 
+// Preparation already created both locks. Never let a missing or
+// aliased journal lock be recreated by an active campaign.
+func campaignJournal(root string) bool {
+	if !shadowPrivateDirectory(root) {
+		return false
+	}
+	for _, name := range []string{shadowLock, shadowControl + ".lock"} {
+		if _, err := shadowFileID(filepath.Join(root, name)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func campaignFile(root string, a observerApproval) (*os.File, error) {
-	if !shadowPrivateRoot(root) {
+	if !campaignJournal(root) {
 		return nil, errCryptoControl
 	}
 	if _, err := os.Lstat(filepath.Join(root, campaignHalt)); !os.IsNotExist(err) {
@@ -73,16 +89,18 @@ func campaignFile(root string, a observerApproval) (*os.File, error) {
 // Hold the exclusive lease until the first stop, lost heartbeat or exit.
 func (c cryptoShadowCommand) claimCampaign(at time.Time) (*os.File, observerApproval, error) {
 	root := c.root
-	if !shadowPrivateRoot(root) {
+	// Trust only the directory before the irreversible rename. A bad
+	// ancillary lock must be terminal too, even if later restored.
+	if !shadowPrivateDirectory(root) {
 		return nil, observerApproval{}, errCryptoControl
 	}
-	dir, err := os.OpenRoot(filepath.Clean(root))
+	dir, err := os.OpenFile(filepath.Clean(root), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, observerApproval{}, errCryptoControl
 	}
 	defer func() { _ = dir.Close() }()
-	if unix.Renameat2(unix.AT_FDCWD, filepath.Join(root, campaignReady),
-		unix.AT_FDCWD, filepath.Join(root, campaignUsed), unix.RENAME_NOREPLACE) != nil || !syncCampaignDir(dir) {
+	fd := int(dir.Fd())
+	if unix.Renameat2(fd, campaignReady, fd, campaignUsed, unix.RENAME_NOREPLACE) != nil || dir.Sync() != nil {
 		return nil, observerApproval{}, errCryptoControl
 	}
 	a, err := c.approval(at)
@@ -183,20 +201,33 @@ func (c cryptoShadowCommand) stillApproved(a observerApproval) bool {
 	return err == nil && bytes.Equal(sum[:], a.digest())
 }
 
+// Require the original explicit operator bit and approved baseline. A
+// valid existing breaker or reconciliation halt can coexist with a stop.
+func (a observerApproval) campaignControl(control shadow.PaperRunnerControlState, now time.Time) bool {
+	return control.Initialized && control.AccountID == a.Account &&
+		control.OperatorKillSwitchLatched != nil && !*control.OperatorKillSwitchLatched &&
+		a.inWindow(control.UpdatedAt) && !control.UpdatedAt.After(now) &&
+		control.SessionDate == control.UpdatedAt.Format(time.DateOnly) &&
+		control.HighWaterEquityUSD == a.equity() && control.DayStartEquityUSD == a.equity()
+}
+
 // A stop-only veto may arrive during a lock wait. Revalidate custody and
 // the original account under the paper lock. Never synthesize a missing
 // control or invoke another executable to perform the monitored stop.
 func (c cryptoShadowCommand) haltCampaign(r cryptoRunner, a observerApproval, request func() (bool, bool)) error {
 	return c.haltOnce(r, func() error {
+		if !campaignJournal(c.root) {
+			return errCryptoControl
+		}
 		return r.paper.WithPaperRunnerLock(func() error {
-			if !shadowPrivateRoot(c.root) {
+			if !campaignJournal(c.root) {
 				return errCryptoControl
 			}
 			if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {
 				return errCryptoControl
 			}
 			control, err := r.paper.LoadCryptoReplayControl()
-			if err != nil || !control.Initialized || control.AccountID != a.Account {
+			if err != nil || !a.campaignControl(control, c.now()) {
 				return errCryptoControl
 			}
 			// At expiry this check validates custody only. It cannot
@@ -228,9 +259,11 @@ func (c cryptoShadowCommand) watchCampaign(ctx context.Context, r cryptoRunner,
 		return errCryptoControl
 	}
 	err = r.paper.WithPaperRunnerLock(func() error {
+		if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {
+			return errCryptoControl
+		}
 		control, err := r.readyControl()
-		if err != nil || control.AccountID != a.Account || control.UpdatedAt.After(c.now()) ||
-			control.UpdatedAt.Before(a.From) || control.HighWaterEquityUSD != a.equity() || control.DayStartEquityUSD != a.equity() {
+		if err != nil || !a.campaignControl(control, c.now()) {
 			return errCryptoControl
 		}
 		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
