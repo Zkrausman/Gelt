@@ -129,8 +129,13 @@ it('prefers the durable emergency veto to delayed or in-flight start, even acros
   }
   const delayed = fixture();
   delayed.control.request('start', run);
-  delayed.at(from + START_LEAD + 5001);
+  delayed.at(from + START_LEAD + 5000);
   expect(() => delayed.control.claimStart()).toThrow();
+  const boundary = fixture();
+  boundary.at(from + START_CUTOFF - 1);
+  boundary.control.request('start', run);
+  boundary.at(from + START_CUTOFF);
+  expect(() => boundary.control.claimStart()).toThrow();
   replacePrivate(join(delayed.dir, 'stop.request'), 'broken');
   expect(delayed.control.stopRequested()).toBe(true);
   expect(delayed.control.status().phase).toBe('unconfirmed');
@@ -263,7 +268,7 @@ it('enforces named authenticated observer-only HTTP and serializes concurrent cl
       expect((await call('observer/start', body, extra)).code).toBe(403);
     }
     expect((await call('observer/start', body, {}, 'GET')).code).toBe(405);
-    expect((await call('observer/start', 'x'.repeat(129))).code).toBe(400);
+    expect((await call('observer/start', 'x'.repeat(257))).code).toBe(400);
     expect((await call('observer/start', body.replace('}', ',"run":"' + run + '"}'))).code).toBe(400);
     expect((await call('observer/start', JSON.stringify({ run, shell: true }))).code).toBe(409);
     expect((await call('observer/status', '{}')).valid).toBe(true);
@@ -403,4 +408,28 @@ it('blocks unverified monthly receipt times and closes Start with watch startup 
   f.at(from + START_CUTOFF);
   expect(f.control.status().phase).toBe('blocked');
   expect(() => f.control.request('start', run)).toThrow();
+});
+
+it('never exposes an incomplete stop and never replaces a prior veto', () => {
+  const f = fixture();
+  const target = join(f.dir, 'stop.request');
+  const original = fsMutable.writeFileSync;
+  let sawIncomplete = false;
+  const spy = vi.spyOn(fsMutable, 'writeFileSync').mockImplementation((...args) => {
+    if (existsSync(target) && statSync(target).size === 0) sawIncomplete = true;
+    return original(...args);
+  });
+  syncBuiltinESMExports();
+  try { f.control.request('stop', run); }
+  finally { spy.mockRestore(); syncBuiltinESMExports(); }
+  expect(sawIncomplete).toBe(false);
+  const first = readPrivate(target);
+  f.at(from + 124000);
+  f.control.request('stop', run);
+  expect(first.equals(readPrivate(target))).toBe(true);
+  expect(f.control.stopRequested()).toBe(true);
+  const other = fixture();
+  writePrivateNew(join(other.dir, 'stop.request.pending'), '');
+  expect(other.control.stopRequested()).toBe(true);
+  expect(() => other.control.request('start', run)).toThrow();
 });

@@ -44,7 +44,11 @@ func invoke(ctx context.Context, cred *syscall.Credential, program string, args 
 	var b boundedBuffer
 	cmd.Stdout = &b
 	cmd.Stderr = io.Discard
-	if cmd.Run() != nil || ctx.Err() != nil {
+	if err := cmd.Run(); err != nil || ctx.Err() != nil {
+		var exit *exec.ExitError
+		if program == operatorPath && ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 3 {
+			return nil, errInFlight
+		}
 		return nil, errEvidence
 	}
 	return b.data.Bytes(), nil
@@ -80,6 +84,9 @@ func (h *host) inspect(ctx context.Context, state string) (inspection, error) {
 		return v, errEvidence
 	}
 	raw, err := invoke(ctx, &syscall.Credential{Uid: h.m.Service, Gid: h.m.ServiceGroup}, operatorPath, "--read-only", state)
+	if err == errInFlight && state == active {
+		return inspection{}, errInFlight
+	}
 	if err != nil || !canonical(raw, &v) || v.State != state || v.Approval != h.m.Approval || !validSHA(v.Permit) {
 		return inspection{}, errEvidence
 	}
@@ -161,15 +168,22 @@ func (v units) idle() bool { return v.timer.idle() && v.job.idle() && v.watch.id
 
 func validInvocation(s string) bool { return invocation.MatchString(s) && s != strings.Repeat("0", 32) }
 
-func (v units) live() bool {
+func (v units) watching() bool {
 	pid, err := strconv.ParseUint(v.watch["MainPID"], 10, 31)
 	return err == nil && pid > 1 && v.watch["ActiveState"] == active && v.watch["SubState"] == "running" &&
 		v.watch["ControlGroup"] == "/system.slice/"+watch && validInvocation(v.watch["InvocationID"]) &&
 		v.timer["ActiveState"] == active && validInvocation(v.timer["InvocationID"]) &&
-		v.watch["Job"] == "" && v.timer["Job"] == "" && v.watch["Result"] == "success" && v.timer["Result"] == "success" &&
-		((v.job.idle() && v.timer["SubState"] == "waiting") ||
-			(v.job["ActiveState"] == "activating" && v.job["SubState"] == "start" &&
-				v.job["ControlGroup"] == "/system.slice/"+service && v.timer["SubState"] == "running"))
+		v.watch["Job"] == "" && v.timer["Job"] == "" && v.watch["Result"] == "success" && v.timer["Result"] == "success"
+}
+
+func (v units) reading() bool {
+	return v.job["ActiveState"] == "activating" && v.job["SubState"] == "start" &&
+		v.job["ControlGroup"] == "/system.slice/"+service && v.job["Result"] == "success" && validInvocation(v.job["InvocationID"])
+}
+
+func (v units) live() bool {
+	return v.watching() && ((v.job.idle() && v.timer["SubState"] == "waiting") ||
+		(v.reading() && v.timer["SubState"] == "running"))
 }
 
 func (v units) ready(first time.Time) bool {

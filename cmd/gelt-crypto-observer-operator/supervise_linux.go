@@ -16,6 +16,7 @@ const (
 // The UI has file intents, never a manager handle or a subprocess endpoint.
 type manager interface {
 	healthy() bool
+	trusted() bool
 	report(snapshot) error
 	show(context.Context) (units, error)
 	inspect(context.Context, string) (inspection, error)
@@ -33,7 +34,7 @@ type supervisor struct {
 	pause           func(context.Context, time.Duration)
 	began, previous time.Time
 	first, until    time.Time
-	claimed         intent
+	claimed         signedStart
 	prior           inspection
 	last            units
 	owned           bool
@@ -49,7 +50,7 @@ func (s *supervisor) withinClock() bool {
 }
 
 func (s *supervisor) intact() bool {
-	return s.withinClock() && s.machine.healthy()
+	return s.supervised() == nil
 }
 
 func (s *supervisor) publish(state string, data *projection, p *proof) error {
@@ -95,14 +96,14 @@ func (s *supervisor) accept(v inspection, state string) bool {
 }
 
 func (s *supervisor) noVeto() bool {
-	stop, err := s.intent("stop.request")
+	stop, err := s.stop()
 	marked, e := s.marker()
 	return err == nil && stop == nil && e == nil && !marked
 }
 
 func (s *supervisor) open() bool {
 	t := s.now()
-	return t.UnixMilli() >= s.m.Checked && t.Before(s.first.Add(-launchMargin))
+	return t.UnixMilli() >= s.m.Checked && t.UnixMilli() < s.m.From+startCutoff && t.Before(s.first.Add(-launchMargin))
 }
 
 func (s *supervisor) verifyReady(ctx context.Context) bool {
@@ -122,10 +123,10 @@ func (s *supervisor) verifyReady(ctx context.Context) bool {
 }
 
 func (s *supervisor) validClaim() bool {
-	now := s.now().UnixMilli()
 	i, err := s.start()
-	return err == nil && i != nil && *i == s.claimed && i.Issued <= now && now-i.Issued <= 5000 &&
-		s.noVeto() && s.open()
+	now := s.now().UnixMilli()
+	return err == nil && i != nil && *i == s.claimed && i.Issued <= now && now < i.Expires &&
+		s.noVeto() && s.open() && s.now().UnixMilli() < i.Expires
 }
 
 func (s *supervisor) arm(ctx context.Context) error {
@@ -140,7 +141,7 @@ func (s *supervisor) arm(ctx context.Context) error {
 	// This durable tombstone precedes any displayed readiness. A process
 	// crash, expired opportunity or ambiguous start permanently consumes it.
 	if !missing(s.path(outputDir+"/snapshot.json")) || !missing(s.path(outputDir+"/start.claimed")) ||
-		s.put("armed", s.m.window, false) != nil {
+		s.put("armed", armedCampaign{s.m.window, s.m.Signer}, false) != nil {
 		return errEvidence
 	}
 	s.owned = true
@@ -176,7 +177,7 @@ func (s *supervisor) confirm(ctx context.Context) error {
 	// Start is asynchronous so a pending watch cannot block the veto poll.
 	limit := s.now().Add(21 * time.Second)
 	for ctx.Err() == nil && s.now().Before(limit) && s.now().Before(s.first) {
-		if !s.noVeto() || !s.intact() {
+		if !s.noVeto() || !s.intact() || !s.bound(s.claimed) {
 			return errEvidence
 		}
 		v, err := s.machine.show(ctx)
@@ -192,44 +193,132 @@ func (s *supervisor) confirm(ctx context.Context) error {
 	return errEvidence
 }
 
-func (s *supervisor) observe(ctx context.Context) error {
-	if !s.intact() {
-		return errEvidence
+// A manager query is not atomic across units. Tolerate only the two
+// waiting/running edges of the scheduled one-shot. Never refresh a receipt
+// on a mixed sample, a held read lease, or a transition between samples.
+func (s *supervisor) scheduled(t time.Time) bool {
+	return !t.Before(s.first) && t.Sub(s.first)%(5*time.Minute) < 96*time.Second
+}
+
+func (s *supervisor) nearEdge() bool {
+	now := s.now()
+	if s.until.Sub(now) <= 7*time.Second {
+		return true
 	}
+	phase := (now.Sub(s.first) + 5*time.Minute) % (5 * time.Minute)
+	return phase < 4*time.Second || phase >= 296*time.Second
+}
+
+func (s *supervisor) sample(ctx context.Context) (units, bool, error) {
 	v, err := s.machine.show(ctx)
-	if err != nil || !v.live() || !v.same(s.last) {
+	if err != nil || !v.same(s.last) || !v.watching() {
+		return units{}, false, errEvidence
+	}
+	if v.live() {
+		if v.reading() && !s.scheduled(s.now()) {
+			return units{}, false, errEvidence
+		}
+		return v, false, nil
+	}
+	edge := (v.timer["SubState"] == "waiting" && v.reading()) || (v.timer["SubState"] == "running" && v.job.idle())
+	if !s.scheduled(s.now()) || !edge {
+		return units{}, false, errEvidence
+	}
+	stable, err := s.machine.show(ctx)
+	if err != nil || !stable.same(v) || !stable.live() {
+		return units{}, false, errEvidence
+	}
+	return stable, true, nil
+}
+
+func (s *supervisor) supervised() error {
+	if !s.withinClock() || !s.machine.trusted() {
 		return errEvidence
 	}
-	s.last = v
-	// Never manufacture a new as-of time while a read is in progress.
-	if !v.job.idle() {
+	if !s.machine.healthy() {
+		return errDetached
+	}
+	return nil
+}
+
+func (s *supervisor) observe(ctx context.Context) error {
+	if err := s.supervised(); err != nil {
+		return err
+	}
+	if s.nearEdge() {
 		return nil
 	}
-	// Avoid racing the timer into the account-pending part of a new read.
-	// Leave the prior snapshot at its original age until the service is idle.
-	next := s.first
-	if now := s.now(); !now.Before(next) {
-		next = next.Add((now.Sub(next)/(5*time.Minute) + 1) * 5 * time.Minute)
-	}
-	if next.Sub(s.now()) < 3*time.Second {
-		return nil
-	}
-	data, err := s.machine.inspect(ctx, active)
+	v, moved, err := s.sample(ctx)
 	if err != nil {
 		return errEvidence
 	}
-	after, err := s.machine.show(ctx)
-	if err != nil || !after.live() || !after.same(v) {
+	s.last = v
+	if moved || !v.job.idle() || s.nearEdge() {
+		return nil
+	}
+	data, inspectErr := s.machine.inspect(ctx, active)
+	if inspectErr != nil && inspectErr != errInFlight {
+		return errEvidence
+	}
+	after, moved, err := s.sample(ctx)
+	if err != nil {
 		return errEvidence
 	}
 	s.last = after
-	if !after.job.idle() || after.job["ExecMainStartTimestampMonotonic"] != v.job["ExecMainStartTimestampMonotonic"] {
+	if inspectErr == errInFlight {
+		if !after.reading() || !s.scheduled(s.now()) {
+			return errEvidence
+		}
 		return nil
 	}
-	if !s.accept(data, active) || !s.intact() || !s.noVeto() || !s.now().Before(s.until) {
+	if !s.accept(data, active) {
 		return errEvidence
 	}
+	if err := s.supervised(); err != nil {
+		return err
+	}
+	if moved || !after.job.idle() || after.job["ExecMainStartTimestampMonotonic"] != v.job["ExecMainStartTimestampMonotonic"] ||
+		!s.noVeto() || !s.now().Before(s.until) {
+		return nil
+	}
 	return s.publish(active, &data.Data, nil)
+}
+
+const publishing = "publishing"
+
+func (s *supervisor) monitor(ctx context.Context) (string, time.Time, bool) {
+	var next time.Time
+	for {
+		stop, err := s.stop()
+		marked, e := s.marker()
+		now := s.now()
+		if (err != nil && err != errPublishing) || e != nil || !s.withinClock() || !s.bound(s.claimed) ||
+			(stop != nil && (stop.Issued < s.claimed.Issued || stop.Issued > now.UnixMilli())) {
+			return "", now, true
+		}
+		if err == errPublishing {
+			return publishing, now, false
+		}
+		if stop != nil && stop.Issued < s.m.Until {
+			return emergency, time.UnixMilli(stop.Issued), false
+		}
+		if !now.Before(s.until) {
+			return expiry, s.until, false
+		}
+		if marked || ctx.Err() != nil || !s.machine.healthy() {
+			return "", now, false
+		}
+		if !now.Before(next) {
+			if err := s.observe(ctx); err != nil {
+				// Lost evidence stays lost even if a legitimate veto or expiry
+				// occurred inside the same manager or ledger query.
+				return "", now, err != errDetached
+			}
+			next = s.now().Add(refresh)
+			continue
+		}
+		s.pause(ctx, poll)
+	}
 }
 
 func (s *supervisor) run(ctx context.Context) error {
@@ -237,60 +326,24 @@ func (s *supervisor) run(ctx context.Context) error {
 	s.previous = s.began
 	s.first = time.UnixMilli(s.m.From).Add(150 * time.Second)
 	s.until = time.UnixMilli(s.m.Until)
-	if s.arm(ctx) != nil || ctx.Err() != nil || !s.validClaim() {
+	if s.arm(ctx) != nil || ctx.Err() != nil || !s.bound(s.claimed) || !s.validClaim() {
 		return errEvidence
 	}
 	// After this boundary even a failed manager call can have scheduled work.
 	// Never replay. Preserve direct terminal rollback independently of this UI.
-	var cause string
-	var at time.Time
-	var unsafe bool
-	if s.machine.launch(ctx) == nil && s.confirm(ctx) == nil {
-		var next time.Time
-		for {
-			now := s.now()
-			stop, err := s.intent("stop.request")
-			marked, e := s.marker()
-			if err != nil || e != nil || !s.withinClock() {
-				unsafe = true
-				break
-			}
-			if stop != nil && stop.Issued < s.m.Until {
-				if stop.Issued < s.claimed.Issued || stop.Issued > now.UnixMilli() {
-					unsafe = true
-					break
-				}
-				cause, at = emergency, time.UnixMilli(stop.Issued)
-				break
-			}
-			if !now.Before(s.until) {
-				cause, at = expiry, s.until
-				break
-			}
-			if marked || ctx.Err() != nil {
-				break
-			}
-			if !now.Before(next) {
-				if s.observe(ctx) != nil {
-					// An ordinary stop or expiry may race the read-only sampling pass.
-					// Reclassify once using the original deadline. Never issue a new start.
-					stop, err = s.intent("stop.request")
-					if err == nil && stop != nil && stop.Issued >= s.claimed.Issued && stop.Issued < s.m.Until && stop.Issued <= s.now().UnixMilli() {
-						cause, at = emergency, time.UnixMilli(stop.Issued)
-					} else if err == nil && !s.now().Before(s.until) {
-						cause, at = expiry, s.until
-					} else {
-						unsafe = true
-					}
-					break
-				}
-				next = s.now().Add(refresh)
-			}
-			s.pause(ctx, poll)
-		}
+	at := s.now()
+	if s.machine.launch(ctx) != nil || s.confirm(ctx) != nil {
+		return s.drain("", at, false)
 	}
-	if at.IsZero() {
-		at = s.now()
+	cause, at, unsafe := s.monitor(ctx)
+	// A failure must not restart a concurrent veto or expiry deadline.
+	if cause == "" {
+		if i, err := s.stop(); err == nil && i != nil && i.Issued < at.UnixMilli() {
+			at = time.UnixMilli(i.Issued)
+		}
+		if at.After(s.until) {
+			at = s.until
+		}
 	}
 	return s.drain(cause, at, unsafe)
 }
@@ -325,7 +378,7 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 		_ = s.machine.force(forceCtx)
 	}
 	marked, err := s.marker()
-	unsafe = unsafe || err != nil || !s.intact()
+	unsafe = unsafe || err != nil || !s.machine.trusted() || !s.bound(s.claimed)
 	if !marked && reason != expiry {
 		if s.machine.veto(ctx, unsafe) != nil {
 			escalate()
@@ -369,6 +422,20 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 }
 
 func (s *supervisor) complete(ctx context.Context, reason string, at time.Time, expired func() bool) error {
+	stop, err := s.stop()
+	if err != nil || !s.bound(s.claimed) || (stop != nil && (stop.Issued < s.claimed.Issued || stop.Issued > s.now().UnixMilli())) {
+		return errEvidence
+	}
+	if reason == publishing {
+		if stop == nil || stop.Issued > at.UnixMilli() || stop.Issued >= s.m.Until {
+			return errEvidence
+		}
+		reason, at = emergency, time.UnixMilli(stop.Issued)
+	}
+	if (reason == emergency && (stop == nil || stop.Issued != at.UnixMilli())) ||
+		(reason == expiry && stop != nil && stop.Issued < s.m.Until) {
+		return errEvidence
+	}
 	data, err := s.machine.inspect(ctx, terminal)
 	if err != nil || !s.accept(data, terminal) || data.At < at.UnixMilli() ||
 		!s.machine.journal(ctx, s.last.watch["InvocationID"], at.UnixMilli()) {
@@ -377,7 +444,7 @@ func (s *supervisor) complete(ctx context.Context, reason string, at time.Time, 
 	last, err := s.machine.show(ctx)
 	marked, e := s.marker()
 	if err != nil || e != nil || marked != (reason == emergency) || !last.ended(s.last) || !s.machine.empty() ||
-		!s.intact() || expired() {
+		!s.intact() || !s.bound(s.claimed) || expired() {
 		return errEvidence
 	}
 	verified := s.now()

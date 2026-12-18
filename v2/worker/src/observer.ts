@@ -2,9 +2,10 @@ import { lstatSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { opaque } from './connection-contract.js';
-import { privateDirectory, publishPrivateIntent, readPrivate, writePrivateNew } from './private-files.js';
+import { privateDirectory, publishPrivateIntent, publishPrivateStop, readPrivate, writePrivateNew } from './private-files.js';
 import { budget, clearLocal, LOCAL_LIMIT, observerResponse, SNAPSHOT_TTL, FIRST_TICK, START_CUTOFF,
   utcMonth, validWindow, windowFields, type ObserverStatus } from './observer-contract.js';
+import { signedStart, verifyStart, type SignedStart } from './observer-auth.js';
 import { readPublication } from './observer-publication.js';
 import { acceptedPair, AUTHORITY, RELEASE } from './observer-receipt.js';
 
@@ -59,12 +60,28 @@ export class ObserverControl {
     return candidate.run === w.run && candidate.from === w.from && candidate.until === w.until;
   }
 
+  private approvedStart(input: unknown) {
+    const authority = z.object({ ...windowFields, start_public_key: z.string() }).strict()
+      .parse(decode(readPublication(this.root, 'armed')));
+    const record = signedStart.parse(input);
+    if (!this.matches(authority) || !this.matches(record)) throw new Error('wrong campaign');
+    return verifyStart(record, authority.start_public_key);
+  }
+
   private read(name: 'start.request' | 'start.request.pending' | 'start.request.committed' | 'start.claimed' | 'stop.request') {
     this.checkDirectory();
+    if (name === 'stop.request') {
+      try {
+        lstatSync(join(this.root, 'stop.request.pending'));
+        throw new Error('publishing stop');
+      } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    }
     try {
       const raw = name === 'start.claimed' && this.source === 'paper' ?
         readPublication(this.root, name) : readPrivate(join(this.root, name), 256, true);
-      const value = request.parse(decode(raw));
+      const value = this.source === 'paper' && name !== 'stop.request'
+        ? this.approvedStart(decode(raw)) : request.parse(decode(raw));
+      if (JSON.stringify(value) !== raw.toString()) throw new Error('noncanonical intent');
       if (!this.matches(value) || (name !== 'stop.request' &&
           (value.issued < value.from || value.issued >= value.from + START_CUTOFF))) throw new Error('request binding');
       return value;
@@ -93,10 +110,10 @@ export class ObserverControl {
       : readPrivate(join(this.root, 'snapshot.json'), 16384, true)));
     const start = this.read('start.request'), claimed = this.read('start.claimed'), stop = this.read('stop.request');
     const committed = this.read('start.request.committed');
-    if (this.read('start.request.pending') || committed?.issued !== start?.issued) throw new Error('unpublished intent');
+    if (this.read('start.request.pending') || JSON.stringify(committed) !== JSON.stringify(start)) throw new Error('unpublished intent');
     const now = this.clock();
-    if (!this.matches(f) || f.source !== this.source || f.asOf > now ||
-        (claimed && claimed.issued !== start?.issued)) throw new Error('snapshot binding');
+    if (!this.matches(f) || f.source !== this.source || f.asOf > now || (stop && stop.issued > now) ||
+        (claimed && JSON.stringify(claimed) !== JSON.stringify(start))) throw new Error('snapshot binding');
     const verified = proof.safeParse(f.stop);
     // Bound raw admission nanoseconds before converting times for the screen.
     const cutoff = verified.success && f.state === 'terminal' ? Math.min(f.asOf, verified.data.verifiedAt) : f.asOf;
@@ -142,7 +159,7 @@ export class ObserverControl {
     return result;
   }
 
-  request(action: 'start' | 'stop', run: string) {
+  request(action: 'start' | 'stop', run: string, signed?: SignedStart) {
     if (run !== this.window.run) throw new Error('wrong campaign');
     const file = action === 'start' ? 'start.request' : 'stop.request';
     if (this.read(file)) return this.status();
@@ -158,9 +175,14 @@ export class ObserverControl {
     if (action === 'start' && (issued < from || issued >= from + START_CUTOFF)) throw new Error('closed window');
     this.checkDirectory();
     try {
-      const bytes = JSON.stringify({ run, from, until, issued });
+      let bytes = JSON.stringify({ run, from, until, issued });
+      if (action === 'start' && this.source === 'paper') {
+        const record = this.approvedStart(signed);
+        if (record.issued > issued || record.expires <= this.clock()) throw new Error('expired start');
+        bytes = JSON.stringify(record);
+      }
       if (action === 'start') publishPrivateIntent(join(this.root, file), bytes);
-      else writePrivateNew(join(this.root, file), bytes, true);
+      else publishPrivateStop(join(this.root, file), bytes);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || !this.read(file)) throw e;
     }
@@ -172,10 +194,10 @@ export class ObserverControl {
   claimStart() {
     if (this.source !== 'fixture') throw new Error('operator required');
     const intent = this.read('start.request');
-    if (!intent || this.status().phase !== 'starting' || this.clock() - intent.issued > 5000) throw new Error('not armed');
+    if (!intent || this.status().phase !== 'starting' || this.clock() >= Math.min(intent.issued + 5000, intent.from + START_CUTOFF)) throw new Error('not armed');
     this.checkDirectory();
     writePrivateNew(join(this.root, 'start.claimed'), JSON.stringify(intent), true);
-    if (this.status().phase !== 'starting' || this.clock() - intent.issued > 5000) throw new Error('claim uncertain');
+    if (this.status().phase !== 'starting' || this.clock() >= Math.min(intent.issued + 5000, intent.from + START_CUTOFF)) throw new Error('claim uncertain');
     return this.window.run;
   }
 

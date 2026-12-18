@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -48,9 +52,40 @@ func fixtureApproval() approval {
 		Month: "2026-12", Evidence: strings.Repeat("e", 64), Supervised: true, Free: true, Exclusive: true, Clear: true, Prior: 3135, External: "unknown",
 	}
 }
+func syntheticSigner(c string) ed25519.PrivateKey {
+	seed := sha256.Sum256([]byte("gelt-observer-session/v1\n" + strings.Repeat(c, 43)))
+	return ed25519.NewKeyFromSeed(seed[:])
+}
+
+func (f *mockManager) signed(i intent) []byte {
+	g := grant{i, min(i.Issued+5000, i.From+startCutoff)}
+	key, prefix := syntheticSigner("b"), startContext
+	switch f.fault {
+	case "unsigned":
+		return encoded(f.t, i)
+	case "other-owner":
+		key = syntheticSigner("a")
+	case "operation":
+		prefix = "gelt-observer-stop/v1\n"
+	case "session-expired":
+		g.Expires = i.Issued + 1
+	}
+	sig := ed25519.Sign(key, append([]byte(prefix), encoded(f.t, g)...))
+	switch f.fault {
+	case "signature":
+		sig[30] ^= 1
+	case "changed-issue":
+		g.Issued++
+	case "changed-window":
+		g.From += 300000
+		g.Until += 300000
+	}
+	return encoded(f.t, signedStart{g, base64.RawURLEncoding.EncodeToString(sig)})
+}
+
 func fixtureMandate(t *testing.T, a approval) mandate {
 	return mandate{Version: "gelt-observer-operator/v1", window: window{strings.Repeat("x", 43), a.From.UnixMilli(), a.Until.UnixMilli()},
-		Owner: 1001, Group: 1001, Service: 1002, ServiceGroup: 1002, Operator: strings.Repeat("f", 64),
+		Owner: 1001, Group: 1001, Service: 1002, ServiceGroup: 1002, Operator: strings.Repeat("f", 64), Signer: hex.EncodeToString(syntheticSigner("b").Public().(ed25519.PublicKey)),
 		Observer: a.Binary, Approval: digest(encoded(t, a)), Evidence: a.Evidence, Checked: a.From.UnixMilli(), Local: usage{1, 3135, 0},
 		Gates: gates{true, true, true, true, true, true, true, true, true}}
 }
@@ -91,7 +126,11 @@ func (f *mockManager) report(s snapshot) error {
 }
 
 func (f *mockManager) post(name string, i intent) {
-	write(f.t, f.c.path(inboxDir+"/"+name), encoded(f.t, i), 0600)
+	b := encoded(f.t, i)
+	if strings.HasPrefix(name, "start.") {
+		b = f.signed(i)
+	}
+	write(f.t, f.c.path(inboxDir+"/"+name), b, 0600)
 }
 func (f *mockManager) advance(ctx context.Context, d time.Duration) {
 	f.at = f.at.Add(d)
@@ -104,6 +143,11 @@ func (f *mockManager) advance(ctx context.Context, d time.Duration) {
 		switch f.fault {
 		case "wrong-run":
 			i.Run = strings.Repeat("z", 43)
+		case "equal-cutoff":
+			f.at = time.UnixMilli(i.From + 125000)
+			i.Issued = f.at.UnixMilli()
+		case "equal-expiry":
+			i.Issued -= 5000
 		case "stale":
 			i.Issued -= 5001
 		case "future":
@@ -170,6 +214,7 @@ func lifecycle(name string, on bool) unit {
 	return u
 }
 
+func (f *mockManager) trusted() bool { return f.fault != "bad-gates" }
 func (f *mockManager) healthy() bool {
 	return f.fault != "bad-gates" && (f.fault != "lost-supervision" || f.inspections < 3)
 }
@@ -208,6 +253,9 @@ func (f *mockManager) show(context.Context) (units, error) {
 }
 func (f *mockManager) inspect(_ context.Context, state string) (inspection, error) {
 	f.inspections++
+	if f.inspections == 2 && (f.fault == "session-expired" || f.fault == "equal-consume") {
+		f.at = f.at.Add(time.Millisecond)
+	}
 	if f.fault == "incomplete" || f.fault == "latch" && state == terminal {
 		return inspection{}, errEvidence
 	}
@@ -341,5 +389,217 @@ func TestInvalidAndChangedEffectiveUnits(t *testing.T) {
 		if _, err := parseUnits([]byte(strings.Replace(wire, pair[0], pair[1], 1))); err == nil {
 			t.Fatalf("accepted invalid %s", pair[0])
 		}
+	}
+}
+
+func TestUntrustedStartNeverLaunches(t *testing.T) {
+	for _, fault := range []string{"unsigned", "other-owner", "operation", "signature", "changed-issue", "changed-window", "equal-expiry", "equal-cutoff", "equal-consume", "session-expired"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			if fault == "equal-consume" {
+				sim.at = time.UnixMilli(op.m.From + 124749)
+			}
+			if op.run(t.Context()) == nil || sim.starts != 0 || !missing(op.path(outputDir+"/start.claimed")) {
+				t.Fatal("unauthenticated or expired request reached the timer")
+			}
+		})
+	}
+}
+func TestReaderWaitsForRealStartPublication(t *testing.T) {
+	op, sim := testOperator(t, emergency)
+	x := intent{op.m.window, sim.at.UnixMilli()}
+	write(t, op.path(inboxDir+"/start.request"), nil, 0600)
+	for _, pending := range []bool{false, true} {
+		if pending {
+			sim.post("start.request", x)
+			write(t, op.path(inboxDir+"/start.request.pending"), nil, 0600)
+		}
+		if got, err := op.start(); err != nil || got != nil {
+			t.Fatal("partial publication is neither committed nor malformed")
+		}
+	}
+	must(t, os.Remove(op.path(inboxDir+"/start.request.pending")))
+	x.Issued = op.m.From + 125000
+	sim.post("start.request", x)
+	sim.post("start.request.committed", x)
+	if got, _ := op.start(); got != nil {
+		t.Fatal("Go accepted a request beyond the browser cutoff")
+	}
+}
+
+type raced struct {
+	*mockManager
+	faultAt       int
+	queries       int
+	overlap, once bool
+}
+
+func (r *raced) show(ctx context.Context) (units, error) {
+	if r.starts != 0 && !r.stopped {
+		r.queries++
+		if r.faultAt == r.queries {
+			switch r.fault {
+			case "lost-query-stop":
+				r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
+				return units{}, errEvidence
+			case "lost-query-expiry":
+				r.at = time.UnixMilli(r.c.m.Until)
+				return units{}, errEvidence
+			case "mixed-read":
+				v, err := r.mockManager.show(ctx)
+				v.timer["SubState"] = "running"
+				return v, err
+			}
+		}
+	}
+	v, err := r.mockManager.show(ctx)
+	if r.overlap {
+		v.timer["SubState"] = "running"
+		v.job["ActiveState"] = "activating"
+		v.job["SubState"] = "start"
+		v.job["ControlGroup"] = "/system.slice/" + service
+		v.job["ExecMainStartTimestampMonotonic"] = "123"
+		v.job["InvocationID"] = strings.Repeat("e", 32)
+	}
+	return v, err
+}
+func (r *raced) inspect(ctx context.Context, state string) (inspection, error) {
+	if state == active {
+		switch r.fault {
+		case "tick-coalescing":
+			return inspection{}, errEvidence
+		case "leased", "wrong-phase", "damaged":
+			r.overlap = true
+			if r.fault == "damaged" {
+				return inspection{}, errEvidence
+			}
+			return inspection{}, errInFlight
+		case "no-job":
+			return inspection{}, errInFlight
+		case "veto-sampling":
+			r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
+		}
+	}
+	return r.mockManager.inspect(ctx, state)
+}
+func (r *raced) advance(ctx context.Context, d time.Duration) {
+	if r.starts == 1 && !r.stopped && !r.once {
+		r.once = true
+		switch r.fault {
+		case "pending-stop", "interrupted-stop":
+			r.post("stop.request.pending", intent{r.c.m.window, r.at.UnixMilli()})
+			return
+		case "replace-commit":
+			name := r.c.path(inboxDir + "/start.request.committed")
+			raw := r.signed(intent{r.c.m.window, r.at.UnixMilli()})
+			must(r.t, os.Rename(name, name+".old"))
+			write(r.t, name, raw, 0600)
+			return
+		case "future-expiry-veto":
+			r.post("stop.request", intent{r.c.m.window, r.c.m.Until})
+			return
+		case "claim-removed":
+			must(r.t, os.Remove(r.c.path(outputDir+"/start.claimed")))
+			return
+		case "commit-removed":
+			must(r.t, os.Remove(r.c.path(inboxDir+"/start.request.committed")))
+			return
+		}
+	}
+	r.mockManager.advance(ctx, d)
+}
+func TestLossDuringStopIsSticky(t *testing.T) {
+	for _, fault := range []string{"lost-query-stop", "lost-query-expiry", "future-expiry-veto", "claim-removed", "commit-removed", "replace-commit", "lost-supervision", "changed-file"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim, faultAt: 2}
+			op.machine = r
+			op.pause = r.advance
+			if op.run(t.Context()) == nil {
+				t.Fatal("ambiguous shutdown converted into success")
+			}
+			if strings.HasPrefix(fault, "lost-query") && sim.forced != 1 {
+				t.Fatal("lost manager did not trigger fallback")
+			}
+			if fault == "lost-supervision" && missing(op.path(stopDir+"/STOP")) {
+				t.Fatal("intact custody needs ordinary halt")
+			}
+			if fault == "changed-file" && missing(op.path(stopDir+"/STOP_ONLY")) {
+				t.Fatal("untrusted state may not latch")
+			}
+		})
+	}
+}
+
+func TestTickCoalescingIsNotControlLoss(t *testing.T) {
+	for _, dt := range []time.Duration{-time.Second, 100 * time.Millisecond, 990 * time.Millisecond, 5 * time.Second} {
+		t.Run(dt.String(), func(t *testing.T) {
+			op, sim := testOperator(t, "tick-coalescing")
+			r := &raced{mockManager: sim}
+			if dt > 3*time.Second {
+				r.fault = "mixed-read"
+				r.faultAt = 1
+			}
+			op.machine = r
+			op.first = sampleFrom.Add(150 * time.Second)
+			op.until = sampleFrom.Add(24 * time.Hour)
+			sim.at = op.first.Add(dt)
+			op.previous = sim.at
+			op.began = sim.at
+			sim.starts = 1
+			op.last = units{lifecycle(timer, true), lifecycle(service, false), lifecycle(watch, true)}
+			if op.observe(t.Context()) != nil {
+				t.Fatal("scheduled transition aborted the campaign")
+			}
+			if !missing(op.path(outputDir + "/snapshot.json")) {
+				t.Fatal("transition refreshed the last trusted timestamp")
+			}
+		})
+	}
+}
+
+func TestLeaseMustMatchScheduledJob(t *testing.T) {
+	for _, fault := range []string{"leased", "no-job", "wrong-phase", "damaged"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim}
+			op.machine = r
+			op.first = sampleFrom.Add(150 * time.Second)
+			op.until = sampleFrom.Add(24 * time.Hour)
+			sim.at = op.first.Add(5 * time.Second)
+			if fault == "wrong-phase" {
+				sim.at = op.first.Add(100 * time.Second)
+			}
+			op.previous, op.began = sim.at, sim.at
+			sim.starts = 1
+			op.last = units{lifecycle(timer, true), lifecycle(service, false), lifecycle(watch, true)}
+			if ok := op.observe(t.Context()) == nil; ok != (fault == "leased") || !missing(op.path(outputDir+"/snapshot.json")) {
+				t.Fatal("invalid in-flight classification")
+			}
+		})
+	}
+}
+
+func (r *raced) veto(ctx context.Context, unsafe bool) error {
+	if r.fault == "pending-stop" {
+		name := r.c.path(inboxDir + "/stop.request")
+		must(r.t, os.Link(name+".pending", name))
+		must(r.t, os.Remove(name+".pending"))
+	}
+	return r.mockManager.veto(ctx, unsafe)
+}
+
+func TestBoundStopAtPublication(t *testing.T) {
+	for _, fault := range []string{"pending-stop", "interrupted-stop", "veto-sampling"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim}
+			op.machine, op.pause = r, r.advance
+			err := op.run(t.Context())
+			if (err != nil) != (fault == "interrupted-stop") || sim.markers != 1 || missing(op.path(stopDir+"/STOP")) ||
+				(fault != "interrupted-stop" && sim.forced != 0) {
+				t.Fatal("pending stop must halt but never prove success until fully published")
+			}
+		})
 	}
 }

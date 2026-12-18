@@ -185,9 +185,10 @@ func (f files) pin(name, hash string, binary bool, original stamp) (stamp, error
 
 type custody struct {
 	files
-	m    mandate
-	pins [5]stamp
-	dirs [4]id
+	m         mandate
+	pins      [5]stamp
+	dirs      [4]id
+	claimPins [4]stamp
 }
 
 func (c *custody) check() bool {
@@ -237,22 +238,86 @@ func (c *custody) intent(name string) (*intent, error) {
 	return &i, nil
 }
 
-func (c *custody) start() (*intent, error) {
-	i, err := c.intent("start.request")
-	if err != nil {
+func (c *custody) start() (*signedStart, error) {
+	// The commit rename is the publication point. Never parse either
+	// private staging file while the authorized writer is still syncing.
+	if dir, err := c.directory(inboxDir, c.m.Owner, 0700); err != nil || dir != c.dirs[0] {
 		return nil, errEvidence
 	}
-	committed, e := c.intent("start.request.committed")
-	pending, pe := c.intent("start.request.pending")
-	if e != nil || pe != nil {
-		return nil, errEvidence
-	}
-	// The browser publishes via rename. A partially observed publication
-	// cannot start. Only matching, synced, immutable commitments are eligible.
-	if i == nil || committed == nil || pending != nil {
+	committed, err := readFile(c.path(inboxDir+"/start.request.committed"), c.m.Owner, 0600, 256)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if *committed != *i || i.Issued < c.m.Checked || i.Issued >= c.m.From+150000 {
+	var i signedStart
+	if err != nil || !canonical(committed, &i) || !i.authenticated(c.m) {
+		return nil, errEvidence
+	}
+	raw, err := readFile(c.path(inboxDir+"/start.request"), c.m.Owner, 0600, 256)
+	if err != nil || !bytes.Equal(committed, raw) || !missing(c.path(inboxDir+"/start.request.pending")) {
+		return nil, errEvidence
+	}
+	return &i, nil
+}
+
+func (c *custody) claimFiles() ([4]stamp, error) {
+	var pins [4]stamp
+	if dir, err := c.directory(outputDir, c.admin, 0710); err != nil || dir != c.dirs[1] {
+		return pins, errEvidence
+	}
+	for index, name := range []string{inboxDir + "/start.request", inboxDir + "/start.request.committed", outputDir + "/start.claimed", outputDir + "/armed"} {
+		uid, mode := c.m.Owner, os.FileMode(0600)
+		if index >= 2 {
+			uid, mode = c.admin, 0440
+		}
+		pin, err := attribute(c.path(name), uid, mode, 256)
+		if err != nil {
+			return pins, errEvidence
+		}
+		pins[index] = pin
+	}
+	return pins, nil
+}
+
+func (c *custody) bound(i signedStart) bool {
+	pins, err := c.claimFiles()
+	if err != nil || pins != c.claimPins {
+		return false
+	}
+	current, err := c.start()
+	if err != nil || current == nil || *current != i {
+		return false
+	}
+	original, err := readFile(c.path(outputDir+"/start.claimed"), c.admin, 0440, 256)
+	var claim signedStart
+	if err != nil || !canonical(original, &claim) || claim != i {
+		return false
+	}
+	raw, err := readFile(c.path(outputDir+"/armed"), c.admin, 0440, 256)
+	var w armedCampaign
+	if err != nil || !canonical(raw, &w) || w != (armedCampaign{c.m.window, c.m.Signer}) {
+		return false
+	}
+	end, err := c.claimFiles()
+	return err == nil && end == pins
+}
+
+// Staging ends at unlink of the temporary name. Until then the stop
+// already vetoes launch and requests a normal halt, but proves no time.
+func (c *custody) stop() (*intent, error) {
+	pending := c.path(inboxDir + "/stop.request.pending")
+	if !missing(pending) {
+		return nil, errPublishing
+	}
+	i, err := c.intent("stop.request")
+	if !missing(pending) {
+		return nil, errPublishing
+	}
+	if err != nil {
+		// The reader may have observed two hard links while the writer
+		// removed the staging name. Only a now-complete record is usable.
+		if completed, e := c.intent("stop.request"); e == nil && completed != nil {
+			return completed, nil
+		}
 		return nil, errEvidence
 	}
 	return i, nil
@@ -322,7 +387,7 @@ func (c *custody) put(name string, value any, replace bool) error {
 	return nil
 }
 
-func (c *custody) claim(i intent) error {
+func (c *custody) claim(i signedStart) error {
 	dir, err := os.OpenFile(c.path(inboxDir), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return errEvidence
@@ -332,7 +397,14 @@ func (c *custody) claim(i intent) error {
 	if err != nil || identity(st).id != c.dirs[0] || dir.Sync() != nil {
 		return errEvidence
 	}
-	return c.put("start.claimed", i, false)
+	if c.put("start.claimed", i, false) != nil {
+		return errEvidence
+	}
+	c.claimPins, err = c.claimFiles()
+	if err != nil || !c.bound(i) {
+		return errEvidence
+	}
+	return nil
 }
 
 func (h *host) report(s snapshot) error {

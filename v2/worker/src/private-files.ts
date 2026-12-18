@@ -72,6 +72,16 @@ export function publishPrivateIntent(path: string, value: string) {
   writePrivateNew(path + '.pending', value, true);
   fs.renameSync(path + '.pending', path + '.committed');
 }
+// A pending stop is already a veto. Publish the fully synced record with
+// link(2) no-replace semantics, then remove only the staging name. Readers
+// must never use a pending or multiply-linked intent as a successful proof.
+export function publishPrivateStop(path: string, value: string) {
+  const staging = path + '.pending';
+  writePrivateNew(staging, value, true);
+  fs.linkSync(staging, path);
+  fs.unlinkSync(staging);
+  syncDirectory(dirname(path), true);
+}
 export function replacePrivate(path: string, value: string | Buffer) {
   if (process.platform === 'win32') { windowsStorage('replace', path, Buffer.from(value)); return; }
   privateDirectory(dirname(path));

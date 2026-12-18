@@ -2616,7 +2616,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/service.ts",
-      "sha256": "408222be536fafcd7379258878a2ab90232ca986f625b4318e1e44ebd90bb311",
+      "sha256": "ec2e32a8094a8d6690eff86756d8b6bd07c5427fb2008bc89e8fdb25a2a63d86",
       "reason": "ZAR-219 private worker named Pi fixture prepare/review/invalidate operations with existing secret/loopback/session checks"
     },
     {
@@ -2688,7 +2688,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/connection-bff.test.ts",
-      "sha256": "7b08494cc65d56ed4cad0830a6443a6bbfe682121dc8872ffc33e835d2e69c4d",
+      "sha256": "3b5ef1a3ca8453994975f591c2d5a698ede8947882560b712deb49d418cc66b1",
       "reason": "ZAR-219 BFF authorization, strict fixture DTO and actual loopback worker round-trip regression tests"
     },
     {
@@ -2696,7 +2696,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "web/lib/connection-bff.ts",
-      "sha256": "b24b097c93780a7b72ae71c63abad1ad419cd9022185dbe1fb833416fa41375e",
+      "sha256": "1c54af41bf4ec14fdf0b5518f920b699fbca6617f0b5c8ec4491204bfbbb5111",
       "reason": "G03 retained terminal shell and protected read-only recorded fixture view"
     },
     {
@@ -2736,7 +2736,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/private-files.ts",
-      "sha256": "2c4bf18a81b868a6e84915803510f1d35850def791d4d7b5ac77e4085117541c",
+      "sha256": "cbd7ae0b8fac3c464efaa02e64d1c3b7be5dd1c21bd5bd3e235c39637550dee3",
       "reason": "Preserved shared foundations with an explicit opt-in nonblocking file-validation path for observed evidence; legacy defaults unchanged."
     },
     {
@@ -5234,7 +5234,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer-auth.ts",
-      "sha256": "fe3e4a2bb89ca74b905b544e891a9716ec450de86abcc8c608a64a1526ddf58a",
+      "sha256": "c2a6e25592cdd3e9b8efe69cdf3fb5aa58f9ba55f284a1c12628e4899aca3dcf",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {
@@ -5258,7 +5258,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer.test.ts",
-      "sha256": "a0118e6c43bbde33f360ca162a6576e24a7133a845c7f02019ad3abf3011aa1a",
+      "sha256": "dc953e9490d62d713adc75d03624af5ad84987dda30d01740c82f9effe511e8e",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {
@@ -5266,7 +5266,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer.ts",
-      "sha256": "fd440b4d452ecb24a9d4c8ded69dbc2270dc998d2afe92f6b5dd283037006ec2",
+      "sha256": "32fbc72628be9d5a26ef2fcee35698d90e0351f85d2582305912f445d58096fe",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {
@@ -5274,7 +5274,15 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer-publication.ts",
-      "sha256": "d884bddce9e4d9b30f9daddc5047786a1e6f144620d8347d33f32075c3fcd5ba",
+      "sha256": "4f93544759081a300a1c20ffdd9ab166b81083f503cc1aa9fe325a5aaa3ff6ab",
+      "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
+    },
+    {
+      "upstreamPath": null,
+      "upstreamSha256": null,
+      "status": "added",
+      "path": "web/lib/observer-start.ts",
+      "sha256": "03f6d690169b8bc57ef3fd49e909761c7f0818cde20509e8b11c81c34f58de63",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     }
   ],

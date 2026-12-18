@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 // Never trust a projection, claim, or drain receipt writable by the UI.
 // Only the separately authenticated foreground operator owns this outbox.
 // The primary group is verified private at installation.
-export function readPublication(inbox: string, name: 'snapshot.json' | 'start.claimed') {
+export function readPublication(inbox: string, name: 'snapshot.json' | 'start.claimed' | 'armed') {
   const root = '/var/lib/gelt-crypto-observer-operator';
   if (inbox !== '/var/lib/gelt-crypto-observer-ui' || process.platform !== 'linux' ||
       !process.getgid || !process.getuid || !process.getuid() || !process.getgid()) throw new Error('operator unavailable');

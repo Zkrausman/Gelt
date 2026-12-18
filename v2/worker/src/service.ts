@@ -1,4 +1,4 @@
-import { observerReply, observerRequest } from './observer-auth.js';
+import { observerReply, observerRequest, signedStart } from './observer-auth.js';
 import { observerAction, observerResponse } from './observer-contract.js';
 import type { ObserverControl } from './observer.js';
 import { Connection } from "./connection.js";
@@ -62,13 +62,14 @@ export function createWorker(connection = new Connection(), serviceSecret?: stri
       if (!serviceSecret || typeof challenge !== 'string' || !opaque.safeParse(challenge).success ||
           typeof expiry !== 'string' || req.headers.origin !== undefined) return fail(403);
       const expires = Number(expiry);
+      const limit = operation === 'start' ? 256 : 128;
       if (!Number.isSafeInteger(expires) || expires <= Date.now() || expires > Date.now() + 5000) return fail(403);
       if (req.method !== 'POST') return fail(405);
       if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] ||
-          !/^[1-9][0-9]{0,2}$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > 128) return fail(400);
+          !/^[1-9][0-9]{0,2}$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > limit) return fail(400);
       try {
         let body = '';
-        for await (const chunk of req) { body += chunk; if (Buffer.byteLength(body) > 128) return fail(400); }
+        for await (const chunk of req) { body += chunk; if (Buffer.byteLength(body) > limit) return fail(400); }
         const signature = observerRequest(serviceSecret, req.url, challenge, expiry, body);
         if (!equalSecret(req.headers.authorization, signature)) return fail(403);
         const input = JSON.parse(body);
@@ -76,8 +77,10 @@ export function createWorker(connection = new Connection(), serviceSecret?: stri
         if (expires <= Date.now() || req.aborted || res.destroyed) return fail(403);
         if (operation === 'status') empty.parse(input);
         else if (!observer) return fail(409);
+        const signed = operation === 'start' && input && Object.hasOwn(input, 'sig') ? signedStart.parse(input) : undefined;
+        if (signed && JSON.stringify(signed) !== body) return fail(400);
         const result = !observer ? { version: 'v1', source: 'unavailable' }
-          : operation === 'status' ? observer.status() : observer.request(operation, observerAction.parse(input).run);
+          : operation === 'status' ? observer.status() : observer.request(operation, signed?.run ?? observerAction.parse(input).run, signed);
         const output = JSON.stringify(observerResponse.parse(result));
         res.setHeader('X-Gelt-Observer-Reply', observerReply(serviceSecret, signature, output));
         return res.end(output);

@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -39,10 +41,13 @@ const (
 )
 
 var (
-	errEvidence = errors.New("observer evidence unavailable")
-	opaque      = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
-	accountID   = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	decimal     = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+	errPublishing = errors.New("stop publication in progress")
+	errInFlight   = errors.New("scheduled observer transaction in progress")
+	errDetached   = errors.New("supervisor terminal unavailable")
+	errEvidence   = errors.New("observer evidence unavailable")
+	opaque        = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	accountID     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	decimal       = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 )
 
 func canonical(raw []byte, dst any) bool {
@@ -110,10 +115,46 @@ type window struct {
 	From  int64  `json:"from"`
 	Until int64  `json:"until"`
 }
+type armedCampaign struct {
+	window
+	Signer string `json:"start_public_key"`
+}
+
 type intent struct {
 	window
 	Issued int64 `json:"issued"`
 }
+
+// Only the root-held mandate supplies the verification key. The service
+// secret used for loopback transport cannot authorize a timer start.
+const startContext = "gelt-observer-start/v1\n"
+const startCutoff = int64(125000)
+
+type grant struct {
+	intent
+	Expires int64 `json:"expires"`
+}
+type signedStart struct {
+	grant
+	Signature string `json:"sig"`
+}
+
+func (i signedStart) authenticated(m mandate) bool {
+	key, err := hex.DecodeString(m.Signer)
+	if err != nil || len(key) != ed25519.PublicKeySize || !validSHA(m.Signer) || i.window != m.window ||
+		i.Issued < m.Checked || i.Issued >= m.From+startCutoff || i.Expires <= i.Issued ||
+		i.Expires > i.Issued+5000 || i.Expires > m.From+startCutoff {
+		return false
+	}
+	raw, err := json.Marshal(i.grant)
+	if err != nil {
+		return false
+	}
+	sig, err := base64.RawURLEncoding.Strict().DecodeString(i.Signature)
+	return err == nil && base64.RawURLEncoding.EncodeToString(sig) == i.Signature &&
+		ed25519.Verify(key, append([]byte(startContext), raw...), sig)
+}
+
 type gates struct {
 	Release     bool `json:"release"`
 	Approval    bool `json:"ownerApproval"`
@@ -141,6 +182,7 @@ type mandate struct {
 	Service      uint32 `json:"service_uid"`
 	ServiceGroup uint32 `json:"service_gid"`
 	Operator     string `json:"operator_sha256"`
+	Signer       string `json:"start_public_key"`
 	Observer     string `json:"observer_sha256"`
 	Approval     string `json:"approval_sha256"`
 	Evidence     string `json:"evidence_sha256"`
@@ -155,8 +197,8 @@ func (m mandate) matches(a approval, hash string) bool {
 		m.Owner > 0 && m.Owner < 1<<31 && m.Group > 0 && m.Group < 1<<31 &&
 		m.Service > 0 && m.Service < 1<<31 && m.ServiceGroup > 0 && m.ServiceGroup < 1<<31 &&
 		m.Owner != m.Service && m.Group != m.ServiceGroup &&
-		validSHA(m.Operator) && m.Observer == a.Binary && m.Approval == hash && m.Evidence == a.Evidence &&
-		m.Checked >= m.From && m.Checked < m.From+150000 &&
+		validSHA(m.Operator) && validSHA(m.Signer) && m.Observer == a.Binary && m.Approval == hash && m.Evidence == a.Evidence &&
+		m.Checked >= m.From && m.Checked < m.From+startCutoff &&
 		m.Local.Settled == a.Prior && m.Local.Holds == 0 &&
 		m.Local.Calls >= 0 && m.Local.Calls < 1<<53 && (m.Local.Settled == 0 || m.Local.Calls > 0) &&
 		m.Gates == (gates{true, true, true, true, true, true, true, true, true})

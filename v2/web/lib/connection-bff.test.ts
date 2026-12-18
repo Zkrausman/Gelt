@@ -3,7 +3,8 @@ import { rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { ConnectionBff } from './connection-bff';
-import { observerReply, observerRequest } from '../../worker/src/observer-auth';
+import { sessionSigner, verificationKey } from './observer-start';
+import { observerReply, observerRequest, verifyStart, signedStart } from '../../worker/src/observer-auth';
 import { createWorker } from '../../worker/src/service';
 import { offlinePiHandoff } from '../../worker/src/pi-handoff';
 import { storageFixture } from '../../worker/src/storage-fixture';
@@ -263,4 +264,36 @@ it('closes the local observer session on authenticated disconnect, without conta
   expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
   expect((await f.call('observer-status')).status).toBe(401);
   expect(f.transport).not.toHaveBeenCalled();
+});
+
+it('binds the authenticated Start grant to one window, a distinct owner and the exclusive cutoff', async () => {
+  vi.stubEnv('GELT_OBSERVER_ONLY', '1');
+  const run = 'r'.repeat(43), from = Date.UTC(2026, 11, 18, 13, 58), until = from + 86400000;
+  const signer = verificationKey(sessionSigner(bootstrap));
+  let now = from + 120000;
+  const f = fixture(false, () => now);
+  const config = join(f.dir, 'bff.json');
+  rmSync(config);
+  writePrivateNew(config, JSON.stringify({ serviceSecret, observerWindow: { run, from, until, startPublicKey: signer } }));
+  rmSync(join(f.dir, 'bootstrap.json'));
+  writePrivateNew(join(f.dir, 'bootstrap.json'), JSON.stringify({
+    digest: createHash('sha256').update(bootstrap).digest('hex'), expiresAt: now + 60000,
+  }));
+  await f.login();
+  expect((await f.call('observer-start', { run }, { 'x-gelt-csrf': '' })).status).toBe(403);
+  expect((await f.call('observer-start', { run: serviceSecret })).status).toBe(409);
+  expect(f.transport).not.toHaveBeenCalled();
+  f.transport.mockRejectedValueOnce(new Error('interrupted response'));
+  const result = await f.call('observer-start', { run });
+  expect(result.status).toBe(409);
+  const sent = (f.transport.mock.calls as any)[0][1];
+  const grant = signedStart.parse(JSON.parse(sent.body));
+  expect(verifyStart(grant, signer)).toEqual({ run, from, until, issued: now, expires: from + 125000, sig: grant.sig });
+  expect(() => verifyStart(grant, verificationKey(sessionSigner(serviceSecret)))).toThrow();
+  expect(() => verifyStart({ ...grant, issued: now + 1 }, signer)).toThrow();
+  expect(JSON.stringify(sent)).not.toContain(bootstrap);
+  expect(await result.text()).not.toContain(grant.sig);
+  now = from + 125000;
+  expect((await f.call('observer-start', { run })).status).toBe(409);
+  expect(f.transport).toHaveBeenCalledTimes(1);
 });

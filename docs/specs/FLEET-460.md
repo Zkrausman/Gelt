@@ -53,10 +53,11 @@ The [owner procedure](../../deploy/crypto-shadow-operations.md#authorized-owner-
 places the inclusive start two minutes before a UTC five-minute close.
 The end is exclusive, 24 hours later in the same UTC month. Preparation
 must happen inside that interval. The UI admits Start only with positive
-readiness through the first 125 seconds of the window. The first tick
+readiness during the first 125 seconds of the window. The first tick
 is 30 seconds after the first close. Start closes five seconds after
-that close. The operator must still consume the request within five
-seconds and begin activation with more than 24 seconds before the tick.
+that close. Issue and consumption both close at that exclusive boundary. The
+operator must consume the request in under five seconds, before the
+owner session expires and with more than 24 seconds before the tick.
 That leaves time for the 20-second watch startup and initial checks.
 A click never establishes a new deadline.
 
@@ -99,6 +100,27 @@ verified expiry. This example confers no permission to run.
   JSON in single-link 0600 files under 0700 custody. It has no permission
   to generate approval evidence. A fixture injection is labelled on the
   whole screen and cannot be selected by the owner configuration.
+* At trusted owner bootstrap issuance derive the Ed25519 public key
+  independently from a fresh, uniformly random 32-byte one-use token
+  encoded as unpadded base64url. The seed is SHA-256 of UTF-8
+  `gelt-observer-session/v1`, one LF and the 43-character token.
+  Keep only the public half in the root mandate and the BFF's separate
+  `observerWindow` containing `run`, `from`, `until` and `startPublicKey`
+  (64 lowercase hex digits). Never use the inbox or browser to source
+  the trusted pin. Never reuse the transport secret or campaign handle.
+  Only the bootstrap digest and expiry go in the one-use grant file.
+  After successful consumption the BFF derives the session signer in
+  memory. No signing key is stored in the inbox or any configuration.
+  A new session can request a stop without becoming a new Start signer.
+* Only an authenticated, CSRF-checked Start can produce the private
+  signature. The message is UTF-8 `gelt-observer-start/v1`, LF and compact
+  JSON with `run`, `from`, `until`, `issued` and `expires` in that order.
+  The last four fields are integer UTC milliseconds. Expiry is the
+  earliest of issue plus five seconds, session expiry and the exclusive
+  start cutoff. Append `sig` as unpadded base64url. The private worker
+  checks the root publication. Go verifies the exact signed bytes against
+  the independently pinned key and window before claim and dispatch.
+  The owner-written JSON and transport secret alone cannot authorize Start.
 * The authenticated operator publishes `snapshot.json` atomically in a
   separate root-controlled directory. The [adapter](../../v2/worker/src/observer.ts) defines the
   precise schema. Timestamps use integer UTC milliseconds except where
@@ -112,7 +134,10 @@ verified expiry. This example confers no permission to run.
 * The worker syncs exclusive `start.request` and `stop.request` files
   bound to the window and issue time. It never deletes or retries them.
   The synced Start intent needs a separately synced, atomically published
-  matching `start.request.committed` and no pending record. The claim
+  matching `start.request.committed` and no pending record. The reader
+  waits for that commit before touching a potentially partial reservation.
+  Stop staging immediately vetoes Start. Only the complete, synced stop
+  can prove the request time. The claim
   syncs the directory again before returning. A missing or replaced
   custody directory also vetoes activation.
   Only the foreground operator may create the root-controlled
@@ -169,7 +194,8 @@ expiry independently of this process, the web session and the browser.
   root-only 0400 `/etc/gelt-crypto-shadow/operator.json`. The exact compact
   [mandate schema](../../cmd/gelt-crypto-observer-operator/contract_linux.go)
   requires version `gelt-observer-operator/v1`, the same run handle and UTC
-  window, separate identities, reviewed operator and observer digests, the
+  window, separate identities, reviewed operator digest, `start_public_key`
+  from trusted bootstrap issuance, the original observer digest, the
   canonical approval digest, the matching private evidence commitment,
   in-window check time, independently reconciled local monthly calls,
   gross settled microdollars, holds and all nine evidenced gates.
@@ -197,6 +223,12 @@ expiry independently of this process, the web session and the browser.
   one read-only SQLite transaction with the pinned schema, exact month,
   zero budget activity, no pending account check, all prior rows and
   the cursor hash. Only an idle, consistent sample advances freshness.
+  The operator preserves the original claim and commit identities and
+  checks both sides of a scheduled timer transition. A busy transaction
+  requires matching live one-shot evidence. It never advances freshness.
+  Manager or state uncertainty remains an incident even if a simultaneous
+  veto or expiry subsequently drains. With trusted custody a lost terminal
+  requests the ordinary latch and withholds a successful receipt.
   Retain independent per-invocation UTC, journal, feed and gap receipts
   as required by the runbook.
 * Emergency Stop uses the ordinary owner identity for one fixed marker.
@@ -237,7 +269,7 @@ or proof of account-wide enforcement. No API call fills a missing value.
 | Files | Purpose |
 | --- | --- |
 | `v2/web/app/observer/page.tsx`, `components/Observer.tsx`, `components/Observer.module.css`, `components/WorkspaceNavigation.tsx`, `next.config.ts` | Protected standalone surface, responsive controls and framing restrictions |
-| `v2/web/lib/observer-view.ts`, `use-observer.ts`, `connection-bff.ts` and the view, BFF and navigation tests | Clock, exact display, polling and authenticated request handling |
+| `v2/web/lib/observer-view.ts`, `use-observer.ts`, `connection-bff.ts`, `observer-start.ts` and the view, BFF and navigation tests | Clock, exact display, polling and authenticated request handling |
 | `v2/worker/src/observer.ts`, `observer-publication.ts`, `observer-auth.ts`, `observer-contract.ts`, `observer-receipt.ts`, `observer.test.ts`, `contract.ts`, `private-files.ts`, `index.ts`, `service.ts` | Private supervised handoff, admission, readback and named routes |
 | `cmd/gelt-crypto-observer-operator/{contract,custody,evidence,main,manager,supervise}_linux.go` | Fixed one-run foreground custody, read-only state projection, manager and drain checks |
 | `cmd/gelt-crypto-observer-operator/{evidence,supervise}_linux_test.go` | Disposable ledger, clock, manager, veto and receipt tests |

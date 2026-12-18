@@ -16,7 +16,11 @@ func (h *host) healthy() bool {
 	// This detects a lost controlling terminal, not loss of an independent
 	// remote access path. Both access paths remain human supervision gates.
 	fg, err := unix.IoctlGetInt(0, unix.TIOCGPGRP)
-	if err != nil || fg != unix.Getpgrp() || !h.check() {
+	return err == nil && fg == unix.Getpgrp()
+}
+
+func (h *host) trusted() bool {
+	if !h.check() {
 		return false
 	}
 	self, err := os.Stat("/proc/self/exe")
@@ -40,6 +44,9 @@ func readOnly(state string) int {
 	defer cancel()
 	reader := inspector{files{root: "/"}, localID(os.Geteuid()), localID(os.Getegid())}
 	out, err := reader.inspect(ctx, state, time.Now().UTC())
+	if err == errInFlight && state == active {
+		return 3
+	}
 	if err != nil {
 		return 1
 	}

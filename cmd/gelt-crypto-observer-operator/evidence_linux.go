@@ -107,9 +107,10 @@ func verifiedSchema(ctx context.Context, tx *sql.Tx) bool {
 func readProjection(ctx context.Context, tx *sql.Tx, a approval, hash []byte, file string, now time.Time, trail *[]string) (*projection, error) {
 	p := &projection{Slots: []int64{}}
 	var binding []byte
-	if !verifiedSchema(ctx, tx) || tx.QueryRowContext(ctx, `SELECT observations,last_slot,last_hash
+	var pending int
+	if !verifiedSchema(ctx, tx) || tx.QueryRowContext(ctx, `SELECT observations,last_slot,last_hash,account_pending
   FROM crypto_stage2 WHERE singleton=1 AND file_id=? AND approval=?
-  AND account_pending=0 AND settled_floor=0 AND reservations=0
+  AND settled_floor=0 AND reservations=0
   AND (SELECT count(*) FROM crypto_stage2)=1
   AND (SELECT count(*) FROM ai_monthly_budget)=1
   AND EXISTS(SELECT 1 FROM ai_monthly_budget WHERE month=? AND typeof(month)='text'
@@ -121,8 +122,14 @@ func readProjection(ctx context.Context, tx *sql.Tx, a approval, hash []byte, fi
   AND NOT EXISTS(SELECT 1 FROM ai_budget_dispatches)
   AND NOT EXISTS(SELECT 1 FROM ai_usage_receipts)
   AND NOT EXISTS(SELECT 1 FROM ai_budget_unquantified_latches)
-  AND NOT EXISTS(SELECT 1 FROM ai_budget_overrun_latches)`, file, hash, a.Month).Scan(&p.Count, &p.Last, &binding) != nil ||
+  AND NOT EXISTS(SELECT 1 FROM ai_budget_overrun_latches)`, file, hash, a.Month).Scan(&p.Count, &p.Last, &binding, &pending) != nil ||
 		p.Count < 0 || p.Count > 288 {
+		return nil, errEvidence
+	}
+	if pending == 1 {
+		return nil, errInFlight
+	}
+	if pending != 0 {
 		return nil, errEvidence
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT slot_end,receipt FROM crypto_observations ORDER BY slot_end LIMIT 289`)
@@ -269,7 +276,10 @@ func (s inspector) inspect(ctx context.Context, state string, now time.Time) (in
 		return out, errEvidence
 	}
 	defer func() { _ = lock.Close() }()
-	if unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
+	if leaseErr := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB); leaseErr != nil {
+		if errors.Is(leaseErr, unix.EWOULDBLOCK) {
+			return out, errInFlight
+		}
 		return out, errEvidence
 	}
 	seal, err := s.permit(a, raw, state)
@@ -300,6 +310,9 @@ func (s inspector) inspect(ctx context.Context, state string, now time.Time) (in
 	defer func() { _ = tx.Rollback() }()
 	trail := []string{}
 	data, err := readProjection(ctx, tx, a, raw, file, now, &trail)
+	if err == errInFlight {
+		return out, errInFlight
+	}
 	if err != nil || (state == prepared && data.Count != 0) || tx.Commit() != nil {
 		return out, errEvidence
 	}
