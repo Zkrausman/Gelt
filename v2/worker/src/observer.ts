@@ -15,7 +15,7 @@ const binding = z.object({ ...windowFields, knownLocalMicros: z.number().int().n
 const scope = { authority: z.literal(AUTHORITY), revision: z.literal(RELEASE) };
 const request = z.object({ ...windowFields, issued: time }).strict();
 const proof = z.object({
-  reason: z.enum(['expiry', 'emergency']), verifiedAt: time,
+  reason: z.enum(['expiry', 'emergency']), triggeredAt: time, verifiedAt: time,
   threeInactive: z.literal(true), noJobsOrProcesses: z.literal(true), unchangedInvocation: z.literal(true),
   successfulExits: z.literal(true), consumed: z.literal(true), attempted: z.literal(true), journalMatched: z.literal(true),
   lockoutLatched: z.literal(true), operatorKillLatched: z.literal(true), stateVerified: z.literal(true),
@@ -133,10 +133,11 @@ export class ObserverControl {
     if (claimed && f.state === 'terminal' && history && accounted &&
         f.gates.release && f.gates.clock && f.gates.noLocalIncident) {
       if (verified.success) {
-        const { reason, verifiedAt } = verified.data;
-        const at = reason === 'expiry' ? until : stop?.issued;
-        if (at && at >= claimed.issued && verifiedAt >= at && verifiedAt - at <= 30000 && verifiedAt <= f.asOf &&
-            (reason === 'expiry' ? !stop || stop.issued >= until : at < until)) {
+        // Measure only from the operator's immutable receipt. A changed
+        // inbox timestamp cannot move the deadline on a later reload.
+        const { reason, triggeredAt: at, verifiedAt } = verified.data;
+        const bound = reason === 'expiry' ? at === until && (!stop || stop.issued >= until) : at === stop?.issued && at < until;
+        if (bound && at >= claimed.issued && verifiedAt >= at && verifiedAt - at <= 30000 && verifiedAt <= f.asOf) {
           phase = reason === 'expiry' ? 'expired' : 'halted';
           recorded = verifiedAt;
         }

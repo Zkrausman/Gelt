@@ -28,7 +28,7 @@ const gates = { release: true, ownerApproval: true, supervision: true, rollback:
   clock: true, flatExclusivePaper: true, freeFeed: true, noLocalIncident: true, operatorConnected: true };
 const admission = { ...w, authority: AUTHORITY, revision: RELEASE, source: 'fixture', state: 'prepared',
   gates, evidence: empty, budget, stop: null };
-const drain = { reason: 'expiry', verifiedAt: until + 30000, threeInactive: true, noJobsOrProcesses: true,
+const drain = { reason: 'expiry', triggeredAt: until, verifiedAt: until + 30000, threeInactive: true, noJobsOrProcesses: true,
   unchangedInvocation: true, successfulExits: true, consumed: true, attempted: true, journalMatched: true,
   lockoutLatched: true, operatorKillLatched: true, stateVerified: true };
 
@@ -157,7 +157,7 @@ it('expiry is autonomous, and a stopped label requires a timely complete indepen
   expect(f.bound().status().phase).toBe('stopping');
   expect(existsSync(join(f.dir, 'stop.request'))).toBe(false);
   f.at(until + 30001);
-  for (const stop of [null, {}, { ...drain, verifiedAt: until - 1 }, { ...drain, verifiedAt: until + 30001 },
+  for (const stop of [null, {}, { ...drain, triggeredAt: until - 1 }, { ...drain, verifiedAt: until - 1 }, { ...drain, verifiedAt: until + 30001 },
     { ...drain, reason: 'emergency' }, ...Object.keys(drain).map(k => ({ ...drain, [k]: false }))]) {
     f.publish({ state: 'terminal', stop });
     expect(f.control.status().phase).toBe('unconfirmed');
@@ -175,7 +175,7 @@ it('early stop remains unconfirmed without a request, a timely latch, state and 
   f.control.request('start', run); f.control.claimStart();
   const t = from + SLOT;
   f.at(t);
-  const terminal = { state: 'terminal', stop: { ...drain, verifiedAt: t, reason: 'emergency' } };
+  const terminal = { state: 'terminal', stop: { ...drain, triggeredAt: t, verifiedAt: t, reason: 'emergency' } };
   f.publish(terminal);
   expect(f.control.status().phase).toBe('unconfirmed');
   f.publish({ state: 'active' });
@@ -186,6 +186,18 @@ it('early stop remains unconfirmed without a request, a timely latch, state and 
   }
   f.publish(terminal);
   expect(f.bound().status().phase).toBe('halted');
+});
+
+it('rejects a substituted in-range emergency time after the operator verified drain', () => {
+  const f = fixture();
+  f.control.request('start', run); f.control.claimStart();
+  const at = from + SLOT;
+  f.at(at); f.control.request('stop', run);
+  f.at(at + 4000);
+  f.publish({ state: 'terminal', stop: { ...drain, reason: 'emergency', triggeredAt: at, verifiedAt: at + 4000 } });
+  expect(f.bound().status().phase).toBe('halted');
+  replacePrivate(join(f.dir, 'stop.request'), JSON.stringify({ ...w, issued: at - 1 }));
+  expect(f.bound().status().phase).toBe('unconfirmed');
 });
 
 it('verifies the exact cursor, raw last hash, decimal lexemes and nanosecond admission order', () => {
@@ -210,7 +222,7 @@ it('verifies the exact cursor, raw last hash, decimal lexemes and nanosecond adm
   f.at(at);
   f.control.request('stop', run);
   f.at(at + 1000);
-  const terminal = (receipt: string) => f.publish({ state: 'terminal', stop: { ...drain, reason: 'emergency', verifiedAt: at },
+  const terminal = (receipt: string) => f.publish({ state: 'terminal', stop: { ...drain, reason: 'emergency', triggeredAt: at, verifiedAt: at },
     evidence: { observations: 2, slots: [lastSlot - 300, lastSlot], lastSlot,
       lastHash: createHash('sha256').update(receipt).digest('hex'), receipt } });
   terminal(raw);

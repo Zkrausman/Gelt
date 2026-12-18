@@ -5258,7 +5258,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer.test.ts",
-      "sha256": "89e57f70a5de540b2ffaabaf340235f567ad93dbbb0a26e85ff23fefc4fc9577",
+      "sha256": "427d169af5eb8ec3e8c50dd3752705f5fb6cf98bdfa2c7d9524953bb38237636",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {
@@ -5266,7 +5266,7 @@
       "upstreamSha256": null,
       "status": "added",
       "path": "worker/src/observer.ts",
-      "sha256": "742dc8d0a3245cad906ff1eb016810b296246733ddaf9c6cb4abfc893e0ff0a6",
+      "sha256": "d9b632f9094831688b52c5a0e091cc82c902432dc54229f1a436ca0e3008fa40",
       "reason": "FLEET-460 standalone supervised read-only observer controls and verification."
     },
     {

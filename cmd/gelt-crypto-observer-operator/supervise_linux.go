@@ -380,21 +380,24 @@ func (s *supervisor) run(ctx context.Context) error {
 		return s.drain("", at, err != errVeto && err != errDetached)
 	}
 	cause, at, unsafe := s.monitor(ctx)
-	// A failure must not restart a concurrent veto or expiry deadline.
-	if cause == "" {
-		if i, err := s.stop(); err == nil && i != nil && i.Issued < at.UnixMilli() {
-			at = time.UnixMilli(i.Issued)
-		}
-		if at.After(s.until) {
-			at = s.until
-		}
-	}
 	return s.drain(cause, at, unsafe)
 }
 
 // Run independently of a canceled foreground context. The fixed cap is
 // measured from the original request or expiry, never from a later poll.
 func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
+	// Detachment, manager errors and an owner veto may coincide. Neither
+	// a lost terminal nor a later clean read can clear suspect custody.
+	stop, stopErr := s.stop()
+	if (stopErr != nil && stopErr != errPublishing) ||
+		(stop != nil && (stop.Issued < s.claimed.Issued || stop.Issued > s.now().UnixMilli())) {
+		unsafe = true
+	} else if stop != nil && stop.Issued < at.UnixMilli() {
+		at = time.UnixMilli(stop.Issued)
+	}
+	if at.After(s.until) {
+		at = s.until
+	}
 	remaining := drainLimit - time.Duration(s.now().UnixNano()-at.UnixNano())
 	if remaining < 0 {
 		remaining = 0
@@ -424,9 +427,10 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 	}
 	marked, err := s.marker()
 	unsafe = unsafe || err != nil || !s.machine.trusted() || !s.bound(s.claimed)
-	// A trusted watch owns normal expiry. A custody incident must
-	// still veto an uncommitted latch even at the automatic deadline.
-	if !marked && (reason != expiry || unsafe) {
+	// Preserve an independent ordinary STOP. A distinct STOP_ONLY still
+	// vetoes an uncommitted latch on suspect custody, including at expiry.
+	// Never write to a malformed channel or retry an uncertain write.
+	if err == nil && (unsafe || (!marked && reason != expiry)) {
 		if s.machine.veto(ctx, unsafe) != nil {
 			escalate()
 		}
@@ -446,6 +450,9 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 			escalate()
 		}
 	}
+	// Drain is monotonic for each unit. Compare consecutive reads, so a
+	// partially stopped unit cannot resume under the same invocation ID.
+	previous := s.last
 	for !expired() {
 		before, err := s.machine.show(ctx)
 		// A failed or replaced invocation and uncertain idle cgroups are
@@ -460,21 +467,22 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 					return errEvidence
 				}
 			}
-		} else if err != nil || !before.draining(s.last) || (before.idle() && !s.machine.empty()) {
+		} else if err != nil || !before.draining(previous) || (before.idle() && !s.machine.empty()) {
 			escalate()
 		} else if before.idle() {
 			s.pause(ctx, poll)
 			after, e := s.machine.show(ctx)
-			if e == nil && after.ended(s.last) && s.machine.empty() {
+			if e == nil && after.ended(before) && s.machine.empty() {
 				if reason == "" {
 					return errEvidence
 				}
-				if s.complete(ctx, reason, at, expired) == nil {
+				if s.complete(ctx, reason, at, expired, after) == nil {
 					return nil
 				}
 			}
 			escalate()
 		}
+		previous = before
 		if end.Sub(s.now()) < 12*time.Second {
 			escalate()
 		}
@@ -484,7 +492,7 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 	return errEvidence
 }
 
-func (s *supervisor) complete(ctx context.Context, reason string, at time.Time, expired func() bool) error {
+func (s *supervisor) complete(ctx context.Context, reason string, at time.Time, expired func() bool, previous units) error {
 	stop, err := s.stop()
 	if err != nil || !s.bound(s.claimed) || (stop != nil && (stop.Issued < s.claimed.Issued || stop.Issued > s.now().UnixMilli())) {
 		return errEvidence
@@ -505,15 +513,21 @@ func (s *supervisor) complete(ctx context.Context, reason string, at time.Time, 
 		return errEvidence
 	}
 	last, err := s.machine.show(ctx)
+	if err != nil || !last.ended(previous) || !s.machine.empty() || !s.intact() || !s.bound(s.claimed) {
+		return errEvidence
+	}
+	// The final inspection and journal reads run in other processes.
+	// Require the original marker and the same pinned request afterwards.
 	marked, e := s.marker()
-	if err != nil || e != nil || marked != (reason == emergency) || !last.ended(s.last) || !s.machine.empty() ||
-		!s.intact() || !s.bound(s.claimed) || expired() {
+	final, readErr := s.stop()
+	if e != nil || marked != (reason == emergency) || readErr != nil || (stop == nil) != (final == nil) ||
+		(stop != nil && *stop != *final) || expired() {
 		return errEvidence
 	}
 	verified := s.now()
 	if verified.UnixNano() < at.UnixNano() || verified.UnixNano()-at.UnixNano() > int64(drainLimit) {
 		return errEvidence
 	}
-	p := proof{reason, verified.UnixMilli(), true, true, true, true, true, true, true, true, true, true}
+	p := proof{reason, at.UnixMilli(), verified.UnixMilli(), true, true, true, true, true, true, true, true, true, true}
 	return s.publish(terminal, &data.Data, &p)
 }

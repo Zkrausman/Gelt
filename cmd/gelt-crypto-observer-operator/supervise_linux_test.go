@@ -234,6 +234,17 @@ func (f *mockManager) show(context.Context) (units, error) {
 	}
 	if f.stopped {
 		f.drains++
+		if f.drains == 3 && f.fault == "late-request-swap" {
+			f.replaceStop()
+		}
+		if f.drains == 2 && strings.HasPrefix(f.fault, "regress-") {
+			if f.fault != "regress-timer" {
+				u.watch = lifecycle(watch, true)
+			}
+			if f.fault != "regress-watch" {
+				u.timer = lifecycle(timer, true)
+			}
+		}
 		if f.drains == 1 {
 			switch f.fault {
 			case "transient-id":
@@ -255,7 +266,7 @@ func (f *mockManager) show(context.Context) (units, error) {
 				u.job["ExecMainStatus"] = "1"
 			case "transient-job":
 				u.timer["Job"] = "42"
-			case "normal-drain":
+			case "normal-drain", "regress-watch", "regress-timer", "regress-both":
 				u.watch = lifecycle(watch, true)
 				u.watch["ActiveState"] = "deactivating"
 				u.watch["SubState"] = "stop-sigterm"
@@ -281,7 +292,30 @@ func (f *mockManager) show(context.Context) (units, error) {
 	}
 	return u, nil
 }
+func (f *mockManager) replaceStop() {
+	name := f.c.path(inboxDir + "/stop.request")
+	i, err := f.c.intent("stop.request")
+	must(f.t, err)
+	if i == nil {
+		f.t.Fatal("original request missing")
+	}
+	must(f.t, os.Rename(name, name+".prior"))
+	if f.fault != "remove-request" {
+		f.post("stop.request", *i)
+	}
+}
 func (f *mockManager) inspect(_ context.Context, state string) (inspection, error) {
+	if state == terminal {
+		switch f.fault {
+		case "substitute-request", "remove-request":
+			f.replaceStop()
+		case "substitute-marker":
+			name := f.c.path(stopDir + "/STOP")
+			must(f.t, os.Rename(name, name+".prior"))
+			must(f.t, os.Mkdir(name, 0700))
+			must(f.t, os.Remove(name+".prior"))
+		}
+	}
 	f.inspections++
 	if f.inspections == 2 && (f.fault == "session-expired" || f.fault == "equal-consume") {
 		f.at = f.at.Add(time.Millisecond)
@@ -341,16 +375,19 @@ func TestOwnerOneShot(t *testing.T) {
 			raw, err := os.ReadFile(op.path(outputDir + "/snapshot.json"))
 			must(t, err)
 			var v snapshot
-			if !canonical(raw, &v) || v.State != terminal || v.Stop == nil || v.Stop.Reason != reason || !v.Stop.Locked || !v.Stop.Killed ||
+			if !canonical(raw, &v) || v.State != terminal || v.Stop == nil || v.Stop.Reason != reason || v.Stop.Triggered < op.claimed.Issued || v.Stop.Triggered > v.Stop.Verified || !v.Stop.Locked || !v.Stop.Killed ||
 				v.Budget == nil || v.Budget.Run != (usage{}) || v.Budget.Local.Settled != 3135 || v.Budget.LocalAsOf != op.m.Checked || v.Evidence.Count != 0 ||
 				sim.starts != 1 || sim.forced != 0 || sim.drains < 3 {
 				t.Fatal("missing actual drain evidence")
 			}
-			if reason == expiry && (sim.markers != 0 || v.Stop.Verified < op.m.Until || v.Stop.Verified > op.m.Until+30000) {
+			if reason == expiry && (sim.markers != 0 || v.Stop.Triggered != op.m.Until || v.Stop.Verified < op.m.Until || v.Stop.Verified > op.m.Until+30000) {
 				t.Fatal("expiry not independent")
 			}
-			if reason == emergency && (sim.markers != 1 || v.Stop.Verified >= op.m.Until) {
-				t.Fatal("emergency request")
+			if reason == emergency {
+				original, err := op.stop()
+				if err != nil || original == nil || original.Issued != v.Stop.Triggered || sim.markers != 1 || v.Stop.Verified >= op.m.Until {
+					t.Fatal("emergency request")
+				}
 			}
 			if !errors.Is(op.run(t.Context()), errEvidence) || sim.starts != 1 {
 				t.Fatal("rearm")
@@ -467,7 +504,8 @@ type raced struct {
 }
 
 func (r *raced) healthy() bool {
-	return (r.fault != "startup-detached" || r.queries == 0) && r.mockManager.healthy()
+	return ((r.fault != "startup-detached" && r.fault != "startup-detached-bad-stop") || r.queries == 0) &&
+		(r.fault != "active-detached-bad-stop" || r.inspections < 3) && r.mockManager.healthy()
 }
 
 func (r *raced) show(ctx context.Context) (units, error) {
@@ -504,6 +542,12 @@ func (r *raced) show(ctx context.Context) (units, error) {
 				case "live-zero-stamp":
 					v.watch["ExecMainStartTimestampMonotonic"] = "0"
 				}
+				return v, e
+			case "startup-detached-bad-stop":
+				v, e := r.mockManager.show(ctx)
+				v.timer = lifecycle(timer, false)
+				v.timer["Job"] = "31"
+				write(r.t, r.c.path(inboxDir+"/stop.request"), []byte("{"), 0600)
 				return v, e
 			case "startup-show-error":
 				return units{}, errEvidence
@@ -591,7 +635,7 @@ func (r *raced) inspect(ctx context.Context, state string) (inspection, error) {
 			r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
 		case "stop-only-sampling":
 			must(r.t, os.Mkdir(r.c.path(stopDir+"/STOP_ONLY"), 0700))
-		case "malformed-sampling":
+		case "malformed-sampling", "active-detached-bad-stop":
 			write(r.t, r.c.path(inboxDir+"/stop.request"), []byte("{"), 0600)
 		}
 	}
@@ -1035,4 +1079,84 @@ func TestSuspectCustodyAtExpiryVetoesLatch(t *testing.T) {
 		t.Fatal("expired clock failed to veto a suspect latch")
 	}
 	assertUnknown(t, op)
+}
+
+func TestExistingMarkerWhenCustodyChanges(t *testing.T) {
+	for _, fault := range []string{"trusted", "unsafe-stop", "unsafe-expiry", "existing-veto", "unexpected-entry"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, emergency)
+			op.began, op.previous = sim.at, sim.at
+			op.first = sampleFrom.Add(150 * time.Second)
+			op.until = sampleFrom.Add(24 * time.Hour)
+			must(t, op.arm(t.Context()))
+			must(t, sim.launch(t.Context()))
+			must(t, op.confirm(t.Context()))
+			reason := emergency
+			if fault == "unsafe-expiry" {
+				reason = expiry
+				sim.at = op.until
+			} else {
+				sim.post("stop.request", intent{op.m.window, sim.at.UnixMilli()})
+			}
+			ordinary, veto := op.path(stopDir+"/STOP"), op.path(stopDir+"/STOP_ONLY")
+			must(t, os.Mkdir(ordinary, 0700))
+			st, err := os.Lstat(ordinary)
+			must(t, err)
+			if fault == "existing-veto" {
+				must(t, os.Mkdir(veto, 0700))
+			}
+			if fault == "unexpected-entry" {
+				must(t, os.Mkdir(op.path(stopDir+"/unexpected"), 0700))
+			}
+			sim.stopped = true
+			clean := fault == "trusted"
+			err = op.drain(reason, sim.at, !clean)
+			expected := 0
+			if strings.HasPrefix(fault, "unsafe-") {
+				expected = 1
+			}
+			after, e := os.Lstat(ordinary)
+			if e != nil || !os.SameFile(st, after) || sim.markers != expected || (expected == 1 && missing(veto)) ||
+				(err == nil) != clean || (sim.forced == 0) != clean || sim.forced > 1 {
+				t.Fatal("ordinary request changed, trusted stop rejected or custody veto missing")
+			}
+			if !clean {
+				assertUnknown(t, op)
+			}
+		})
+	}
+}
+
+func TestNoVerifiedStopAfterTerminalSubstitution(t *testing.T) {
+	for _, fault := range []string{"substitute-request", "remove-request", "substitute-marker", "late-request-swap", "regress-watch", "regress-timer", "regress-both"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			if op.run(t.Context()) == nil || sim.starts != 1 || sim.markers != 1 || sim.forced != 1 {
+				t.Fatal("lost shutdown observation or custody change became verified")
+			}
+			assertUnknown(t, op)
+		})
+	}
+}
+
+func TestDetachCannotHideBadStop(t *testing.T) {
+	for _, fault := range []string{"startup-detached-bad-stop", "active-detached-bad-stop"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim, faultAt: 1}
+			op.machine = r
+			op.pause = func(ctx context.Context, d time.Duration) {
+				if sim.starts > 0 && !sim.stopped {
+					sim.at = sim.at.Add(d)
+					return
+				}
+				r.advance(ctx, d)
+			}
+			if op.run(t.Context()) == nil || sim.starts != 1 || sim.forced != 1 || sim.markers != 1 ||
+				!missing(op.path(stopDir+"/STOP")) || missing(op.path(stopDir+"/STOP_ONLY")) {
+				t.Fatal("loss of supervision masked an unsafe stop")
+			}
+			assertUnknown(t, op)
+		})
+	}
 }

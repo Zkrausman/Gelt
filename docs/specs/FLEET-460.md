@@ -152,8 +152,12 @@ verified expiry. This example confers no permission to run.
   three units inactive, successful exits, no job or process in either
   cgroup, no reactivation, consumed permit, attempt record, matching
   journal, both durable latch bits and reconciled private state including
-  pending and budget checks. Neither the countdown, HTTP success nor a
-  terminal request supplies those facts. Follow the independent emergency
+  pending and budget checks. The root-owned receipt binds `triggeredAt`
+  to the original emergency issue time or the exclusive expiry. The
+  worker measures from that value to `verifiedAt` and requires an exact
+  match with the emergency request or fixed end on every reload.
+  Neither the countdown, HTTP success nor a terminal request supplies
+  those facts. Follow the independent emergency
   procedure immediately on any ambiguity.
 * The host still needs separate owner approval for local operator
   installation and use. The #292 service and three static units remain
@@ -233,9 +237,13 @@ expiry independently of this process, the web session and the browser.
   as required by the runbook.
 * Emergency Stop uses the ordinary owner identity for one fixed marker.
   On uncertainty the fallback is limited to a stop of all three named
-  units. The operator verifies repeated drain, cgroups, watch journal,
-  attempt, both latches, control and budget. A failed or ambiguous
-  result remains unconfirmed. The final verified timestamp persists
+  units. On suspect custody the operator preserves any independent
+  ordinary marker and requests only the stop-only veto through a valid
+  channel. It never repeats an uncertain write. Each drain sample must
+  preserve the previous unit identities and move only toward inactivity.
+  The operator verifies cgroups, watch journal, attempt, both latches,
+  control and budget, then rechecks the original request and marker.
+  A failed or ambiguous result remains unconfirmed. The final verified timestamp persists
   after exit as historical evidence. Never infer current host status
   from it. An expired or disconnected owner session cannot replace
   independent terminal rollback.

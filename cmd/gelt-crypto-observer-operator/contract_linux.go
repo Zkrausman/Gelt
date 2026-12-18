@@ -222,6 +222,7 @@ type budget struct {
 
 type proof struct {
 	Reason        string `json:"reason"`
+	Triggered     int64  `json:"triggeredAt"`
 	Verified      int64  `json:"verifiedAt"`
 	Inactive      bool   `json:"threeInactive"`
 	Empty         bool   `json:"noJobsOrProcesses"`

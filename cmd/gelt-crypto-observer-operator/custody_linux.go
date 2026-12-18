@@ -191,6 +191,7 @@ type custody struct {
 	claimPins [4]stamp
 	staging   id
 	stopPin   stamp
+	markerPin stamp
 }
 
 func (c *custody) check() bool {
@@ -376,16 +377,19 @@ func (c *custody) marker() (bool, error) {
 	}
 	defer func() { _ = dir.Close() }()
 	names, err := dir.Readdirnames(2)
-	if errors.Is(err, io.EOF) && len(names) == 0 {
+	if errors.Is(err, io.EOF) && len(names) == 0 && c.markerPin == (stamp{}) {
 		return false, nil
 	}
 	if err != nil || len(names) != 1 || names[0] != "STOP" {
 		return true, errEvidence
 	}
-	st, err := os.Lstat(c.path(stopDir + "/STOP"))
-	if err != nil || st.Mode() != os.ModeDir|0700 || st.Sys().(*syscall.Stat_t).Uid != c.m.Owner {
+	name := c.path(stopDir + "/STOP")
+	st, err := os.Lstat(name)
+	if err != nil || st.Mode() != os.ModeDir|0700 || st.Sys().(*syscall.Stat_t).Uid != c.m.Owner ||
+		identity(st).dev != c.dirs[2].dev || !noACL(name) || (c.markerPin != (stamp{}) && identity(st) != c.markerPin) {
 		return true, errEvidence
 	}
+	c.markerPin = identity(st)
 	return true, nil
 }
 

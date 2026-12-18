@@ -176,7 +176,7 @@ async function exercise(reason, width) {
     const trigger = observer.stopRequested() ? 'emergency' : now >= binding.until ? 'expiry' : null;
     assert.equal(trigger, reason);
     facts.state = 'terminal';
-    facts.stop = { reason: trigger, verifiedAt: now + 4120, threeInactive: true, noJobsOrProcesses: true,
+    facts.stop = { reason: trigger, triggeredAt: now, verifiedAt: now + 4120, threeInactive: true, noJobsOrProcesses: true,
       unchangedInvocation: true, successfulExits: true, consumed: true, attempted: true, journalMatched: true,
       lockoutLatched: true, operatorKillLatched: true, stateVerified: true };
     now += 4120;
@@ -184,6 +184,12 @@ async function exercise(reason, width) {
     await state(reason === 'expiry' ? 'Stopped at expiry' : 'Stopped early');
     await expect(start).toBeDisabled(); await expect(stop).toBeDisabled();
     await capture('closed-' + width);
+    if (reason === 'emergency') {
+      replacePrivate(join(fixture, 'stop.request'), JSON.stringify({ ...binding, issued: facts.stop.triggeredAt - 1 }));
+      await page.reload();
+      await state('Status unconfirmed');
+      await expect(start).toBeDisabled();
+    }
     console.log('PASS', reason, width, 'authenticated Start, reload, paired evidence, verified stop, no restart');
   } finally {
     await context.close(); await closeWorker();
