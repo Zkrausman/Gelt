@@ -105,6 +105,9 @@ func (c cryptoShadowCommand) approval(at time.Time) (observerApproval, error) {
 		!a.FeedApproved || !a.Exclusive || !a.localClear() || c.checkRelease == nil || !c.checkRelease(a.Binary) {
 		return observerApproval{}, errShadowApproval
 	}
+	if c.observing && (c.checkWatch == nil || !c.checkWatch(a)) {
+		return observerApproval{}, errCryptoControl
+	}
 	return a, nil
 }
 

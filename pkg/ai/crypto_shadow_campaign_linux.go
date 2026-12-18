@@ -1,0 +1,239 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	campaignReady = "campaign.ready"
+	campaignUsed  = "campaign.used"
+	campaignHalt  = "campaign.halt"
+	stopDirectory = "/run/gelt-crypto-shadow-stop"
+)
+
+// The only writer is the already confined observer identity. A partial write
+// is a permanent refusal, never a reason to overwrite or retry.
+func createCampaignFile(root, name string, data []byte) error {
+	dir, err := os.OpenRoot(filepath.Clean(root))
+	if err != nil {
+		return errCryptoControl
+	}
+	defer func() { _ = dir.Close() }()
+	f, err := dir.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return errCryptoControl
+	}
+	_, err = f.Write(data)
+	if errors.Join(err, f.Sync(), f.Close()) != nil || !syncCampaignDir(dir) {
+		return errCryptoControl
+	}
+	return nil
+}
+
+func syncCampaignDir(dir *os.Root) bool {
+	f, err := dir.Open(".")
+	return err == nil && errors.Join(f.Sync(), f.Close()) == nil
+}
+
+func campaignFile(root string, a observerApproval) (*os.File, error) {
+	if !shadowPrivateRoot(root) {
+		return nil, errCryptoControl
+	}
+	if _, err := os.Lstat(filepath.Join(root, campaignHalt)); !os.IsNotExist(err) {
+		return nil, errCryptoControl
+	}
+	path := filepath.Join(root, campaignUsed)
+	if _, err := shadowFileID(path); err != nil {
+		return nil, errCryptoControl
+	}
+	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errCryptoControl
+	}
+	digest, err := io.ReadAll(io.LimitReader(f, 33))
+	if err != nil || !bytes.Equal(digest, a.digest()) {
+		_ = f.Close()
+		return nil, errCryptoControl
+	}
+	return f, nil
+}
+
+// Only --prepare issues a permit. Consume it before notifying PID 1 and
+// hold the exclusive lease until the first stop, lost heartbeat or exit.
+func claimCampaign(root string, a observerApproval) (*os.File, error) {
+	if !shadowPrivateRoot(root) {
+		return nil, errCryptoControl
+	}
+	dir, err := os.OpenRoot(filepath.Clean(root))
+	if err != nil {
+		return nil, errCryptoControl
+	}
+	defer func() { _ = dir.Close() }()
+	if unix.Renameat2(unix.AT_FDCWD, filepath.Join(root, campaignReady),
+		unix.AT_FDCWD, filepath.Join(root, campaignUsed), unix.RENAME_NOREPLACE) != nil || !syncCampaignDir(dir) {
+		return nil, errCryptoControl
+	}
+	f, err := campaignFile(root, a)
+	if err != nil {
+		return nil, err
+	}
+	if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+		_ = f.Close()
+		return nil, errCryptoControl
+	}
+	return f, nil
+}
+
+func campaignActive(root string, a observerApproval) bool {
+	f, err := campaignFile(root, a)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	// Shared probes never block each other. Only a live exclusive writer
+	// may cause EWOULDBLOCK, including in a fresh observer process.
+	return errors.Is(unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB), unix.EWOULDBLOCK)
+}
+
+func liveCampaign(a observerApproval) bool {
+	stop, unsafe := ownerRequest()
+	return !stop && !unsafe && campaignActive(shadowStateRoot, a)
+}
+
+// The owner can only request a stop. Never open a marker or accept a path,
+// unit name, command or argument from it. Any ambiguity vetoes the latch.
+func ownerRequest() (stop, unsafe bool) {
+	if !observerTrustedParents(stopDirectory) {
+		return true, true
+	}
+	dir, err := os.OpenFile(stopDirectory, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return true, true
+	}
+	defer func() { _ = dir.Close() }()
+	info, err := dir.Stat()
+	if err != nil || info.Mode() != os.ModeDir|0755 {
+		return true, true
+	}
+	owner := info.Sys().(*syscall.Stat_t).Uid
+	if owner == 0 || int(owner) == os.Geteuid() {
+		return true, true
+	}
+	names, err := dir.Readdirnames(2)
+	if errors.Is(err, io.EOF) && len(names) == 0 {
+		return false, false
+	}
+	if err != nil || len(names) != 1 || names[0] != "STOP" {
+		return true, true
+	}
+	marker, err := os.Lstat(stopDirectory + "/STOP")
+	return true, err != nil || marker.Mode() != os.ModeDir|0700 || marker.Sys().(*syscall.Stat_t).Uid != owner
+}
+
+func notifyManager(ready bool) error {
+	payload := "WATCHDOG=1"
+	if ready {
+		payload = "READY=1\nWATCHDOG=1"
+	}
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_DGRAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		return errCryptoControl
+	}
+	defer func() { _ = unix.Close(fd) }()
+	return unix.Sendto(fd, []byte(payload), 0, &unix.SockaddrUnix{Name: "/run/systemd/notify"})
+}
+
+// Commit the attempt BEFORE acquiring the paper lock. Timeout, process
+// loss and even a subsequent manual kill cannot cause a second dispatch.
+func (c cryptoShadowCommand) haltOnce(r cryptoRunner) error {
+	if !shadowPrivateRoot(c.root) || createCampaignFile(c.root, campaignHalt, []byte("attempted\n")) != nil {
+		return errCryptoControl
+	}
+	if err := r.stop(); err != nil {
+		return err
+	}
+	control, err := r.paper.LoadCryptoReplayControl()
+	if err != nil || !control.LockoutLatched || control.OperatorKillSwitchLatched == nil || !*control.OperatorKillSwitchLatched {
+		return errCryptoControl
+	}
+	return nil
+}
+
+// No child, shell, manager start/stop permission or new executable at halt.
+// Both units are BindsTo + After this process. PID 1 independently tears
+// them down on any exit, including a stalled latch killed by its watchdog.
+func (c cryptoShadowCommand) watchCampaign(ctx context.Context, r cryptoRunner,
+	request func() (bool, bool), notify func(bool) error) error {
+	started := c.now()
+	a, err := c.approval(started)
+	if err != nil {
+		return err
+	}
+	lease, err := claimCampaign(c.root, a)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lease.Close() }()
+	if stop, unsafe := request(); stop || unsafe {
+		return errCryptoControl
+	}
+	err = r.paper.WithPaperRunnerLock(func() error {
+		control, err := r.readyControl()
+		if err != nil || control.AccountID != a.Account {
+			return errCryptoControl
+		}
+		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
+			var clear bool
+			if tx.QueryRowContext(ctx, "SELECT account_pending=0 FROM crypto_stage2 WHERE singleton=1").Scan(&clear) != nil || !clear {
+				return errCryptoControl
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	lifetime := a.Until.Sub(started)
+	previous := started
+	first := true
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		stop, unsafe := request()
+		now := c.now()
+		if unsafe || now.UTC().Before(previous.UTC()) || !campaignActive(c.root, a) {
+			return errCryptoControl
+		}
+		if stop || !a.inWindow(now) || now.Sub(started) >= lifetime {
+			if first || lease.Close() != nil {
+				return errCryptoControl
+			}
+			// Validate the release as originally approved even at expiry.
+			// This check cannot authorize a GET, preparation or another run.
+			current, err := c.approval(a.From)
+			if err != nil || current != a {
+				return errShadowApproval
+			}
+			if _, veto := request(); veto {
+				return errCryptoControl
+			}
+			return c.haltOnce(r)
+		}
+		if notify(first) != nil {
+			return errCryptoControl
+		}
+		first = false
+		previous = now
+		<-ticker.C
+	}
+}

@@ -10,10 +10,11 @@ import (
 )
 
 const (
+	observerWatchSHA   = "7c11ebfc3e1ca924ba163d1642e80cc256fa8b0be277f46f0b38491e0fe7e9b5"
 	observerBinary     = "/opt/gelt/bin/linux/gelt-crypto-shadow"
 	observerUnit       = "/etc/systemd/system/gelt-crypto-shadow."
-	observerServiceSHA = "1bea8b8f81366c5e2e0202fd377359e4df57165f4e1a22b1725e2758f9f1026d"
-	observerTimerSHA   = "fc1db8381e2eb5652a5e48bd8ca752b6b9d72fc6108a8abcbc53da011914e330"
+	observerServiceSHA = "ab76d9f688de7a260524ad913673f3ff60947098851c3a8287814334458175ee"
+	observerTimerSHA   = "d8c12cf9b817529925b0991f1d406bbe57432189e9fa28e27ae0d3ba92876322"
 )
 
 // Only the reviewed installed paths are eligible. The owner authenticates
@@ -23,7 +24,8 @@ const (
 func observerRelease(binary string) bool {
 	return observerFile(observerBinary, binary, true) &&
 		observerFile(observerUnit+"service", observerServiceSHA, false) &&
-		observerFile(observerUnit+"timer", observerTimerSHA, false)
+		observerFile(observerUnit+"timer", observerTimerSHA, false) &&
+		observerFile("/etc/systemd/system/gelt-crypto-shadow-watch.service", observerWatchSHA, false)
 }
 
 func observerTrustedParents(path string) bool {

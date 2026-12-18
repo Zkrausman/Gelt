@@ -131,6 +131,9 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 		if err != nil || current != a || ctx.Err() != nil || ready.Before(at) {
 			return errShadowApproval
 		}
+		if err := createCampaignFile(c.root, campaignReady, a.digest()); err != nil {
+			return err
+		}
 		clear := false
 		return r.paper.SavePaperRunnerControl(shadow.PaperRunnerControlState{
 			SchemaVersion: shadow.PaperRunnerControlSchemaVersion, Initialized: true, AccountID: a.Account,
