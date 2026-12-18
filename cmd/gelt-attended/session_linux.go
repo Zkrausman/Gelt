@@ -44,7 +44,13 @@ type pair struct {
 	Slot     time.Time
 	BTC, ETH price
 }
+type sampleGap struct {
+	Slot         time.Time
+	Pair, Reason string
+}
 type view struct {
+	Gaps, GapStreak                int
+	LastGap                        *sampleGap
 	State                          string
 	Now, Start, End, Next, Checked time.Time
 	Samples, GETs                  int
@@ -155,23 +161,42 @@ func (s *session) allowedLocked(t instant, slot time.Time) bool {
 		!t.wall.Before(slot.Add(lag)) && t.wall.Sub(slot) <= ageLimit
 }
 
+// Publish a new snapshot without modifying the last complete pair or its time.
+func (s *session) gapLocked(slot time.Time, symbol, reason string) view {
+	s.v.Gaps++
+	s.v.GapStreak++
+	s.v.LastGap = &sampleGap{Slot: slot, Pair: symbol, Reason: reason}
+	return s.v
+}
+func (s *session) logGap(v view) {
+	if s.logger != nil {
+		g := v.LastGap
+		s.logger.Warn("sample gap", "slot", g.Slot, "pair", g.Pair, "reason", g.Reason, "gaps", v.Gaps, "streak", v.GapStreak)
+	}
+}
+
 // Called by the foreground scheduler. Never run two pairs concurrently.
 func (s *session) poll() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+
 	t := s.updateLocked()
 	s.heartbeat = t.boot
 	if s.v.State != "running" || s.v.Busy || s.v.Next.IsZero() || t.wall.Before(s.v.Next) {
+		s.mu.Unlock()
 		return
 	}
 	slot := s.v.Next.Add(-lag)
 	if !s.allowedLocked(t, slot) {
-		s.haltLocked("missed slot")
+		s.v.Next = s.v.Next.Add(period)
+		v := s.gapLocked(slot, "both", "missed slot")
+		s.mu.Unlock()
+		s.logGap(v)
 		return
 	}
 	// Keep the last read deadline strictly inside both lifetime clocks.
 	if s.v.End.Sub(t.wall) <= lag || day-(t.boot-s.begin.boot) <= lag {
 		s.v.Next = time.Time{}
+		s.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), readLimit)
@@ -181,39 +206,69 @@ func (s *session) poll() {
 	if !s.v.Next.Before(s.v.End.Add(-lag)) {
 		s.v.Next = time.Time{}
 	}
-	go s.collect(ctx, cancel, slot, t.wall)
+	s.mu.Unlock()
+	go s.collect(ctx, cancel, slot, t)
 }
-func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot, started time.Time) {
+func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot time.Time, started instant) {
 	defer cancel()
 	p := pair{Slot: slot}
-	previous := started
-	read := func(symbol string, out *price) bool {
+	previous := started.wall
+	// A transient clock fault during a receipt must survive a reader error.
+	// Only poll refreshes the supervision heartbeat.
+	checkedNow := func() instant {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.updateLocked()
+	}
+	timedOut := func(t instant) bool {
+		return ctx.Err() != nil || t.wall.Sub(started.wall) >= readLimit || t.boot-started.boot >= readLimit
+	}
+	read := func(symbol string, out *price) string {
 		sent := false
 		gate := func() error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
-			if sent || !s.allowedLocked(s.updateLocked(), slot) || ctx.Err() != nil {
+			t := s.updateLocked()
+			if sent || !s.allowedLocked(t, slot) || timedOut(t) {
 				return errClosed
 			}
 			sent = true
 			s.v.GETs++
 			return nil
 		}
-		guard := broker.CryptoShadowGuard{Now: func() time.Time { return s.now().wall }, Check: gate}
+		guard := broker.CryptoShadowGuard{Now: func() time.Time { return checkedNow().wall }, Check: gate}
 		w, err := s.read(ctx, guard, symbol)
-		if err != nil || !sent || ctx.Err() != nil || len(w.Bars) != 1 || len(w.Receipts) != 1 || w.Started.Before(previous) || w.AsOf.After(s.now().wall) {
-			return false
+		now := checkedNow()
+		switch {
+		case timedOut(now) || errors.Is(err, context.DeadlineExceeded):
+			return "timeout"
+		case now.wall.Sub(slot) > ageLimit:
+			return "late"
+		case err != nil || !sent:
+			return "unavailable"
+		case len(w.Bars) == 0:
+			return "missing"
+		case len(w.Bars) != 1 || len(w.Receipts) != 1 || w.Pair != symbol || !w.ValidTiming() ||
+			w.Started.Before(previous) || w.Started.Before(slot.Add(lag)) || w.AsOf.After(now.wall):
+			return "invalid"
 		}
 		bar := w.Bars[0]
-		if w.Pair != symbol || !w.ValidTiming() || bar.Page != 1 || !bar.ValidOHLCV() ||
-			!bar.Start.Add(period).Equal(slot) || w.Started.Before(slot.Add(lag)) || w.AsOf.Sub(slot) > ageLimit {
-			return false
+		if bar.Page != 1 || !bar.ValidOHLCV() || bar.Start.After(slot.Add(-period)) {
+			return "invalid"
+		}
+		if bar.Start.Before(slot.Add(-period)) {
+			return "stale"
 		}
 		previous = w.AsOf
 		*out = price{w.Bars[0].Close.String(), w.Receipts[0]}
-		return true
+		return ""
 	}
-	ok := read("BTC/USD", &p.BTC) && read("ETH/USD", &p.ETH)
+	symbol := "BTC/USD"
+	reason := read(symbol, &p.BTC)
+	if reason == "" {
+		symbol = "ETH/USD"
+		reason = read(symbol, &p.ETH)
+	}
 	s.mu.Lock()
 	t := s.updateLocked()
 	s.v.Busy = false
@@ -223,11 +278,23 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot, 
 		s.mu.Unlock()
 		return
 	}
-	if !ok || ctx.Err() != nil || !s.allowedLocked(t, slot) || t.wall.Before(previous) || (s.v.Latest != nil && !slot.After(s.v.Latest.Slot)) {
-		s.haltLocked("sample failed")
+	if reason == "" {
+		switch {
+		case timedOut(t):
+			reason = "timeout"
+		case !s.allowedLocked(t, slot):
+			reason = "late"
+		case t.wall.Before(previous) || (s.v.Latest != nil && !slot.After(s.v.Latest.Slot)):
+			reason = "invalid"
+		}
+	}
+	if reason != "" {
+		v := s.gapLocked(slot, symbol, reason)
 		s.mu.Unlock()
+		s.logGap(v)
 		return
 	}
+	s.v.GapStreak = 0
 	s.v.Latest = &p
 	s.v.Samples++
 	s.v.Checked = t.wall

@@ -31,8 +31,14 @@ The trial cannot produce a supervised paper receipt or qualify a later stage.
 - The scheduler targets UTC five-minute closes plus 30 seconds. A recent
   close up to 90 seconds before acceptance can qualify. Pairs have a
   25-second deadline and a maximum age of 120 seconds from close. No new
-  pair starts in the last 30 seconds. Any invalid or missed pair halts
-  collection. Count depends on start phase and actual receipts.
+  pair starts in the last 30 seconds. A missing, invalid, stale, late, unavailable
+  or timed-out sample or a missed slot under healthy supervision records
+  one gap. The scheduler continues at the next scheduled close plus 30
+  seconds without a retry, partial publication or expiry extension.
+  The terminal warning and viewer identify the scheduled close, affected
+  asset (or both), bounded reason, cumulative gaps and consecutive gaps.
+  Transport errors masked by the reader appear as unavailable. Only a
+  complete pair resets the streak and updates last-good prices and times.
 - `cmd/gelt-attended/observer.html` and `observer.js` adapt the standalone
   Observer layout with its original stylesheet embedded by
   `v2/web/components/observer_style_linux.go` and tracked in
@@ -44,9 +50,11 @@ The trial cannot produce a supervised paper receipt or qualify a later stage.
 The race-enabled `main_linux_test.go` and `session_linux_test.go` in the
 command package cover owner controls, stale or concurrent Start, durable
 refusal, clock faults, malformed receipts, pending Stop and expiry, plus an
-accelerated arbitrary-start day with 288 synthetic pairs. The opt-in
+accelerated arbitrary-start day with 288 synthetic pairs. Frozen-clock
+regressions cover recovery, repeated gaps, redacted logging, a missed slot
+with healthy supervision, a transient receipt clock reversal, age and deadline rejection, and pending expiry. The opt-in
 `tests/research-browser/attended.mjs` check passed in Chrome at 1360 and 390
-pixels with synthetic prices, reload, Stop and disabled restart. Source
+pixels with synthetic prices, degraded reload retaining the previous pair, Stop and disabled restart. Source
 inspection covered the fixed GET and denial before transport. Exact revision
 reviews and suite receipts belong with the candidate. No provider success,
 host readiness, billing evidence or real elapsed run is claimed.

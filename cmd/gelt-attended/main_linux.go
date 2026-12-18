@@ -234,7 +234,7 @@ running:
 	if v.Busy || v.State != "stopped" && v.State != "expired" {
 		return errClosed
 	}
-	slog.Info("attended session closed", "result", v.State, "pairs", v.Samples, "get_admissions", v.GETs)
+	slog.Info("attended session closed", "result", v.State, "pairs", v.Samples, "gaps", v.Gaps, "get_admissions", v.GETs)
 	return failure
 }
 func main() {

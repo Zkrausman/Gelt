@@ -26,14 +26,21 @@ try {
     await expect(el(asset)).toHaveText('$101.25')
     await expect(el(asset+'time')).toContainText('2030-01-01 00:00:50')
   }
+  await expect(el('gaps')).toHaveText('0 / 0')
+  await page.reload()
+  await expect(el('state')).toHaveText('Observing · Degraded')
+  await expect(el('gaps')).toHaveText('1 / 1')
+  await expect(el('gap')).toHaveText('Last gap · ETH/USD · missing · 2030-01-01 00:05:00 UTC')
+  await expect(el('last')).toHaveText('2030-01-01 00:00:50')
+  await expect(el('health')).toContainText('Historical pair')
+  await expect(el('light')).toHaveAttribute('data-on', 'false')
+  await expect(el('count')).toHaveText('1')
   await page.evaluate(() => { document.querySelector('.eyebrow').textContent='GELT / SYNTHETIC TEST ONLY' })
   for (const width of [1360,390]) {
     await page.setViewportSize({width,height:860})
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     if (process.env.GELT_ATTENDED_SHOTS) await page.screenshot({fullPage:true,path:process.env.GELT_ATTENDED_SHOTS+'/synthetic-'+width+'.png'})
   }
-  await page.reload()
-  await expect(el('state')).toHaveText('Observing')
   await expect(el('start')).toBeDisabled()
   await el('stop').click()
   await expect(el('state')).toHaveText('Stopped early')

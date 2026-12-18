@@ -41,12 +41,18 @@ switch users to retry. A failed claim can consume the attempt.
 
 Keep the desktop awake and terminal open. Closing a tab does not stop the
 collector. Check Start, expiry, advancing supervisor UTC, paired close and
-both receipt times. GET admissions count permitted attempts. Zero model
+both receipt times. **Observing · Degraded** means the last slot was skipped.
+Check the last gap time, asset, reason and consecutive count. The last good
+pair stays historical until a complete sample arrives. Collection continues
+on the normal five-minute schedule without retrying the skipped slot.
+A good pair clears the streak. Total gaps remain visible. Clock faults,
+supervision loss, Stop and expiry still end collection. GET admissions
+count permitted attempts. Zero model
 spend and orders describe this executable's absent capabilities only.
 Provider availability and external billing are unverified. Use Emergency
 Stop on that desktop or Ctrl+C in the terminal without sudo. A lost tab or
 unconfirmed Stop requires terminal fallback. Stopping is pending. Record
-the final state and paired count privately. The local page stays available
+the final state, paired count and total gaps privately. The local page stays available
 after collection ends until Ctrl+C. Fault, interruption or missing confirmation
 cannot prove a full day. There is no automatic retry or restart.
 

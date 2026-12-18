@@ -1,9 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"gelt/pkg/broker"
+	"log/slog"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -151,7 +155,7 @@ func TestDiscardPending(t *testing.T) {
 			}
 			close(release)
 			v := drained(t, s)
-			if v.State != want || v.Latest != nil || v.Samples != 0 || symbol == "BTC/USD" && v.GETs != 1 {
+			if v.State != want || v.Gaps != 0 || v.Latest != nil || v.Samples != 0 || symbol == "BTC/USD" && v.GETs != 1 {
 				t.Fatal(v)
 			}
 		}
@@ -165,7 +169,7 @@ func TestInvalidSecondBar(t *testing.T) {
 		func(w *broker.CryptoWindow) { w.Receipts[0] = w.AsOf.Add(1) },
 		func(w *broker.CryptoWindow) { w.Bars[0].Start = w.Bars[0].Start.Add(-period) },
 	} {
-		s, _ := fixture()
+		s, set := fixture()
 		s.read = func(ctx context.Context, g broker.CryptoShadowGuard, p string) (broker.CryptoWindow, error) {
 			w, err := synthetic(ctx, g, p)
 			if g.Check() == nil {
@@ -179,8 +183,20 @@ func TestInvalidSecondBar(t *testing.T) {
 		s.start(s.now())
 		s.poll()
 		v := drained(t, s)
-		if v.State != "sample failed" || v.Latest != nil || v.GETs != 2 {
+		if v.State != "running" || v.Latest != nil || v.GETs != 2 || v.Gaps != 1 || v.GapStreak != 1 || v.LastGap.Pair != "ETH/USD" {
 			t.Fatal(v)
+		}
+		s.read = synthetic
+		s.poll()
+		if s.status().GETs != 2 {
+			t.Fatal("immediate retry")
+		}
+		for d := 5 * time.Second; d <= 280*time.Second; d += 5 * time.Second {
+			set(d)
+			s.poll()
+		}
+		if got := drained(t, s); got.Samples != 1 || got.GETs != 4 || got.Gaps != 1 || got.GapStreak != 0 || !got.Latest.Slot.Equal(v.LastGap.Slot.Add(period)) {
+			t.Fatal(got)
 		}
 	}
 }
@@ -196,5 +212,142 @@ func TestPublicPathRejectsBeforeTransport(t *testing.T) {
 	}
 	if denied != 2 {
 		t.Fatal(denied)
+	}
+}
+
+func TestRepeatedGaps(t *testing.T) {
+	s, set := fixture()
+	s.start(s.now())
+	s.poll()
+	first := drained(t, s)
+	s.read = missingETH
+	for d := 5 * time.Second; d <= 1180*time.Second; d += 5 * time.Second {
+		set(d)
+		s.poll()
+		v := drained(t, s)
+		gaps := int((d + 20*time.Second) / period)
+		if v.State != "running" || v.Gaps != gaps || v.GapStreak != gaps || v.Latest != first.Latest || v.Checked != first.Checked || v.GETs != 2+2*gaps || v.Samples != 1 {
+			t.Fatal(d, v)
+		}
+		if gaps > 0 && (v.LastGap.Reason != "missing" || v.LastGap.Pair != "ETH/USD" || !v.LastGap.Slot.Equal(first.Latest.Slot.Add(time.Duration(gaps)*period))) {
+			t.Fatal(v.LastGap)
+		}
+	}
+	s.stop()
+	set(1480 * time.Second)
+	s.poll()
+	if v := s.status(); v.State != "stopped" || v.GETs != 10 || v.Gaps != 4 {
+		t.Fatal(v)
+	}
+}
+
+func missingETH(ctx context.Context, g broker.CryptoShadowGuard, p string) (broker.CryptoWindow, error) {
+	w, err := synthetic(ctx, g, p)
+	if p == "ETH/USD" {
+		w.Bars = nil
+	}
+	return w, err
+}
+
+func TestDelayedWorker(t *testing.T) {
+	for _, delay := range []time.Duration{readLimit, 400 * time.Second, day} {
+		s, set := fixture()
+		entered, release := make(chan struct{}), make(chan struct{})
+		s.read = func(ctx context.Context, g broker.CryptoShadowGuard, p string) (broker.CryptoWindow, error) {
+			w, err := synthetic(ctx, g, p)
+			if p == "BTC/USD" {
+				close(entered)
+				<-release
+			}
+			return w, err
+		}
+		s.start(s.now())
+		s.poll()
+		<-entered
+		for d := 5 * time.Second; d <= delay; d += 5 * time.Second {
+			set(d)
+			s.poll()
+		}
+		close(release)
+		v := drained(t, s)
+		if v.GETs != 1 || v.Latest != nil || v.Samples != 0 {
+			t.Fatal(v)
+		}
+		if delay == day {
+			if v.State != "unfinished read at expiry" || v.Gaps != 0 {
+				t.Fatal(v)
+			}
+			continue
+		}
+		if v.State != "running" || v.Gaps != 1 || v.LastGap.Pair != "BTC/USD" || v.LastGap.Reason != "timeout" {
+			t.Fatal(v)
+		}
+		if delay > period {
+			s.poll()
+			if got := s.status(); got.State != "running" || got.Gaps != 2 || got.LastGap.Reason != "missed slot" || got.GETs != 1 || got.Next != v.Next.Add(period) {
+				t.Fatal(got)
+			}
+		}
+	}
+}
+
+func TestGapLogRedacted(t *testing.T) {
+	s, _ := fixture()
+	var log bytes.Buffer
+	s.logger = slog.New(slog.NewJSONHandler(&log, nil))
+	s.read = func(_ context.Context, g broker.CryptoShadowGuard, _ string) (broker.CryptoWindow, error) {
+		if err := g.Check(); err != nil {
+			t.Fatal(err)
+		}
+		return broker.CryptoWindow{}, errors.New("private provider message")
+	}
+	s.start(s.now())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	s.v.Busy = true
+	s.collect(ctx, cancel, s.v.Next.Add(-lag), s.begin)
+	for _, key := range []string{`"msg":"sample gap"`, `"reason":"unavailable"`, `"pair":"BTC/USD"`, `"slot":"2030-01-01T00:00:00Z"`, `"gaps":1`, `"streak":1`} {
+		if !strings.Contains(log.String(), key) || strings.Contains(log.String(), "private") {
+			t.Fatal(log.String())
+		}
+	}
+}
+
+func TestGapPastAgeLimit(t *testing.T) {
+	s, set := fixture()
+	set(39 * time.Second)
+	s.start(s.now())
+	// Delay first poll ten seconds, then keep supervision healthy during the read.
+	set(49 * time.Second)
+	s.read = func(ctx context.Context, g broker.CryptoShadowGuard, p string) (broker.CryptoWindow, error) {
+		w, err := synthetic(ctx, g, p)
+		for _, d := range []time.Duration{59, 69, 70} {
+			set(d * time.Second)
+			s.poll()
+		}
+		return w, err
+	}
+	s.poll()
+	v := drained(t, s)
+	if v.State != "running" || v.Gaps != 1 || v.LastGap.Reason != "late" || v.GETs != 1 || v.Latest != nil {
+		t.Fatal(v)
+	}
+}
+
+func TestTransientReceiptClockFault(t *testing.T) {
+	s, set := fixture()
+	s.read = func(_ context.Context, g broker.CryptoShadowGuard, _ string) (broker.CryptoWindow, error) {
+		if err := g.Check(); err != nil {
+			return broker.CryptoWindow{}, err
+		}
+		set(-time.Nanosecond)
+		_ = g.Now()
+		set(0)
+		return broker.CryptoWindow{}, broker.ErrOptionsReadResponse
+	}
+	s.start(s.now())
+	s.poll()
+	if v := drained(t, s); v.State != "clock fault" || v.Gaps != 0 || v.GETs != 1 || v.Latest != nil {
+		t.Fatal(v)
 	}
 }

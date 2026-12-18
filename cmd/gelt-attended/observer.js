@@ -30,14 +30,16 @@
     const seconds = Math.ceil((Date.parse(last.End) - now) / 1000);
     if (seconds <= 0) { unavailable(); return; }
     text('left', [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(x => String(x).padStart(2, '0')).join(':'));
-    if (last.Latest) text('health', now - Date.parse(last.Latest.Slot) > 120000 ? 'Historical sample · More than two minutes old' : 'Paired sample · Within two minutes of close');
+    if (last.GapStreak) text('health', last.Latest ? 'Historical pair · Latest slot skipped' : 'No complete pair yet');
+    else if (last.Latest) text('health', now - Date.parse(last.Latest.Slot) > 120000 ? 'Historical sample · More than two minutes old' : 'Paired sample · Within two minutes of close');
   }
   function render(v) {
     last = v;
     const ready = v.State === 'ready', running = v.State === 'running';
     const names = { ready: 'Ready', claiming: 'Starting', running: 'Observing', stopping: 'Stopping', stopped: 'Stopped early', expired: 'Stopped at expiry' };
-    text('state', names[v.State] || 'Halted · ' + v.State);
-    el('light').dataset.on = String(ready || running);
+    const degraded = running && v.GapStreak > 0;
+    text('state', degraded ? 'Observing · Degraded' : names[v.State] || 'Halted · ' + v.State);
+    el('light').dataset.on = String(ready || (running && !degraded));
     text('detail', ready ? 'Start one read-only session. You cannot restart it.' :
       running ? (v.Busy ? 'Reading both markets…' : 'Supervisor active · Only complete pairs are counted.') :
       active(v) ? 'Waiting for the supervisor.' : 'Session closed. No further reads or automatic restart.');
@@ -45,6 +47,9 @@
     el('stop').disabled = !(active(v) || ready) || sentStop;
     text('count', v.Samples);
     text('gets', v.GETs);
+    text('gaps', v.Gaps + ' / ' + v.GapStreak);
+    const gap = v.LastGap;
+    text('gap', gap ? 'Last gap · ' + gap.Pair + ' · ' + gap.Reason + ' · ' + fmt(gap.Slot) + ' UTC' : 'No skipped slots');
     text('accepted', valid(v.Start) ? fmt(v.Start) : '—');
     text('heartbeat', fmt(v.Now));
     text('last', valid(v.Checked) ? fmt(v.Checked) : '—');

@@ -3,12 +3,15 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"gelt/pkg/broker"
 )
 
 func TestControls(t *testing.T) {
@@ -56,9 +59,24 @@ func TestAttendedBrowser(t *testing.T) {
 	if os.Getenv("GELT_ATTENDED_BROWSER_TEST") != "fixture-only" {
 		t.Skip("opt-in local synthetic Chrome check")
 	}
-	s, _ := fixture()
+	s, set := fixture()
 	c := &controller{app: s, bootstrap: strings.Repeat("b", 43)}
-	server := httptest.NewUnstartedServer(c)
+	// Reload advances the synthetic clock to a slot with no ETH bar.
+	s.read = func(ctx context.Context, g broker.CryptoShadowGuard, p string) (broker.CryptoWindow, error) {
+		if g.Now().Minute() == 5 {
+			return missingETH(ctx, g, p)
+		}
+		return synthetic(ctx, g, p)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/observer" && s.status().Samples == 1 {
+			for d := 5 * time.Second; d <= 280*time.Second; d += 5 * time.Second {
+				set(d)
+				s.poll()
+			}
+		}
+		c.ServeHTTP(w, r)
+	}))
 	c.host = server.Listener.Addr().String()
 	server.Start()
 	defer server.Close()
@@ -81,7 +99,7 @@ func TestAttendedBrowser(t *testing.T) {
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v %s", err, b)
 	}
-	if v := s.status(); v.State != "stopped" || v.Samples != 1 || v.GETs != 2 {
+	if v := s.status(); v.State != "stopped" || v.Samples != 1 || v.GETs != 4 || v.Gaps != 1 {
 		t.Fatal(v)
 	}
 }
