@@ -69,30 +69,35 @@ func campaignFile(root string, a observerApproval) (*os.File, error) {
 	return f, nil
 }
 
-// Only --prepare issues a permit. Consume it before notifying PID 1 and
-// hold the exclusive lease until the first stop, lost heartbeat or exit.
-func claimCampaign(root string, a observerApproval) (*os.File, error) {
+// Only --prepare issues a permit. Consume it even on a rejected start.
+// Hold the exclusive lease until the first stop, lost heartbeat or exit.
+func (c cryptoShadowCommand) claimCampaign(at time.Time) (*os.File, observerApproval, error) {
+	root := c.root
 	if !shadowPrivateRoot(root) {
-		return nil, errCryptoControl
+		return nil, observerApproval{}, errCryptoControl
 	}
 	dir, err := os.OpenRoot(filepath.Clean(root))
 	if err != nil {
-		return nil, errCryptoControl
+		return nil, observerApproval{}, errCryptoControl
 	}
 	defer func() { _ = dir.Close() }()
 	if unix.Renameat2(unix.AT_FDCWD, filepath.Join(root, campaignReady),
 		unix.AT_FDCWD, filepath.Join(root, campaignUsed), unix.RENAME_NOREPLACE) != nil || !syncCampaignDir(dir) {
-		return nil, errCryptoControl
+		return nil, observerApproval{}, errCryptoControl
+	}
+	a, err := c.approval(at)
+	if err != nil {
+		return nil, observerApproval{}, err
 	}
 	f, err := campaignFile(root, a)
 	if err != nil {
-		return nil, err
+		return nil, observerApproval{}, err
 	}
 	if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
 		_ = f.Close()
-		return nil, errCryptoControl
+		return nil, observerApproval{}, errCryptoControl
 	}
-	return f, nil
+	return f, a, nil
 }
 
 func campaignActive(root string, a observerApproval) bool {
@@ -214,11 +219,7 @@ func (c cryptoShadowCommand) haltCampaign(r cryptoRunner, a observerApproval, re
 func (c cryptoShadowCommand) watchCampaign(ctx context.Context, r cryptoRunner,
 	request func() (bool, bool), notify func(bool) error) error {
 	started := c.now()
-	a, err := c.approval(started)
-	if err != nil {
-		return err
-	}
-	lease, err := claimCampaign(c.root, a)
+	lease, a, err := c.claimCampaign(started)
 	if err != nil {
 		return err
 	}

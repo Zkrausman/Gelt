@@ -15,8 +15,13 @@ import (
 )
 
 func TestCryptoShadowCampaignUnitPins(t *testing.T) {
+	units, err := os.OpenRoot("../../deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = units.Close() }()
 	for suffix, want := range map[string]string{".service": observerServiceSHA, ".timer": observerTimerSHA, "-watch.service": observerWatchSHA} {
-		b, err := os.ReadFile("../../deploy/gelt-crypto-shadow" + suffix)
+		b, err := units.ReadFile("gelt-crypto-shadow" + suffix)
 		if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != want || bytes.Contains(b, []byte("[Install]")) {
 			t.Fatalf("unreviewed unit %s: %v", suffix, err)
 		}
@@ -42,7 +47,7 @@ func TestCryptoShadowCampaignSingleClaim(t *testing.T) {
 	leases := make(chan *os.File, 8)
 	for range cap(leases) {
 		wg.Go(func() {
-			lease, err := claimCampaign(f.root, a)
+			lease, _, err := f.claimCampaign(f.now())
 			if err == nil {
 				leases <- lease
 			}
@@ -66,7 +71,7 @@ func TestCryptoShadowCampaignSingleClaim(t *testing.T) {
 	// No terminal receipt or latch exists after abrupt loss. The consumed
 	// permit and the absence of its live lock independently fence restart.
 	f.command(t, "--paper-observe", 1, "blocked", 0)
-	if _, err := claimCampaign(f.root, a); err == nil {
+	if _, _, err := f.claimCampaign(f.now()); err == nil {
 		t.Fatal("cold rearm")
 	}
 	f.command(t, "--prepare", 1, "blocked", 0)
@@ -76,7 +81,7 @@ func TestCryptoShadowCampaignSingleClaim(t *testing.T) {
 func TestCryptoShadowCampaignVetoDuringRead(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.command(t, "--prepare", 0, "prepared", 0)
-	lease, err := claimCampaign(f.root, f.approvalRecord)
+	lease, _, err := f.claimCampaign(f.now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,23 +98,27 @@ func TestCryptoShadowCampaignVetoDuringRead(t *testing.T) {
 func TestCryptoShadowCampaignHaltNoReplay(t *testing.T) {
 	f := newShadowFixture(t, t.TempDir())
 	f.command(t, "--prepare", 0, "prepared", 0)
-	path := filepath.Join(f.root, shadowControl)
-	original, err := os.ReadFile(path)
+	root, err := os.OpenRoot(filepath.Clean(f.root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path, []byte("bad"), 0600); err != nil {
+	defer func() { _ = root.Close() }()
+	original, err := root.ReadFile(shadowControl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = root.WriteFile(shadowControl, []byte("bad"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	f.command(t, "--kill-switch", 1, "blocked", 0)
-	if err = os.WriteFile(path, original, 0600); err != nil {
+	if err = root.WriteFile(shadowControl, original, 0600); err != nil {
 		t.Fatal(err)
 	}
 	f.command(t, "--kill-switch", 1, "blocked", 0)
-	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+	if got, err := root.ReadFile(shadowControl); err != nil || !bytes.Equal(got, original) {
 		t.Fatal("failed latch replayed")
 	}
-	if _, err = claimCampaign(f.root, f.approvalRecord); err == nil {
+	if _, _, err = f.claimCampaign(f.now()); err == nil {
 		t.Fatal("unconfirmed halt allowed activation")
 	}
 }
@@ -158,7 +167,7 @@ func TestCryptoShadowCampaignMonitor(t *testing.T) {
 			if err != nil || ctrl.OperatorKillSwitchLatched == nil || *ctrl.OperatorKillSwitchLatched != want || ctrl.LockoutLatched != want {
 				t.Fatal("incorrect halt evidence", err)
 			}
-			if _, err := claimCampaign(f.root, f.approvalRecord); err == nil {
+			if _, _, err := f.claimCampaign(f.now()); err == nil {
 				t.Fatal("rearmed after " + action)
 			}
 			if want {
@@ -166,5 +175,19 @@ func TestCryptoShadowCampaignMonitor(t *testing.T) {
 			}
 			f.count(t, 0)
 		})
+	}
+}
+
+func TestCryptoShadowCampaignRefusedStartIsTerminal(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	if err := os.Remove(f.approvalPath); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--campaign-watch", 1, "blocked", 0)
+	f.save(t)
+	if lease, _, err := f.claimCampaign(f.now()); err == nil {
+		_ = lease.Close()
+		t.Fatal("campaign rearmed after rejected start")
 	}
 }
