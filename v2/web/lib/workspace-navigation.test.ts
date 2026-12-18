@@ -6,6 +6,7 @@ import { NavigationHeader } from '../components/WorkspaceNavigation';
 
 const destinations = [
   ['/', 'Gelt'],
+  ['/observer', '24h observer'],
   ['/research', 'Evidence'],
   ['/orders', 'Readiness'],
   ['/simulation', 'Synthetic test results'],

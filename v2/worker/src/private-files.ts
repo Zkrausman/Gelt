@@ -62,6 +62,26 @@ export function writePrivateNew(path: string, value: string | Buffer, nonblockin
   try { fs.writeFileSync(fd, value); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
   syncDirectory(dirname(path), nonblocking);
 }
+// A durable reservation alone is NOT a published observer intent. Only the
+// exclusive creator may publish a matching, separately synced commit record.
+// The rename is the visibility point. Before any operator action, the exclusive
+// claim must sync this same directory. On a crash, pending or missing commit
+// evidence blocks forever, even if the reservation itself is fully readable.
+export function publishPrivateIntent(path: string, value: string) {
+  writePrivateNew(path, value, true);
+  writePrivateNew(path + '.pending', value, true);
+  fs.renameSync(path + '.pending', path + '.committed');
+}
+// A pending stop is already a veto. Publish the fully synced record with
+// link(2) no-replace semantics, then remove only the staging name. Readers
+// must never use a pending or multiply-linked intent as a successful proof.
+export function publishPrivateStop(path: string, value: string) {
+  const staging = path + '.pending';
+  writePrivateNew(staging, value, true);
+  fs.linkSync(staging, path);
+  fs.unlinkSync(staging);
+  syncDirectory(dirname(path), true);
+}
 export function replacePrivate(path: string, value: string | Buffer) {
   if (process.platform === 'win32') { windowsStorage('replace', path, Buffer.from(value)); return; }
   privateDirectory(dirname(path));

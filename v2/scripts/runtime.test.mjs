@@ -95,3 +95,41 @@ test('explicit research root reaches only the protected web role in configured m
     assert.equal(childEnvironment().GELT_RESEARCH_ROOT, undefined);
   } finally { process.env = original; }
 });
+
+test('observer-only mode isolates worker custody, suppresses provider configuration and refuses a mixed launch', () => {
+  const original = { ...process.env };
+  try {
+    process.env.GELT_MODE = 'observer-only';
+    process.env.GELT_OBSERVER_CONFIG = '/fixture/observer';
+    process.env.GELT_BFF_CONFIG = '/fixture/bff';
+    process.env.GELT_WORKER_CONFIG = '/fixture/provider';
+    process.env.GELT_RESEARCH_ROOT = '/fixture/research';
+    assert.throws(() => launch(), /Separate observer setup required/);
+    const web = childEnvironment('web'), worker = childEnvironment('worker');
+    assert.equal(web.GELT_OBSERVER_ONLY, '1');
+    assert.equal(web.GELT_BFF_CONFIG, '/fixture/bff');
+    assert.equal(web.GELT_OBSERVER_CONFIG, undefined);
+    assert.equal(worker.GELT_OBSERVER_CONFIG, '/fixture/observer');
+    assert.equal(worker.GELT_BFF_CONFIG, undefined);
+    for (const env of [worker, web, childEnvironment()]) {
+      assert.equal(env.GELT_WORKER_CONFIG, undefined);
+      assert.equal(env.GELT_RESEARCH_ROOT, undefined);
+    }
+    delete process.env.GELT_MODE;
+    assert.equal(childEnvironment('worker').GELT_OBSERVER_CONFIG, undefined);
+  } finally { process.env = original; }
+});
+
+test('observer startup accepts only both owned bind acknowledgements, never HTTP text from occupied ports', async () => {
+  const originalFetch = globalThis.fetch;
+  let probes = 0;
+  globalThis.fetch = async () => { probes++; return new Response('execution-worker GELT WORKSPACE SAFETY GATE'); };
+  const children = [{ bound: false }, { bound: true }];
+  const group = { observer: true, children, assertAlive() {} };
+  try {
+    await assert.rejects(ready(group, 30), /readiness timeout/);
+    children[0].bound = true;
+    await ready(group, 200);
+    assert.equal(probes, 0);
+  } finally { globalThis.fetch = originalFetch; }
+});
