@@ -179,6 +179,11 @@ func scopeFits(tx *sql.Tx, key string, b book) bool {
 		if other.Order.ClientID == "" {
 			continue
 		}
+		// A terminal order releases only its unfilled remainder. This fixture
+		// has no evidence source for a later flattening trade.
+		if other.Filled != 0 {
+			return false
+		}
 		if !other.Terminal || other.Order.ClientID == b.Order.ClientID || other.Last.UTC.After(b.Last.UTC) {
 			return false
 		}

@@ -129,3 +129,43 @@ func TestSiblingExpiry(t *testing.T) {
 		t.Fatal(err, b)
 	}
 }
+
+func TestRestartExecutedExposure(t *testing.T) {
+	for _, filled := range []int64{4, 0} {
+		path := filepath.Join(t.TempDir(), "scope.sqlite")
+		db, first := prepared(t, path)
+		b := apply(t, db, dispatch(first, apply(t, db, first).Version))
+		var fills []execution
+		if filled > 0 {
+			fills = []execution{{"execution-a", filled}}
+			apply(t, db, event{Kind: "report", Report: brokerReport(b, "partially_filled", 1, fills...)})
+		}
+		apply(t, db, event{Kind: "report", Report: brokerReport(b, "canceled", 2, fills...)})
+		apply(t, db, usageReport(b, 1000))
+		if err := db.Close(); err != nil {
+			t.Fatal(err)
+		}
+		cold := store(t, path, false)
+		next := sibling(t, cold, first.At.UTC.Truncate(day).Add(day))
+		if next.Order.ClientID == first.Order.ClientID {
+			t.Fatal("duplicate proposal")
+		}
+		if filled == 0 {
+			if win := apply(t, cold, next); win.Order != next.Order {
+				t.Fatal(win)
+			}
+		} else {
+			reject(t, cold, next)
+			reject(t, cold, dispatch(next, 1))
+			var n int
+			if err := cold.QueryRow("SELECT count(*) FROM history WHERE id=?", next.Key).Scan(&n); err != nil || n != 0 {
+				t.Fatal(err, n)
+			}
+		}
+		got := current(t, cold)
+		if !got.Terminal || got.Filled != filled || got.Released != 10-filled || got.Pending != 0 ||
+			got.ModelHeldMicroUSD != 0 || got.ModelSpentMicroUSD != 1 || got.FakeDispatches != 1 || got.Stopped || got.Expired || got.Overrun || got.ClockFault {
+			t.Fatal(got)
+		}
+	}
+}

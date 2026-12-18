@@ -125,3 +125,11 @@ eligible distinct January intents contend for the last microdollar. One
 wins. Previously settled amounts within the UTC month still count after
 release. The supplied prior amount excludes settlements in these fixture
 histories. This synthetic store has no authority over other programs.
+
+A terminal order with any executed BTC still blocks both reservation and
+dispatch in every subsequent session, including across UTC months.
+Settled model cost and canceled remainder do not prove a flat position.
+No liquidation or flattening override exists. The cold restart regression
+in `scope_test.go` retains four filled units, releases six, settles model
+usage and refuses a distinct next-day buy before any new journal event.
+Its zero-fill control admits the next reservation.
