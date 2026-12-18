@@ -78,6 +78,7 @@ type pageReceipt struct {
 	Received, Validated stamp
 }
 type receipt struct {
+	DecisionClock                        stamp
 	Requested                            [2]request
 	FrozenAt                             time.Time
 	Synthetic                            bool
@@ -179,6 +180,7 @@ func qualify(in evidence) receipt {
 		return reject
 	}
 	s := signal[0]
+	r.DecisionClock = in.Cutoff
 	r.InputDigest = digest(raw)
 	r.Session, r.Revision, r.Close, r.MaxPrior = end, s.Revision, s.Close, high
 	r.Observed, r.Validated = s.Observed, r.Chain[len(r.Chain)-1].Validated.UTC

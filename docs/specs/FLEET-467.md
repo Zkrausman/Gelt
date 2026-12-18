@@ -51,3 +51,55 @@ Local checks cover source, missing sessions, older 999, decimal precision,
 pagination, late evidence, clock faults and correction after reopen.
 Exact verification accompanies the candidate. No FLEET-467 launch,
 order authority or change to any spending gate is implied.
+
+## Fake-only lifecycle
+
+```sh
+GOPROXY=off go run ./cmd/gelt-brk-fixture lifecycle
+```
+
+The single synthetic LONG scenario in `scenario.go` runs in a fresh private
+temporary SQLite directory. It closes and reopens the database after fake
+acceptance, then removes the fixture on normal return. There is no input
+path, account selection, broker or model client. A second CLI invocation
+creates an independent simulation. It cannot resume a real campaign.
+
+- `daily.go` carries the decision clock into the replay. `main.go` selects
+  the closed scenario list and opens SQLite with full synchronization and
+  immediate writer transactions. `journal.go` replays immutable events and
+  checks their chain and head before updating. A separate fake order row
+  models durable acceptance after the single dispatch event. Recovery queries
+  the original ID outside the journal transaction. A lost writer connection
+  loses its temporary dispatch grant. A cold reader cannot reconstruct it.
+- `lifecycle.go` uses the local 97da397b client ID convention, exact paper
+  origin, synthetic flat starting position and fixed ten-unit BTC buy GTC.
+  The account, strategy, session, daily digest, payload hash, worker version,
+  order quantity and conservative model hold precede simulated dispatch.
+  Missing ETH, an invalid decision or CASH cannot reserve. Stop, recovery,
+  clock reversal and expiry fence further dispatch without canceling GTC.
+  The fixture never sends a cancellation request or polls a real order.
+- Complete synthetic order, execution and position evidence must agree.
+  Duplicate execution IDs count once, conflicting or lost fills fail, and
+  cancellation acknowledgement alone releases nothing. With four filled,
+  Stop leaves six pending. A late fill of two units leaves four pending.
+  Terminal cancellation releases exactly four, with six still executed.
+- The separate model ledger uses integer micro-USD rounded up from
+  nano-USD. Complete synthetic scope and UTC month, known outside liability,
+  lag coverage, exclusive writers and no other pending liability are required
+  both at reservation and dispatch. As in FLEET-480 an exact fit qualifies.
+  No additional headroom remains at 90,000,000 local or 100,000,000 gross.
+  No provider limit supplies missing evidence. Missing usage retains the
+  hold across restart or month changes. Only a trusted final usage fixture
+  matching request, payload and month settles once. Excess latches overrun.
+  The example settles 250,001 micro-USD after broker reconciliation.
+
+`lifecycle_test.go` and `crash_test.go` cover terminal and ambiguous states,
+contradictions, competing writers at the final microdollar, corrupt history,
+month transitions, exact limit boundaries, two recovery connections and
+child exit before and after reservation, dispatch, acceptance and settlement.
+The journal assumes an intact private directory and cooperating writers.
+A digest cannot authenticate external facts or detect wholesale rollback.
+Scope-wide liability, broker authority and execution completeness are
+synthetic assertions. No operational restart, real accounting, account
+safety, live feed or cost enforcement is proved. All other paths remain
+unchanged and Tier 3 remains locked.

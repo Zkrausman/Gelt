@@ -9,16 +9,21 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// No pathname or external data supplied by the caller. Tests alone reopen
-// private SQLite fixtures for cold restart and process-boundary proofs.
+// Only internally selected memory or private temporary fixture paths.
+// A cold lookup cannot recreate a lost database.
 func openStore(dsn string, create bool) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", dsn+"?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)")
+	options := "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=synchronous(FULL)"
+	if !create {
+		dsn = "file:" + dsn
+		options += "&mode=rw"
+	}
+	db, err := sql.Open("sqlite", dsn+options)
 	if err != nil {
 		return nil, errRefused
 	}
 	db.SetMaxOpenConns(1)
 	if create {
-		_, err = db.Exec(evidenceSchema)
+		_, err = db.Exec(evidenceSchema + ledgerSchema)
 	}
 	if err != nil || db.Ping() != nil {
 		_ = db.Close()
@@ -64,6 +69,8 @@ func run(args []string) (any, error) {
 	}
 	in := sample("100.01")
 	switch args[0] {
+	case "lifecycle":
+		return exercise(in)
 	case "above":
 	case "tie":
 		in.Signal.Pages[0].Rows[0].Close = "100"
@@ -81,7 +88,11 @@ func run(args []string) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = db.Close() }()
-	return freeze(db, in)
+	r, err := freeze(db, in)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func main() {
