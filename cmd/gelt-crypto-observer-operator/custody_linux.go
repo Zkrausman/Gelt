@@ -312,15 +312,9 @@ func (c *custody) stop() (*intent, error) {
 	if !missing(pending) {
 		return nil, errPublishing
 	}
-	if err != nil {
-		// The reader may have observed two hard links while the writer
-		// removed the staging name. Only a now-complete record is usable.
-		if completed, e := c.intent("stop.request"); e == nil && completed != nil {
-			return completed, nil
-		}
-		return nil, errEvidence
-	}
-	return i, nil
+	// Even a transient ambiguous read vetoes the campaign. Never replace
+	// that first observation with a later, apparently healthy record.
+	return i, err
 }
 
 func (c *custody) marker() (bool, error) {

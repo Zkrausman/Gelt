@@ -93,6 +93,15 @@ it('refuses every failed gate, stale or cross-bound evidence, budget ambiguity a
   expect(() => new ObserverControl(f.dir, { ...config, knownLocalMicros: 3134 }, 'paper')).toThrow();
 });
 
+it.each(['emergency', 'expiry'])('shows lost operator proof immediately during %s', trigger => {
+  const f = fixture();
+  f.control.request('start', run); f.control.claimStart();
+  if (trigger === 'emergency') f.control.request('stop', run);
+  else f.at(until);
+  f.publish({ state: 'unknown', evidence: null, budget: null });
+  expect(f.bound().status()).toMatchObject({ phase: 'unconfirmed', asOf: null, samples: null, budget: null });
+});
+
 it('keeps durable Start and a single claim across worker replacement, never treating a request as running', () => {
   const f = fixture();
   const first = f.control.request('start', run);

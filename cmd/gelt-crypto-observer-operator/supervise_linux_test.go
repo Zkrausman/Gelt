@@ -209,6 +209,7 @@ func lifecycle(name string, on bool) unit {
 	} else {
 		u["SubState"] = "running"
 		u["MainPID"] = "123"
+		u["ExecMainStartTimestampMonotonic"] = "87"
 		u["ControlGroup"] = "/system.slice/" + watch
 	}
 	return u
@@ -464,6 +465,10 @@ type raced struct {
 	overlap, once bool
 }
 
+func (r *raced) healthy() bool {
+	return (r.fault != "startup-detached" || r.queries == 0) && r.mockManager.healthy()
+}
+
 func (r *raced) show(ctx context.Context) (units, error) {
 	if r.starts != 0 && !r.stopped {
 		r.queries++
@@ -475,7 +480,25 @@ func (r *raced) show(ctx context.Context) (units, error) {
 			case "lost-query-expiry":
 				r.at = time.UnixMilli(r.c.m.Until)
 				return units{}, errEvidence
-			case "startup-failed", "startup-tick", "startup-changed-pid", "startup-normal", "startup-queued":
+			case "live-exit", "live-control", "live-stamp", "live-zero-stamp":
+				r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
+				v, e := r.mockManager.show(ctx)
+				switch r.fault {
+				case "live-exit":
+					v.watch["ExecMainStatus"] = "1"
+				case "live-control":
+					v.watch["ControlPID"] = "712"
+				case "live-stamp":
+					v.watch["ExecMainStartTimestampMonotonic"] = "713"
+				case "live-zero-stamp":
+					v.watch["ExecMainStartTimestampMonotonic"] = "0"
+				}
+				return v, e
+			case "startup-show-error":
+				return units{}, errEvidence
+			case "startup-failed", "startup-tick", "startup-changed-pid", "startup-normal", "startup-queued",
+				"startup-queued-pid", "startup-queued-control", "startup-queued-id", "startup-queued-timer", "startup-queued-stamp",
+				"startup-live-control", "startup-live-stamp", "startup-veto", "startup-detached":
 				v, e := r.mockManager.show(ctx)
 				switch r.fault {
 				case "startup-failed":
@@ -483,11 +506,29 @@ func (r *raced) show(ctx context.Context) (units, error) {
 					v.job["Result"] = "exit-code"
 				case "startup-tick":
 					v.timer["NextElapseUSecRealtime"] = "Fri 2026-12-18 14:05:30 UTC"
-				case "startup-queued":
+				case "startup-live-control":
+					v.watch["ControlPID"] = "712"
+				case "startup-live-stamp":
+					v.watch["ExecMainStartTimestampMonotonic"] = "0"
+				case "startup-queued", "startup-queued-pid", "startup-queued-control", "startup-queued-id", "startup-queued-timer", "startup-queued-stamp", "startup-veto", "startup-detached":
 					v.timer = lifecycle(timer, false)
 					v.watch = lifecycle(watch, false)
 					v.timer["Job"] = "31"
 					v.watch["Job"] = "32"
+					switch r.fault {
+					case "startup-queued-pid":
+						v.watch["MainPID"] = "712"
+					case "startup-queued-control":
+						v.watch["ControlPID"] = "713"
+					case "startup-queued-id":
+						v.watch["InvocationID"] = strings.Repeat("b", 32)
+					case "startup-queued-timer":
+						v.timer["InvocationID"] = strings.Repeat("c", 32)
+					case "startup-queued-stamp":
+						v.watch["ExecMainStartTimestampMonotonic"] = "714"
+					case "startup-veto":
+						r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
+					}
 				default:
 					v.timer = lifecycle(timer, false)
 					v.timer["Job"] = "31"
@@ -512,6 +553,7 @@ func (r *raced) show(ctx context.Context) (units, error) {
 		v.job["SubState"] = "start"
 		v.job["ControlGroup"] = "/system.slice/" + service
 		v.job["ExecMainStartTimestampMonotonic"] = "123"
+		v.job["MainPID"] = "518"
 		v.job["InvocationID"] = strings.Repeat("e", 32)
 	}
 	return v, err
@@ -531,6 +573,10 @@ func (r *raced) inspect(ctx context.Context, state string) (inspection, error) {
 			return inspection{}, errInFlight
 		case "veto-sampling":
 			r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
+		case "stop-only-sampling":
+			must(r.t, os.Mkdir(r.c.path(stopDir+"/STOP_ONLY"), 0700))
+		case "malformed-sampling":
+			write(r.t, r.c.path(inboxDir+"/stop.request"), []byte("{"), 0600)
 		}
 	}
 	return r.mockManager.inspect(ctx, state)
@@ -601,7 +647,7 @@ func TestTickCoalescingIsNotControlLoss(t *testing.T) {
 			op.began = sim.at
 			sim.starts = 1
 			op.last = units{lifecycle(timer, true), lifecycle(service, false), lifecycle(watch, true)}
-			if op.observe(t.Context()) != nil {
+			if offer, err := op.observe(t.Context()); offer || err != nil {
 				t.Fatal("scheduled transition aborted the campaign")
 			}
 			if !missing(op.path(outputDir + "/snapshot.json")) {
@@ -626,7 +672,7 @@ func TestLeaseMustMatchScheduledJob(t *testing.T) {
 			op.previous, op.began = sim.at, sim.at
 			sim.starts = 1
 			op.last = units{lifecycle(timer, true), lifecycle(service, false), lifecycle(watch, true)}
-			if ok := op.observe(t.Context()) == nil; ok != (fault == "leased") || !missing(op.path(outputDir+"/snapshot.json")) {
+			if offer, err := op.observe(t.Context()); offer || (err == nil) != (fault == "leased") || !missing(op.path(outputDir+"/snapshot.json")) {
 				t.Fatal("invalid in-flight classification")
 			}
 		})
@@ -657,6 +703,27 @@ func TestBoundStopAtPublication(t *testing.T) {
 	}
 }
 
+func TestSamplingVetoCannotBeCleared(t *testing.T) {
+	for _, fault := range []string{"stop-only-sampling", "malformed-sampling"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim}
+			op.machine = r
+			op.pause = func(ctx context.Context, d time.Duration) {
+				if sim.starts == 1 && !sim.stopped {
+					t.Fatal("extra sample or delay after an observed veto")
+				}
+				sim.advance(ctx, d)
+			}
+			if op.run(t.Context()) == nil || sim.starts != 1 || sim.forced != 1 || r.queries != 3 ||
+				!missing(op.path(stopDir+"/STOP")) || missing(op.path(stopDir+"/STOP_ONLY")) {
+				t.Fatal("veto must preempt publication and trigger immediate fallback")
+			}
+			assertUnknown(t, op)
+		})
+	}
+}
+
 func TestNeverDiscardFirstDrainContradiction(t *testing.T) {
 	for _, fault := range []string{"transient-id", "transient-oneshot", "transient-stamp", "transient-pid", "transient-failed", "transient-exit", "transient-job", "transient-cgroup", "normal-drain"} {
 		t.Run(fault, func(t *testing.T) {
@@ -672,12 +739,42 @@ func TestNeverDiscardFirstDrainContradiction(t *testing.T) {
 			if !canonical(raw, &record) || (record.State == terminal) != clean || (record.Stop != nil) != clean {
 				t.Fatal("incorrect independent receipt")
 			}
+			if !clean {
+				assertUnknown(t, op)
+			}
 		})
 	}
 }
 
+func TestLiveContradictionAtStop(t *testing.T) {
+	for _, fault := range []string{"live-exit", "live-control", "live-stamp", "live-zero-stamp"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, fault)
+			r := &raced{mockManager: sim, faultAt: 2}
+			op.machine, op.pause = r, r.advance
+			if op.run(t.Context()) == nil || r.queries != 2 || sim.starts != 1 || sim.forced != 1 || sim.markers != 1 ||
+				missing(op.path(stopDir+"/STOP_ONLY")) || !missing(op.path(stopDir+"/STOP")) {
+				t.Fatal("positive manager contradiction at stop was lost or ordinary latch requested")
+			}
+			assertUnknown(t, op)
+		})
+	}
+}
+
+func assertUnknown(t *testing.T, op *supervisor) {
+	t.Helper()
+	raw, err := os.ReadFile(op.path(outputDir + "/snapshot.json"))
+	must(t, err)
+	var rec snapshot
+	if !canonical(raw, &rec) || rec.State != "unknown" || rec.Stop != nil || rec.Budget != nil || rec.Evidence != nil {
+		t.Fatal("unconfirmed state missing during incident")
+	}
+}
+
 func TestNeverDiscardFirstStartupContradiction(t *testing.T) {
-	for _, fault := range []string{"startup-failed", "startup-tick", "startup-changed-pid", "startup-normal", "startup-queued"} {
+	for _, fault := range []string{"startup-show-error", "startup-failed", "startup-tick", "startup-changed-pid", "startup-normal", "startup-queued",
+		"startup-queued-pid", "startup-queued-control", "startup-queued-id", "startup-queued-timer", "startup-queued-stamp",
+		"startup-live-control", "startup-live-stamp", "startup-veto", "startup-detached"} {
 		t.Run(fault, func(t *testing.T) {
 			op, sim := testOperator(t, fault)
 			r := &raced{mockManager: sim, faultAt: 1}
@@ -693,6 +790,13 @@ func TestNeverDiscardFirstStartupContradiction(t *testing.T) {
 			err := op.run(t.Context())
 			if (err == nil) != clean || (sim.forced == 0) != clean || sim.forced > 1 || sim.starts != 1 || sim.markers != 1 {
 				t.Fatal("startup uncertainty was cleared or normal queue failed")
+			}
+			ordinary := clean || fault == "startup-veto" || fault == "startup-detached"
+			if missing(op.path(stopDir+"/STOP")) == ordinary || missing(op.path(stopDir+"/STOP_ONLY")) != ordinary {
+				t.Fatal("only trusted cancellation may request an ordinary latch")
+			}
+			if !clean {
+				assertUnknown(t, op)
 			}
 			want := 1
 			if fault == "startup-changed-pid" {

@@ -112,7 +112,7 @@ export class ObserverControl {
     const committed = this.read('start.request.committed');
     if (this.read('start.request.pending') || JSON.stringify(committed) !== JSON.stringify(start)) throw new Error('unpublished intent');
     const now = this.clock();
-    if (!this.matches(f) || f.source !== this.source || f.asOf > now || (stop && stop.issued > now) ||
+    if (f.state === 'unknown' || !this.matches(f) || f.source !== this.source || f.asOf > now || (stop && stop.issued > now) ||
         (claimed && JSON.stringify(claimed) !== JSON.stringify(start))) throw new Error('snapshot binding');
     const verified = proof.safeParse(f.stop);
     // Bound raw admission nanoseconds before converting times for the screen.

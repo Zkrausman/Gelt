@@ -37,7 +37,7 @@ type supervisor struct {
 	claimed         signedStart
 	prior           inspection
 	last            units
-	idleJob         unit
+	baseline        units
 	owned           bool
 }
 
@@ -112,7 +112,7 @@ func (s *supervisor) verifyReady(ctx context.Context) bool {
 		return false
 	}
 	v, err := s.machine.show(ctx)
-	if err != nil || !v.idle() || !s.machine.empty() {
+	if err != nil || !v.stillIdle(s.baseline) || !s.machine.empty() {
 		return false
 	}
 	data, err := s.machine.inspect(ctx, prepared)
@@ -120,10 +120,10 @@ func (s *supervisor) verifyReady(ctx context.Context) bool {
 		return false
 	}
 	again, err := s.machine.show(ctx)
-	if err != nil || !again.idle() || !again.job.retained(v.job) || !s.machine.empty() || !s.intact() || !s.open() || !s.noVeto() {
+	if err != nil || !again.stillIdle(v) || !s.machine.empty() || !s.intact() || !s.open() || !s.noVeto() {
 		return false
 	}
-	s.idleJob = again.job
+	s.baseline = again
 	return true
 }
 
@@ -182,12 +182,17 @@ func (s *supervisor) confirm(ctx context.Context) error {
 	// Start is asynchronous so a pending watch cannot block the veto poll.
 	limit := s.now().Add(21 * time.Second)
 	var previous units
-	for ctx.Err() == nil && s.now().Before(limit) && s.now().Before(s.first) {
-		if !s.noVeto() || !s.intact() || !s.bound(s.claimed) {
-			return errEvidence
+	for s.now().Before(limit) && s.now().Before(s.first) {
+		if err := s.supervised(); err != nil {
+			return err
 		}
-		v, err := s.machine.show(ctx)
-		if err != nil || !v.starting(previous, s.idleJob, s.first) {
+		if _, _, err := s.event(ctx); err != nil {
+			return err
+		}
+		// Finish the bounded manager read even on terminal loss. A genuine
+		// read error cannot safely select a code-executing latch.
+		v, err := s.machine.show(context.WithoutCancel(ctx))
+		if err != nil || !v.starting(previous, s.baseline, s.first) || !s.now().Before(limit) || !s.now().Before(s.first) {
 			return errEvidence
 		}
 		previous = v
@@ -248,75 +253,96 @@ func (s *supervisor) supervised() error {
 	return nil
 }
 
-func (s *supervisor) observe(ctx context.Context) error {
+func (s *supervisor) observe(ctx context.Context) (bool, error) {
 	if err := s.supervised(); err != nil {
-		return err
+		return false, err
 	}
 	if s.nearEdge() {
-		return nil
+		return false, nil
 	}
 	v, moved, err := s.sample(ctx)
 	if err != nil {
-		return errEvidence
+		return false, errEvidence
 	}
 	s.last = v
 	if moved || !v.job.idle() || s.nearEdge() {
-		return nil
+		return false, nil
 	}
 	data, inspectErr := s.machine.inspect(ctx, active)
 	if inspectErr != nil && inspectErr != errInFlight {
-		return errEvidence
+		return false, errEvidence
 	}
 	after, moved, err := s.sample(ctx)
 	if err != nil {
-		return errEvidence
+		return false, errEvidence
 	}
 	s.last = after
 	if inspectErr == errInFlight {
 		if !after.reading() || !s.scheduled(s.now()) {
-			return errEvidence
+			return false, errEvidence
 		}
-		return nil
+		return false, nil
 	}
 	if !s.accept(data, active) {
-		return errEvidence
+		return false, errEvidence
 	}
 	if err := s.supervised(); err != nil {
-		return err
+		return false, err
 	}
-	if moved || !after.job.idle() || after.job["ExecMainStartTimestampMonotonic"] != v.job["ExecMainStartTimestampMonotonic"] ||
-		!s.noVeto() || !s.now().Before(s.until) {
-		return nil
+	if moved || !after.job.idle() || after.job["ExecMainStartTimestampMonotonic"] != v.job["ExecMainStartTimestampMonotonic"] {
+		return false, nil
 	}
-	return s.publish(active, &data.Data, nil)
+	return true, nil
 }
 
 const publishing = "publishing"
 
+// Inspect the veto once, immediately before offering any new observation.
+// A subsequent read cannot clear an already observed stop or contradiction.
+func (s *supervisor) event(ctx context.Context) (string, time.Time, error) {
+	stop, err := s.stop()
+	marked, e := s.marker()
+	now := s.now()
+	if (err != nil && err != errPublishing) || e != nil || !s.withinClock() || !s.bound(s.claimed) ||
+		(stop != nil && (stop.Issued < s.claimed.Issued || stop.Issued > now.UnixMilli())) {
+		return "", now, errEvidence
+	}
+	if ctx.Err() != nil || !s.machine.healthy() {
+		return "", now, errDetached
+	}
+	if err == errPublishing {
+		return publishing, now, errVeto
+	}
+	if stop != nil && stop.Issued < s.m.Until {
+		return emergency, time.UnixMilli(stop.Issued), errVeto
+	}
+	if !now.Before(s.until) {
+		return expiry, s.until, errVeto
+	}
+	if marked {
+		return "", now, errVeto
+	}
+	return "", now, nil
+}
+
 func (s *supervisor) monitor(ctx context.Context) (string, time.Time, bool) {
 	var next time.Time
+	var offer bool
 	for {
-		stop, err := s.stop()
-		marked, e := s.marker()
-		now := s.now()
-		if (err != nil && err != errPublishing) || e != nil || !s.withinClock() || !s.bound(s.claimed) ||
-			(stop != nil && (stop.Issued < s.claimed.Issued || stop.Issued > now.UnixMilli())) {
-			return "", now, true
+		reason, now, err := s.event(ctx)
+		if err != nil {
+			return reason, now, err == errEvidence
 		}
-		if err == errPublishing {
-			return publishing, now, false
-		}
-		if stop != nil && stop.Issued < s.m.Until {
-			return emergency, time.UnixMilli(stop.Issued), false
-		}
-		if !now.Before(s.until) {
-			return expiry, s.until, false
-		}
-		if marked || ctx.Err() != nil || !s.machine.healthy() {
-			return "", now, false
+		if offer {
+			if s.publish(active, &s.prior.Data, nil) != nil {
+				return "", now, true
+			}
+			offer = false
+			continue
 		}
 		if !now.Before(next) {
-			if err := s.observe(ctx); err != nil {
+			offer, err = s.observe(context.WithoutCancel(ctx))
+			if err != nil {
 				// Lost evidence stays lost even if a legitimate veto or expiry
 				// occurred inside the same manager or ledger query.
 				return "", now, err != errDetached
@@ -344,8 +370,11 @@ func (s *supervisor) run(ctx context.Context) error {
 	// After this boundary even a failed manager call can have scheduled work.
 	// Never replay. Preserve direct terminal rollback independently of this UI.
 	at := s.now()
-	if s.machine.launch(ctx) != nil || s.confirm(ctx) != nil {
-		return s.drain("", at, false)
+	if s.machine.launch(ctx) != nil {
+		return s.drain("", at, true)
+	}
+	if err := s.confirm(ctx); err != nil {
+		return s.drain("", at, err != errVeto && err != errDetached)
 	}
 	cause, at, unsafe := s.monitor(ctx)
 	// A failure must not restart a concurrent veto or expiry deadline.
@@ -388,6 +417,7 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 		forceCtx, finish := context.WithTimeout(context.Background(), 2*time.Second)
 		defer finish()
 		_ = s.machine.force(forceCtx)
+		_ = s.publish("unknown", nil, nil)
 	}
 	marked, err := s.marker()
 	unsafe = unsafe || err != nil || !s.machine.trusted() || !s.bound(s.claimed)
@@ -402,8 +432,14 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 	if unsafe || expired() || s.last.watch == nil {
 		escalate()
 	}
-	if s.publish("draining", nil, nil) != nil {
-		escalate()
+	if !forced {
+		state := "draining"
+		if reason == "" {
+			state = "unknown"
+		}
+		if s.publish(state, nil, nil) != nil {
+			escalate()
+		}
 	}
 	for !expired() {
 		before, err := s.machine.show(ctx)

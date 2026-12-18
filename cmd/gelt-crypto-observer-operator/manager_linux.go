@@ -168,17 +168,22 @@ func (v units) idle() bool { return v.timer.idle() && v.job.idle() && v.watch.id
 
 func validInvocation(s string) bool { return invocation.MatchString(s) && s != strings.Repeat("0", 32) }
 
+func (u unit) running() bool {
+	pid, pidErr := strconv.ParseUint(u["MainPID"], 10, 31)
+	stamp, timeErr := strconv.ParseUint(u["ExecMainStartTimestampMonotonic"], 10, 64)
+	return pidErr == nil && pid > 1 && timeErr == nil && stamp > 0 && u["ControlPID"] == "0" &&
+		u["ExecMainStatus"] == "0" && u["Result"] == "success" && validInvocation(u["InvocationID"]) &&
+		u["ControlGroup"] == "/system.slice/"+u["Id"]
+}
+
 func (v units) watching() bool {
-	pid, err := strconv.ParseUint(v.watch["MainPID"], 10, 31)
-	return err == nil && pid > 1 && v.watch["ActiveState"] == active && v.watch["SubState"] == "running" &&
-		v.watch["ControlGroup"] == "/system.slice/"+watch && validInvocation(v.watch["InvocationID"]) &&
+	return v.watch.running() && v.watch["ActiveState"] == active && v.watch["SubState"] == "running" &&
 		v.timer["ActiveState"] == active && validInvocation(v.timer["InvocationID"]) &&
-		v.watch["Job"] == "" && v.timer["Job"] == "" && v.watch["Result"] == "success" && v.timer["Result"] == "success"
+		v.watch["Job"] == "" && v.timer["Job"] == "" && v.timer["Result"] == "success"
 }
 
 func (v units) reading() bool {
-	return v.job["ActiveState"] == "activating" && v.job["SubState"] == "start" &&
-		v.job["ControlGroup"] == "/system.slice/"+service && v.job["Result"] == "success" && validInvocation(v.job["InvocationID"])
+	return v.job["ActiveState"] == "activating" && v.job["SubState"] == "start" && v.job.running()
 }
 
 func (v units) live() bool {
@@ -192,18 +197,19 @@ func (v units) ready(first time.Time) bool {
 
 func (v units) same(other units) bool {
 	return v.watch["InvocationID"] == other.watch["InvocationID"] && v.watch["MainPID"] == other.watch["MainPID"] &&
+		v.watch["ExecMainStartTimestampMonotonic"] == other.watch["ExecMainStartTimestampMonotonic"] &&
 		v.timer["InvocationID"] == other.timer["InvocationID"]
 }
 
 // Queued jobs and a watch awaiting READY are normal. Once a positive
 // activation identity appears it cannot disappear or change before ready.
-func (v units) starting(previous units, idleJob unit, first time.Time) bool {
-	if !v.job.idle() || !v.job.retained(idleJob) {
+func (v units) starting(previous, baseline units, first time.Time) bool {
+	if !v.job.idle() || !v.job.retained(baseline.job) {
 		return false
 	}
-	for _, pair := range [][2]unit{{v.timer, previous.timer}, {v.watch, previous.watch}} {
+	for _, pair := range [][3]unit{{v.timer, previous.timer, baseline.timer}, {v.watch, previous.watch, baseline.watch}} {
 		u, prev := pair[0], pair[1]
-		if u["Result"] != "success" || (u["Id"] == watch && u["ExecMainStatus"] != "0") {
+		if u["Result"] != "success" || (u["Id"] == watch && (u["ExecMainStatus"] != "0" || u["ControlPID"] != "0")) {
 			return false
 		}
 		if prev["ActiveState"] == active && u["ActiveState"] != active {
@@ -221,11 +227,14 @@ func (v units) starting(previous units, idleJob unit, first time.Time) bool {
 		}
 		switch u["ActiveState"] {
 		case "inactive":
-			if u["SubState"] != "dead" {
+			if u["SubState"] != "dead" || !u.retained(pair[2]) || (u["Id"] == watch && u["MainPID"] != "0") {
 				return false
 			}
 		case "activating":
 			if id := u["InvocationID"]; id != "" && !validInvocation(id) {
+				return false
+			}
+			if u["Id"] == watch && (u["SubState"] != "start" || (u["MainPID"] != "0" && !u.running())) {
 				return false
 			}
 		case active:
@@ -235,7 +244,7 @@ func (v units) starting(previous units, idleJob unit, first time.Time) bool {
 			if u["Id"] == timer && (u["SubState"] != "waiting" || u["NextElapseUSecRealtime"] != first.UTC().Format("Mon 2006-01-02 15:04:05 UTC")) {
 				return false
 			}
-			if u["Id"] == watch && (u["SubState"] != "running" || u["MainPID"] == "0" || u["MainPID"] == "") {
+			if u["Id"] == watch && (u["SubState"] != "running" || !u.running()) {
 				return false
 			}
 		default:
@@ -256,6 +265,10 @@ func (u unit) retained(prev unit) bool {
 	return true
 }
 
+func (v units) stillIdle(last units) bool {
+	return v.idle() && (last.watch == nil || (v.watch.retained(last.watch) && v.timer.retained(last.timer) && v.job.retained(last.job)))
+}
+
 func (v units) draining(last units) bool {
 	for _, pair := range [][2]unit{{v.timer, last.timer}, {v.job, last.job}, {v.watch, last.watch}} {
 		u, prev := pair[0], pair[1]
@@ -272,7 +285,8 @@ func (v units) draining(last units) bool {
 				return false
 			}
 		case active, "activating":
-			if !validInvocation(u["InvocationID"]) || u["ActiveState"] != prev["ActiveState"] || u["MainPID"] != prev["MainPID"] {
+			if !validInvocation(u["InvocationID"]) || u["ActiveState"] != prev["ActiveState"] || u["SubState"] != prev["SubState"] ||
+				(u["Id"] != timer && !u.running()) {
 				return false
 			}
 		default:

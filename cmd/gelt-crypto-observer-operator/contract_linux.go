@@ -41,6 +41,7 @@ const (
 )
 
 var (
+	errVeto       = errors.New("owner stop requested")
 	errPublishing = errors.New("stop publication in progress")
 	errInFlight   = errors.New("scheduled observer transaction in progress")
 	errDetached   = errors.New("supervisor terminal unavailable")
