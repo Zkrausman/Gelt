@@ -40,7 +40,7 @@
     const degraded = running && v.GapStreak > 0;
     text('state', degraded ? 'Observing · Degraded' : names[v.State] || 'Halted · ' + v.State);
     el('light').dataset.on = String(ready || (running && !degraded));
-    text('detail', ready ? 'Start one read-only session. You cannot restart it.' :
+    text('detail', ready ? 'Start replacement 1 for BTC/USD and ETH/USD. One use only.' :
       running ? (v.Busy ? 'Reading both markets…' : 'Supervisor active · Only complete pairs are counted.') :
       active(v) ? 'Waiting for the supervisor.' : 'Session closed. No further reads or automatic restart.');
     el('start').disabled = !ready || !nonce || sentStart || sentStop;
@@ -76,7 +76,10 @@
     el('start').disabled = true;
     try {
       const headers = {'X-Owner': action === 'unlock' ? bootstrap : token};
-      if (action === 'start') headers['X-Start'] = nonce;
+      if (action === 'start') {
+        headers['X-Attempt'] = 'replacement-1';
+        headers['X-Start'] = nonce;
+      }
       const res = await fetch('/' + action, {method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error', headers, signal: controller.signal});
       if (!res.ok) throw Error();
       const data = await res.json();

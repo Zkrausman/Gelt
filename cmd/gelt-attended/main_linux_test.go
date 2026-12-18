@@ -22,13 +22,16 @@ func TestControls(t *testing.T) {
 	key := strings.Repeat("b", 43)
 	c := &controller{app: s, host: address, bootstrap: key}
 	origin := "http://" + address
-	post := func(path, host, from, token, nonce string, want int) reply {
+	post := func(path, host, from, token, nonce string, want int, attempts ...string) reply {
 		t.Helper()
 		r := httptest.NewRequest("POST", path, nil)
 		r.Host = host
 		r.Header.Set("Origin", from)
 		r.Header.Set("X-Owner", token)
 		r.Header.Set("X-Start", nonce)
+		for _, a := range attempts {
+			r.Header.Add("X-Attempt", a)
+		}
 		w := httptest.NewRecorder()
 		c.ServeHTTP(w, r)
 		if w.Code != want {
@@ -45,10 +48,13 @@ func TestControls(t *testing.T) {
 	post("/unlock", address, origin, "", "", 403)
 	v := post("/unlock", address, origin, key, "", 200)
 	post("/unlock", address, origin, key, "", 403)
-	post("/start", address, origin, key, v.Challenge, 403)
-	post("/start", address, origin, v.Session, "", 403)
-	post("/start", address, origin, v.Session, v.Challenge, 200)
+	post("/start", address, origin, key, v.Challenge, 403, "replacement-1")
+	post("/start", address, origin, v.Session, "", 403, "replacement-1")
 	post("/start", address, origin, v.Session, v.Challenge, 403)
+	post("/start", address, origin, v.Session, v.Challenge, 403, "replacement-2")
+	post("/start", address, origin, v.Session, v.Challenge, 403, "replacement-1", "replacement-1")
+	post("/start", address, origin, v.Session, v.Challenge, 200, "replacement-1")
+	post("/start", address, origin, v.Session, v.Challenge, 403, "replacement-1")
 	post("/stop", address, origin, key, "", 403)
 	if s.status().State != "running" {
 		t.Fatal("unauthorized stop")
@@ -63,6 +69,8 @@ func TestAttendedBrowser(t *testing.T) {
 		t.Skip("opt-in local synthetic Chrome check")
 	}
 	s, set := fixture()
+	home := t.TempDir()
+	s.claim = func() error { return burn(home) }
 	c := &controller{app: s, bootstrap: strings.Repeat("b", 43)}
 	// Reload advances the synthetic clock to a slot with no ETH bar.
 	s.read = func(ctx context.Context, g broker.CryptoShadowGuard, p string) (broker.CryptoWindow, error) {
@@ -99,6 +107,9 @@ func TestAttendedBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Log(log.String())
+	if burn(home) == nil {
+		t.Fatal("browser Start left attempt reusable")
+	}
 	if v := s.status(); v.State != "stopped" || v.Samples != 1 || v.GETs != 4 || v.Gaps != 1 {
 		t.Fatal(v)
 	}
@@ -232,4 +243,52 @@ func TestForegroundFaultDrain(t *testing.T) {
 			t.Fatal(v)
 		}
 	})
+}
+
+func TestReplacementScope(t *testing.T) {
+	const mode = "--attended-public-bars"
+	const scope = "--attempt=replacement-1"
+	if !replacementArgs([]string{mode, scope}) || address != "127.0.0.1:8766" || marker != ".gelt-fleet-460-attended-replacement-1-used" {
+		t.Fatal("wrong replacement identity")
+	}
+	for _, args := range [][]string{nil, {mode}, {scope}, {mode, scope, scope}, {mode, "--attempt="}, {mode, "--attempt=replacement-2"}, {mode, scope, "--port=0"}, {mode, scope, "--home=other"}} {
+		if replacementArgs(args) {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestReplacementParallelAdmission(t *testing.T) {
+	home := t.TempDir()
+	ready, start := make(chan struct{}, 2), make(chan struct{})
+	results := make(chan bool, 2)
+	for range 2 {
+		s, _ := fixture()
+		s.claim = func() error {
+			ready <- struct{}{}
+			<-start
+			return burn(home)
+		}
+		go func() { results <- s.start(s.now()) }()
+	}
+	<-ready
+	<-ready
+	close(start)
+	first, second := <-results, <-results
+	if first == second {
+		t.Fatal("expected exactly one claim")
+	}
+	cold, _ := fixture()
+	cold.claim = func() error { return burn(home) }
+	if cold.start(cold.now()) {
+		t.Fatal("reused replacement")
+	}
+	cold.poll()
+	if v := cold.status(); v.State != "start refused" || v.GETs != 0 || v.Busy {
+		t.Fatal(v)
+	}
+	entries, err := os.ReadDir(home)
+	if err != nil || len(entries) != 1 || entries[0].Name() != marker || !entries[0].IsDir() {
+		t.Fatal("unexpected claim state")
+	}
 }
