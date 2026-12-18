@@ -97,7 +97,7 @@ func exercise(in evidence) (result, error) {
 		{Kind: "report", Report: brokerReport(b, "canceled", 4, first, late)},
 		usageReport(b, 250_000_001),
 	} {
-		b, err = transition(cold, step)
+		b, err = simulate(cold, step)
 		if err != nil {
 			return result{}, err
 		}

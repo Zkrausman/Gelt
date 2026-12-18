@@ -33,7 +33,9 @@ func openStore(dsn string, create bool) (*sql.DB, error) {
 }
 
 func sample(price string) evidence {
-	end := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	return sampleAt(price, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC))
+}
+func sampleAt(price string, end time.Time) evidence {
 	at := func(d time.Duration) stamp {
 		return stamp{UTC: end.Add(d), Boot: time.Hour + d, Epoch: "synthetic-boot"}
 	}

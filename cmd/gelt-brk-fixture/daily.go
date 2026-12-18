@@ -193,39 +193,65 @@ func qualify(in evidence) receipt {
 	return r
 }
 
-// Exactly one immutable receipt in a disposable fixture, including a
+// Exactly one immutable receipt per designated session, including a
 // no-decision. Reopening never refetches or replaces a corrected price.
 const evidenceSchema = `
-CREATE TABLE frozen(id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL, verdict TEXT NOT NULL, hash TEXT NOT NULL) STRICT;
+CREATE TABLE frozen(id TEXT PRIMARY KEY, session TEXT NOT NULL UNIQUE, body BLOB NOT NULL, verdict TEXT NOT NULL, hash TEXT NOT NULL) STRICT;
 CREATE TRIGGER keep_frozen BEFORE UPDATE ON frozen BEGIN SELECT RAISE(ABORT,'frozen'); END;
 CREATE TRIGGER no_delete BEFORE DELETE ON frozen BEGIN SELECT RAISE(ABORT,'frozen'); END;
-CREATE TRIGGER single_freeze BEFORE INSERT ON frozen WHEN EXISTS(SELECT 1 FROM frozen) BEGIN SELECT RAISE(ABORT,'frozen'); END;`
+CREATE TRIGGER single_freeze BEFORE INSERT ON frozen WHEN EXISTS(SELECT 1 FROM frozen WHERE id=NEW.id OR session=NEW.session) BEGIN SELECT RAISE(ABORT,'frozen'); END;`
 
 func freeze(db *sql.DB, in evidence) (receipt, error) {
-	r := qualify(in)
-	body, err := json.Marshal(in)
-	if err != nil {
+	return freezeSession(db, "", in)
+}
+
+func freezeSession(db *sql.DB, key string, in evidence) (receipt, error) {
+	session := in.Session.UTC().Format(time.DateOnly)
+	if key != "" && key != session {
 		return receipt{}, errRefused
 	}
-	if _, err = db.Exec("INSERT INTO frozen VALUES(1,?,?,?)", body, r.Verdict, digest(append([]byte(r.Verdict), body...))); err != nil {
+	r := qualify(in)
+	// A rejection must be durable even when JSON cannot represent a
+	// timestamp. Never serialize or requalify the invalid input.
+	body := []byte("null")
+	if r.Verdict != missing {
+		var err error
+		body, err = json.Marshal(in)
+		if err != nil {
+			return receipt{}, errRefused
+		}
+	} else {
+		r = rejection()
+	}
+	if _, err := db.Exec("INSERT INTO frozen VALUES(?,?,?,?,?)", key, session, body, r.Verdict, freezeHash(key, session, r.Verdict, body)); err != nil {
 		return receipt{}, errRefused
 	}
 	return r, nil
 }
 
+func rejection() receipt { return receipt{Synthetic: true, Verdict: missing, ETHObservationOnly: true} }
+func freezeHash(key, session, verdict string, body []byte) string {
+	return digest(append([]byte(key+"/"+session+"/"+verdict+"/"), body...))
+}
+
 type queryer interface{ QueryRow(string, ...any) *sql.Row }
 
 func frozen(q queryer) (receipt, error) {
+	return frozenSession(q, "")
+}
+func frozenSession(q queryer, key string) (receipt, error) {
 	var raw []byte
-	var hash, verdict string
-	var in evidence
-	if q.QueryRow("SELECT body,verdict,hash FROM frozen WHERE id=1").Scan(&raw, &verdict, &hash) != nil || digest(append([]byte(verdict), raw...)) != hash || json.Unmarshal(raw, &in) != nil {
+	var session, hash, verdict string
+	if q.QueryRow("SELECT session,body,verdict,hash FROM frozen WHERE id=?", key).Scan(&session, &raw, &verdict, &hash) != nil ||
+		freezeHash(key, session, verdict, raw) != hash || (key != "" && key != session) {
 		return receipt{}, errRefused
 	}
-	// JSON can normalize a rejected zero-offset location to UTC. A
-	// rejection is final even if the decoded input now appears eligible.
-	if verdict == missing {
-		return receipt{Synthetic: true, Verdict: missing, ETHObservationOnly: true}, nil
+	if verdict == missing && string(raw) == "null" {
+		return rejection(), nil
+	}
+	var in evidence
+	if json.Unmarshal(raw, &in) != nil || in.Session.UTC().Format(time.DateOnly) != session {
+		return receipt{}, errRefused
 	}
 	r := qualify(in)
 	if r.Verdict != verdict || r.InputDigest != digest(raw) {

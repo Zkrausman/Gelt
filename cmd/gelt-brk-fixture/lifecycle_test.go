@@ -19,7 +19,7 @@ func prepared(t *testing.T, path string) (*sql.DB, event) {
 }
 func apply(t *testing.T, db *sql.DB, e event) book {
 	t.Helper()
-	b, err := transition(db, e)
+	b, err := simulate(db, e)
 	if err != nil {
 		t.Fatal(e.Kind, err)
 	}
@@ -27,7 +27,7 @@ func apply(t *testing.T, db *sql.DB, e event) book {
 }
 func reject(t *testing.T, db *sql.DB, e event) {
 	t.Helper()
-	if _, err := transition(db, e); err == nil {
+	if _, err := simulate(db, e); err == nil {
 		t.Fatal("accepted", e.Kind)
 	}
 }
@@ -271,5 +271,34 @@ func TestAmbiguousAcceptance(t *testing.T) {
 	reject(t, db, event{Kind: "report", Report: brokerReport(b, "filled", 2, execution{"x", 4})})
 	if got := current(t, db); got.FakeDispatches != 1 || got.Pending != 10 || got.Released != 0 || got.ModelHeldMicroUSD != 1_000_000 {
 		t.Fatal(got)
+	}
+}
+
+func TestLostAckTerminalFloor(t *testing.T) {
+	db, b := sent(t)
+	first := execution{"first", 4}
+	if err := fakeAccept(db, brokerReport(b, "partially_filled", 1, first)); err != nil {
+		t.Fatal(err)
+	}
+	// No recovery import yet. The durable broker row already knows four units.
+	for _, s := range []snapshot{
+		brokerReport(b, "canceled", 2),
+		brokerReport(b, "expired", 2, execution{"other", 4}),
+		brokerReport(b, "canceled", 2, execution{"first", 3}),
+		brokerReport(b, "canceled", 2, execution{"first", 4}, execution{"other", 2}),
+	} {
+		if _, err := transition(db, event{Kind: "report", Report: s}); err == nil {
+			t.Fatal("imported non-authoritative report")
+		}
+		if s.Filled <= 4 && publish(db, "", s, false) == nil {
+			t.Fatal("lost original executions")
+		}
+	}
+	if got := current(t, db); got.Pending != 10 || got.Released != 0 {
+		t.Fatal(got)
+	}
+	got, err := recoverOrder(db)
+	if err != nil || got.Filled != 4 || got.Pending != 6 {
+		t.Fatal(err, got)
 	}
 }

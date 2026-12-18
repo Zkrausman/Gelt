@@ -103,3 +103,25 @@ Scope-wide liability, broker authority and execution completeness are
 synthetic assertions. No operational restart, real accounting, account
 safety, live feed or cost enforcement is proved. All other paths remain
 unchanged and Tier 3 remains locked.
+
+### Release and restart checks
+
+The frozen session key and date are unique. An invalid input consumes the
+decision through a minimal rejection record even when the input cannot be
+serialized. A cold corrected attempt cannot replace it.
+
+The fake broker validates its next snapshot against its own durable row
+and the imported history. The journal independently compares the complete
+snapshot with that row under its writer lock before any release. Lost
+acknowledgement cannot erase an execution or lower its cumulative total.
+A terminal history requires consistent broker proof when reopened.
+
+`scope_test.go` uses separate frozen UTC daily decisions, each with a
+different client ID, in one database. Each admission checks all session
+histories under the same writer transaction. An unresolved January model
+hold blocks February even after terminal order reconciliation. Settling
+the January hold permits the identical February request. Two otherwise
+eligible distinct January intents contend for the last microdollar. One
+wins. Previously settled amounts within the UTC month still count after
+release. The supplied prior amount excludes settlements in these fixture
+histories. This synthetic store has no authority over other programs.

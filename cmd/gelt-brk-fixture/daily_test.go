@@ -129,3 +129,24 @@ func TestReopenKeepsRejection(t *testing.T) {
 		t.Fatal("replaced rejection")
 	}
 }
+
+func TestUnserializableRejection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "invalid.sqlite")
+	db := store(t, path, true)
+	in := sample("100.01")
+	in.Signal.Pages[0].Received.UTC = time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	r, err := freeze(db, in)
+	if err != nil || r.Verdict != missing {
+		t.Fatal(err, r.Verdict)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cold := store(t, path, false)
+	if _, err = freeze(cold, sample("100.01")); err == nil {
+		t.Fatal("correction replaced tombstone")
+	}
+	if got, err := frozen(cold); err != nil || got.Verdict != missing {
+		t.Fatal(err, got.Verdict)
+	}
+}

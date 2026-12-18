@@ -184,6 +184,7 @@ func (b *book) settle(u usage) bool {
 }
 
 type event struct {
+	Key         string
 	Kind        string
 	At          stamp
 	Fence       int64
