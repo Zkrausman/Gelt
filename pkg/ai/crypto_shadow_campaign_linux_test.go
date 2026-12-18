@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/pkg/broker"
 	"gelt/pkg/shadow"
 )
 
@@ -282,5 +284,100 @@ func TestCryptoShadowCampaignControlCustody(t *testing.T) {
 				t.Fatal("reusable start")
 			}
 		})
+	}
+}
+
+func TestCryptoShadowCampaignMissingJournal(t *testing.T) {
+	for _, action := range []string{"admit", "account", "contradiction", "BTC", "replace", "control-lock", "publish"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			f := newShadowFixture(t, t.TempDir())
+			f.command(t, "--prepare", 0, "prepared", 0)
+			lease, _, err := f.claimCampaign(f.now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = lease.Close() }()
+			f.checkWatch = func(a observerApproval) bool { return campaignActive(f.root, a) }
+			root, err := os.OpenRoot(filepath.Clean(f.root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			name := shadowLock
+			if action == "control-lock" {
+				name = shadowControl + ".lock"
+			}
+			originalLock, err := root.Stat(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			remove := func() {
+				if err := root.Rename(name, "original.lock"); err != nil {
+					t.Fatal(err)
+				}
+				if action == "replace" {
+					if err := root.WriteFile(name, nil, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			reads := 2
+			switch action {
+			case "admit":
+				reads = 0
+				remove()
+			case "account", "contradiction":
+				reads = 1
+				original := f.account
+				f.account = func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+					account, err := original(ctx, base, guard)
+					remove()
+					if action == "contradiction" {
+						return broker.PaperAccountSnapshot{}, broker.ErrPaperAccountNotFlat
+					}
+					return account, err
+				}
+			case "publish":
+				reads = 3
+				f.bars = func(broker.CryptoShadowGuard) cryptoBarReader {
+					return func(ctx context.Context, pair string, n int) (broker.CryptoWindow, error) {
+						v, err := f.feed.ReadCryptoBars(ctx, pair, n)
+						if pair == "ETH/USD" {
+							remove()
+						}
+						return v, err
+					}
+				}
+			default:
+				f.feed.afterBTC = remove
+			}
+			f.command(t, "--paper-observe", 1, "blocked", reads)
+			if _, err := root.Stat(name); action != "replace" && !os.IsNotExist(err) {
+				t.Fatal("observer silently recreated a prepared lock")
+			}
+			if kept, err := root.Stat("original.lock"); err != nil || !os.SameFile(kept, originalLock) {
+				t.Fatal("lost original lock evidence")
+			}
+			f.count(t, 0)
+		})
+	}
+}
+
+func TestCryptoShadowCampaignNoManualLatchAfterVeto(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	r := cryptoRunner{paper: shadow.NewStore(filepath.Join(f.root, "paper"), ""), now: f.now}
+	ready := false
+	err := f.watchCampaign(t.Context(), r, func() (bool, bool) { return ready, ready }, func(bool) error { ready = true; return nil })
+	if !ready || err == nil {
+		t.Fatal("missing stop-only veto")
+	}
+	f.command(t, "--kill-switch", 1, "blocked", 0)
+	if _, err := os.Lstat(filepath.Join(f.root, campaignHalt)); !os.IsNotExist(err) {
+		t.Fatal("late manual attempt after stop-only")
+	}
+	if _, err := r.readyControl(); err != nil {
+		t.Fatal("vetoed control changed")
 	}
 }

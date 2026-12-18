@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -48,26 +49,49 @@ func syncCampaignDir(dir *os.Root) bool {
 	return err == nil && errors.Join(f.Sync(), f.Close()) == nil
 }
 
-// Preparation already created both locks. Never let a missing or
-// aliased journal lock be recreated by an active campaign.
-func campaignJournal(root string) bool {
+// Pin the original empty locks as well as the approved record. A new
+// private file at the same name is not the journal we prepared.
+func campaignSeal(root string, a observerApproval) ([]byte, error) {
 	if !shadowPrivateDirectory(root) {
-		return false
+		return nil, errCryptoControl
 	}
+	binding := a.digest()
 	for _, name := range []string{shadowLock, shadowControl + ".lock"} {
-		if _, err := shadowFileID(filepath.Join(root, name)); err != nil {
-			return false
+		info, err := os.Lstat(filepath.Join(root, name))
+		if err != nil || info.Mode() != 0600 || info.Size() != 0 {
+			return nil, errCryptoControl
 		}
+		st := info.Sys().(*syscall.Stat_t)
+		if int(st.Uid) != os.Geteuid() || st.Nlink != 1 {
+			return nil, errCryptoControl
+		}
+		binding = fmt.Appendf(binding, "/%d/%d/%d/%d", st.Dev, st.Ino, st.Ctim.Sec, st.Ctim.Nsec)
 	}
-	return true
+	sum := sha256.Sum256(binding)
+	return sum[:], nil
 }
 
-func campaignFile(root string, a observerApproval) (*os.File, error) {
-	if !campaignJournal(root) {
+// Check *before* opening a cooperative journal lock. The shared store
+// can create an absent lock during bootstrap. Observation never may.
+func (c cryptoShadowCommand) checkJournal(a observerApproval) bool {
+	if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {
+		return false
+	}
+	if _, err := campaignSeal(c.root, a); err != nil {
+		return false
+	}
+	return c.checkWatch != nil && c.checkWatch(a)
+}
+
+func campaignFile(root string, a observerApproval, halting bool) (*os.File, error) {
+	seal, err := campaignSeal(root, a)
+	if err != nil {
 		return nil, errCryptoControl
 	}
-	if _, err := os.Lstat(filepath.Join(root, campaignHalt)); !os.IsNotExist(err) {
-		return nil, errCryptoControl
+	if !halting {
+		if _, err := os.Lstat(filepath.Join(root, campaignHalt)); !os.IsNotExist(err) {
+			return nil, errCryptoControl
+		}
 	}
 	path := filepath.Join(root, campaignUsed)
 	if _, err := shadowFileID(path); err != nil {
@@ -78,7 +102,7 @@ func campaignFile(root string, a observerApproval) (*os.File, error) {
 		return nil, errCryptoControl
 	}
 	digest, err := io.ReadAll(io.LimitReader(f, 33))
-	if err != nil || !bytes.Equal(digest, a.digest()) {
+	if err != nil || !bytes.Equal(digest, seal) {
 		_ = f.Close()
 		return nil, errCryptoControl
 	}
@@ -107,7 +131,7 @@ func (c cryptoShadowCommand) claimCampaign(at time.Time) (*os.File, observerAppr
 	if err != nil {
 		return nil, observerApproval{}, err
 	}
-	f, err := campaignFile(root, a)
+	f, err := campaignFile(root, a, false)
 	if err != nil {
 		return nil, observerApproval{}, err
 	}
@@ -119,7 +143,7 @@ func (c cryptoShadowCommand) claimCampaign(at time.Time) (*os.File, observerAppr
 }
 
 func campaignActive(root string, a observerApproval) bool {
-	f, err := campaignFile(root, a)
+	f, err := campaignFile(root, a, false)
 	if err != nil {
 		return false
 	}
@@ -177,6 +201,27 @@ func notifyManager(ready bool) error {
 	return unix.Sendto(fd, []byte(payload), 0, &unix.SockaddrUnix{Name: "/run/systemd/notify"})
 }
 
+// Once the watch consumes the permit, including a refused or lost start,
+// only that watch may latch it. A manual invocation cannot undo a veto.
+func (c cryptoShadowCommand) manualHalt(r cryptoRunner) error {
+	if !shadowPrivateRoot(c.root) {
+		return errCryptoControl
+	}
+	unclaimed := func() bool {
+		_, err := os.Lstat(filepath.Join(c.root, campaignUsed))
+		return os.IsNotExist(err)
+	}
+	if !unclaimed() {
+		return errCryptoControl
+	}
+	return c.haltOnce(r, func() error {
+		if !unclaimed() {
+			return errCryptoControl
+		}
+		return r.stop()
+	})
+}
+
 // Commit the attempt BEFORE acquiring the paper lock. Timeout, process
 // loss and even a subsequent manual kill cannot cause a second dispatch.
 func (c cryptoShadowCommand) haltOnce(r cryptoRunner, latch func() error) error {
@@ -216,11 +261,15 @@ func (a observerApproval) campaignControl(control shadow.PaperRunnerControlState
 // control or invoke another executable to perform the monitored stop.
 func (c cryptoShadowCommand) haltCampaign(r cryptoRunner, a observerApproval, request func() (bool, bool)) error {
 	return c.haltOnce(r, func() error {
-		if !campaignJournal(c.root) {
+		check := func() bool {
+			f, err := campaignFile(c.root, a, true)
+			return err == nil && f.Close() == nil
+		}
+		if !check() {
 			return errCryptoControl
 		}
 		return r.paper.WithPaperRunnerLock(func() error {
-			if !campaignJournal(c.root) {
+			if !check() {
 				return errCryptoControl
 			}
 			if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {

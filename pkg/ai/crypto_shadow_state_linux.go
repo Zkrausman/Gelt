@@ -73,8 +73,8 @@ func (c cryptoShadowCommand) dsn() string {
 	return u.String()
 }
 
-// Bootstrap is a distinct, offline, one-time action. The initial control
-// document is the final ready marker. Partial state cannot be initialized
+// Bootstrap is a distinct, offline, one-time action. The synced campaign
+// commitment is the final ready marker. Partial state cannot be initialized
 // again or repaired on start. The supervisor never invokes this action.
 func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error {
 	start := c.now().UTC()
@@ -83,6 +83,10 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 		return err
 	}
 	if !shadowPrivateRoot(c.root) {
+		return errCryptoControl
+	}
+	// Do not recreate a missing journal lock on a repeated preparation.
+	if entries, err := os.ReadDir(c.root); err != nil || len(entries) != 0 {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
@@ -131,15 +135,19 @@ func (c cryptoShadowCommand) prepare(ctx context.Context, r cryptoRunner) error 
 		if err != nil || current != a || ctx.Err() != nil || ready.Before(at) {
 			return errShadowApproval
 		}
-		if err := createCampaignFile(c.root, campaignReady, a.digest()); err != nil {
-			return err
-		}
 		clear := false
-		return r.paper.SavePaperRunnerControl(shadow.PaperRunnerControlState{
+		if err := r.paper.SavePaperRunnerControl(shadow.PaperRunnerControlState{
 			SchemaVersion: shadow.PaperRunnerControlSchemaVersion, Initialized: true, AccountID: a.Account,
 			UpdatedAt: ready, SessionDate: ready.Format(time.DateOnly), DayStartEquityUSD: a.equity(),
 			HighWaterEquityUSD: a.equity(), OperatorKillSwitchLatched: &clear,
-		})
+		}); err != nil {
+			return err
+		}
+		seal, err := campaignSeal(c.root, a)
+		if err != nil {
+			return err
+		}
+		return createCampaignFile(c.root, campaignReady, seal)
 	})
 }
 
@@ -203,7 +211,7 @@ func (c cryptoShadowCommand) openLedger(ctx context.Context, a observerApproval)
 }
 
 func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a observerApproval, d *shadowReceipt, publish bool) error {
-	if !shadowPrivateRoot(c.root) {
+	if !c.checkJournal(a) {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {
@@ -275,7 +283,7 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a observ
 // unavailability withholds this observation but permits a future check.
 // An interruption before resolution or a contradiction leaves a durable block.
 func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRunner, a observerApproval) error {
-	if !shadowPrivateRoot(c.root) {
+	if !c.checkJournal(a) {
 		return errCryptoControl
 	}
 	return r.paper.WithPaperRunnerLock(func() error {

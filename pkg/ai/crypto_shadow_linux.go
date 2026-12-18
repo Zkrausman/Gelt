@@ -102,7 +102,7 @@ func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
 		err = c.prepare(ctx, r)
 	case "--kill-switch":
 		result = "halt_latched"
-		err = c.haltOnce(r, r.stop)
+		err = c.manualHalt(r)
 	case "--campaign-watch":
 		result = "halt_latched"
 		err = c.watchCampaign(ctx, r, ownerRequest, notifyManager)
@@ -210,7 +210,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	// operator reconciliation. A later healthy read cannot clear the halt.
 	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil &&
 		(!validCryptoAccount(account) || account.ID != a.Account || account.Equity != a.Equity)) {
-		if !shadowPrivateRoot(c.root) {
+		if !c.checkJournal(a) {
 			return zero, errCryptoControl
 		}
 		return zero, errors.Join(errCryptoControl, r.latch("reconciliation_unhealthy"))
