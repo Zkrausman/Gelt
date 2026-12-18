@@ -243,12 +243,13 @@ running:
 		if drain.Err() != nil {
 			return
 		}
-		if v.Busy || v.State != "stopped" && v.State != "expired" {
+		if failure != nil || v.Busy || v.State != "stopped" && v.State != "expired" {
+			app.logger.Error("attended session unavailable or unconfirmed", "result", v.State, "pairs", v.Samples, "gaps", v.Gaps, "get_admissions", v.GETs)
 			finished <- errClosed
 			return
 		}
 		app.logger.Info("attended session closed", "result", v.State, "pairs", v.Samples, "gaps", v.Gaps, "get_admissions", v.GETs)
-		finished <- failure
+		finished <- nil
 	}()
 	select {
 	case <-drain.Done():
@@ -262,12 +263,9 @@ running:
 }
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
-	if err := run(); err != nil {
-		// Do not re-enter a blocked stdout handler on the timeout path.
-		if errors.Is(err, errDrainTimeout) {
-			os.Exit(1)
-		}
-		slog.Error("attended session unavailable or unconfirmed")
+	// The supervisor owns all terminal reporting within its deadline.
+	// Never retry stdout on failure, including when the handler is blocked.
+	if run() != nil {
 		os.Exit(1)
 	}
 }

@@ -55,7 +55,7 @@ unconfirmed Stop requires terminal fallback. Stopping is pending. Record
 the final state, paired count and total gaps privately. The local page stays available
 after collection ends until Ctrl+C. Fault, interruption or missing confirmation
 cannot prove a full day. On Ctrl+C, allow up to five seconds for pending
-warnings and the closing summary. A timeout exits nonzero and leaves log
+warnings and the closing summary or fault report. A timeout exits nonzero and leaves log
 completion unconfirmed. There is no automatic retry or restart.
 
 ## Before a supervised release

@@ -189,3 +189,47 @@ func TestForegroundGapDrain(t *testing.T) {
 		})
 	}
 }
+
+type blockedFault struct {
+	entered, release chan struct{}
+}
+
+func (w blockedFault) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.release
+	return len(p), nil
+}
+
+func TestForegroundFaultDrain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, set := fixture()
+		w := blockedFault{make(chan struct{}), make(chan struct{})}
+		defer close(w.release)
+		s.logger = slog.New(slog.NewJSONHandler(w, nil))
+		if !s.start(s.now()) {
+			t.Fatal("start")
+		}
+		set(-time.Nanosecond)
+		if v := s.status(); v.State != "clock fault" {
+			t.Fatal(v)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		start := time.Now()
+		result := make(chan error, 1)
+		go func() {
+			result <- supervise(ctx, s, &http.Server{ReadHeaderTimeout: 3 * time.Second}, nil, func() bool { return true })
+		}()
+		select {
+		case <-w.entered:
+		case err := <-result:
+			t.Fatalf("fault reporting escaped the bounded drain: %v", err)
+		}
+		if err := <-result; err != errDrainTimeout || time.Since(start) != 5*time.Second {
+			t.Fatal(err, time.Since(start))
+		}
+		if v := s.status(); v.State != "clock fault" || v.GETs != 0 || v.Gaps != 0 {
+			t.Fatal(v)
+		}
+	})
+}
