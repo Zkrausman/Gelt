@@ -171,9 +171,23 @@ func decodePaperRunnerControl(data []byte) (PaperRunnerControlState, error) {
 	if json.Unmarshal(data, &fields) != nil {
 		return state, ErrPaperRunnerControl
 	}
-	for _, name := range []string{"schema_version", "initialized", "updated_at", "breaker_tripped", "lockout_latched", "reconciliation_pending"} {
+	for _, name := range []string{"schema_version", "initialized", "updated_at"} {
 		if _, ok := fields[name]; !ok {
 			return state, ErrPaperRunnerControl
+		}
+	}
+	// JSON null leaves a bool unchanged, and the struct decoder accepts
+	// case-insensitive aliases. Reject both before decoding into zero values.
+	// validUniqueJSONKeys already excludes repeated decoded keys.
+	for _, flag := range []string{"breaker_tripped", "lockout_latched", "reconciliation_pending"} {
+		raw := string(fields[flag])
+		if raw != "false" && raw != "true" {
+			return state, ErrPaperRunnerControl
+		}
+		for name := range fields {
+			if name != flag && strings.EqualFold(name, flag) {
+				return state, ErrPaperRunnerControl
+			}
 		}
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
