@@ -37,6 +37,155 @@ only the supervised read-only run below. FLEET-460 stays open until the
 genuine paper soak has complete UTC receipts, verified rights and costs,
 real restart and stop evidence, and the applicable independent proof.
 
+## Standalone owner screen
+
+The standalone V2 navigation opens `/observer` on desktop and phone.
+One **Start** requests the already approved campaign. **Emergency Stop**
+requests an early terminal halt. The existing #292 watch owns automatic
+expiry, even when the tab closes. The screen cannot extend, reset, pause,
+backfill, rearm or retry the campaign. These controls have no connection
+to Mission Control, the order surface, a market API or a model. No actual
+operator installation, timer start or supervisory grant is part of this change.
+
+### Timing and coverage
+
+The [owner procedure](../../deploy/crypto-shadow-operations.md#authorized-owner-procedure-only)
+places the inclusive start two minutes before a UTC five-minute close.
+The end is exclusive, 24 hours later in the same UTC month. Preparation
+must happen inside that interval. The UI admits Start only with positive
+readiness before the first scheduled tick, 30 seconds after the first
+close. The operator must still have time to verify the watch and timer.
+A click never establishes a new deadline.
+
+For example, the test window runs from December 18 at 13:58 UTC to
+December 19 at 13:58 UTC. A 14:00 UTC click leaves 23 hours 58 minutes.
+The first tick is at 14:00:30 UTC and the last at 13:55:30 UTC the next
+day. There are 288 distinct slot ends. A 14:00 to 14:00 window does
+not match the current two-minute offset. No rounded-up coverage or
+automatic extension is allowed. Missing slots remain gaps even after
+verified expiry. This example confers no permission to run.
+
+### Owner boundary and local handoff
+
+* The existing default and provider modes cannot use these controls.
+  The optional Linux `GELT_MODE=observer-only` entry to `npm --prefix v2 start`
+  runs just the existing loopback web and private worker with the offline
+  guard. It requires an ordinary user, separate private `GELT_BFF_CONFIG`
+  and `GELT_OBSERVER_CONFIG` inputs and no `GELT_WORKER_CONFIG`.
+  No provider configuration, market process, account lookup, service
+  manager command, shell bridge or additional listener is available.
+  This starts a UI only. It is not a host launch procedure.
+* The existing one-use owner bootstrap, one-hour session, Host, raw
+  ingress, same-origin, cookie and CSRF checks protect reads and
+  mutations. Expiry requires owner reauthentication. Neither the page nor
+  a phone viewport supplies remote network access or replaces the ordinary
+  terminal stop path. The browser can post only status, start or stop.
+  Inputs are empty for status and an opaque run handle otherwise.
+  The private hop uses the dedicated BFF service secret to authenticate
+  the operation, body, fresh challenge and short expiry with HMAC-SHA256,
+  then binds the reply to that request. It never sends the secret or the
+  owner cookie to the port. Responses are closed, bounded and uncached.
+* The operator privately binds `gelt-observer-ui/v1`, the #292 revision,
+  `FLEET-467/supervised-read-only`, a dedicated service secret matching
+  the BFF and one window (`run`, `from`, `until`, `knownLocalMicros`).
+  The handle is random and independent of approval or account identities.
+  Use a fresh, private owner-only directory separate from BFF bootstrap,
+  credentials and all real ledgers. The worker accepts compact, canonical
+  JSON in single-link 0600 files under 0700 custody. It has no permission
+  to generate approval evidence. A fixture injection is labelled on the
+  whole screen and cannot be selected by the owner configuration.
+* A trusted supervisor must publish `snapshot.json` atomically in that
+  directory. The [adapter](../../v2/worker/src/observer.ts) defines the
+  precise schema. Timestamps use integer UTC milliseconds except where
+  the Go receipt and SQLite cursor use their original formats. The
+  supervisor independently checks release, approval, supervision, both
+  stop paths, UTC, flat exclusive paper account, free feed, local
+  incidents and its own ability to receive the request. All gates and
+  an empty, prepared, reconciled state are required to start. A snapshot
+  older than 15 seconds, a missing receipt or inconsistent state cannot
+  authorize launch. A damaged snapshot still permits an emergency veto.
+* The worker syncs exclusive `start.request` and `stop.request` files
+  bound to the window and issue time. It never deletes or retries them.
+  Only the separately trusted operator may call `claimStart()` within five
+  seconds and consume `start.claimed` once. Recheck the stop veto and
+  every real prerequisite at consumption. A lost claim, expired request or
+  uncertain start is terminal. The supervisor must honor `stopRequested()`
+  before, during and after launch. A missing start cannot defeat a prior
+  veto. A marker here is **not** the owner's real STOP directory.
+* The UI confirms stopped only after an independent stop receipt within
+  30 seconds of the original request or exclusive expiry. Require all
+  three units inactive, successful exits, no job or process in either
+  cgroup, no reactivation, consumed permit, attempt record, matching
+  journal, both durable latch bits and reconciled private state including
+  pending and budget checks. Neither the countdown, HTTP success nor a
+  terminal request supplies those facts. Follow the independent emergency
+  procedure immediately on any ambiguity.
+* The host still needs an independently reviewed, owner-controlled local
+  operator to bridge the existing private checks and exactly one timer
+  start, forward an emergency request through the approved ordinary
+  STOP or STOP_ONLY procedure, and return verified manager and ledger
+  evidence. The #292 service does not publish this handoff itself.
+  Do not point the web process at private service state or fabricate
+  snapshots. The full [runbook](../../deploy/crypto-shadow-operations.md)
+  applies unchanged, including the disconnected-console rehearsal and
+  independent rollback. No UI operation grants a policy exception.
+
+### Evidence displayed
+
+The supervisor exports the count, ordered Unix-second slot keys, last
+cursor, last SHA-256 and exact latest receipt text from one consistent
+idle read. It independently reconciles the entire ledger. The worker
+checks count, uniqueness, cadence, bounds, cursor, last hash, exact
+revision, known local amount, zero increment, unknown external exposure
+and nanosecond order through admission. Only accepted paired closes,
+receipt times and count reach the protected owner. The page distinguishes
+the 120-second admission age from current freshness and snapshot age.
+No sample is fabricated during a feed or evidence gap.
+
+API usage displays observed run and local UTC-month counts, settled
+microdollars and local holds separately from the expected zero cost.
+Trusted local settlement evidence must include the December floor of
+3,135 microdollars. Missing data reads as unavailable, and a hold,
+unexplained change or model activity cannot clear a gate. The $90 local
+stop and $100 hard gross cap are policy limits, not a balance lookup
+or proof of account-wide enforcement. No API call fills a missing value.
+
+### UI change inventory and verification
+
+| Files | Purpose |
+| --- | --- |
+| `v2/web/app/observer/page.tsx`, `components/Observer.tsx`, `components/Observer.module.css`, `components/WorkspaceNavigation.tsx`, `next.config.ts` | Protected standalone surface, responsive controls and framing restrictions |
+| `v2/web/lib/observer-view.ts`, `use-observer.ts`, `connection-bff.ts` and the view, BFF and navigation tests | Clock, exact display, polling and authenticated request handling |
+| `v2/worker/src/observer.ts`, `observer-auth.ts`, `observer-contract.ts`, `observer-receipt.ts`, `observer.test.ts`, `contract.ts`, `index.ts`, `service.ts` | Private supervised handoff, admission, readback and named routes |
+| `v2/scripts/runtime.mjs`, `runtime.test.mjs`, `start.mjs`, `v2/IMPORT-MANIFEST.json` | Isolated opt-in launch and tracked import inventory |
+| `tests/research-browser/observer.mjs`, `docs/specs/FLEET-460.md` | Built browser verification and operational limits |
+
+The isolated browser test uses the real built Next entry and private
+worker, disposable state, an explicitly synthetic operator and a
+controlled clock. Run after the V2 build and pinned browser test install.
+
+```sh
+NODE_ENV=test GELT_OFFLINE_OBSERVER=fixture-only \
+  GELT_TEST_BROWSER_PATH="$(command -v google-chrome)" \
+  node tests/research-browser/observer.mjs --offline-test-only
+```
+
+Linux build and browser verification passed with Node 22 on disposable
+data. At 1360 pixels the page showed an authenticated, bounded start,
+a retained start across reload, stale and fresh paired evidence, 288
+pairs, deadline and separately proven drain without a stop POST. At 390
+pixels a changed receipt and missing spending evidence withheld values.
+Emergency Stop remained usable and did not report success until the
+independent synthetic proof arrived. The opt-in built launcher also
+refused Start without a supervisor snapshot. The browser saw only
+approved loopback resources, with no console warnings or errors after
+disabling speculative navigation during the owner flow.
+
+The existing operator, systemd, service identity, credentials, private
+approval, actual data, spend, real drain, 24-hour supervision and order
+paths were not exercised by this UI test. Delivery review and genuine
+campaign acceptance remain separate.
+
 ## Single supervised FLEET-467 observation
 
 The [owner runbook](../../deploy/crypto-shadow-operations.md#observer-v1-approval)

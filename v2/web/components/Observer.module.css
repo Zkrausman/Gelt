@@ -1,0 +1,69 @@
+.screen {
+  --pad: clamp(1rem, 2vw, 1.4rem);
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: clamp(1rem, 2vw, 1.5rem) clamp(1rem, 4vw, 2.6rem);
+  font-variant-numeric: tabular-nums;
+}
+.heading, .primary, .panel dl div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .85rem;
+}
+.heading { flex-wrap: wrap; margin-bottom: .95rem; }
+.eyebrow { letter-spacing: .15em; font-size: .76rem; color: var(--amber); font-weight: 700; }
+.heading h1 { font-size: clamp(2rem, 4vw, 2.75rem); letter-spacing: -.035em; line-height: 1.2; font-weight: 650; }
+.boundary, .note, .asset p, .panel dt { font-size: .92rem; color: var(--text-dim); }
+.boundary span { margin: 0 .33rem; color: var(--amber); }
+.fixture { color: #ffd593; background: #2b241a; border: 1px solid #645037; border-radius: .6rem; padding: .55rem 1rem; margin-bottom: 1rem; font-size: .91rem; }
+.hero, .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 1rem; padding: var(--pad); }
+.hero { background: linear-gradient(110deg,#142321,var(--panel) 65%); }
+.primary { padding-bottom: var(--pad); border-bottom: 1px solid var(--border); }
+.primary a { text-decoration: underline; }
+.status { font-weight: 650; font-size: 1.4rem; letter-spacing: -.015em; }
+.status i { display: inline-block; width: .68rem; height: .68rem; margin: 0 .75rem .14rem .2rem; border-radius: 50%; background: #adc0bd; box-shadow: 0 0 0 5px #adc0bd18; }
+.status i[data-on=true] { background: var(--amber); box-shadow: 0 0 0 5px #9ce0cc24; }
+.actions { flex: none; display: grid; grid-template-columns: 1fr auto; gap: .8rem; }
+.actions button { font-weight: 660; min-height: 3.2rem; border-radius: .65rem; padding: .65rem 1.25rem; line-height: 1.15; }
+.actions button span { font-size: .85rem; margin-right: .4rem; }
+.actions button:disabled { background: #182226; color: #a6b5b3; border-color: var(--border); opacity: .86; }
+.actions button:enabled:hover { filter: brightness(1.1); }
+.start { background: var(--amber); color: #0e2420; border-color: var(--amber); }
+.stop { color: #ffb7af; background: #301f20; border-color: #b96661; }
+.metrics, .panels { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 1rem; margin-top: 1rem; }
+.metrics { margin-top: var(--pad); }
+.metrics > div + div { padding-left: var(--pad); border-left: 1px solid var(--border); }
+.metrics h2 { color: var(--text-dim); font-weight: 550; }
+.big { font-weight: 550; font-size: clamp(2rem,4vw,3.4rem); letter-spacing: -.035em; line-height: 1.3; }
+.big small { font-size: .5em; font-weight: 400; color: var(--text-dim); }
+.metrics progress { width: 100%; display: block; height: .36rem; margin: .15rem 0 .5rem; border: none; border-radius: 10px; background: var(--border); overflow: hidden; }
+.metrics progress::-webkit-progress-bar { background: var(--border); }
+.metrics progress::-webkit-progress-value { background: var(--amber); }
+.metrics progress::-moz-progress-bar { background: var(--amber); }
+.panel h2 { font-size: 1.28rem; font-weight: 620; }
+.panel dl { margin: .6rem 0 .8rem; }
+.panel dl div { padding: .36rem 0; border-bottom: 1px solid #2b393c; }
+.panel dd { font-weight: 600; }
+.asset { padding: .85rem 0; border-bottom: 1px solid #2b393c; display: grid; grid-template-columns: auto 1fr auto; gap: .2rem .65rem; align-items: center; }
+.asset b { font-size: 1.15rem; font-weight: 600; overflow-wrap: anywhere; text-align: right; }
+.asset p { grid-column: 1/-1; font-size: .86rem; }
+.asset + .note { margin-top: 1rem; }
+.btc, .eth { width: 2rem; height: 2rem; display: grid; place-items: center; border-radius: 50%; }
+.btc { color: #ffbf6b; background: #3b2e1d; font-size: 1.45rem; line-height: 1; transform: rotate(12deg); }
+.eth { color: #c3c8ff; background: #242e4b; }
+.screen footer { margin: 1.2rem 0; text-align: center; }
+@media(max-width: 760px) {
+  .primary { flex-direction: column; align-items: stretch; }
+  .panels { grid-template-columns: 1fr; }
+}
+@media(max-width: 560px) {
+  .metrics { grid-template-columns: 1fr; }
+  .metrics > div + div { padding: 0; border: 0; }
+  .actions { grid-template-columns: 1fr 1.85fr; gap: .5rem; }
+  .actions button { padding: .5rem .25rem; }
+  .heading { gap: .25rem; margin-bottom: 1rem; }
+  .asset { gap: .25rem .45rem; }
+  .asset b { font-size: 1rem; }
+  .boundary span { margin: 0 .12rem; }
+}

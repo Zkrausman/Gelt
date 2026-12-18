@@ -6,6 +6,13 @@ const guard = new URL('offline-guard.mjs', import.meta.url).href;
 export function childEnvironment(role = 'offline') {
   // Intentionally omit inherited credentials, NODE_OPTIONS, proxy URLs and settings.
   const specific = {};
+  if (process.env.GELT_MODE === 'observer-only') {
+    if (role === 'worker') specific.GELT_OBSERVER_CONFIG = process.env.GELT_OBSERVER_CONFIG;
+    if (role === 'web') {
+      specific.GELT_OBSERVER_ONLY = '1';
+      specific.GELT_BFF_CONFIG = process.env.GELT_BFF_CONFIG;
+    }
+  }
   if (process.env.GELT_MODE === 'official-worker') {
     if (role === 'worker') specific.GELT_WORKER_CONFIG = process.env.GELT_WORKER_CONFIG;
     if (role === 'web') { specific.GELT_BFF_CONFIG = process.env.GELT_BFF_CONFIG; specific.GELT_RESEARCH_ROOT = process.env.GELT_RESEARCH_ROOT; }
@@ -17,8 +24,14 @@ export function launch(commands = [
   ['server/dist/index.js'], ['worker/dist/index.js'],
   ['scripts/web.mjs'],
 ]) {
-  if (process.env.GELT_MODE && !['offline', 'official-worker'].includes(process.env.GELT_MODE)) throw new Error('Invalid network mode');
+  if (process.env.GELT_MODE && !['offline', 'official-worker', 'observer-only'].includes(process.env.GELT_MODE)) throw new Error('Invalid network mode');
   if (process.env.GELT_MODE === 'official-worker' && (!process.env.GELT_WORKER_CONFIG || !process.env.GELT_BFF_CONFIG)) throw new Error('Explicit private configuration required');
+  const observer = process.env.GELT_MODE === 'observer-only';
+  if (observer) {
+    if (process.platform !== 'linux' || process.getuid() === 0 || !process.env.GELT_OBSERVER_CONFIG ||
+        !process.env.GELT_BFF_CONFIG || process.env.GELT_WORKER_CONFIG) throw new Error('Separate observer setup required');
+    commands = [['worker/dist/index.js'], ['scripts/web.mjs']];
+  }
   const children = commands.map(args => {
     const role = args[0] === 'worker/dist/index.js' ? 'worker' : args[0] === 'scripts/web.mjs' ? 'web' : 'offline';
     const official = process.env.GELT_MODE === 'official-worker' && role === 'worker';
@@ -33,7 +46,7 @@ export function launch(commands = [
   });
   let stopping;
   return {
-    children,
+    children, observer,
     assertAlive() { if (children.some(c => c.exited)) throw new Error('Foundation child exited unexpectedly'); },
     exited: Promise.race(children.map(c => c.done)),
     stop() {
@@ -52,13 +65,15 @@ export function launch(commands = [
 export async function ready(group, timeout = 20000) {
   const end = Date.now() + timeout;
   const urls = ['http://127.0.0.1:4000/v1/health', 'http://127.0.0.1:4100/v1/health', 'http://127.0.0.1:3000/'];
+  if (group.observer) urls.shift();
   while (Date.now() < end) {
     group.assertAlive();
     try {
       const responses = await Promise.all(urls.map(url => fetch(url, { signal: AbortSignal.timeout(1000) })));
       const texts = await Promise.all(responses.map(r => r.text()));
-      const homeReady = texts[2].includes('GELT WORKSPACE') && texts[2].includes('SAFETY GATE');
-      if (responses.every(r => r.ok) && texts[0].includes('market-analysis') && texts[1].includes('execution-worker') && homeReady) {
+      const homeReady = texts.at(-1).includes('GELT WORKSPACE') && texts.at(-1).includes('SAFETY GATE');
+      if (responses.every(r => r.ok) && (group.observer || texts[0].includes('market-analysis')) &&
+          texts.at(-2).includes('execution-worker') && homeReady) {
         // An occupied port might briefly answer before our child reports EADDRINUSE.
         await delay(200); group.assertAlive(); return;
       }

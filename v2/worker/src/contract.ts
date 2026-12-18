@@ -8,7 +8,8 @@ export const healthSchema = z.object({
 export const capabilitiesSchema = z.object({
   version: z.literal("v1"), service: z.literal("execution-worker"),
   execution: z.literal(false), credentials: z.boolean(), ledger: z.boolean(),
-  operations: z.array(z.enum(['connection.status', 'connection.initiate', 'connection.callback', 'connection.discover', 'connection.select', 'connection.disconnect', 'history.list', 'history.intent', 'orders.status'])).max(9),
+  operations: z.array(z.enum(['connection.status', 'connection.initiate', 'connection.callback', 'connection.discover', 'connection.select', 'connection.disconnect', 'history.list', 'history.intent', 'orders.status',
+    'observer.status', 'observer.start', 'observer.stop'])).max(9),
 }).strict();
 export const orderSurfaceSchema = z.object({
   version: z.literal('v1'), mode: z.literal('disabled'), execution: z.literal(false),

@@ -3,6 +3,7 @@ import { rmSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { ConnectionBff } from './connection-bff';
+import { observerReply, observerRequest } from '../../worker/src/observer-auth';
 import { createWorker } from '../../worker/src/service';
 import { offlinePiHandoff } from '../../worker/src/pi-handoff';
 import { storageFixture } from '../../worker/src/storage-fixture';
@@ -22,7 +23,7 @@ function fixture(realClock = false, readNow?: () => number) {
   const request = (operation: string, body: unknown = {}, overrides: Record<string, string> = {}, query = '') => new Request(`http://127.0.0.1:3000/api/connection/${operation}${query}`, { method: operation === 'callback' ? 'GET' : 'POST', headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:3000', 'content-type': 'application/json', 'x-gelt-ingress': ingress, cookie, 'x-gelt-csrf': csrf, ...overrides }, ...(operation === 'callback' ? {} : { body: JSON.stringify(body) }) });
   const call = (operation: string, body: unknown = {}, overrides = {}, query = '') => bff.handle(request(operation, body, overrides, query), operation);
   const login = async () => { const res = await call('bootstrap', { bootstrap }); cookie = res.headers.get('set-cookie')!.split(';')[0]; csrf = (await res.json()).csrf; return res; };
-  return { dir, bff, call, login, transport, time: () => { now += 3600001; }, status };
+  return { dir, bff, call, request, login, transport, time: () => { now += 3600001; }, status };
 }
 it('one-use protected bootstrap, secure opaque cookie, actual session + CSRF; no raw worker output', async () => {
   const f = fixture(); expect((await f.call('status')).status).toBe(401);
@@ -173,4 +174,80 @@ it('disconnect destroys browser session; callback query errors never bypass boun
   expect((await f.call('callback', {}, { origin: '' }, '?state=' + 'a'.repeat(43) + '&error=access_denied')).status).toBe(303);
   expect(f.transport).toHaveBeenCalledTimes(1);
   const res = await f.call('disconnect'); expect(res.headers.get('set-cookie')).toContain('Max-Age=0'); expect((await f.call('status')).status).toBe(401);
+});
+
+it('observer evidence and controls require owner auth and explicit observer mode, with no general worker bypass', async () => {
+  const f = fixture();
+  const run = 'r'.repeat(43);
+  for (const action of ['status', 'start', 'stop']) {
+    expect((await f.call('observer-' + action, action === 'status' ? {} : { run })).status).toBe(401);
+  }
+  await f.login();
+  expect(await (await f.call('observer-status')).json()).toEqual({ version: 'v1', source: 'unavailable' });
+  expect((await f.call('observer-start', { run })).status).toBe(409);
+  vi.stubEnv('GELT_OBSERVER_ONLY', '1');
+  for (const op of ['initiate', 'status', 'observer-claim', 'orders', 'observer-restart']) {
+    expect((await f.call(op)).status).toBe(404);
+  }
+  for (const op of ['observer-status', 'observer-start', 'observer-stop']) {
+    const input = op === 'observer-status' ? {} : { run };
+    for (const headers of [{ cookie: '' }, { 'x-gelt-csrf': '' }, { 'x-gelt-ingress': '' },
+      { origin: 'null' }, { host: 'localhost' }, { forwarded: 'unsafe' }]) {
+      expect([401, 403]).toContain((await f.call(op, input, headers)).status);
+    }
+    expect((await f.call(op, { ...input, until: 99999 })).status).toBe(409);
+    expect((await f.call(op, input, {}, '?run=other')).status).toBe(400);
+    const original = f.request(op, input);
+    const duplicate = new Request(original.url, { method: 'POST', headers: original.headers,
+      body: JSON.stringify({ run }).replace('}', ',"run":"' + run + '"}') });
+    expect((await f.bff.handle(duplicate, op)).status).toBe(400);
+  }
+  expect(f.transport).not.toHaveBeenCalled();
+  f.time();
+  expect((await f.call('observer-stop', { run })).status).toBe(401);
+  expect(f.transport).not.toHaveBeenCalled();
+});
+
+it('binds each observer reply to the private worker, action and campaign without exposing a bearer or cookie', async () => {
+  vi.stubEnv('GELT_OBSERVER_ONLY', '1');
+  const f = fixture();
+  const login = await f.login();
+  const run = 'r'.repeat(43), from = Date.UTC(2026, 11, 18, 13, 58);
+  const response = { version: 'v1', source: 'fixture', run, from, until: from + 86400000, now: from, asOf: from,
+    phase: 'unconfirmed', samples: null, budget: null };
+  let reply = response, replay: string | undefined;
+  const posted: string[] = [];
+  f.transport.mockImplementation(async (...args: unknown[]) => {
+    const [url, init] = args as [string, { headers: Record<string, string>, body: string }];
+    const path = new URL(url).pathname;
+    const challenge = init.headers['X-Gelt-Session'];
+    const expiry = init.headers['X-Gelt-Session-Expires'];
+    const signature = observerRequest(serviceSecret, path, challenge, expiry, init.body);
+    const raw = JSON.stringify(reply);
+    posted.push(JSON.stringify({ url, init, signature, challenge }));
+    const signed = observerReply(serviceSecret, signature, raw);
+    const proof = replay ?? signed;
+    replay = signed;
+    return new Response(raw, { headers: { 'x-gelt-observer-reply': proof } });
+  });
+  const result = await f.call('observer-start', { run });
+  expect(result.status).toBe(200);
+  expect(result.headers.get('cache-control')).toBe('no-store');
+  expect(await result.json()).toEqual(response);
+  const sent = JSON.parse(posted[0]);
+  expect(sent.url).toBe('http://127.0.0.1:4100/v1/observer/start');
+  expect(sent.init.body).toBe(JSON.stringify({ run }));
+  expect(sent.init.headers.Authorization).toBe(sent.signature);
+  expect(posted[0]).not.toContain(serviceSecret);
+  expect(login.headers.get('set-cookie')).not.toContain(sent.challenge);
+  expect((await f.call('observer-start', { run })).status).toBe(409); // old signature
+  replay = undefined;
+  reply = { ...response, run: 'q'.repeat(43) };
+  expect((await f.call('observer-stop', { run })).status).toBe(409);
+  replay = undefined;
+  Object.assign(reply, { secret: 'never display' });
+  const rejected = await f.call('observer-status');
+  expect(rejected.status).toBe(409);
+  expect(await rejected.text()).not.toContain('never display');
+  expect(posted.length).toBe(4);
 });

@@ -1,3 +1,5 @@
+import { observerReply, observerRequest } from '../../worker/src/observer-auth';
+import { observerAction, observerResponse } from '../../worker/src/observer-contract';
 import { randomBytes, createHash } from 'node:crypto';
 import { listResearch, readResearch } from '../../worker/src/research-store';
 import { MAX_RESEARCH_RESPONSE_BYTES } from '../../worker/src/research-contract';
@@ -40,6 +42,10 @@ export class ConnectionBff {
       const generated: Record<string, string> = { 'x-forwarded-host': '127.0.0.1:3000', 'x-forwarded-port': '3000', 'x-forwarded-proto': 'http', 'x-forwarded-for': '127.0.0.1' };
       if ([...req.headers].some(([k, v]) => (k === 'forwarded' || k.startsWith('x-forwarded-')) && generated[k] !== v)) return respond({ error: 'forbidden' }, 403);
       const callback = operation === 'callback';
+      const observer = operation === 'observer-status' || operation === 'observer-start' || operation === 'observer-stop';
+      if (process.env.GELT_OBSERVER_ONLY === '1' && !observer && operation !== 'bootstrap') {
+        return respond({ error: 'unsupported_operation' }, 404);
+      }
       if (!callback && req.headers.get('origin') !== ORIGIN) return respond({ error: 'forbidden' }, 403);
       bootstrapStage = 'origin-validated';
       if (url.pathname !== `/api/connection/${operation}` || (!callback && url.search)) return respond({ error: 'invalid_request' }, 400);
@@ -57,7 +63,19 @@ export class ConnectionBff {
         const reader = req.body.getReader(); let bytes = 0; const parts: Uint8Array[] = [];
         let timedOut = false;
         const timeout = setTimeout(() => { timedOut = true; void reader.cancel(); }, 3000);
-        try { while (true) { const { value, done } = await reader.read(); if (done) break; bytes += value.length; if (bytes > 4096) throw new Error('input too large'); parts.push(value); } if (timedOut) throw new Error('input timeout'); input = JSON.parse(Buffer.concat(parts).toString('utf8')); }
+        try {
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            bytes += value.length;
+            if (bytes > (observer ? 128 : 4096)) throw new Error('input too large');
+            parts.push(value);
+          }
+          if (timedOut) throw new Error('input timeout');
+          const raw = Buffer.concat(parts).toString('utf8');
+          input = JSON.parse(raw);
+          if (observer && raw !== JSON.stringify(input)) return respond({ error: 'invalid_request' }, 400);
+        }
         finally { clearTimeout(timeout); await reader.cancel(); }
       }
       if (operation === 'bootstrap') {
@@ -83,7 +101,10 @@ export class ConnectionBff {
       const s = this.session;
       if (!s || s.expires <= this.now() || cookies.length !== 1 || !equalSecret(cookies[0].slice(COOKIE.length + 1), s.id)) return respond({ error: 'unauthorized' }, 401);
       if (!callback && !equalSecret(req.headers.get('x-gelt-csrf'), s.csrf)) return respond({ error: 'forbidden' }, 403);
-      if (!['status', 'initiate', 'callback', 'discover', 'select', 'disconnect', 'history', 'intent', 'order-status', 'pi-status', 'pi-prepare', 'pi-review', 'pi-invalidate', 'research-list', 'research-detail', 'simulation-list', 'simulation-detail'].includes(operation)) return respond({ error: 'unsupported_operation' }, 404);
+      if (observer && process.env.GELT_OBSERVER_ONLY !== '1') {
+        return operation === 'observer-status' ? respond({ source: 'unavailable' }) : respond({ error: 'unavailable' }, 409);
+      }
+      if (!observer && !['status', 'initiate', 'callback', 'discover', 'select', 'disconnect', 'history', 'intent', 'order-status', 'pi-status', 'pi-prepare', 'pi-review', 'pi-invalidate', 'research-list', 'research-detail', 'simulation-list', 'simulation-detail'].includes(operation)) return respond({ error: 'unsupported_operation' }, 404);
       if (operation === 'simulation-list' || operation === 'simulation-detail') {
         const selected = operation === 'simulation-detail' ? simulationSelectionSchema.parse(input) : (empty.parse(input), null);
         const result = readSimulationSnapshot(this.simulation?.path, this.simulation?.digest);
@@ -113,7 +134,8 @@ export class ConnectionBff {
         const keys = [...url.searchParams.keys()];
         if (keys.length !== 2 || new Set(keys).size !== 2 || (!keys.includes('code') && !keys.includes('error')) || !keys.includes('state')) throw new Error('callback rejected');
         input = callbackInput.parse(Object.fromEntries(url.searchParams));
-      } else if (operation === 'select') input = selectionInput.parse(input);
+      } else if (operation === 'observer-start' || operation === 'observer-stop') input = observerAction.parse(input);
+      else if (operation === 'select') input = selectionInput.parse(input);
       else if (operation === 'history') input = historyPageInputSchema.parse(input);
       else if (operation === 'intent') input = historyDetailInputSchema.parse(input);
       else if (operation === 'pi-prepare') input = handoffDraftSchema.parse(input);
@@ -121,8 +143,18 @@ export class ConnectionBff {
       else if (operation === 'pi-invalidate') input = handoffInvalidateInputSchema.parse(input);
       else empty.parse(input);
       const body = JSON.stringify(input);
-      const workerPath = operation === 'history' ? 'history/list' : operation === 'intent' ? 'history/intent' : operation === 'order-status' ? 'orders/status' : operation.startsWith('pi-') ? `pi-handoff/${operation.slice(3)}` : `connection/${operation}`;
-      const response = await this.transport(`http://127.0.0.1:4100/v1/${workerPath}`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(45000), headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.serviceSecret}`, 'X-Gelt-Session': s.id, 'X-Gelt-Session-Expires': String(s.expires) }, body });
+      if (observer && (this.session !== s || s.expires <= this.now())) return respond({ error: 'unauthorized' }, 401);
+      const workerPath = observer ? 'observer/' + operation.slice('observer-'.length) : operation === 'history' ? 'history/list' : operation === 'intent' ? 'history/intent' : operation === 'order-status' ? 'orders/status' : operation.startsWith('pi-') ? `pi-handoff/${operation.slice(3)}` : `connection/${operation}`;
+      const session = observer ? randomBytes(32).toString('base64url') : s.id;
+      const expires = String(observer ? Math.min(this.now() + 5000, s.expires) : s.expires);
+      const authorization = observer
+        ? observerRequest(config.serviceSecret, '/v1/' + workerPath, session, expires, body)
+        : 'Bearer ' + config.serviceSecret;
+      const response = await this.transport('http://127.0.0.1:4100/v1/' + workerPath, {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(observer ? 4000 : 45000),
+        headers: { 'Content-Type': 'application/json', Authorization: authorization,
+          'X-Gelt-Session': session, 'X-Gelt-Session-Expires': expires }, body,
+      });
       // Worker is private but output is still untrusted. Never relay raw errors.
       const reader = response.body?.getReader(); if (!reader) throw new Error('empty worker response');
       let size = 0; const parts: Uint8Array[] = [];
@@ -134,7 +166,17 @@ export class ConnectionBff {
       // generic and never become a claim about the browser's authenticated state.
       if ((operation === 'history' || operation === 'intent') && (this.session !== s || s.expires <= this.now())) return respond({ error: 'unauthorized' }, 401);
       if (!response.ok || this.session !== s || s.expires <= this.now()) throw new Error('worker unavailable');
-      const value = JSON.parse(Buffer.concat(parts).toString('utf8'));
+      const raw = Buffer.concat(parts).toString('utf8');
+      const value = JSON.parse(raw);
+      if (observer) {
+        if (Number(expires) <= this.now() || JSON.stringify(value) !== raw ||
+            !equalSecret(response.headers.get('x-gelt-observer-reply'), observerReply(config.serviceSecret, authorization, raw))) {
+          throw new Error('invalid observer response');
+        }
+        const status = observerResponse.parse(value);
+        if (operation !== 'observer-status' && (status.source === 'unavailable' || status.run !== observerAction.parse(input).run)) throw new Error('observer mismatch');
+        return respond(status);
+      }
       if (operation === 'history') return respond(historyListResponseSchema.parse(value) as unknown as Record<string, unknown>);
       if (operation === 'intent') return respond(historyDetailResponseSchema.parse(value) as unknown as Record<string, unknown>);
       if (operation === 'order-status') return respond(orderSurfaceSchema.parse(value) as unknown as Record<string, unknown>);

@@ -1,3 +1,6 @@
+import { observerReply, observerRequest } from './observer-auth.js';
+import { observerAction, observerResponse } from './observer-contract.js';
+import type { ObserverControl } from './observer.js';
 import { Connection } from "./connection.js";
 import { empty, opaque } from "./connection-contract.js";
 import type { Ledger } from './ledger.js';
@@ -16,7 +19,7 @@ export function configuration(env: NodeJS.ProcessEnv) {
   return { host, port: Number(raw) };
 }
 
-export function createWorker(connection = new Connection(), serviceSecret?: string, ledgerAvailable: () => boolean = () => false, ledger?: Ledger, ownerId?: string, handoff?: OfflinePiHandoff) {
+export function createWorker(connection = new Connection(), serviceSecret?: string, ledgerAvailable: () => boolean = () => false, ledger?: Ledger, ownerId?: string, handoff?: OfflinePiHandoff, observer?: ObserverControl) {
   const server = createServer(async (req, res) => {
     const authority = `127.0.0.1:${(server.address() as { port: number }).port}`;
     res.setHeader("Content-Type", "application/json");
@@ -25,6 +28,8 @@ export function createWorker(connection = new Connection(), serviceSecret?: stri
     const fail = (code: number) => { res.writeHead(code); res.end(JSON.stringify({ error: "unsupported request" })); };
     if (req.headers.host !== authority || (req.headers.origin !== undefined && req.headers.origin !== `http://${authority}`)) return fail(403);
     if (Object.keys(req.headers).some(k => k === 'forwarded' || k.startsWith('x-forwarded-'))) return fail(403);
+    if (observer && !req.url?.startsWith('/v1/observer/') &&
+        req.url !== '/v1/health' && req.url !== '/v1/capabilities') return fail(404);
     if (req.url?.startsWith('/v1/connection/')) {
       if (!serviceSecret || !equalSecret(req.headers.authorization as string, `Bearer ${serviceSecret}`) || !opaque.safeParse(req.headers['x-gelt-session']).success || req.headers.origin !== undefined) return fail(403);
       const sessionExpires = Number(req.headers['x-gelt-session-expires']);
@@ -48,6 +53,35 @@ export function createWorker(connection = new Connection(), serviceSecret?: stri
         }
         return res.end(JSON.stringify(result));
       } catch { res.writeHead(409); return res.end(JSON.stringify({ version: 'v1', error: 'connection_unavailable' })); }
+    }
+    if (req.url?.startsWith('/v1/observer/')) {
+      const operation = req.url.slice('/v1/observer/'.length);
+      if (operation !== 'status' && operation !== 'start' && operation !== 'stop') return fail(404);
+      const challenge = req.headers['x-gelt-session'];
+      const expiry = req.headers['x-gelt-session-expires'];
+      if (!serviceSecret || typeof challenge !== 'string' || !opaque.safeParse(challenge).success ||
+          typeof expiry !== 'string' || req.headers.origin !== undefined) return fail(403);
+      const expires = Number(expiry);
+      if (!Number.isSafeInteger(expires) || expires <= Date.now() || expires > Date.now() + 5000) return fail(403);
+      if (req.method !== 'POST') return fail(405);
+      if (req.headers['content-type'] !== 'application/json' || req.headers['transfer-encoding'] ||
+          !/^[1-9][0-9]{0,2}$/.test(req.headers['content-length'] ?? '') || Number(req.headers['content-length']) > 128) return fail(400);
+      try {
+        let body = '';
+        for await (const chunk of req) { body += chunk; if (Buffer.byteLength(body) > 128) return fail(400); }
+        const signature = observerRequest(serviceSecret, req.url, challenge, expiry, body);
+        if (!equalSecret(req.headers.authorization, signature)) return fail(403);
+        const input = JSON.parse(body);
+        if (JSON.stringify(input) !== body) return fail(400);
+        if (expires <= Date.now() || req.aborted || res.destroyed) return fail(403);
+        if (operation === 'status') empty.parse(input);
+        else if (!observer) return fail(409);
+        const result = !observer ? { version: 'v1', source: 'unavailable' }
+          : operation === 'status' ? observer.status() : observer.request(operation, observerAction.parse(input).run);
+        const output = JSON.stringify(observerResponse.parse(result));
+        res.setHeader('X-Gelt-Observer-Reply', observerReply(serviceSecret, signature, output));
+        return res.end(output);
+      } catch { return fail(409); }
     }
     if (req.url?.startsWith('/v1/history/')) {
       if (!serviceSecret || !equalSecret(req.headers.authorization as string, `Bearer ${serviceSecret}`) || !opaque.safeParse(req.headers['x-gelt-session']).success || req.headers.origin !== undefined) return fail(403);
@@ -103,6 +137,9 @@ export function createWorker(connection = new Connection(), serviceSecret?: stri
     if (req.method !== "GET") return fail(405);
     if (req.headers["transfer-encoding"] !== undefined || (req.headers["content-length"] !== undefined && req.headers["content-length"] !== "0")) return fail(400);
     if (req.url === "/v1/health") return res.end(JSON.stringify(healthSchema.parse(serviceSecret ? { ...health, configuration: "protected" } : health)));
+    if (observer && req.url === '/v1/capabilities') return res.end(JSON.stringify(capabilitiesSchema.parse({
+      ...capabilities, operations: ['observer.status', 'observer.start', 'observer.stop'],
+    })));
     if (req.url === "/v1/capabilities") return res.end(JSON.stringify(capabilitiesSchema.parse(serviceSecret ? { ...capabilities, ledger: ledgerAvailable(), credentials: true, operations: ['connection.status', 'connection.initiate', 'connection.callback', 'connection.discover', 'connection.select', 'connection.disconnect', 'history.list', 'history.intent', 'orders.status'] } : capabilities)));
     return fail(404);
   });
