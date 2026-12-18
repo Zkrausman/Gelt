@@ -3,6 +3,7 @@ package ai
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"io"
@@ -155,11 +156,11 @@ func notifyManager(ready bool) error {
 
 // Commit the attempt BEFORE acquiring the paper lock. Timeout, process
 // loss and even a subsequent manual kill cannot cause a second dispatch.
-func (c cryptoShadowCommand) haltOnce(r cryptoRunner) error {
+func (c cryptoShadowCommand) haltOnce(r cryptoRunner, latch func() error) error {
 	if !shadowPrivateRoot(c.root) || createCampaignFile(c.root, campaignHalt, []byte("attempted\n")) != nil {
 		return errCryptoControl
 	}
-	if err := r.stop(); err != nil {
+	if err := latch(); err != nil {
 		return err
 	}
 	control, err := r.paper.LoadCryptoReplayControl()
@@ -167,6 +168,44 @@ func (c cryptoShadowCommand) haltOnce(r cryptoRunner) error {
 		return errCryptoControl
 	}
 	return nil
+}
+
+// Refuse a revoked record between ticks. Full executable and unit checks
+// still run before readiness, each read, publication and the guarded latch.
+func (c cryptoShadowCommand) stillApproved(a observerApproval) bool {
+	raw, err := shadowPrivateInput(c.approvalPath, 8192)
+	sum := sha256.Sum256(bytes.TrimSuffix(raw, []byte("\n")))
+	return err == nil && bytes.Equal(sum[:], a.digest())
+}
+
+// A stop-only veto may arrive during a lock wait. Revalidate custody and
+// the original account under the paper lock. Never synthesize a missing
+// control or invoke another executable to perform the monitored stop.
+func (c cryptoShadowCommand) haltCampaign(r cryptoRunner, a observerApproval, request func() (bool, bool)) error {
+	return c.haltOnce(r, func() error {
+		return r.paper.WithPaperRunnerLock(func() error {
+			if !shadowPrivateRoot(c.root) {
+				return errCryptoControl
+			}
+			if _, err := shadowFileID(filepath.Join(c.root, shadowControl)); err != nil {
+				return errCryptoControl
+			}
+			control, err := r.paper.LoadCryptoReplayControl()
+			if err != nil || !control.Initialized || control.AccountID != a.Account {
+				return errCryptoControl
+			}
+			// At expiry this check validates custody only. It cannot
+			// authorize a GET, preparation or another run.
+			current, err := c.approval(a.From)
+			if err != nil || current != a {
+				return errShadowApproval
+			}
+			if _, veto := request(); veto {
+				return errCryptoControl
+			}
+			return r.paper.LatchPaperRunnerLockout(r.now().UTC(), "operator_kill_switch")
+		})
+	})
 }
 
 // No child, shell, manager start/stop permission or new executable at halt.
@@ -189,7 +228,8 @@ func (c cryptoShadowCommand) watchCampaign(ctx context.Context, r cryptoRunner,
 	}
 	err = r.paper.WithPaperRunnerLock(func() error {
 		control, err := r.readyControl()
-		if err != nil || control.AccountID != a.Account {
+		if err != nil || control.AccountID != a.Account || control.UpdatedAt.After(c.now()) ||
+			control.UpdatedAt.Before(a.From) || control.HighWaterEquityUSD != a.equity() || control.DayStartEquityUSD != a.equity() {
 			return errCryptoControl
 		}
 		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
@@ -211,23 +251,14 @@ func (c cryptoShadowCommand) watchCampaign(ctx context.Context, r cryptoRunner,
 	for {
 		stop, unsafe := request()
 		now := c.now()
-		if unsafe || now.UTC().Before(previous.UTC()) || !campaignActive(c.root, a) {
+		if unsafe || now.UTC().Before(previous.UTC()) || !campaignActive(c.root, a) || !c.stillApproved(a) {
 			return errCryptoControl
 		}
 		if stop || !a.inWindow(now) || now.Sub(started) >= lifetime {
 			if first || lease.Close() != nil {
 				return errCryptoControl
 			}
-			// Validate the release as originally approved even at expiry.
-			// This check cannot authorize a GET, preparation or another run.
-			current, err := c.approval(a.From)
-			if err != nil || current != a {
-				return errShadowApproval
-			}
-			if _, veto := request(); veto {
-				return errCryptoControl
-			}
-			return c.haltOnce(r)
+			return c.haltCampaign(r, a, request)
 		}
 		if notify(first) != nil {
 			return errCryptoControl

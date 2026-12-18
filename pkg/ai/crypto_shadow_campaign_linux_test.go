@@ -1,0 +1,170 @@
+package ai
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"gelt/pkg/shadow"
+)
+
+func TestCryptoShadowCampaignUnitPins(t *testing.T) {
+	for suffix, want := range map[string]string{".service": observerServiceSHA, ".timer": observerTimerSHA, "-watch.service": observerWatchSHA} {
+		b, err := os.ReadFile("../../deploy/gelt-crypto-shadow" + suffix)
+		if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != want || bytes.Contains(b, []byte("[Install]")) {
+			t.Fatalf("unreviewed unit %s: %v", suffix, err)
+		}
+		unit := string(b)
+		if suffix == "-watch.service" {
+			if strings.Contains(unit, "LoadCredential") || !strings.Contains(unit, "PrivateNetwork=yes\n") ||
+				!strings.Contains(unit, "WatchdogSec=12s\n") || !strings.Contains(unit, "Restart=no\n") {
+				t.Fatal("lifetime can outlive heartbeat or inherited credentials")
+			}
+		} else if !strings.Contains(unit, "BindsTo=gelt-crypto-shadow-watch.service\nAfter=gelt-crypto-shadow-watch.service\n") {
+			t.Fatalf("missing ordered binding %s", suffix)
+		}
+	}
+}
+
+func TestCryptoShadowCampaignSingleClaim(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	a := f.approvalRecord
+	f.checkWatch = func(a observerApproval) bool { return campaignActive(f.root, a) }
+	f.command(t, "--paper-observe", 1, "blocked", 0)
+	var wg sync.WaitGroup
+	leases := make(chan *os.File, 8)
+	for range cap(leases) {
+		wg.Go(func() {
+			lease, err := claimCampaign(f.root, a)
+			if err == nil {
+				leases <- lease
+			}
+		})
+	}
+	wg.Wait()
+	close(leases)
+	if len(leases) != 1 {
+		t.Fatalf("%d campaign winners", len(leases))
+	}
+	lease := <-leases
+	f.command(t, "--paper-observe", 0, "observed", 3)
+	changed := a
+	changed.Evidence = strings.Repeat("e", 64)
+	if campaignActive(f.root, changed) {
+		t.Fatal("borrowed lease for a different approval")
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// No terminal receipt or latch exists after abrupt loss. The consumed
+	// permit and the absence of its live lock independently fence restart.
+	f.command(t, "--paper-observe", 1, "blocked", 0)
+	if _, err := claimCampaign(f.root, a); err == nil {
+		t.Fatal("cold rearm")
+	}
+	f.command(t, "--prepare", 1, "blocked", 0)
+	f.count(t, 1)
+}
+
+func TestCryptoShadowCampaignVetoDuringRead(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	lease, err := claimCampaign(f.root, f.approvalRecord)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.checkWatch = func(a observerApproval) bool { return campaignActive(f.root, a) }
+	f.feed.afterBTC = func() {
+		if err := lease.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.command(t, "--paper-observe", 1, "blocked", 2)
+	f.count(t, 0)
+}
+
+func TestCryptoShadowCampaignHaltNoReplay(t *testing.T) {
+	f := newShadowFixture(t, t.TempDir())
+	f.command(t, "--prepare", 0, "prepared", 0)
+	path := filepath.Join(f.root, shadowControl)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, []byte("bad"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--kill-switch", 1, "blocked", 0)
+	if err = os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "--kill-switch", 1, "blocked", 0)
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, original) {
+		t.Fatal("failed latch replayed")
+	}
+	if _, err = claimCampaign(f.root, f.approvalRecord); err == nil {
+		t.Fatal("unconfirmed halt allowed activation")
+	}
+}
+
+func TestCryptoShadowCampaignMonitor(t *testing.T) {
+	for _, action := range []string{"owner", "expiry", "veto", "watchdog", "revoked", "missing", "late-veto"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			f := newShadowFixture(t, t.TempDir())
+			f.command(t, "--prepare", 0, "prepared", 0)
+			r := cryptoRunner{paper: shadow.NewStore(filepath.Join(f.root, "paper"), ""), now: f.now}
+			ready := false
+			request := func() (bool, bool) {
+				_, err := os.Stat(filepath.Join(f.root, campaignHalt))
+				return ready && action != "expiry", ready && (action == "veto" || action == "late-veto" && err == nil)
+			}
+			notify := func(first bool) error {
+				if !first || ready || !campaignActive(f.root, f.approvalRecord) {
+					return errors.New("unexpected heartbeat")
+				}
+				ready = true
+				switch action {
+				case "expiry":
+					f.at = f.approvalRecord.Until
+				case "watchdog":
+					return errors.New("lost notify socket")
+				case "missing":
+					return os.Remove(filepath.Join(f.root, shadowControl))
+				case "revoked":
+					return os.Remove(f.approvalPath)
+				}
+				return nil
+			}
+			err := f.watchCampaign(t.Context(), r, request, notify)
+			want := action == "owner" || action == "expiry"
+			if !ready || (err == nil) != want || campaignActive(f.root, f.approvalRecord) {
+				t.Fatal("campaign terminal status", err)
+			}
+			if action == "missing" {
+				if _, err := os.Lstat(filepath.Join(f.root, shadowControl)); !os.IsNotExist(err) {
+					t.Fatal("recreated missing control")
+				}
+				return
+			}
+			ctrl, err := r.paper.LoadCryptoReplayControl()
+			if err != nil || ctrl.OperatorKillSwitchLatched == nil || *ctrl.OperatorKillSwitchLatched != want || ctrl.LockoutLatched != want {
+				t.Fatal("incorrect halt evidence", err)
+			}
+			if _, err := claimCampaign(f.root, f.approvalRecord); err == nil {
+				t.Fatal("rearmed after " + action)
+			}
+			if want {
+				f.command(t, "--kill-switch", 1, "blocked", 0)
+			}
+			f.count(t, 0)
+		})
+	}
+}

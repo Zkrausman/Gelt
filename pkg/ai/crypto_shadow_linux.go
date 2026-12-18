@@ -36,7 +36,7 @@ type cryptoShadowCommand struct {
 	bars                         func(broker.CryptoShadowGuard) cryptoBarReader
 }
 
-// CryptoShadowMain is the Linux one-shot command. It never reads .env,
+// CryptoShadowMain runs the Linux observer and its campaign guard. It never reads .env,
 // inherits an API client, initializes an order adapter or dispatches a model.
 func CryptoShadowMain(args []string, out io.Writer) int {
 	cmd := cryptoShadowCommand{
@@ -102,7 +102,7 @@ func (c cryptoShadowCommand) execute(args []string, out io.Writer) int {
 		err = c.prepare(ctx, r)
 	case "--kill-switch":
 		result = "halt_latched"
-		err = c.haltOnce(r)
+		err = c.haltOnce(r, r.stop)
 	case "--campaign-watch":
 		result = "halt_latched"
 		err = c.watchCampaign(ctx, r, ownerRequest, notifyManager)
