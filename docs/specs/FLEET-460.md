@@ -81,7 +81,7 @@ verified expiry. This example confers no permission to run.
   mutations. Local Disconnect clears the session without a provider call.
   Expiry requires owner reauthentication. Neither the page nor
   a phone viewport supplies remote network access or replaces the ordinary
-  terminal stop path. The browser can post only status, start or stop.
+  terminal stop path. The observer page can post only status, start or stop.
   Inputs are empty for status and an opaque run handle otherwise.
   The private hop uses the dedicated BFF service secret to authenticate
   the operation, body, fresh challenge and short expiry with HMAC-SHA256,
@@ -144,8 +144,9 @@ idle read. It independently reconciles the entire ledger. The worker
 checks count, uniqueness, cadence, bounds, cursor, last hash, exact
 revision, known local amount, zero increment, unknown external exposure
 and nanosecond order through admission and terminal verification. It
-checks the separate 80-second invocation and 120-second slot limits. Only accepted paired closes,
-receipt times and count reach the protected owner. The page distinguishes
+checks the first eligible trigger and the separate 80-second invocation
+and 120-second slot limits. Only accepted paired closes, receipt times
+and count reach the protected owner. The page distinguishes
 the 120-second admission age from current freshness and snapshot age.
 No sample is fabricated during a feed or evidence gap.
 
@@ -186,6 +187,25 @@ at each sync, a single successful claim, simulated occupied ports,
 exactly 80 seconds and one nanosecond over, and an admission one
 nanosecond after independent drain. The 47 focused Vitest cases and
 two observer runtime tests passed.
+
+Fresh functional and adversarial review of `53ff940` confirmed those
+corrections and rejected an observation that could precede both Start
+and the first timer tick. The regression reproduced a falsely displayed
+pair without a claim and an early invocation labelled running. A matching
+durable claim is now mandatory for nonempty history outside preparation.
+The fixed 30-second trigger is checked on raw nanoseconds, including a
+late Start, the exact boundary, one nanosecond before and terminal readback.
+All 48 focused Vitest tests passed. Two additional occupied-port trials
+against the compiled owner launcher sent no HTTP probes to the competing
+listener and joined both children. The signed-out 375-pixel Playwright
+CLI check made no API requests and recorded no console warnings.
+
+Go 1.26.12 Linux race, vet, build, changed-line lint, four bounded
+numerical fuzz targets and text-mode govulncheck with the December 11
+cached database passed on the unchanged Go source. Node 22 offline
+smoke and the 11-stage protected history regression also passed.
+The private operational release remains pinned to #292. This UI patch
+does not replace its executable, units, approval or state.
 
 Linux build and browser verification passed with Node 22 on disposable
 data. At 1360 pixels the page showed an authenticated, bounded start,

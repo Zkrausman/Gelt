@@ -96,7 +96,8 @@ export class ObserverControl {
     const verified = proof.safeParse(f.stop);
     // Bound raw admission nanoseconds before converting times for the screen.
     const cutoff = verified.success && f.state === 'terminal' ? Math.min(f.asOf, verified.data.verifiedAt) : f.asOf;
-    const history = acceptedPair(f.evidence, this.window, cutoff, knownLocalMicros);
+    const pair = acceptedPair(f.evidence, this.window, cutoff, knownLocalMicros);
+    const history = pair?.count && (!claimed || f.state === 'prepared') ? null : pair;
     const spend = budget.safeParse(f.budget);
     const usage = spend.success && spend.data.month === utcMonth(from) ? spend.data : null;
     if (usage?.local && (usage.local.settledMicros < knownLocalMicros ||

@@ -322,3 +322,44 @@ it('cannot claim Start before durable publication or after any failed file or di
     } else expect(f.bound().claimStart()).toBe(run);
   }
 });
+
+it('requires a claimed Start and a scheduled trigger for the first accepted observation and terminal history', () => {
+  const slot = from + START_LEAD;
+  const f = fixture();
+  const row = (started: string) => {
+    const receipt = JSON.stringify({
+      known_local_microusd: 3135, incremental_spend_microusd: 0, external_exposure: 'unknown', revision: RELEASE,
+      slot_end_utc: '2026-12-18T14:00:00Z', started_utc: started, paper_flat_utc: '2026-12-18T14:00:31Z',
+      btc_received_utc: '2026-12-18T14:00:32Z', eth_received_utc: '2026-12-18T14:00:33Z',
+      collected_utc: '2026-12-18T14:00:34Z', admitted_utc: '2026-12-18T14:00:35Z',
+      btc_usd: 85000, eth_usd: 3234,
+    });
+    return { observations: 1, slots: [slot / 1000], lastSlot: slot / 1000,
+      lastHash: createHash('sha256').update(receipt).digest('hex'), receipt };
+  };
+  const valid = row('2026-12-18T14:00:30Z');
+  const early = [row('2026-12-18T14:00:01Z'), row('2026-12-18T14:00:29.999999999Z')];
+  const other = fixture();
+  other.at(slot + 36000);
+  other.publish({ state: 'active', evidence: valid });
+  expect(other.control.status()).toMatchObject({ phase: 'unconfirmed', samples: null });
+  f.at(slot + 20000);
+  f.publish();
+  f.control.request('start', run); f.control.claimStart();
+  f.at(slot + 36000);
+  f.publish({ evidence: valid });
+  expect(f.control.status()).toMatchObject({ phase: 'unconfirmed', samples: null });
+  f.publish({ state: 'active', evidence: valid });
+  expect(f.control.status().phase).toBe('running');
+  for (const evidence of early) {
+    f.publish({ state: 'active', evidence });
+    expect(f.control.status()).toMatchObject({ phase: 'unconfirmed', samples: null });
+  }
+  f.at(until + 30000);
+  for (const evidence of early) {
+    f.publish({ state: 'terminal', evidence, stop: drain });
+    expect(f.control.status()).toMatchObject({ phase: 'unconfirmed', samples: null });
+  }
+  f.publish({ state: 'terminal', evidence: valid, stop: drain });
+  expect(f.control.status().phase).toBe('expired');
+});

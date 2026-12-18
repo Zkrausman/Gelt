@@ -6,7 +6,8 @@ export const SLOT = 300_000;
 export const SLOTS = DAY / SLOT;
 export const START_LEAD = 120_000;
 // The service triggers 30s AFTER each slot end. The window never moves with a click.
-export const FIRST_TICK = START_LEAD + 30_000;
+export const TRIGGER_OFFSET = 30_000;
+export const FIRST_TICK = START_LEAD + TRIGGER_OFFSET;
 export const MAX_AGE = 120_000;
 export const SNAPSHOT_TTL = 15_000;
 export const LOCAL_LIMIT = 90_000_000;
@@ -39,7 +40,7 @@ export function validSamples(data: z.infer<typeof samples>, w: WindowSpec, now: 
   const s = data.latest;
   if (!s) return data.count === 0;
   return data.count > 0 && s.slot % SLOT === 0 && s.slot >= w.from + START_LEAD + (data.count - 1) * SLOT &&
-    s.slot <= s.btc.received && s.btc.received <= s.eth.received && s.eth.received <= s.admitted &&
+    s.slot + TRIGGER_OFFSET <= s.btc.received && s.btc.received <= s.eth.received && s.eth.received <= s.admitted &&
     s.admitted <= now && s.admitted < w.until && s.admitted - s.slot <= MAX_AGE;
 }
 export function zeroActivity(u: z.infer<typeof usage> | null) {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { MAX_AGE, samples, SLOT, SLOTS, START_LEAD, validSamples, type WindowSpec } from './observer-contract.js';
+import { MAX_AGE, samples, SLOT, SLOTS, START_LEAD, TRIGGER_OFFSET, validSamples, type WindowSpec } from './observer-contract.js';
 
 export const RELEASE = '5e96c67dc76974c9d6561a004f62462a6df6eef7';
 export const AUTHORITY = 'FLEET-467/supervised-read-only';
@@ -46,7 +46,8 @@ export function acceptedPair(input: unknown, w: WindowSpec, asOf: number, knownL
       r.eth_received_utc, r.collected_utc, r.admitted_utc].map(nanos);
     const [slot, started, , btc, eth, , admitted] = times;
     if (times.some((t, i) => i && t < times[i - 1]) || slot !== BigInt(lastSlot) * 1_000_000_000n ||
-        admitted - started > 80_000_000_000n || admitted - slot > BigInt(MAX_AGE) * 1_000_000n || admitted > BigInt(asOf) * 1_000_000n) return null;
+        started < slot + BigInt(TRIGGER_OFFSET) * 1_000_000n || admitted - started > 80_000_000_000n ||
+        admitted - slot > BigInt(MAX_AGE) * 1_000_000n || admitted > BigInt(asOf) * 1_000_000n) return null;
     const ms = (t: bigint) => Number(t / 1_000_000n);
     const result = samples.parse({ count, latest: { slot: ms(slot), admitted: ms(admitted),
       btc: { close: prices[1], received: ms(btc) }, eth: { close: prices[2], received: ms(eth) } } });
