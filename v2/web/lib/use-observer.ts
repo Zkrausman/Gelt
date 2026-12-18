@@ -14,7 +14,7 @@ const elapsed = (start: Sample, end: Sample) =>
 
 export function useObserver() {
   const [access, setAccess] = useState<Access>('checking');
-  const [snapshot, setSnapshot] = useState<{ data: ObserverStatus; received: Sample }>();
+  const [snapshot, setSnapshot] = useState<{ data: ObserverStatus; received: Sample; validFor: number }>();
   const [attempt, setAttempt] = useState<{ run: string; action: Action; at: Sample }>();
   const [tick, setTick] = useState<Sample>();
   const pending = useRef<{ action: Action | 'status'; abort: AbortController } | null>(null);
@@ -47,7 +47,11 @@ export function useObserver() {
       if (pending.current?.abort !== abort) return;
       if (data.source === 'unavailable') { setSnapshot(undefined); setAccess('offline'); return; }
       if (run && run !== data.run) throw new Error();
-      setSnapshot({ data, received: began });
+      const validFor = Number(response.headers.get('x-gelt-session-remaining-ms'));
+      if (!Number.isSafeInteger(validFor) || validFor > 3600000 || validFor <= elapsed(began, clock())) {
+        setSnapshot(undefined); setAccess('locked'); return;
+      }
+      setSnapshot({ data, received: began, validFor });
       setTick(clock());
       setAccess('available');
     } catch {
@@ -72,17 +76,23 @@ export function useObserver() {
     };
   }, [request]);
 
-  const data = snapshot?.data;
+  const expired = !!snapshot && elapsed(snapshot.received, tick ?? snapshot.received) >= snapshot.validFor;
+  useEffect(() => {
+    if (!expired) return;
+    setSnapshot(undefined);
+    setAccess('locked');
+  }, [expired]);
+  const data = expired ? undefined : snapshot?.data;
   const state = snapshot && controls(snapshot.data, elapsed(snapshot.received, tick ?? snapshot.received));
   const trying = attempt?.run === data?.run ? attempt?.action : undefined;
   const unresolved = attempt && trying && tick && elapsed(attempt.at, tick) >= 5000 &&
     (trying === 'stop' ? !state?.closed && data?.phase !== 'stopping' : data?.phase === 'ready' || data?.phase === 'blocked');
   const stale = access !== 'available' || state?.stale || !!unresolved;
-  const start = !!state?.canStart && !stale && !trying;
+  const start = !expired && !!state?.canStart && !stale && !trying;
   const stop = !!data && trying !== 'stop' && (state?.canStop || (trying === 'start' && (data.phase === 'ready' || data.phase === 'blocked')));
   function issue(action: Action) {
-    if (!snapshot || (action === 'start' ? !start || !controls(snapshot.data, elapsed(snapshot.received, clock())).canStart : !stop)) return;
+    if (!snapshot || elapsed(snapshot.received, clock()) >= snapshot.validFor || (action === 'start' ? !start || !controls(snapshot.data, elapsed(snapshot.received, clock())).canStart : !stop)) return;
     void request(action, snapshot.data.run);
   }
-  return { data, access, state, trying, stale, start, stop, issue };
+  return { data, access: expired ? 'locked' as const : access, state, trying, stale, start, stop, issue };
 }

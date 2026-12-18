@@ -8,6 +8,8 @@ export const START_LEAD = 120_000;
 // The service triggers 30s AFTER each slot end. The window never moves with a click.
 export const TRIGGER_OFFSET = 30_000;
 export const FIRST_TICK = START_LEAD + TRIGGER_OFFSET;
+// Leave time for the manager's 20-second watch startup and verification.
+export const START_CUTOFF = FIRST_TICK - 25_000;
 export const MAX_AGE = 120_000;
 export const SNAPSHOT_TTL = 15_000;
 export const LOCAL_LIMIT = 90_000_000;
@@ -26,7 +28,7 @@ export const samples = z.object({
 }).strict();
 const usage = z.object({ calls: count, settledMicros: count, holdsMicros: count }).strict();
 export const budget = z.object({
-  month: z.string().regex(/^\d{4}-\d{2}$/), local: usage.nullable(), run: usage.nullable(),
+  localAsOf: ms.optional(), month: z.string().regex(/^\d{4}-\d{2}$/), local: usage.nullable(), run: usage.nullable(),
 }).strict();
 export const windowFields = { run: opaque, from: ms, until: ms };
 export type WindowSpec = { run: string; from: number; until: number };
@@ -58,17 +60,23 @@ export const observerResponse = z.discriminatedUnion('source', [
   z.object({ version: z.literal('v1'), source: z.literal('unavailable') }).strict(),
   z.object({
     version: z.literal('v1'), source: z.enum(['paper', 'fixture']), ...windowFields,
-    now: ms, asOf: ms.nullable(), phase: z.enum(['blocked', 'ready', 'starting', 'running', 'stopping', 'unconfirmed', 'expired', 'halted']),
+    now: ms, asOf: ms.nullable(), verifiedAt: ms.optional(), phase: z.enum(['blocked', 'ready', 'starting', 'running', 'stopping', 'unconfirmed', 'expired', 'halted']),
     samples: samples.nullable(), budget: budget.nullable(),
   }).strict(),
 ]).refine(v => {
   if (v.source === 'unavailable') return true;
   if (!validWindow(v)) return false;
+  const terminal = v.phase === 'expired' || v.phase === 'halted';
+  if (terminal !== (v.verifiedAt !== undefined)) return false;
   if (v.asOf === null) return v.phase === 'unconfirmed' && v.samples === null && v.budget === null;
   const fresh = v.asOf <= v.now && v.now - v.asOf <= SNAPSHOT_TTL;
-  if (v.asOf > v.now || (!fresh && v.phase !== 'unconfirmed')) return false;
+  if (v.asOf > v.now || (!fresh && !terminal && v.phase !== 'unconfirmed')) return false;
+  if (v.verifiedAt !== undefined && (v.verifiedAt < v.from || v.verifiedAt > v.asOf || v.verifiedAt > v.until + 30000 ||
+      (v.phase === 'expired' && v.verifiedAt < v.until))) return false;
   if (v.samples && !validSamples(v.samples, v, v.asOf)) return false;
-  if (v.budget && v.budget.month !== utcMonth(v.from)) return false;
+  if (v.budget && (v.budget.month !== utcMonth(v.from) ||
+      (v.source === 'paper' && v.budget.localAsOf === undefined) ||
+      (v.budget.localAsOf !== undefined && (v.budget.localAsOf < v.from || v.budget.localAsOf > v.asOf)))) return false;
   if (v.phase === 'blocked' || v.phase === 'unconfirmed' || v.phase === 'stopping') return true;
   if (!v.samples || !clearLocal(v.budget) || v.asOf < v.from) return false;
   if (v.phase === 'ready' || v.phase === 'starting') return v.now < v.from + FIRST_TICK && v.samples.count === 0;

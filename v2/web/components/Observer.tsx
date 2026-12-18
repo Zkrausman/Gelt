@@ -112,8 +112,9 @@ export default function Observer() {
           <div><dt>Month on hold · local</dt><dd>{usdMicros(budget?.local?.holdsMicros)}</dd></div>
         </dl>
         <p className={css.note}>{budget ? budget.month + ' UTC · ' : ''}$90 local stop · $100 gross cap<br />Outside usage unknown. No provider balance check.</p>
+        {budget?.localAsOf && <p className={css.note}>Local totals checked · {utc(budget.localAsOf)}</p>}
       </section>
     </div>
-    {data && <footer className={css.note}>{stale ? 'Snapshot unconfirmed' : 'Runner snapshot'} · {data.asOf === null ? 'No trusted receipt time' : utc(data.asOf)} · {data.source === 'fixture' ? 'Synthetic data' : 'Paper observer'}</footer>}
+    {data && <footer className={css.note}>{stale ? 'Snapshot unconfirmed' : data.verifiedAt ? 'Final stop receipt' : 'Runner snapshot'} · {data.asOf === null ? 'No trusted receipt time' : utc(data.verifiedAt ?? data.asOf)} · {data.source === 'fixture' ? 'Synthetic data' : 'Paper observer'}</footer>}
   </main>;
 }

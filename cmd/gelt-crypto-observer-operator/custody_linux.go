@@ -1,0 +1,340 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"syscall"
+
+	"golang.org/x/sys/unix"
+)
+
+// The production root is /. Tests supply a disposable filesystem tree.
+// No argument, environment variable or request can change a production path.
+type files struct {
+	root  string
+	admin uint32
+}
+
+func (f files) path(name string) string { return filepath.Join(f.root, name) }
+
+type id struct{ dev, ino uint64 }
+type stamp struct {
+	id
+	changed syscall.Timespec
+	size    int64
+}
+
+func identity(info os.FileInfo) stamp {
+	st := info.Sys().(*syscall.Stat_t)
+	return stamp{id{st.Dev, st.Ino}, st.Ctim, info.Size()}
+}
+
+// Require successful, bounded, no-follow enumeration. Reject both
+// access and default ACLs, including extra entries masked by mode bits.
+// A kernel without getxattr for ACLs can still enumerate present names.
+func noACL(name string) bool {
+	var names [4096]byte
+	n, err := unix.Llistxattr(name, names[:])
+	return err == nil && n >= 0 && n <= len(names) && !bytes.Contains(names[:n], []byte("system.posix_acl_"))
+}
+
+func (f files) trustedParents(path string) bool {
+	for p := filepath.Dir(path); ; p = filepath.Dir(p) {
+		st, err := os.Lstat(p)
+		if err != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 || st.Sys().(*syscall.Stat_t).Uid != f.admin {
+			return false
+		}
+		if p == f.root {
+			return true
+		}
+		if p == "/" {
+			return false
+		}
+	}
+}
+
+func (f files) directory(dir string, uid uint32, mode os.FileMode) (id, error) {
+	p := f.path(dir)
+	st, err := os.Lstat(p)
+	if err != nil || st.Mode() != os.ModeDir|mode || st.Sys().(*syscall.Stat_t).Uid != uid ||
+		!f.trustedParents(p) || !noACL(p) {
+		return id{}, errEvidence
+	}
+	parent, err := os.Lstat(filepath.Dir(p))
+	if err != nil || identity(st).dev != identity(parent).dev {
+		return id{}, errEvidence
+	}
+	return identity(st).id, nil
+}
+
+func attribute(name string, uid uint32, mode os.FileMode, limit int64) (stamp, error) {
+	st, err := os.Lstat(name)
+	if err != nil {
+		return stamp{}, err
+	}
+	meta := st.Sys().(*syscall.Stat_t)
+	if st.Mode() != mode || !st.Mode().IsRegular() || meta.Nlink != 1 || meta.Uid != uid ||
+		st.Size() < 0 || st.Size() > limit || !noACL(name) {
+		return stamp{}, errEvidence
+	}
+	return identity(st), nil
+}
+
+// Never follow a replaced file, wait on a FIFO or accept a second link. Check
+// the original directory separately before and after reading owner intents.
+func readFile(name string, uid uint32, mode os.FileMode, limit int64) ([]byte, error) {
+	before, err := attribute(name, uid, mode, limit)
+	if err != nil {
+		return nil, err
+	}
+	h, err := os.OpenFile(filepath.Clean(name), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errEvidence
+	}
+	defer func() { _ = h.Close() }()
+	info, err := h.Stat()
+	if err != nil || identity(info) != before {
+		return nil, errEvidence
+	}
+	b, err := io.ReadAll(io.LimitReader(h, limit+1))
+	after, e := attribute(name, uid, mode, limit)
+	if err != nil || e != nil || after != before || int64(len(b)) != before.size {
+		return nil, errEvidence
+	}
+	return b, nil
+}
+
+func missing(name string) bool {
+	_, err := os.Lstat(name)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+func (f files) approved(serviceGroup uint32) (approval, string, error) {
+	var a approval
+	p := f.path(privateDir + "/approval.json")
+	st, err := os.Lstat(p)
+	if err != nil || !f.trustedParents(p) || st.Sys().(*syscall.Stat_t).Gid != serviceGroup {
+		return a, "", errEvidence
+	}
+	b, err := readFile(p, f.admin, 0440, 8192)
+	b = bytes.TrimSuffix(b, []byte("\n"))
+	if err != nil || !canonical(b, &a) || !a.valid() {
+		return a, "", errEvidence
+	}
+	return a, digest(b), nil
+}
+
+func (f files) mandate() (mandate, error) {
+	var m mandate
+	p := f.path(privateDir + "/operator.json")
+	if !f.trustedParents(p) {
+		return m, errEvidence
+	}
+	b, err := readFile(p, f.admin, 0400, 4096)
+	if err != nil || !canonical(bytes.TrimSuffix(b, []byte("\n")), &m) {
+		return m, errEvidence
+	}
+	a, hash, err := f.approved(m.ServiceGroup)
+	if err != nil || !m.matches(a, hash) {
+		return m, errEvidence
+	}
+	return m, nil
+}
+
+// A previously hashed, unchanged root-owned inode is sufficient between
+// polls. Any replacement, even a byte-identical one, loses custody.
+func (f files) pin(name, hash string, binary bool, original stamp) (stamp, error) {
+	p := f.path(name)
+	mode, limit := os.FileMode(0644), int64(64<<10)
+	if binary {
+		mode, limit = 0755, 64<<20
+	}
+	info, err := attribute(p, f.admin, mode, limit)
+	if err != nil || info.size == 0 || !f.trustedParents(p) {
+		return stamp{}, errEvidence
+	}
+	if original != (stamp{}) {
+		if info != original {
+			return stamp{}, errEvidence
+		}
+		return info, nil
+	}
+	h, err := os.OpenFile(filepath.Clean(p), os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return stamp{}, errEvidence
+	}
+	defer func() { _ = h.Close() }()
+	handle, err := h.Stat()
+	if err != nil || identity(handle) != info {
+		return stamp{}, errEvidence
+	}
+	sum := sha256.New()
+	n, err := io.Copy(sum, io.LimitReader(h, limit+1))
+	end, e := attribute(p, f.admin, mode, limit)
+	if err != nil || e != nil || info != end || n != info.size || hex.EncodeToString(sum.Sum(nil)) != hash {
+		return stamp{}, errEvidence
+	}
+	return info, nil
+}
+
+type custody struct {
+	files
+	m    mandate
+	pins [5]stamp
+	dirs [4]id
+}
+
+func (c *custody) check() bool {
+	m, err := c.mandate()
+	if err != nil || m != c.m {
+		return false
+	}
+	for i, v := range []struct{ name, hash string }{
+		{operatorPath, m.Operator}, {binaryPath, m.Observer}, {unitDir + timer, timerSHA},
+		{unitDir + service, serviceSHA}, {unitDir + watch, watchSHA},
+	} {
+		pin, err := c.pin(v.name, v.hash, i < 2, c.pins[i])
+		if err != nil {
+			return false
+		}
+		c.pins[i] = pin
+	}
+	for i, d := range []struct {
+		name string
+		uid  uint32
+		mode os.FileMode
+	}{
+		{inboxDir, m.Owner, 0700}, {outputDir, c.admin, 0710}, {stopDir, m.Owner, 0755}, {ledgerDir, m.Service, 0700},
+	} {
+		ident, err := c.directory(d.name, d.uid, d.mode)
+		if err != nil || (c.dirs[i] != (id{}) && ident != c.dirs[i]) {
+			return false
+		}
+		c.dirs[i] = ident
+	}
+	st, err := os.Lstat(c.path(outputDir))
+	return err == nil && st.Sys().(*syscall.Stat_t).Gid == m.Group
+}
+
+func (c *custody) intent(name string) (*intent, error) {
+	if ident, err := c.directory(inboxDir, c.m.Owner, 0700); err != nil || ident != c.dirs[0] {
+		return nil, errEvidence
+	}
+	b, err := readFile(c.path(inboxDir+"/"+name), c.m.Owner, 0600, 256)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	var i intent
+	if err != nil || !canonical(b, &i) || i.window != c.m.window || i.Issued <= 0 {
+		return nil, errEvidence
+	}
+	return &i, nil
+}
+
+func (c *custody) start() (*intent, error) {
+	i, err := c.intent("start.request")
+	if err != nil {
+		return nil, errEvidence
+	}
+	committed, e := c.intent("start.request.committed")
+	pending, pe := c.intent("start.request.pending")
+	if e != nil || pe != nil {
+		return nil, errEvidence
+	}
+	// The browser publishes via rename. A partially observed publication
+	// cannot start. Only matching, synced, immutable commitments are eligible.
+	if i == nil || committed == nil || pending != nil {
+		return nil, nil
+	}
+	if *committed != *i || i.Issued < c.m.Checked || i.Issued >= c.m.From+150000 {
+		return nil, errEvidence
+	}
+	return i, nil
+}
+
+func (c *custody) marker() (bool, error) {
+	if ident, err := c.directory(stopDir, c.m.Owner, 0755); err != nil || ident != c.dirs[2] {
+		return true, errEvidence
+	}
+	dir, err := os.OpenFile(c.path(stopDir), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return true, errEvidence
+	}
+	defer func() { _ = dir.Close() }()
+	names, err := dir.Readdirnames(2)
+	if errors.Is(err, io.EOF) && len(names) == 0 {
+		return false, nil
+	}
+	if err != nil || len(names) != 1 || names[0] != "STOP" {
+		return true, errEvidence
+	}
+	st, err := os.Lstat(c.path(stopDir + "/STOP"))
+	if err != nil || st.Mode() != os.ModeDir|0700 || st.Sys().(*syscall.Stat_t).Uid != c.m.Owner {
+		return true, errEvidence
+	}
+	return true, nil
+}
+
+// Only the operator writes this root-controlled directory. The owner's
+// private primary group has read/traverse access and no mutation authority.
+func (c *custody) put(name string, value any, replace bool) error {
+	b, err := json.Marshal(value)
+	if err != nil || len(b) > 16384 {
+		return errEvidence
+	}
+	id, err := c.directory(outputDir, c.admin, 0710)
+	if err != nil || id != c.dirs[1] {
+		return errEvidence
+	}
+	dir, err := os.OpenFile(c.path(outputDir), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return errEvidence
+	}
+	defer func() { _ = dir.Close() }()
+	dest := c.path(outputDir + "/" + name)
+	tmp := dest + ".new"
+	h, err := os.OpenFile(filepath.Clean(tmp), os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return errEvidence
+	}
+	n, writeErr := h.Write(b)
+	if writeErr != nil || n != len(b) || h.Chown(-1, int(c.m.Group)) != nil || h.Chmod(0440) != nil || h.Sync() != nil {
+		_ = h.Close()
+		return errEvidence
+	}
+	if h.Close() != nil {
+		return errEvidence
+	}
+	flags := uint(unix.RENAME_NOREPLACE)
+	if replace {
+		flags = 0
+	}
+	fd := int(dir.Fd())
+	if unix.Renameat2(fd, name+".new", fd, name, flags) != nil || dir.Sync() != nil {
+		return errEvidence
+	}
+	return nil
+}
+
+func (c *custody) claim(i intent) error {
+	dir, err := os.OpenFile(c.path(inboxDir), os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return errEvidence
+	}
+	defer func() { _ = dir.Close() }()
+	st, err := dir.Stat()
+	if err != nil || identity(st).id != c.dirs[0] || dir.Sync() != nil {
+		return errEvidence
+	}
+	return c.put("start.claimed", i, false)
+}
+
+func (h *host) report(s snapshot) error {
+	return h.put("snapshot.json", s, true)
+}

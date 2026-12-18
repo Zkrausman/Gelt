@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { closePrice, controls, countdown, usdMicros } from './observer-view';
-import { DAY, FIRST_TICK, type ObserverStatus } from '../../worker/src/observer-contract';
+import { DAY, START_CUTOFF, type ObserverStatus } from '../../worker/src/observer-contract';
 
 it('renders exact decimal amounts, integer micros, unknown and zero distinctly', () => {
   expect(usdMicros()).toBe('Unavailable');
@@ -15,7 +15,7 @@ it('renders exact decimal amounts, integer micros, unknown and zero distinctly',
 
 it('disables stale starts, retains emergency access, and never infers stopped from a timer', () => {
   const from = Date.UTC(2026, 11, 18, 13, 58);
-  const now = from + FIRST_TICK - 1000;
+  const now = from + START_CUTOFF - 1000;
   const data: ObserverStatus = { version: 'v1', source: 'fixture', run: 'x'.repeat(43), phase: 'ready',
     from, until: from + DAY, now, asOf: now, samples: { count: 0, latest: null },
     budget: { month: '2026-12', local: { settledMicros: 3135, holdsMicros: 0, calls: 1 },

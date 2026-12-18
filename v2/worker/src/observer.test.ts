@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { storageFixture } from './storage-fixture.js';
 import { readPrivate, replacePrivate, writePrivateNew } from './private-files.js';
 import { ObserverControl, ownerObserver } from './observer.js';
-import { DAY, FIRST_TICK, observerResponse, SLOT, SLOTS, START_LEAD, validWindow } from './observer-contract.js';
+import { DAY, FIRST_TICK, START_CUTOFF, observerResponse, SLOT, SLOTS, START_LEAD, validWindow } from './observer-contract.js';
 import { acceptedPair, AUTHORITY, RELEASE } from './observer-receipt.js';
 
 const roots: string[] = [];
@@ -59,7 +59,7 @@ it('pins the 24h UTC plan, first trigger and all 288 UTC closes without sliding 
   expect(validWindow({ run, from: late, until: late + DAY })).toBe(false);
   const f = fixture();
   expect(f.control.status().phase).toBe('ready');
-  for (const t of [from - 1, from + FIRST_TICK, until]) {
+  for (const t of [from - 1, from + START_CUTOFF, from + FIRST_TICK, until]) {
     f.at(t); f.publish();
     expect(() => f.control.request('start', run)).toThrow();
   }
@@ -220,7 +220,8 @@ it('owner mode is fixed to the reviewed source, a separate binding, and no fixtu
   const owner = ownerObserver(path);
   expect(owner.observer.status()).toMatchObject({ source: 'paper', phase: 'unconfirmed', budget: null, samples: null });
   expect(() => owner.observer.request('start', run)).toThrow();
-  for (const alteration of [{ source: 'fixture' }, { revision: 'e'.repeat(40) }, { authority: 'all' }]) {
+  expect(() => owner.observer.claimStart()).toThrow();
+  for (const alteration of [{ serviceSecret: run }, { source: 'fixture' }, { revision: 'e'.repeat(40) }, { authority: 'all' }]) {
     replacePrivate(path, JSON.stringify({ ...record, ...alteration }));
     expect(() => ownerObserver(path)).toThrow();
   }
@@ -343,7 +344,7 @@ it('requires a claimed Start and a scheduled trigger for the first accepted obse
   other.at(slot + 36000);
   other.publish({ state: 'active', evidence: valid });
   expect(other.control.status()).toMatchObject({ phase: 'unconfirmed', samples: null });
-  f.at(slot + 20000);
+  f.at(slot + 4000);
   f.publish();
   f.control.request('start', run); f.control.claimStart();
   f.at(slot + 36000);
@@ -362,4 +363,44 @@ it('requires a claimed Start and a scheduled trigger for the first accepted obse
   }
   f.publish({ state: 'terminal', evidence: valid, stop: drain });
   expect(f.control.status().phase).toBe('expired');
+});
+
+
+it('retains only a fully verified historical stop without refreshing its timestamp', () => {
+  const f = fixture();
+  f.control.request('start', run);
+  f.control.claimStart();
+  f.at(until + 30000);
+  f.publish({ state: 'terminal', stop: drain });
+  f.at(until + DAY);
+  expect(f.bound().status()).toMatchObject({ phase: 'expired', verifiedAt: until + 30000, asOf: until + 30000 });
+  f.publish({ asOf: until + 30000, state: 'terminal', stop: { ...drain, journalMatched: false } });
+  expect(f.control.status().phase).toBe('unconfirmed');
+  f.publish({ asOf: until + 30000, state: 'active' });
+  expect(f.control.status().phase).toBe('unconfirmed');
+});
+
+it('refuses a UI-writable projection even with otherwise valid paper fields', () => {
+  const f = fixture();
+  f.publish({ source: 'paper', budget: { ...budget, localAsOf: from } });
+  const op = new ObserverControl(f.dir, config, 'paper', () => from + START_LEAD);
+  expect(op.status()).toMatchObject({ phase: 'unconfirmed', asOf: null });
+  expect(() => op.request('start', run)).toThrow();
+  expect(() => op.claimStart()).toThrow();
+  expect(op.request('stop', run).phase).toBe('unconfirmed');
+  expect(op.stopRequested()).toBe(true);
+});
+
+it('blocks unverified monthly receipt times and closes Start with watch startup margin', () => {
+  const f = fixture();
+  f.at(from + START_CUTOFF - 1);
+  f.publish({ budget: { ...budget, localAsOf: from } });
+  const ready = f.control.status();
+  expect(ready.phase).toBe('ready');
+  for (const localAsOf of [undefined, from - 1, from + START_CUTOFF]) {
+    expect(observerResponse.safeParse({ ...ready, source: 'paper', budget: { ...budget, localAsOf } }).success).toBe(false);
+  }
+  f.at(from + START_CUTOFF);
+  expect(f.control.status().phase).toBe('blocked');
+  expect(() => f.control.request('start', run)).toThrow();
 });

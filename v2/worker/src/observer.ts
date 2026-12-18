@@ -3,8 +3,9 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { opaque } from './connection-contract.js';
 import { privateDirectory, publishPrivateIntent, readPrivate, writePrivateNew } from './private-files.js';
-import { budget, clearLocal, LOCAL_LIMIT, observerResponse, SNAPSHOT_TTL, FIRST_TICK,
+import { budget, clearLocal, LOCAL_LIMIT, observerResponse, SNAPSHOT_TTL, FIRST_TICK, START_CUTOFF,
   utcMonth, validWindow, windowFields, type ObserverStatus } from './observer-contract.js';
+import { readPublication } from './observer-publication.js';
 import { acceptedPair, AUTHORITY, RELEASE } from './observer-receipt.js';
 
 const time = z.number().int().safe().positive();
@@ -61,9 +62,11 @@ export class ObserverControl {
   private read(name: 'start.request' | 'start.request.pending' | 'start.request.committed' | 'start.claimed' | 'stop.request') {
     this.checkDirectory();
     try {
-      const value = request.parse(decode(readPrivate(join(this.root, name), 256, true)));
+      const raw = name === 'start.claimed' && this.source === 'paper' ?
+        readPublication(this.root, name) : readPrivate(join(this.root, name), 256, true);
+      const value = request.parse(decode(raw));
       if (!this.matches(value) || (name !== 'stop.request' &&
-          (value.issued < value.from || value.issued >= value.from + FIRST_TICK))) throw new Error('request binding');
+          (value.issued < value.from || value.issued >= value.from + START_CUTOFF))) throw new Error('request binding');
       return value;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
@@ -86,7 +89,8 @@ export class ObserverControl {
   private verifiedStatus(): ObserverStatus {
     this.checkDirectory();
     const { run, from, until, knownLocalMicros } = this.window;
-    const f = facts.parse(decode(readPrivate(join(this.root, 'snapshot.json'), 16384, true)));
+    const f = facts.parse(decode(this.source === 'paper' ? readPublication(this.root, 'snapshot.json')
+      : readPrivate(join(this.root, 'snapshot.json'), 16384, true)));
     const start = this.read('start.request'), claimed = this.read('start.claimed'), stop = this.read('stop.request');
     const committed = this.read('start.request.committed');
     if (this.read('start.request.pending') || committed?.issued !== start?.issued) throw new Error('unpublished intent');
@@ -106,7 +110,10 @@ export class ObserverControl {
     const safe = accounted && Object.values(f.gates).every(Boolean);
     const fresh = now - f.asOf <= SNAPSHOT_TTL;
     let phase: ObserverStatus['phase'] = 'unconfirmed';
-    if (fresh && claimed && f.state === 'terminal' && history && accounted &&
+    // A verified terminal receipt is historical evidence. Never refresh
+    // its original verification timestamp or infer current host liveness.
+    let recorded: number | undefined;
+    if (claimed && f.state === 'terminal' && history && accounted &&
         f.gates.release && f.gates.clock && f.gates.noLocalIncident) {
       if (verified.success) {
         const { reason, verifiedAt } = verified.data;
@@ -114,6 +121,7 @@ export class ObserverControl {
         if (at && at >= claimed.issued && verifiedAt >= at && verifiedAt - at <= 30000 && verifiedAt <= f.asOf &&
             (reason === 'expiry' ? !stop || stop.issued >= until : at < until)) {
           phase = reason === 'expiry' ? 'expired' : 'halted';
+          recorded = verifiedAt;
         }
       }
     } else if (fresh && f.stop === null && f.state !== 'terminal') {
@@ -121,7 +129,7 @@ export class ObserverControl {
         const since = Math.min(stop?.issued ?? until, until);
         if (since <= now && now - since <= 30000) phase = 'stopping';
       } else if (f.state === 'prepared' && !start) {
-        phase = safe && history?.count === 0 && f.asOf >= from && now < from + FIRST_TICK ? 'ready' : 'blocked';
+        phase = safe && history?.count === 0 && f.asOf >= from && now < from + START_CUTOFF ? 'ready' : 'blocked';
       } else if (start && now >= start.issued && now < until && safe && history) {
         if (f.state === 'prepared' && now < from + FIRST_TICK && now - start.issued <= SNAPSHOT_TTL &&
             history.count === 0) phase = 'starting';
@@ -129,7 +137,7 @@ export class ObserverControl {
       }
     }
     const result = observerResponse.parse({ version: 'v1', source: this.source, run, from, until, now,
-      asOf: f.asOf, phase, samples: history, budget: usage });
+      asOf: f.asOf, phase, samples: history, budget: usage, ...(recorded ? { verifiedAt: recorded } : {}) });
     if (result.source === 'unavailable') throw new Error('missing observer');
     return result;
   }
@@ -147,7 +155,7 @@ export class ObserverControl {
     }
     const { from, until } = this.window;
     const issued = this.clock();
-    if (action === 'start' && (issued < from || issued >= from + FIRST_TICK)) throw new Error('closed window');
+    if (action === 'start' && (issued < from || issued >= from + START_CUTOFF)) throw new Error('closed window');
     this.checkDirectory();
     try {
       const bytes = JSON.stringify({ run, from, until, issued });
@@ -162,6 +170,7 @@ export class ObserverControl {
   // Operator-side handoff only. Never exposed as a worker route. A lost claim is
   // terminal. The operator must recheck real custody and stop veto at the timer.
   claimStart() {
+    if (this.source !== 'fixture') throw new Error('operator required');
     const intent = this.read('start.request');
     if (!intent || this.status().phase !== 'starting' || this.clock() - intent.issued > 5000) throw new Error('not armed');
     this.checkDirectory();
@@ -180,5 +189,6 @@ export class ObserverControl {
 export function ownerObserver(path: string) {
   const config = z.object({ ...scope, version: z.literal('gelt-observer-ui/v1'), serviceSecret: opaque,
     window: binding }).strict().parse(decode(readPrivate(path, 2048, true)));
+  if (config.window.run === config.serviceSecret) throw new Error('reused secret');
   return { serviceSecret: config.serviceSecret, observer: new ObserverControl(dirname(path), config.window, 'paper') };
 }

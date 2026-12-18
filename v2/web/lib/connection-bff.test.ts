@@ -233,6 +233,7 @@ it('binds each observer reply to the private worker, action and campaign without
   const result = await f.call('observer-start', { run });
   expect(result.status).toBe(200);
   expect(result.headers.get('cache-control')).toBe('no-store');
+  expect(result.headers.get('x-gelt-session-remaining-ms')).toBe('3600000');
   expect(await result.json()).toEqual(response);
   const sent = JSON.parse(posted[0]);
   expect(sent.url).toBe('http://127.0.0.1:4100/v1/observer/start');

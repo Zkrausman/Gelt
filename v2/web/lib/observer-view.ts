@@ -1,4 +1,4 @@
-import { FIRST_TICK, SNAPSHOT_TTL, type ObserverStatus } from '../../worker/src/observer-contract';
+import { START_CUTOFF, SNAPSHOT_TTL, type ObserverStatus } from '../../worker/src/observer-contract';
 
 export function usdMicros(n?: number) {
   if (n === undefined) return 'Unavailable';
@@ -25,10 +25,10 @@ export function countdown(ms: number) {
 
 export function controls(data: ObserverStatus, elapsed: number) {
   const now = data.now + Math.max(0, elapsed);
-  const stale = data.asOf === null || elapsed < 0 || now - data.asOf > SNAPSHOT_TTL;
   const closed = data.phase === 'expired' || data.phase === 'halted';
+  const stale = data.asOf === null || elapsed < 0 || (!(closed && data.verifiedAt) && now - data.asOf > SNAPSHOT_TTL);
   const deadline = now >= data.until;
-  const canStart = !stale && !deadline && data.phase === 'ready' && now < data.from + FIRST_TICK;
+  const canStart = !stale && !deadline && data.phase === 'ready' && now < data.from + START_CUTOFF;
   const canStop = !closed && ['starting', 'running', 'unconfirmed'].includes(data.phase);
   return { now, stale, closed, deadline, canStart, canStop };
 }

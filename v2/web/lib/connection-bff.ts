@@ -181,7 +181,9 @@ export class ConnectionBff {
         }
         const status = observerResponse.parse(value);
         if (operation !== 'observer-status' && (status.source === 'unavailable' || status.run !== observerAction.parse(input).run)) throw new Error('observer mismatch');
-        return respond(status);
+        const remaining = s.expires - this.now();
+        if (remaining <= 0) return respond({ error: 'unauthorized' }, 401);
+        return respond(status, 200, { 'X-Gelt-Session-Remaining-Ms': String(remaining) });
       }
       if (operation === 'history') return respond(historyListResponseSchema.parse(value) as unknown as Record<string, unknown>);
       if (operation === 'intent') return respond(historyDetailResponseSchema.parse(value) as unknown as Record<string, unknown>);
