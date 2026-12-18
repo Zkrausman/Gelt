@@ -44,7 +44,8 @@ defines a separate, canonical `gelt-crypto-observer/v1` record for a
 single supervised 24-hour BTC/USD and ETH/USD observation. This change
 supersedes the unversioned observer file and deployment pins from
 [#290](https://github.com/Zkrausman/Gelt/pull/290). Use the independently
-reviewed clean build from this change's eventual merge, with matching
+reviewed [#292](https://github.com/Zkrausman/Gelt/pull/292) build at
+`5e96c67dc76974c9d6561a004f62462a6df6eef7` with its matching
 tree, toolchain, CI and private release manifest. The command checks the
 running executable against the fixed installed inode and approved hash.
 All three static unit hashes are also compiled in. The approval must be
@@ -206,7 +207,22 @@ account access, timer cadence, provider transport or spending gates.
   An interrupted observer may end failed with no surviving processes.
   This requires intervention and cannot certify a clean stop. The
   [rollback procedure](../../deploy/crypto-shadow-operations.md#safety-halt-and-rollback)
-  retains a separate emergency operator. No reboot continuity is claimed.
+  requires emergency coverage as described below. No reboot continuity is claimed.
+
+### One-campaign console fallback
+
+Remote stop remains primary. For this single supervised read-only
+FLEET-467 soak, Zack may replace the second operator while physically
+present with a connected monitor, keyboard and ready local terminal.
+Before starting, prove both paths without cached sudo, including console
+use with the remote link down. Loss of either path during the soak
+requires an immediate stop. The same 30-second drain deadline, independent
+state checks, durable latch evidence and incident rules apply.
+
+Only [the runbook](../../deploy/crypto-shadow-operations.md#authorized-owner-procedure-only)
+and this specification changed. The #292 executable and unit hashes
+were checked against the release manifest. Host drills and the real
+soak remain outstanding.
 
 ### Changed files and verification
 

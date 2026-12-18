@@ -56,8 +56,9 @@ setup script installs them. Keep the legacy `gelt-shadow.service` separate.
 
 ## Proof for the single read-only observation
 
-Use the **merged observer with the single-use campaign watch**. The
-#291 build, older releases and PR binaries are ineligible.
+Use the **merged #292 observer with the single-use campaign watch**
+at `5e96c67dc76974c9d6561a004f62462a6df6eef7`. The console amendment
+keeps that release and its pins. Older releases and PR binaries are ineligible.
 Have an independent reviewer attest the following before setup. Retain
 a private release manifest with the merged SHA, Git tree, exact reviewed
 PR head, both CI receipts, build settings, executable size and all four
@@ -191,23 +192,35 @@ from a rehearsal. Never rotate to empty state to clear a block.
 Complete the independent proof and private checks first. The owner
 authenticates locally for setup, preparation, start and any planned
 timer pause. No standing manager grant, cached authorization or sudoers
-change is needed for a terminal stop. Keep an independent operator
-available for emergency intervention. Stop on any failed step. Record
+change is needed for a terminal stop. Stop on any failed step. Record
 each exit privately. No setup step starts a unit.
+
+**Remote stop is primary.** Only for this supervised, read-only FLEET-467
+BTC/USD and ETH/USD soak, Zack may replace the separate emergency operator
+while physically present with a connected monitor and keyboard and a
+local terminal ready to use without the remote link. Keep Ubuntu logged
+in throughout. The watch cannot detect a remote disconnect.
+If either path fails during the run, stop immediately via the remaining
+path. Never wait for reconnection or leave the campaign unsupervised.
 
 During authorized setup create **once** an empty, real directory
 `/run/gelt-crypto-shadow-stop` mode 0755 owned by the verified ordinary
 supervisor, distinct from root and the isolated service identity. Require
 root-controlled ancestors with no non-root writes, no added ACLs,
 links, nested mounts or other
-writers. Refuse any existing entry at the proposed path. Verify from
-the supervisor session that it owns the directory and can create
-directories there. Prove creation in a separate disposable location
-under identical permissions. Never test by adding a marker to the
-campaign directory. The supervisor must retain this ordinary
-session, an independent means to inspect the manager, and access to a
-trusted operator for private readback. Ubuntu remains logged in. Loss
-of supervision or any reboot ends the run.
+writers. Refuse any existing entry at the proposed path. Verify ownership
+and write access from both ordinary supervisor sessions. Never test by
+adding a marker to the campaign directory.
+
+Before the soak, prove the [stop procedure](#safety-halt-and-rollback)
+from the actual remote terminal and again from the physical console
+with the remote link disconnected. Use separate disposable rehearsals
+with identical permissions and the pinned release. Issue each ordinary
+stop without sudo. Record independent drain checks within 30 seconds,
+both durable latch flags and private state checks. Confirm emergency access without
+cached sudo. Restore and verify remote access before starting. Preserve
+independent manager inspection and trusted private readback throughout.
+Loss of supervision or any reboot ends the run.
 
 After authorized installation verify the destination hashes and check
 for overrides and pending starts before reload. In a trusted operator
@@ -373,9 +386,10 @@ main PIDs and no live processes in either service cgroup. Check the
 previously recorded cgroup paths for absence or `populated 0` in
 `cgroup.events` on the same mounted hierarchy. Verify no new invocation.
 A failed unit is an incident even if drained. If the request failed,
-the channel or manager is uncertain or drain is unconfirmed, engage
-the independent authorized operator immediately to stop **all three**
-units and verify again. Never depend on an authentication cache.
+the channel or manager is uncertain or drain is unconfirmed, the
+emergency operator (Zack for this exception)
+must immediately stop **all three** units and verify again. Never repeat
+an uncertain request, restart the deadline or rely on cached authentication.
 
 ```sh
 sudo systemctl stop gelt-crypto-shadow.timer gelt-crypto-shadow.service gelt-crypto-shadow-watch.service
