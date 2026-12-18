@@ -189,6 +189,8 @@ type custody struct {
 	pins      [5]stamp
 	dirs      [4]id
 	claimPins [4]stamp
+	staging   id
+	stopPin   stamp
 }
 
 func (c *custody) check() bool {
@@ -301,20 +303,67 @@ func (c *custody) bound(i signedStart) bool {
 	return err == nil && end == pins
 }
 
-// Staging ends at unlink of the temporary name. Until then the stop
-// already vetoes launch and requests a normal halt, but proves no time.
+// The only permitted temporary alias is the worker's no-replace link to
+// the final path. A staging body can still be incomplete. Do not read it.
+func (c *custody) stopStaging() error {
+	if dir, err := c.directory(inboxDir, c.m.Owner, 0700); err != nil || dir != c.dirs[0] {
+		return errEvidence
+	}
+	final := c.path(inboxDir + "/stop.request")
+	pending := final + ".pending"
+	info, err := os.Lstat(pending)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || info.Mode() != 0600 || info.Size() < 0 || info.Size() > 256 || !noACL(pending) {
+		return errEvidence
+	}
+	meta, ident := info.Sys().(*syscall.Stat_t), identity(info).id
+	if meta.Uid != c.m.Owner || meta.Nlink < 1 || meta.Nlink > 2 || ident.dev != c.dirs[0].dev ||
+		c.stopPin != (stamp{}) || (c.staging != (id{}) && c.staging != ident) {
+		return errEvidence
+	}
+	other, e := os.Lstat(final)
+	if e == nil {
+		if !os.SameFile(info, other) || other.Sys().(*syscall.Stat_t).Nlink != 2 {
+			return errEvidence
+		}
+	} else if !errors.Is(e, os.ErrNotExist) || meta.Nlink != 1 {
+		return errEvidence
+	}
+	c.staging = ident
+	return errPublishing
+}
+
+// Staging immediately vetoes launch. Only its original, fully published
+// inode can establish a request time. Never overwrite a failed read with
+// a later staging observation or a replacement record.
 func (c *custody) stop() (*intent, error) {
-	pending := c.path(inboxDir + "/stop.request.pending")
-	if !missing(pending) {
-		return nil, errPublishing
+	if err := c.stopStaging(); err != nil {
+		return nil, err
 	}
-	i, err := c.intent("stop.request")
-	if !missing(pending) {
-		return nil, errPublishing
+	const name = "stop.request"
+	path := c.path(inboxDir + "/" + name)
+	before, err := attribute(path, c.m.Owner, 0600, 256)
+	if errors.Is(err, os.ErrNotExist) {
+		if c.staging != (id{}) || c.stopPin != (stamp{}) {
+			return nil, errEvidence
+		}
+		return nil, c.stopStaging()
 	}
-	// Even a transient ambiguous read vetoes the campaign. Never replace
-	// that first observation with a later, apparently healthy record.
-	return i, err
+	if err != nil || (c.staging != (id{}) && c.staging != before.id) || (c.stopPin != (stamp{}) && c.stopPin != before) {
+		return nil, errEvidence
+	}
+	i, err := c.intent(name)
+	if err != nil || i == nil {
+		return nil, errEvidence
+	}
+	after, err := attribute(path, c.m.Owner, 0600, 256)
+	if err != nil || before != after || c.stopStaging() != nil {
+		return nil, errEvidence
+	}
+	c.stopPin = before
+	return i, nil
 }
 
 func (c *custody) marker() (bool, error) {

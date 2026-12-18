@@ -265,6 +265,52 @@ func (u unit) retained(prev unit) bool {
 	return true
 }
 
+// One eligible tick may account for one new service invocation. Keep
+// its last positive identity separately from the current manager sample:
+// an inactive unit can discard IDs, but that cannot reopen the same tick.
+type jobObservation struct {
+	unit unit
+	slot int64
+	done bool
+}
+
+func (s *supervisor) trackJob(v units) bool {
+	now, reading := s.now(), v.reading()
+	u := v.job
+	if (!reading && !u.idle()) || (reading && !s.scheduled(now)) {
+		return false
+	}
+	if s.job.unit == nil {
+		s.job = jobObservation{unit: s.last.job, done: true}
+	}
+	prior := s.job.unit
+	slot := int64(now.Sub(s.first)/(5*time.Minute)) + 1
+	if u.retained(prior) {
+		if reading {
+			return !s.job.done && slot == s.job.slot
+		}
+		s.job.done = true
+		return true
+	}
+	// The one-shot can finish between polls. A newly completed positive
+	// identity must still follow a distinct eligible trigger, even if
+	// the timer and job are already back to waiting/dead.
+	if !s.scheduled(now) || slot <= s.job.slot || !s.job.done {
+		return false
+	}
+	if id := u["InvocationID"]; id != "" && (!validInvocation(id) || id == prior["InvocationID"]) {
+		return false
+	}
+	const key = "ExecMainStartTimestampMonotonic"
+	stamp, err := strconv.ParseUint(u[key], 10, 64)
+	old, e := strconv.ParseUint(prior[key], 10, 64)
+	if err != nil || (prior[key] != "" && e != nil) || stamp <= old {
+		return false
+	}
+	s.job = jobObservation{unit: u, slot: slot, done: !reading}
+	return true
+}
+
 func (v units) stillIdle(last units) bool {
 	return v.idle() && (last.watch == nil || (v.watch.retained(last.watch) && v.timer.retained(last.timer) && v.job.retained(last.job)))
 }

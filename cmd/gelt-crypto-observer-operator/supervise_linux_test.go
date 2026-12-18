@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -480,6 +481,16 @@ func (r *raced) show(ctx context.Context) (units, error) {
 			case "lost-query-expiry":
 				r.at = time.UnixMilli(r.c.m.Until)
 				return units{}, errEvidence
+			case "off-schedule-id", "off-schedule-stamp", "off-schedule-both":
+				v, err := r.mockManager.show(ctx)
+				r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
+				if r.fault != "off-schedule-stamp" {
+					v.job["InvocationID"] = strings.Repeat("a", 32)
+				}
+				if r.fault != "off-schedule-id" {
+					v.job["ExecMainStartTimestampMonotonic"] = "4242"
+				}
+				return v, err
 			case "live-exit", "live-control", "live-stamp", "live-zero-stamp":
 				r.post("stop.request", intent{r.c.m.window, r.at.UnixMilli()})
 				v, e := r.mockManager.show(ctx)
@@ -538,6 +549,11 @@ func (r *raced) show(ctx context.Context) (units, error) {
 						v.watch["MainPID"] = "999"
 					}
 				}
+				return v, e
+			case "mixed-changed":
+				v, e := r.mockManager.show(ctx)
+				v.job = scheduledService("567", "122", "a", true)
+				r.overlap = true
 				return v, e
 			case "mixed-read":
 				v, err := r.mockManager.show(ctx)
@@ -807,4 +823,216 @@ func TestNeverDiscardFirstStartupContradiction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOffScheduleJobAtStop(t *testing.T) {
+	for _, query := range []int{2, 3} {
+		for _, fault := range []string{"off-schedule-id", "off-schedule-stamp", "off-schedule-both"} {
+			t.Run(fault, func(t *testing.T) {
+				op, sim := testOperator(t, fault)
+				r := &raced{mockManager: sim, faultAt: query}
+				op.machine, op.pause = r, r.advance
+				if op.run(t.Context()) == nil || r.queries != query || sim.forced != 1 || sim.markers != 1 ||
+					missing(op.path(stopDir+"/STOP_ONLY")) || !missing(op.path(stopDir+"/STOP")) {
+					t.Fatal("new off-schedule job converted to a verified stop")
+				}
+				assertUnknown(t, op)
+			})
+		}
+	}
+}
+
+func TestStopStagingCustody(t *testing.T) {
+	for _, fault := range []string{"directory", "link", "fifo", "mode", "oversized", "extra-link", "wrong-name", "other-inode", "busy", "linked", "partial"} {
+		t.Run(fault, func(t *testing.T) {
+			op, sim := testOperator(t, "staging")
+			r := &raced{mockManager: sim}
+			op.machine = r
+			op.pause = func(ctx context.Context, d time.Duration) {
+				if sim.starts == 0 || sim.stopped {
+					sim.advance(ctx, d)
+					return
+				}
+				p := op.path(inboxDir + "/stop.request.pending")
+				final := op.path(inboxDir + "/stop.request")
+				switch fault {
+				case "directory":
+					must(t, os.Mkdir(p, 0700))
+				case "link":
+					must(t, os.Symlink("missing", p))
+				case "fifo":
+					must(t, syscall.Mkfifo(p, 0600))
+				case "mode":
+					write(t, p, []byte("x"), 0644)
+				case "oversized":
+					write(t, p, make([]byte, 257), 0600)
+				case "partial":
+					write(t, p, []byte("{"), 0600)
+				default:
+					r.post("stop.request.pending", intent{r.c.m.window, r.at.UnixMilli()})
+					switch fault {
+					case "other-inode":
+						write(t, final, []byte("{"), 0600)
+					case "linked":
+						must(t, os.Link(p, final))
+					case "extra-link":
+						must(t, os.Link(p, final))
+						must(t, os.Link(p, p+".extra"))
+					case "wrong-name":
+						must(t, os.Link(p, p+".extra"))
+					}
+				}
+			}
+			ordinary := fault == "busy" || fault == "linked" || fault == "partial"
+			if op.run(t.Context()) == nil || sim.starts != 1 || sim.forced != 1 || sim.markers != 1 ||
+				missing(op.path(stopDir+"/STOP")) == ordinary || missing(op.path(stopDir+"/STOP_ONLY")) != ordinary {
+				t.Fatal("unusable staging custody misclassified or proven")
+			}
+			assertUnknown(t, op)
+		})
+	}
+}
+
+// The final observed dispatch time is itself evidence. Advancing to the
+// signed deadline after verification may not authorize a manager start.
+func TestExclusiveDispatchAtLastClockRead(t *testing.T) {
+	last := 0
+	for _, fault := range []bool{false, true} {
+		op, sim := testOperator(t, emergency)
+		reads := 0
+		op.now = func() time.Time {
+			if sim.starts == 0 {
+				reads++
+				if fault && reads == last {
+					sim.at = time.UnixMilli(op.claimed.Expires)
+				}
+			}
+			return sim.at
+		}
+		err := op.run(t.Context())
+		if !fault {
+			must(t, err)
+			if sim.starts != 1 || reads == 0 {
+				t.Fatal("missing launch control")
+			}
+			last = reads
+			continue
+		}
+		if err == nil || sim.starts != 0 || sim.markers != 0 || sim.forced != 0 {
+			t.Fatalf("dispatched on last-read equality, starts=%d", sim.starts)
+		}
+	}
+}
+
+func scheduledService(pid, stamp, inv string, reading bool) unit {
+	u := lifecycle(service, false)
+	u["InvocationID"] = strings.Repeat(inv, 32)
+	u["ExecMainStartTimestampMonotonic"] = stamp
+	if reading {
+		u["MainPID"] = pid
+		u["ControlGroup"] = "/system.slice/" + service
+		u["ActiveState"] = "activating"
+		u["SubState"] = "start"
+	}
+	return u
+}
+
+func TestSingleJobPerTick(t *testing.T) {
+	for _, changed := range []string{"MainPID", "InvocationID", "ExecMainStartTimestampMonotonic", "second", "resurrect", "backward", "next", "cleared"} {
+		t.Run(changed, func(t *testing.T) {
+			op, sim := testOperator(t, "")
+			op.first = sampleFrom.Add(150 * time.Second)
+			sim.at = op.first.Add(5 * time.Second)
+			op.last = units{lifecycle(timer, true), lifecycle(service, false), lifecycle(watch, true)}
+			job := func(u unit) bool { return op.trackJob(units{job: u}) }
+			first := func(active bool) unit { return scheduledService("713", "111", "a", active) }
+			for range 2 {
+				if !job(first(true)) {
+					t.Fatal("one genuine in-flight job rejected")
+				}
+			}
+			second := scheduledService("714", "112", "b", true)
+			switch changed {
+			case "MainPID", "InvocationID", "ExecMainStartTimestampMonotonic":
+				v := first(true)
+				v[changed] = second[changed]
+				if job(v) {
+					t.Fatal("changed running identity accepted")
+				}
+			default:
+				if !job(first(false)) || !job(lifecycle(service, false)) {
+					t.Fatal("expected successful completion and legitimate clear")
+				}
+				switch changed {
+				case "resurrect":
+					second = first(true)
+				case "second":
+					second = scheduledService("0", "112", "b", false)
+				case "next":
+					sim.at = sim.at.Add(5 * time.Minute)
+				case "cleared":
+					second = lifecycle(service, false)
+				case "backward":
+					sim.at = sim.at.Add(5 * time.Minute)
+					second["ExecMainStartTimestampMonotonic"] = "110"
+				}
+				if job(second) != (changed == "next" || changed == "cleared") {
+					t.Fatal("incorrect service admission after retired invocation")
+				}
+			}
+		})
+	}
+}
+
+func TestMixedJobCannotHideReplacement(t *testing.T) {
+	op, sim := testOperator(t, "mixed-changed")
+	r := &raced{mockManager: sim, faultAt: 1}
+	op.machine = r
+	op.first = sampleFrom.Add(150 * time.Second)
+	sim.at = op.first.Add(5 * time.Second)
+	sim.starts = 1
+	op.last = units{lifecycle(timer, true), lifecycle(service, false), lifecycle(watch, true)}
+	if _, _, err := op.sample(t.Context()); err != errEvidence || r.queries != 2 {
+		t.Fatal("mixed query replaced one invocation with another")
+	}
+}
+
+func TestStopPublicationReplacement(t *testing.T) {
+	for _, phase := range []string{"staged", "committed"} {
+		t.Run(phase, func(t *testing.T) {
+			op, sim := testOperator(t, "")
+			i := intent{op.m.window, sim.at.UnixMilli()}
+			name := "stop.request"
+			if phase == "staged" {
+				name += ".pending"
+			}
+			sim.post(name, i)
+			if _, err := op.stop(); (phase == "staged" && err != errPublishing) || (phase == "committed" && err != nil) {
+				t.Fatal("missing original stop")
+			}
+			path := op.path(inboxDir + "/" + name)
+			must(t, os.Rename(path, path+".old"))
+			sim.post("stop.request", i)
+			if _, err := op.stop(); err != errEvidence {
+				t.Fatal("replacement stop accepted")
+			}
+		})
+	}
+}
+
+func TestSuspectCustodyAtExpiryVetoesLatch(t *testing.T) {
+	op, sim := testOperator(t, expiry)
+	op.began, op.previous = sim.at, sim.at
+	op.first = sampleFrom.Add(150 * time.Second)
+	op.until = sampleFrom.Add(24 * time.Hour)
+	must(t, op.arm(t.Context()))
+	must(t, sim.launch(t.Context()))
+	must(t, op.confirm(t.Context()))
+	sim.at = op.until
+	sim.fault = "bad-gates"
+	if op.drain(expiry, op.until, false) == nil || sim.markers != 1 || sim.forced != 1 ||
+		missing(op.path(stopDir+"/STOP_ONLY")) || !missing(op.path(stopDir+"/STOP")) {
+		t.Fatal("expired clock failed to veto a suspect latch")
+	}
+	assertUnknown(t, op)
 }

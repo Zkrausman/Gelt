@@ -38,6 +38,7 @@ type supervisor struct {
 	prior           inspection
 	last            units
 	baseline        units
+	job             jobObservation
 	owned           bool
 }
 
@@ -223,13 +224,10 @@ func (s *supervisor) nearEdge() bool {
 
 func (s *supervisor) sample(ctx context.Context) (units, bool, error) {
 	v, err := s.machine.show(ctx)
-	if err != nil || !v.same(s.last) || !v.watching() {
+	if err != nil || !v.same(s.last) || !v.watching() || !s.trackJob(v) {
 		return units{}, false, errEvidence
 	}
 	if v.live() {
-		if v.reading() && !s.scheduled(s.now()) {
-			return units{}, false, errEvidence
-		}
 		return v, false, nil
 	}
 	edge := (v.timer["SubState"] == "waiting" && v.reading()) || (v.timer["SubState"] == "running" && v.job.idle())
@@ -237,7 +235,7 @@ func (s *supervisor) sample(ctx context.Context) (units, bool, error) {
 		return units{}, false, errEvidence
 	}
 	stable, err := s.machine.show(ctx)
-	if err != nil || !stable.same(v) || !stable.live() {
+	if err != nil || !stable.same(v) || !stable.live() || !s.trackJob(stable) {
 		return units{}, false, errEvidence
 	}
 	return stable, true, nil
@@ -370,6 +368,11 @@ func (s *supervisor) run(ctx context.Context) error {
 	// After this boundary even a failed manager call can have scheduled work.
 	// Never replay. Preserve direct terminal rollback independently of this UI.
 	at := s.now()
+	// Filesystem checks may span a millisecond boundary. The last
+	// dispatch timestamp itself must still be inside the signed grant.
+	if at.UnixMilli() < s.claimed.Issued || at.UnixMilli() >= s.claimed.Expires || ctx.Err() != nil {
+		return errEvidence
+	}
 	if s.machine.launch(ctx) != nil {
 		return s.drain("", at, true)
 	}
@@ -421,7 +424,9 @@ func (s *supervisor) drain(reason string, at time.Time, unsafe bool) error {
 	}
 	marked, err := s.marker()
 	unsafe = unsafe || err != nil || !s.machine.trusted() || !s.bound(s.claimed)
-	if !marked && reason != expiry {
+	// A trusted watch owns normal expiry. A custody incident must
+	// still veto an uncommitted latch even at the automatic deadline.
+	if !marked && (reason != expiry || unsafe) {
 		if s.machine.veto(ctx, unsafe) != nil {
 			escalate()
 		}
