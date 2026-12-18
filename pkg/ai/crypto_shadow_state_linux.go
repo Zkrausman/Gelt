@@ -279,6 +279,30 @@ func (c cryptoShadowCommand) admit(ctx context.Context, r cryptoRunner, a observ
 	})
 }
 
+// Keep account_pending on every contradiction. Never give damaged
+// control a fresh timestamp. A valid midnight lockout must carry the
+// matching UTC session so the owner can still add the operator latch.
+func (c cryptoShadowCommand) haltContradiction(r cryptoRunner, a observerApproval) error {
+	if !c.checkJournal(a) {
+		return errCryptoControl
+	}
+	return r.paper.WithPaperRunnerLock(func() error {
+		if !c.checkJournal(a) {
+			return errCryptoControl
+		}
+		control, err := r.readyControl()
+		at := c.now().UTC()
+		if err != nil || !a.inWindow(at) || !a.campaignControl(control, at) {
+			return errCryptoControl
+		}
+		control.LockoutLatched = true
+		control.LockoutReason = "reconciliation_unhealthy"
+		control.UpdatedAt = at
+		control.SessionDate = at.Format(time.DateOnly)
+		return r.paper.SavePaperRunnerControl(control)
+	})
+}
+
 // The broker reports known contradictions before any later error. Ordinary
 // unavailability withholds this observation but permits a future check.
 // An interruption before resolution or a contradiction leaves a durable block.
@@ -289,8 +313,13 @@ func (c cryptoShadowCommand) finishAccountCheck(ctx context.Context, r cryptoRun
 	return r.paper.WithPaperRunnerLock(func() error {
 		return c.withObserverLedger(ctx, a, func(tx *sql.Tx) error {
 			approved, err := c.approval(c.now().UTC())
-			if err != nil || approved != a || !a.inWindow(c.now().UTC()) {
+			if err != nil || approved != a {
 				return errShadowApproval
+			}
+			control, err := r.readyControl()
+			at := c.now().UTC()
+			if err != nil || !a.inWindow(at) || !a.campaignControl(control, at) {
+				return errCryptoControl
 			}
 			result, err := tx.ExecContext(ctx, `UPDATE crypto_stage2 SET account_pending=0
 				WHERE singleton=1 AND approval=? AND account_pending=1`, a.digest())

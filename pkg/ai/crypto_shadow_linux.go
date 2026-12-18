@@ -211,10 +211,7 @@ func (c cryptoShadowCommand) observe(ctx context.Context, r cryptoRunner) (shado
 	// operator reconciliation. A later healthy read cannot clear the halt.
 	if errors.Is(err, broker.ErrPaperAccountNotFlat) || (err == nil &&
 		(!validCryptoAccount(account) || account.ID != a.Account || account.Equity != a.Equity)) {
-		if !c.checkJournal(a) {
-			return zero, errCryptoControl
-		}
-		return zero, errors.Join(errCryptoControl, r.latch("reconciliation_unhealthy"))
+		return zero, errors.Join(errCryptoControl, c.haltContradiction(r, a))
 	}
 	if clearErr := c.finishAccountCheck(ctx, r, a); clearErr != nil {
 		return zero, clearErr

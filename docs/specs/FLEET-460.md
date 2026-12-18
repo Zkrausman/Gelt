@@ -284,6 +284,17 @@ The permit now binds the original UTC window. The standalone switch
 rejects a control dated before the start or at or after the exclusive
 end, without requiring current approval to perform a safety stop.
 
+At `f710b42` full Linux race, vet, build and 21 isolated manager
+checks passed. Further review found that an account contradiction after
+UTC midnight could leave a mismatched session date or overwrite damaged
+timestamps. All three regressions reproduced. The observer now validates
+the journal and original control under the paper lock before recording
+the contradiction. It updates the session and timestamp together and
+keeps account reconciliation pending. Invalid control remains untouched.
+The 23:55 to 00:00 rollback and two damaged timestamp cases passed among
+162 focused observer cases and subtests with no skips. Changed-line lint
+passed. Independent review and exact release gates still apply.
+
 ## Historical observer v1 changed files
 
 | Paths | Change |

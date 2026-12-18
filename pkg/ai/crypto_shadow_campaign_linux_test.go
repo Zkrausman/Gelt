@@ -487,3 +487,86 @@ func TestCryptoShadowCampaignManualNeedsPositivePermit(t *testing.T) {
 		})
 	}
 }
+
+func TestCryptoShadowCampaignContradictionCustody(t *testing.T) {
+	for _, scenario := range []string{"midnight", "prior", "future"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			f := newShadowFixture(t, t.TempDir())
+			f.clock(time.Date(2026, 12, 14, 23, 55, 30, 0, time.UTC))
+			f.command(t, "--prepare", 0, "prepared", 0)
+			a := f.approvalRecord
+			f.checkWatch = func(current observerApproval) bool { return campaignActive(f.root, current) }
+			lease, _, err := f.claimCampaign(f.now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = lease.Close() }()
+			f.command(t, "--paper-observe", 0, "observed", 3)
+			r := cryptoRunner{paper: shadow.NewStore(filepath.Join(f.root, "paper"), ""), now: f.now}
+			root, err := os.OpenRoot(filepath.Clean(f.root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = root.Close() }()
+			f.clock(f.at.Add(5 * time.Minute))
+			var damaged []byte
+			account := f.account
+			f.account = func(ctx context.Context, base string, guard broker.CryptoShadowGuard) (broker.PaperAccountSnapshot, error) {
+				_, _ = account(ctx, base, guard)
+				if scenario != "midnight" {
+					state, err := r.paper.LoadCryptoReplayControl()
+					if err != nil {
+						t.Fatal(err)
+					}
+					state.UpdatedAt = a.From.Add(-time.Second)
+					if scenario == "future" {
+						state.UpdatedAt = f.at.Add(time.Hour)
+					}
+					state.SessionDate = state.UpdatedAt.Format(time.DateOnly)
+					damaged, err = json.MarshalIndent(state, "", "  ")
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := root.WriteFile(shadowControl, damaged, 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return broker.PaperAccountSnapshot{}, broker.ErrPaperAccountNotFlat
+			}
+			f.command(t, "--paper-observe", 1, "blocked", 1)
+			f.count(t, 1)
+			var pending int
+			if err := f.ledger(t).db.QueryRow("SELECT account_pending FROM crypto_stage2").Scan(&pending); err != nil || pending != 1 {
+				t.Fatal("lost pending contradiction")
+			}
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+			state, err := r.paper.LoadCryptoReplayControl()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "midnight" && (!state.LockoutLatched || state.LockoutReason != "reconciliation_unhealthy") {
+				t.Fatal("missing reconciliation halt")
+			}
+			err = f.haltCampaign(r, a, func() (bool, bool) { return true, false })
+			if scenario == "midnight" {
+				if err != nil {
+					t.Fatal("valid rollover blocked stop", err)
+				}
+				state, err = r.paper.LoadCryptoReplayControl()
+				if err != nil || !state.LockoutLatched || state.OperatorKillSwitchLatched == nil || !*state.OperatorKillSwitchLatched {
+					t.Fatal("missing operator bit")
+				}
+			} else {
+				if err == nil {
+					t.Fatal("damaged control earned trusted latch")
+				}
+				if b, err := root.ReadFile(shadowControl); err != nil || !bytes.Equal(b, damaged) {
+					t.Fatal("damaged control was rewritten")
+				}
+			}
+		})
+	}
+}
