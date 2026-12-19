@@ -138,14 +138,14 @@ func entry(args []string) error {
 	defer cancel()
 	out, err := r.execute(ctx, args)
 	if err != nil {
-		return errHold
+		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)
 }
 
 func main() {
-	if entry(os.Args[1:]) != nil {
-		_, _ = fmt.Fprintln(os.Stderr, "paper action unavailable; preserve state and reconcile any existing intent")
+	if err := entry(os.Args[1:]); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, failureText(os.Args[1:], err))
 		os.Exit(1)
 	}
 }

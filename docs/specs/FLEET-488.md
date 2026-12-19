@@ -202,3 +202,41 @@ passed. `.github/workflows/ci.yml` adds this offline race test only.
 Independent review and hosted verification remain separate gates. No
 paper account, credential, order, cancellation or hosted fee behavior
 was tested against a provider.
+
+## Submission diagnostics
+
+The original generic failure contains no recoverable POST status. A
+later missing lookup cannot distinguish refusal from lost acknowledgement.
+Do not retry, cancel without an exact target or release a reservation based
+on a diagnostic, a timeout or an empty history.
+
+Only a failed `--submit-once` invocation gets the following bounded stderr
+categories. Every such failure still exits 1. The category describes only
+the current invocation.
+
+- `before_post` covers local gates, baseline read failure and final grant
+  refusal before handing the order to the transport. Earlier attempts
+  may still be unresolved.
+- `no_response` means transport failure or no usable response.
+- `http_status=N` reports a non-200 POST response. Only HTTP 422 with
+  literal numeric code 42210000 and HTTP 403 with 40310000 may also emit
+  `provider_code=N`. Missing, duplicate, nonnumeric, unknown, truncated or
+  oversized codes leave the status alone. No reason text is forwarded.
+- `response_invalid` covers response integrity, media or JSON failures.
+  `response_binding` covers valid JSON that fails required order checks
+  or durable binding. Neither resolves acceptance.
+- `output_unavailable` covers a failed receipt write.
+
+In `cmd/gelt-btc-paper`, `api_linux.go` and `diagnostic_linux.go`
+limit error JSON inspection to 8 KiB plus one overflow byte under the
+existing request deadline. `runner_linux.go` retains the original order
+validation and conflict writes before categorization. `main_linux.go`
+emits only fixed categories and the selected numbers on failure. No
+state format, success receipt, endpoint or admission rule changes.
+
+Focused offline tests in `diagnostic_linux_test.go` passed with injected
+responses for status/code combinations, ignored metadata, malformed
+and unbound success responses, transport ambiguity, Stop, redaction,
+reservation retention and no repeat POST. Run with
+`go test -p 2 -race -tags=gelt_btc_paper ./cmd/gelt-btc-paper`.
+No hosted request or recovery attempt forms part of this verification.

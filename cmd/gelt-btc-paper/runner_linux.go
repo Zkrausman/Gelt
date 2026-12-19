@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 )
@@ -53,7 +54,7 @@ func (a admission) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil
 	}) != nil {
-		return nil, errHold
+		return nil, errBeforePost
 	}
 	return a.r.api.rt.RoundTrip(req)
 }
@@ -95,11 +96,15 @@ func (r runner) submit(ctx context.Context, m plan) (receipt, error) {
 	api.rt = admission{r, m}
 	raw, err := api.request(ctx, http.MethodPost, "orders", nil, m.payload())
 	if err != nil {
-		return receipt{}, errHold
+		return receipt{}, err
 	}
 	o, err := m.decode(s, raw)
 	if err != nil || s.bind(o) != nil {
-		return receipt{}, errHold
+		// Decode first so the durable conflict checks always run.
+		if !json.Valid(raw) {
+			return receipt{}, errInvalidResponse
+		}
+		return receipt{}, errInvalidBinding
 	}
 	return receipt{Status: "submitted", ClientID: m.client(), BrokerID: o.ID, FilledBTC: o.Filled, Hold: true}, nil
 }

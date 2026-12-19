@@ -119,23 +119,32 @@ func (a paperAPI) request(ctx context.Context, method, path string, q url.Values
 	}
 	res, err := a.rt.RoundTrip(req)
 	if err != nil || res == nil || res.Body == nil {
+		if method == http.MethodPost && err != errBeforePost {
+			return nil, errNoResponse
+		}
 		return nil, errHold
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.Request != req || req.URL.String() != target || ctx.Err() != nil {
-		return nil, errHold
+		return nil, errInvalidResponse
 	}
 	if method == http.MethodDelete && res.StatusCode == 204 {
 		return nil, nil
 	}
 	const maxBody = 1 << 20
 	media, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
+	if method == http.MethodPost && res.StatusCode != http.StatusOK {
+		if err != nil {
+			media = ""
+		}
+		return nil, postFailure(res, media)
+	}
 	if err != nil || media != "application/json" || res.StatusCode != 200 || method == http.MethodDelete {
-		return nil, errHold
+		return nil, errInvalidResponse
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBody+1))
 	if err != nil || res.Header.Get("Content-Range") != "" || (res.ContentLength >= 0 && res.ContentLength != int64(len(raw))) || len(raw) > maxBody || !utf8.Valid(raw) || ctx.Err() != nil {
-		return nil, errHold
+		return nil, errInvalidResponse
 	}
 	return raw, nil
 }
