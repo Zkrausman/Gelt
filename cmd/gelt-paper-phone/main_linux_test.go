@@ -40,10 +40,14 @@ func TestPanel(t *testing.T) {
 		{"GET", "/", ""}, {"GET", "/state", ""}, {"POST", "/buy", ""}, {"POST", "/sell", ""},
 		{"GET", "/", "missing"}, {"GET", "/state", "other"}, {"POST", "/buy", "twice"},
 		{"POST", "/sell", "host"}, {"POST", "/buy", "origin"}, {"POST", "/sell", "absent"}, {"POST", "/buy", "duplicate"},
+		{"GET", "/", "missing-host"}, {"GET", "/state", "wrong-host"}, {"POST", "/buy", "duplicate-host"},
+		{"GET", "/", "missing-proto"}, {"POST", "/buy", "wrong-proto"}, {"POST", "/sell", "duplicate-proto"},
 		{"GET", "/buy", "route"}, {"POST", "/state", "route"}, {"GET", "/state?x", "route"}, {"POST", "/%62uy", "route"}, {"POST", "/buy", "body"},
 	} {
 		r := httptest.NewRequest(tc.method, tc.path, nil)
-		r.Host = host
+		r.Host = "localhost"
+		r.Header.Set("X-Forwarded-Host", host)
+		r.Header.Set("X-Forwarded-Proto", "https")
 		r.Header.Set("Tailscale-User-Login", owner)
 		r.Header.Set("Origin", "https://"+host)
 		r.Header.Set("X-Gelt-Token", "csrf")
@@ -59,7 +63,19 @@ func TestPanel(t *testing.T) {
 		case "twice":
 			r.Header.Add("Tailscale-User-Login", owner)
 		case "host":
-			r.Host = "wrong.example.test:8444"
+			r.Host = host
+		case "missing-host":
+			r.Header.Del("X-Forwarded-Host")
+		case "wrong-host":
+			r.Header.Set("X-Forwarded-Host", "device.example.test")
+		case "duplicate-host":
+			r.Header.Add("X-Forwarded-Host", host)
+		case "missing-proto":
+			r.Header.Del("X-Forwarded-Proto")
+		case "wrong-proto":
+			r.Header.Set("X-Forwarded-Proto", "http")
+		case "duplicate-proto":
+			r.Header.Add("X-Forwarded-Proto", "https")
 		case "origin":
 			r.Header.Set("Origin", "http://"+host)
 		case "absent":

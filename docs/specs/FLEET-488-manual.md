@@ -62,6 +62,12 @@ HTTPS on that port with the Unix socket target. Serve strips supplied
 identity headers and injects the authenticated login. The socket trusts
 the local owner and Serve. Do not use Funnel or expose a TCP listener.
 
+[Serve 1.106.6](https://github.com/tailscale/tailscale/blob/bd219a1824803eebe7d61aa7454d94c684f2d22d/ipn/ipnlocal/serve.go#L1014-L1021)
+sets the Unix backend Host to `localhost`. Its
+[forwarded headers](https://github.com/tailscale/tailscale/blob/bd219a1824803eebe7d61aa7454d94c684f2d22d/ipn/ipnlocal/serve.go#L1159-L1166)
+must supply exactly one configured public Host including port and one
+HTTPS protocol value. Missing, wrong or duplicate values fail closed.
+
 Only the page and state GETs and same-origin buy and sell POSTs pass.
 The proxy supplies the fixed loopback Host and local POST Origin, forwards
 the two existing action tokens and drops all other inbound headers.

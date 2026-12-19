@@ -42,12 +42,17 @@ func panel(host, owner string, transport http.RoundTripper) http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Serve replaces the Unix backend Host and sets the original HTTPS authority.
+		publicHost := r.Header.Values("X-Forwarded-Host")
+		proto := r.Header.Values("X-Forwarded-Proto")
 		login := r.Header.Values("Tailscale-User-Login")
 		origin := r.Header.Values("Origin")
 		read := r.Method == "GET" && (r.RequestURI == "/" || r.RequestURI == "/state")
 		click := r.Method == "POST" && (r.RequestURI == "/buy" || r.RequestURI == "/sell") &&
 			len(origin) == 1 && origin[0] == "https://"+host
-		if owner == "" || r.Host != host || len(login) != 1 || login[0] != owner || (!read && !click) ||
+		if r.Host != "localhost" || len(publicHost) != 1 || publicHost[0] != host ||
+			len(proto) != 1 || proto[0] != "https" ||
+			owner == "" || len(login) != 1 || login[0] != owner || (!read && !click) ||
 			r.ContentLength != 0 || len(r.TransferEncoding) != 0 || r.Header.Get("Upgrade") != "" {
 			http.Error(w, "Unavailable", http.StatusForbidden)
 			return
