@@ -102,3 +102,32 @@ fixture. No real credential, API response or usage balance was verified.
 The synthetic metadata regression reproduced a rejected HTTP 200 before
 the compatibility change and passed afterward with the same exact amount.
 Independent review and CI are recorded separately.
+
+## Through-admission check for the offline Responses adapter
+
+The Stage 2 observer has no paid client. The provider branch of
+`pkg/ai/responses_boundary.go` still refuses before transport. A zero-model
+run neither needs nor creates a cost reservation. The Costs command supplies
+no inputs to this check.
+
+For injected mock requests, `pkg/ai/gross_scope.go` and
+`pkg/ai/budget_store.go` bind one synthetic writer scope and a complete
+upper bound per UTC month to the same SQLite ledger as the dispatch permit.
+Before reservation, subtract prior Gelt gross outside this ledger, settled
+ledger usage, outstanding holds and the rounded worst-case request from
+the smaller of $90 and ($100 less all other bounded liability). Other
+liability includes settled, pending and possible concurrent spend for the
+whole month. Reject any shortfall or unknown coverage. Repeat the check
+when consuming the permit, counting the new reservation exactly once.
+Only validated receipt settlement replaces a hold with actual usage.
+Uncertain or month-crossing responses retain liability and block further
+scoped dispatch across restart. Old local-only mock tests cannot downgrade
+a bound ledger. No observer database migration is required.
+
+`pkg/ai/gross_scope_test.go` exercises both boundaries within one microdollar,
+competing IDs, changed coverage, durable consumption before mock I/O,
+duplicate refusal, timeout and rollover. The focused tests and
+`TestSessionAllowlistAndProviderDispatchHardGate` passed twice offline.
+Operational coverage remains unproved. No enabled paid writer supplies a
+reconciled opening gross balance and outstanding liabilities to this ledger.
+The fixture's complete bound is synthetic and authorizes no paid request.

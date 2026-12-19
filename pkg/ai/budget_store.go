@@ -211,6 +211,7 @@ func (s *BudgetStore) migrate() error {
 // Only the admitting caller has the random nonce. A reopened handle can
 // reconcile recorded evidence but cannot reconstruct a dispatch permit.
 type aiDispatchPermit struct {
+	scope                   grossScope
 	id, month, nonce        string
 	snapshot, model, effort string
 	reserved                int64
@@ -219,18 +220,25 @@ type aiDispatchPermit struct {
 func (p aiDispatchPermit) hash() []byte {
 	sum := sha256.Sum256(fmt.Appendf(nil, "ai-dispatch/v1 %q %q %q %q %q %q %d",
 		p.id, p.month, p.nonce, p.snapshot, p.model, p.effort, p.reserved))
+	if p.scope.complete {
+		sum = sha256.Sum256(fmt.Appendf(sum[:], " scope/v1 %q %q %d %d", p.scope.identity, p.scope.month, p.scope.priorLocal, p.scope.outside))
+	}
 	return sum[:]
 }
 
 func (s *BudgetStore) reserveAIDispatch(ctx context.Context, id string, amount int64, now time.Time, snapshot Snapshot) (aiDispatchPermit, error) {
-	p := aiDispatchPermit{id: id, month: now.UTC().Format("2006-01"), nonce: rand.Text(), reserved: amount,
+	return s.reserveScopedDispatch(ctx, id, amount, now, snapshot, grossScope{legacy: true})
+}
+
+func (s *BudgetStore) reserveScopedDispatch(ctx context.Context, id string, amount int64, now time.Time, snapshot Snapshot, scope grossScope) (aiDispatchPermit, error) {
+	p := aiDispatchPermit{scope: scope, id: id, month: now.UTC().Format("2006-01"), nonce: rand.Text(), reserved: amount,
 		snapshot: snapshot.Version, model: snapshot.PinnedModel, effort: snapshot.PinnedEffort}
-	return p, s.reserveAIBudget(ctx, id, amount, now, p.hash())
+	return p, s.reserveAIBudget(ctx, id, amount, now, p.hash(), scope)
 }
 
 // An accounting-only hold never grants permission to call a transport.
 func (s *BudgetStore) reserveAIUsage(ctx context.Context, id string, amountMicroUSD int64, now time.Time) error {
-	return s.reserveAIBudget(ctx, id, amountMicroUSD, now, nil)
+	return s.reserveAIBudget(ctx, id, amountMicroUSD, now, nil, grossScope{legacy: true})
 }
 
 // SQLite starts deferred transactions by default. Take the writer lock before
@@ -248,7 +256,7 @@ func (s *BudgetStore) beginBudgetWrite(ctx context.Context) (*sql.Tx, error) {
 	return tx, nil
 }
 
-func (s *BudgetStore) reserveAIBudget(ctx context.Context, id string, amountMicroUSD int64, now time.Time, owner []byte) error {
+func (s *BudgetStore) reserveAIBudget(ctx context.Context, id string, amountMicroUSD int64, now time.Time, owner []byte, scope grossScope) error {
 	if id == "" || now.IsZero() || amountMicroUSD <= 0 || amountMicroUSD > aiGrossMonthlyLimitMicroUSD {
 		return errAIBudgetExceeded
 	}
@@ -287,6 +295,9 @@ func (s *BudgetStore) reserveAIBudget(ctx context.Context, id string, amountMicr
 		return fmt.Errorf("initialize AI monthly budget: %w", err)
 	}
 	if err := verifyAIMonth(ctx, tx, month); err != nil {
+		return err
+	}
+	if err := checkGrossScope(ctx, tx, scope, month, amountMicroUSD, false); err != nil {
 		return err
 	}
 	// Subtraction bounds avoid overflow in an aggregate sum and reject negative
@@ -382,6 +393,9 @@ func (s *BudgetStore) consumeAIDispatch(ctx context.Context, p aiDispatchPermit,
 		return err
 	}
 	if err := verifyAIMonth(ctx, tx, p.month); err != nil {
+		return err
+	}
+	if err := checkGrossScope(ctx, tx, p.scope, p.month, 0, true); err != nil {
 		return err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE ai_budget_dispatches SET phase = 'consumed'
