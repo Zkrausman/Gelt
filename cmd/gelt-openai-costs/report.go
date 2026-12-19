@@ -8,6 +8,7 @@ import (
 	"io"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -15,9 +16,9 @@ import (
 
 type object map[string]json.RawMessage
 
-// Read exact keys without case folding. Reject duplicate keys and error
-// envelopes even when the caller ignores provider display metadata.
-func decode(raw []byte) object {
+// Select only the fields used by this layer. Escaped duplicates of
+// selected keys are ambiguous. Unused metadata never enters the receipt.
+func decode(raw []byte, fields ...string) object {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil
@@ -26,14 +27,16 @@ func decode(raw []byte) object {
 	for d.More() {
 		tok, err := d.Token()
 		k, ok := tok.(string)
-		if err != nil || !ok || m[k] != nil || k == "error" {
+		if err != nil || !ok || m[k] != nil {
 			return nil
 		}
 		var v json.RawMessage
 		if d.Decode(&v) != nil {
 			return nil
 		}
-		m[k] = v
+		if slices.Contains(fields, k) {
+			m[k] = v
+		}
 	}
 	if tok, err := d.Token(); err != nil || tok != json.Delim('}') {
 		return nil
@@ -55,9 +58,9 @@ func text(raw []byte) string {
 var number = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,2})?$`)
 
 func amount(raw []byte) *big.Rat {
-	m := decode(raw)
+	m := decode(raw, "currency", "value")
 	s := string(m["value"])
-	if len(m) != 2 || text(m["currency"]) != "usd" || len(s) > 64 || !number.MatchString(s) {
+	if text(m["currency"]) != "usd" || len(s) > 64 || !number.MatchString(s) {
 		return nil
 	}
 	n, ok := new(big.Rat).SetString(s)
@@ -68,18 +71,8 @@ func amount(raw []byte) *big.Rat {
 }
 
 func result(raw []byte) *big.Rat {
-	m := decode(raw)
+	m := decode(raw, "object", "amount")
 	if text(m["object"]) != "organization.costs.result" {
-		return nil
-	}
-	// Grouping dimensions can change the meaning of the total. Other
-	// metadata (names, display times, quantities) is irrelevant to it.
-	for _, field := range []string{"line_item", "project_id", "user_id", "api_key_id", "api_source", "model_family", "completion_window"} {
-		if v := m[field]; v != nil && string(v) != "null" {
-			return nil
-		}
-	}
-	if v := m["list_amount"]; v != nil && string(v) != "null" && amount(v) == nil {
 		return nil
 	}
 	return amount(m["amount"])
@@ -99,7 +92,7 @@ func (r *report) cost() string {
 }
 
 func (r *report) bucket(raw []byte) bool {
-	b := decode(raw)
+	b := decode(raw, "object", "start_time", "end_time", "results")
 	start, e1 := strconv.ParseInt(string(b["start_time"]), 10, 64)
 	end, e2 := strconv.ParseInt(string(b["end_time"]), 10, 64)
 	const day = 86400
@@ -126,7 +119,7 @@ func (r *report) page(raw []byte) (string, bool) {
 	if !utf8.Valid(raw) {
 		return "", false
 	}
-	p := decode(raw)
+	p := decode(raw, "object", "data", "has_more", "next_page")
 	var buckets []json.RawMessage
 	if text(p["object"]) != "page" || json.Unmarshal(p["data"], &buckets) != nil || buckets == nil || len(buckets) > pageLimit {
 		return "", false

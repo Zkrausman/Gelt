@@ -73,15 +73,15 @@ headers, raw errors or response bodies belong in a report.
   response headers, 1 MiB per body and 4 MiB total. Cursor values must
   be fresh and contain 1 to 2048 visible ASCII characters.
 - `report.go` requires explicit page, bucket and result objects with
-  unique keys. UTC daily buckets must increase without overlap,
+  unique keys for the fields used by the report. UTC daily buckets must
+  increase without overlap,
   with the current day clipped to end. Missing dates are allowed. Each
-  bucket accepts zero or one ungrouped total. Non-null grouping dimensions
-  are refused. Extra page, bucket and result metadata, including ISO display
-  times, organization labels and optional quantities, is ignored and
-  excluded from the receipt. Unix seconds and numeric USD amounts govern.
+  bucket accepts zero or one result for the ungrouped query. Unused
+  metadata at every level, including repeated display fields, organization
+  labels, quantities and list amounts, is ignored and excluded from output.
+  Unix seconds and numeric USD amounts govern.
   Signed numeric USD amounts use exact rationals, up to 64 bytes per
-  JSON number and two exponent digits. Optional nullable list amounts
-  are checked when present and excluded from all totals and output.
+  JSON number and two exponent digits.
   The receipt gives the sampled window, full page receipt times in UTC,
   counts, currency and exact decimal string `reported_cost`. It always
   flags provider-only reporting, unknown coverage, disabled trading and
