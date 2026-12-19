@@ -51,6 +51,9 @@ jobs:
       - name: Test standalone Costs reader with offline fixtures
         run: go test -p 2 -race -tags=gelt_openai_costs ./cmd/gelt-openai-costs
 
+      - name: Test opt-in BTC paper adapter with offline transport
+        run: go test -p 2 -race -tags=gelt_btc_paper ./cmd/gelt-btc-paper
+
       - name: Run bounded numerical fuzz targets
         run: |
           go test -run=^$ -fuzz=FuzzCalculateGreeksInvariants -fuzztime=3s -parallel=2 ./pkg/pricing

@@ -1,0 +1,152 @@
+//go:build gelt_btc_paper
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"time"
+)
+
+type runner struct {
+	api     paperAPI
+	state   store
+	release string
+	now     func() instant
+}
+
+type receipt struct {
+	*settlement
+	Status                                  string
+	Approval, ClientID, BrokerID, FilledBTC string `json:",omitempty"`
+	Hold                                    bool
+}
+
+func (r runner) prepare(ctx context.Context, m plan) (receipt, error) {
+	if m.Release != r.release || m.remaining(r.now()) <= 0 || r.api.preflight(ctx, m) != nil {
+		return receipt{}, errHold
+	}
+	err := r.state.locked(func() error {
+		if !r.state.absent("stop") || !r.state.absent("intent") || m.remaining(r.now()) <= 0 {
+			return errHold
+		}
+		return r.state.once("plan", m.bytes())
+	})
+	if err != nil {
+		return receipt{}, errHold
+	}
+	return receipt{Status: "prepared", Approval: m.approval(), ClientID: m.client()}, nil
+}
+
+// Serialize the final grant with Stop, never the transport itself.
+type admission struct {
+	r runner
+	m plan
+}
+
+func (a admission) RoundTrip(req *http.Request) (*http.Response, error) {
+	s := a.r.state
+	if s.locked(func() error {
+		if !s.absent("stop") || !bytes.Equal(s.read("intent"), a.m.intent()) || req.Context().Err() != nil || a.m.remaining(a.r.now()) <= 0 {
+			return errHold
+		}
+		return nil
+	}) != nil {
+		return nil, errHold
+	}
+	return a.r.api.rt.RoundTrip(req)
+}
+
+// Commit the only intent before attempting the POST. Lost acknowledgement,
+// process death and timeout all require original-ID reconciliation.
+func (r runner) submit(ctx context.Context, m plan) (receipt, error) {
+	s := r.state
+	if !s.absent("intent") || !s.absent("stop") {
+		return receipt{}, errHold
+	}
+	if m.remaining(r.now()) <= 0 || r.api.preflight(ctx, m) != nil {
+		_ = s.stop()
+		return receipt{}, errHold
+	}
+	var remaining time.Duration
+	err := s.locked(func() error {
+		if string(s.read("rollback")) != m.approval() || !s.absent("stop") || !bytes.Equal(s.read("plan"), m.bytes()) || ctx.Err() != nil || m.remaining(r.now()) <= 0 {
+			return errHold
+		}
+		if s.once("intent", m.intent()) != nil {
+			return errHold
+		}
+		remaining = m.remaining(r.now())
+		if remaining <= 0 {
+			return errHold
+		}
+		return nil
+	})
+	if err != nil {
+		if s.absent("intent") {
+			_ = s.stop()
+		}
+		return receipt{}, errHold
+	}
+	ctx, cancel := context.WithTimeout(ctx, remaining)
+	defer cancel()
+	api := r.api
+	api.rt = admission{r, m}
+	raw, err := api.request(ctx, http.MethodPost, "orders", nil, m.payload())
+	if err != nil {
+		return receipt{}, errHold
+	}
+	o, err := m.decode(s, raw)
+	if err != nil || s.bind(o) != nil {
+		return receipt{}, errHold
+	}
+	return receipt{Status: "submitted", ClientID: m.client(), BrokerID: o.ID, FilledBTC: o.Filled, Hold: true}, nil
+}
+
+// A fresh owner invocation stops admission first. Rollback remains
+// available after the order window. No lookup result can authorize POST.
+func (r runner) rollback(ctx context.Context, m plan, target string) (receipt, error) {
+	s := r.state
+	if s.stop() != nil || !bytes.Equal(s.read("intent"), m.intent()) {
+		return receipt{}, errHold
+	}
+	if _, err := r.api.account(ctx, m, false); err != nil {
+		return receipt{}, errHold
+	}
+	o, err := r.api.lookup(ctx, s, m)
+	if err != nil || s.bind(o) != nil {
+		return receipt{}, errHold
+	}
+	out := receipt{Status: "unresolved", ClientID: m.client(), BrokerID: o.ID, FilledBTC: o.Filled, Hold: true}
+	if target != "" {
+		if !validID(target) || target != o.ID {
+			return receipt{}, errHold
+		}
+		switch o.Status {
+		case "new", "accepted", "pending_new", "partially_filled":
+		default:
+			return receipt{}, errHold
+		}
+		if s.locked(func() error { return s.once("cancel", []byte(target)) }) != nil {
+			return receipt{}, errHold
+		}
+		if _, err = r.api.request(ctx, http.MethodDelete, "orders/"+target, nil, nil); err != nil {
+			return receipt{}, errHold
+		}
+		out.Status = "cancel_acknowledged"
+		return out, nil
+	}
+	if !o.terminal() || (o.Status == "filled") != same(o.Filled, num(m.Qty)) || o.Status == "rejected" && num(o.Filled).Sign() != 0 {
+		return out, nil
+	}
+	net, err := r.api.residual(ctx, s, m, o)
+	if err == nil {
+		out.Status = o.Status
+		out.settlement = net
+		out.Hold = false
+	} else {
+		out.Status = "reconciliation_pending"
+	}
+	return out, nil
+}
