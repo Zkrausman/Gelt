@@ -100,7 +100,7 @@ func (p proof) openOnly(target bool) bool {
 	seen := map[string]bool{}
 	found := false
 	for i, o := range p.Open {
-		if !o.AllAssets || o.Account != p.Order.Account || o.Snapshot != p.Snapshot ||
+		if o.IDs == nil || !o.AllAssets || o.Account != p.Order.Account || o.Snapshot != p.Snapshot ||
 			(o.Next != "" && !identifier.MatchString(o.Next)) || o.Cursor != expected || seen[o.Cursor] || (o.Next == "") != (i == len(p.Open)-1) {
 			return false
 		}
@@ -194,4 +194,20 @@ func preserves(old, next proof) bool {
 		}
 	}
 	return true
+}
+
+// All fields are synthetic. A reviewer can recompute the residual from
+// this packet without using the runner's local balance or terminal flag.
+type rollbackPacket struct {
+	Manifest      manifest
+	CancelTarget  string
+	CancelStatus  int
+	FinalSnapshot proof
+}
+
+func (p rollbackPacket) check() (balance, error) {
+	if p.CancelStatus != 204 || p.CancelTarget != p.FinalSnapshot.BrokerID {
+		return held(approved()), errRefused
+	}
+	return reconcile(p.Manifest, p.FinalSnapshot)
 }

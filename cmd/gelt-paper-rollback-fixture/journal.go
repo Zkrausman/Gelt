@@ -280,3 +280,22 @@ func cancelFake(db *sql.DB, m manifest, known string) error {
 	}
 	return tx.Commit()
 }
+
+// Read the fake broker and targeted acknowledgement independently of
+// observed. Never consult the runner's latest reconciliation here.
+func ownerEvidence(db *sql.DB, m manifest) (rollbackPacket, error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return rollbackPacket{}, errRefused
+	}
+	defer func() { _ = tx.Rollback() }()
+	p := rollbackPacket{Manifest: m}
+	if m != approved() || tx.QueryRow("SELECT target,status FROM canceled WHERE id=1").Scan(&p.CancelTarget, &p.CancelStatus) != nil {
+		return rollbackPacket{}, errRefused
+	}
+	p.FinalSnapshot, err = load(tx.QueryRow("SELECT body,digest FROM broker WHERE client=?", m.order().ClientID))
+	if err != nil {
+		return rollbackPacket{}, errRefused
+	}
+	return p, nil
+}

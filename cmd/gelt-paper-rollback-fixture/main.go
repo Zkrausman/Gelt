@@ -30,7 +30,7 @@ func snapshot(seq int64, status string, fills ...fill) proof {
 		p.Cash -= f.Price*f.Quantity/100 + f.Fee
 	}
 	p.Position = p.Cumulative
-	p.Open = []page{{m.Account, p.Snapshot, "", "next", true, nil}, {m.Account, p.Snapshot, "next", "", true, nil}}
+	p.Open = []page{{m.Account, p.Snapshot, "", "next", true, []string{}}, {m.Account, p.Snapshot, "next", "", true, []string{}}}
 	if status == "new" || status == "partially_filled" || status == "pending_cancel" {
 		p.Open[1].IDs = []string{p.BrokerID}
 	}
@@ -42,6 +42,7 @@ type receipt struct {
 	HostedProof               string
 	QuantityUnit, MoneyUnit   string
 	After204, LateFill, Final balance
+	OwnerEvidence             rollbackPacket
 }
 
 func run(args []string) (receipt, error) {
@@ -88,12 +89,17 @@ func run(args []string) (receipt, error) {
 		return receipt{}, errRefused
 	}
 	c, err := recoverOrder(owner, m)
-	independent, e := reconcile(m, final)
+	packet, e := ownerEvidence(owner, m)
+	if e != nil {
+		return receipt{}, errRefused
+	}
+	independent, e := packet.check()
 	if err != nil || e != nil || independent != c || !c.Terminal {
 		return receipt{}, errRefused
 	}
-	return receipt{true, "NOT PROVED", "0.01 BTC", "USD cents", a, b, c}, nil
+	return receipt{true, "NOT PROVED", "0.01 BTC", "USD cents", a, b, c, packet}, nil
 }
+
 func main() {
 	r, err := run(os.Args[1:])
 	if err != nil || json.NewEncoder(os.Stdout).Encode(r) != nil {

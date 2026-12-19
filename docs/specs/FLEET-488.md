@@ -47,7 +47,11 @@ GOPROXY=off go test -race -p 2 -count=1 ./cmd/gelt-paper-rollback-fixture
   original-client-ID lookup and checks the full account open-order page
   chain, order binding, cumulative fills, distinct execution IDs, fees,
   cash and BTC position. A separate pure check can evaluate the same
-  manifest and complete snapshot without the runner database. Identical
+  manifest and complete snapshot without the runner database. The emitted
+  `OwnerEvidence` contains the synthetic manifest, targeted acknowledgement,
+  terminal snapshot, execution details and both all-asset order pages.
+  Verify the original client and broker IDs, empty order lists, distinct
+  execution sum, fees and cash directly from this packet. Identical
   executions count once. Consistent older observations cannot replace
   later fills. Missing or contradictory evidence confers no release.
   A local stop, an expired session and a pending cancel leave GTC risk.
@@ -66,7 +70,7 @@ GOPROXY=off go test -race -p 2 -count=1 ./cmd/gelt-paper-rollback-fixture
 after commit, lost acknowledgement, original ID recovery, stale worker
 Stop, session expiry, incomplete pages, duplicate and reordered executions,
 cash and fee mismatch, terminal zero-fill and full-fill cases. Local
-ordinary and race tests passed with 57 named tests and subtests. Scoped
+ordinary and race tests passed with 58 named tests and subtests. Scoped
 vet, lint and build passed. In an isolated network namespace the compiled
 fixture returned 0 for the synthetic case and 1 without arguments or
 with an unsupported argument. No network call was observed.

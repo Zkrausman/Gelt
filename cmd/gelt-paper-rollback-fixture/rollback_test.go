@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -32,6 +33,33 @@ func TestFixture(t *testing.T) {
 		r.LateFill != (balance{50, 50, 0, 14995, 5, 50, false}) ||
 		r.Final != (balance{50, 0, 50, 14995, 5, 50, true}) {
 		t.Fatal(r, err)
+	}
+}
+
+func TestOwnerPacket(t *testing.T) {
+	r, err := run([]string{"--synthetic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(r.OwnerEvidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var packet rollbackPacket
+	if json.Unmarshal(raw, &packet) != nil {
+		t.Fatal("decode owner evidence")
+	}
+	if got, err := packet.check(); err != nil || got != r.Final {
+		t.Fatal("independent residual")
+	}
+	packet.CancelTarget = "other"
+	if got, err := packet.check(); err == nil || got.Released != 0 {
+		t.Fatal("unrelated order")
+	}
+	packet.CancelTarget = packet.FinalSnapshot.BrokerID
+	packet.FinalSnapshot.Open[1].IDs = nil
+	if got, err := packet.check(); err == nil || got.Released != 0 {
+		t.Fatal("missing open-order list")
 	}
 }
 
