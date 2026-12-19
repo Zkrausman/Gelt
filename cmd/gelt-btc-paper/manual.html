@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gelt · BTC/USD Paper</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 0%,#172631,transparent 65%),#0b1016;color:#f2f5f8;font:15px/1.5 system-ui,sans-serif}
+main{width:min(100% - 32px,510px);margin:auto;padding:clamp(22px,8vh,90px) 0}
+header,.row,.pair,.actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin:0 3px 22px}
+strong{font-size:23px;letter-spacing:-1px}
+small,.label,footer{color:#a9b8c9;font-size:13px}
+.tag{font:bold 11px system-ui;letter-spacing:1.3px;border:1px solid #41566e;color:#add5ff;background:#1b3045;padding:7px 11px;border-radius:30px}
+article{border-radius:22px;background:#131c26;border:1px solid #2e3c4c;box-shadow:0 20px 60px #0004;padding:clamp(17px,5vw,30px)}
+.coin{width:45px;height:45px;display:grid;place-items:center;font:bold 30px system-ui;background:#ffaf38;color:#241904;border-radius:50%;transform:rotate(12deg)}
+h1{font-size:20px;letter-spacing:-.5px;margin:0}
+button{cursor:pointer;font:bold 15px system-ui;border:0;border-radius:12px;padding:16px 0;flex:1}
+button:disabled{cursor:default;opacity:.45}
+button:hover:enabled{filter:brightness(1.1)}
+button:focus-visible{outline:3px solid white;outline-offset:3px}
+#refresh{flex:none;background:transparent;color:#b5cee7;border:1px solid #354859;padding:9px 12px;font-size:13px}
+#buy{background:#60dfb9;color:#06291f}
+#sell{background:#ffa499;color:#421712}
+.balance{margin:30px 0 20px}
+#held{display:block;font-size:clamp(34px,10vw,50px);font-weight:600;letter-spacing:-2px}
+#held,#qty,#available,#fill{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#qty{font-size:14px;color:#b5c6d6}
+.line{border-top:1px solid #304051;padding:14px 0 19px}
+.actions{gap:12px}
+.note{font-size:12px;color:#acbdcc;margin:11px 0 24px}
+.result{background:#0c141d;border:1px solid #263544;border-radius:14px;padding:15px 16px;overflow-wrap:anywhere}
+#status{font-weight:600;display:block;font-size:17px;margin:4px 0}
+#hint{color:#b1c4d5;font-size:13px;margin-top:6px}
+footer{text-align:center;margin-top:20px}
+@media(max-width:370px){.actions{flex-direction:column} .actions button{width:100%}.coin{height:35px;width:35px;font-size:24px}h1{font-size:17px}}
+</style>
+<main>
+<header><strong>Gelt</strong><span class="tag">ALPACA PAPER</span></header>
+<article>
+<div class="row"><div class="pair"><span class="coin" aria-hidden="true">₿</span><div><h1>BTC/USD</h1><small>Bitcoin</small></div></div><button id="refresh">Refresh</button></div>
+<div class="balance"><span class="label">BTC held</span><span id="held">—</span><span id="qty">— BTC</span></div>
+<div class="row line"><span class="label">Available to sell</span><b id="available">—</b></div>
+<div class="actions"><button id="buy" disabled>Buy $1 BTC</button><button id="sell" disabled>Sell $1 BTC</button></div>
+<p class="note">One click sends a $1 paper market order before fees. Any unfilled amount cancels immediately.</p>
+<div class="result" role="status"><span class="label">Order status</span><span id="status">Checking position…</span><small id="fill"></small><div id="hint"></div></div>
+</article>
+<footer>Simulated trading only · No real money</footer>
+</main>
+<script nonce="__TOKEN__">
+const el=id=>document.getElementById(id), token=document.currentScript.nonce;
+let clickID='',busy=false;
+async function update(action){
+ if(busy)return;
+ busy=true;
+ for(const id of ['buy','sell','refresh'])el(id).disabled=true;
+ el('status').textContent=action?'Sending paper order…':'Checking position…';
+ el('fill').textContent=el('hint').textContent='';
+ try{
+ const r=await fetch('/'+(action||'state'),{method:action?'POST':'GET',headers:{'X-Gelt-Token':token,'X-Gelt-Click':clickID},redirect:'error',cache:'no-store'});
+ if(!r.ok)throw Error();
+ const v=await r.json();
+ clickID=v.Nonce;
+ el('held').textContent=v.Held?'$'+v.Held:'Unavailable';
+ el('available').textContent=v.Available?'$'+v.Available:'Unavailable';
+ el('qty').textContent=(v.Quantity||'—')+' BTC';
+ el('status').textContent=(v.Side?v.Side.toUpperCase()+' · ':'')+v.Status;
+ el('fill').textContent=v.Filled?'Filled '+v.Filled+' BTC':'';
+ el('hint').textContent=v.Pending?'Order unresolved. Refresh to check it without resubmitting.':!v.CanBuy?'Refresh to check the position.':!v.CanSell?'Selling requires at least $1 of available BTC.':'';
+ if(action)await new Promise(done=>setTimeout(done,1050));
+ el('buy').disabled=!v.CanBuy;
+ el('sell').disabled=!v.CanSell;
+ }catch{
+ el('status').textContent='Status unavailable';
+ el('hint').textContent='Refresh to check before placing another order.';
+ }finally{busy=false;el('refresh').disabled=false}
+}
+for(const id of ['buy','sell'])el(id).onclick=e=>{if(e.detail<2)update(id)};
+el('refresh').onclick=()=>update('');
+update('');
+</script>
+</html>
