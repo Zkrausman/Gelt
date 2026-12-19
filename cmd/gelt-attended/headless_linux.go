@@ -98,3 +98,7 @@ func (d *dailyRun) accept(e *dailyEvidence, slot, now time.Time) bool {
 	}
 	return true
 }
+
+func headlessBars(ctx context.Context, g broker.CryptoShadowGuard, symbol string) (broker.CryptoWindow, error) {
+	return g.ReadHeadlessBars(ctx, symbol)
+}

@@ -242,3 +242,14 @@ URL override. This command never opens that file.
   network namespace verified concurrent refusal, Stop exit 0, restart and
   extra-argument refusal. No real feed, logout, reboot, paper interaction
   or systemd activation was tested.
+
+### Headless five-minute envelope correction
+
+The original headless pair path rejected extra top-level metadata on
+both symbols. Only headless observation now uses the tolerant envelope
+for five-minute reads. The required bars, exact pair identity, OHLCV,
+timing and pagination checks remain in force. The attended UI and older
+readers still use the exact envelope. The broker regression reproduced
+the original failure. A separate offline transport injection through the
+headless scheduler produced one gap for an invalid close, both pairs on
+the next two slots with extra metadata, a 150-close seed and a CASH tie.

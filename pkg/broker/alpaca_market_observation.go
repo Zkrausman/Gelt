@@ -230,6 +230,24 @@ func ReadCryptoBars(ctx context.Context, pair string, count int) (CryptoWindow, 
 }
 
 func (r observationReader) cryptoBars(ctx context.Context, pair string, count int) (CryptoWindow, error) {
+	return r.fiveMinuteBars(ctx, pair, count, true)
+}
+
+// ReadHeadlessBars accepts extra envelope metadata for one public slot.
+// Legacy callers keep their exact envelope contract.
+func (g CryptoShadowGuard) ReadHeadlessBars(ctx context.Context, pair string) (CryptoWindow, error) {
+	if g.Now == nil || g.Check == nil {
+		return CryptoWindow{}, ErrOptionsReadConfig
+	}
+	r := observationReader{client: g.wrap(newAlpacaReadOnlyHTTPClient()), now: g.Now}
+	return r.headlessBars(ctx, pair)
+}
+
+func (r observationReader) headlessBars(ctx context.Context, pair string) (CryptoWindow, error) {
+	return r.fiveMinuteBars(ctx, pair, 1, false)
+}
+
+func (r observationReader) fiveMinuteBars(ctx context.Context, pair string, count int, exactEnvelope bool) (CryptoWindow, error) {
 	if ctx == nil || (pair != "BTC/USD" && pair != "ETH/USD") || count < 1 || count > 100 || r.key != "" || r.secret != "" {
 		return CryptoWindow{}, ErrOptionsReadConfig
 	}
@@ -240,7 +258,7 @@ func (r observationReader) cryptoBars(ctx context.Context, pair string, count in
 	// Both provider bounds are inclusive. Exclude the bar starting at end.
 	query := url.Values{"symbols": {pair}, "timeframe": {"5Min"}, "sort": {"asc"}, "limit": {strconv.Itoa(count)},
 		"start": {start.Format(time.RFC3339)}, "end": {end.Add(-time.Nanosecond).Format(time.RFC3339Nano)}}
-	read, err := r.pages(ctx, started, cryptoBarsURL, query, func(obj map[string]any, page int) (int, error) {
+	read, err := r.walkPages(ctx, started, cryptoBarsURL, query, exactEnvelope, func(obj map[string]any, page int) (int, error) {
 		byPair, ok := obj["bars"].(map[string]any)
 		if !ok || len(byPair) != 1 {
 			return 0, ErrOptionsReadResponse

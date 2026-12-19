@@ -73,3 +73,31 @@ func TestDailyBTCNative(t *testing.T) {
 		})
 	}
 }
+
+func TestHeadlessPairEnvelope(t *testing.T) {
+	at := time.Date(2026, 12, 15, 0, 0, 30, 0, time.UTC)
+	for _, symbol := range []string{"BTC/USD", "ETH/USD"} {
+		body := strings.Replace(barsPage(symbol, barTwo, "null"), "{", `{"metadata":{"future":true},`, 1)
+		for _, tc := range []struct {
+			name, body string
+			valid      bool
+		}{
+			{"metadata", body, true},
+			{"missing token", strings.Replace(body, "next_page_token", "unknown", 1), false},
+			{"missing bars", strings.Replace(body, "bars", "other", 1), false},
+			{"wrong pair", strings.Replace(body, symbol, "OTHER/USD", 1), false},
+			{"bad close", strings.Replace(body, `"c":`, `"c":null,"unused":`, 1), false},
+		} {
+			t.Run(symbol+"/"+tc.name, func(t *testing.T) {
+				r := observationReader{client: &http.Client{Transport: paperFixtureTransport(func(*http.Request) (*http.Response, error) { return marketResponse(tc.body), nil })}, now: func() time.Time { return at }}
+				if _, err := r.cryptoBars(t.Context(), symbol, 1); err == nil {
+					t.Fatal("legacy envelope changed")
+				}
+				got, err := r.headlessBars(t.Context(), symbol)
+				if (err == nil) != tc.valid || tc.valid && (got.Pair != symbol || len(got.Bars) != 1 || !got.Bars[0].ValidOHLCV()) {
+					t.Fatal(err)
+				}
+			})
+		}
+	}
+}
