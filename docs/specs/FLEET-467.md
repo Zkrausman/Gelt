@@ -52,6 +52,21 @@ pagination, late evidence, clock faults and correction after reopen.
 Exact verification accompanies the candidate. No FLEET-467 launch,
 order authority or change to any spending gate is implied.
 
+### FLEET-487 strict decision cutoff
+
+In `daily.go`, every page must finish validation strictly before the
+synthetic decision cutoff D. Existing ordering requires receipt at or
+before validation. Seed validation may still finish exactly at freeze,
+which must precede signal receipt. This does not establish a real
+provider window, finality or availability at any past cutoff.
+
+In `daily_test.go`, the original reader returned LONG for a breakout
+received or validated exactly at D. The focused regression accepts D
+minus one nanosecond and requires NO_DECISION at D and later. It checks
+that an equality rejection survives reopening and refuses a replacement
+for the same session, and that validation exactly at seed freeze remains
+eligible. Verification is synthetic only.
+
 ## Fake-only lifecycle
 
 ```sh

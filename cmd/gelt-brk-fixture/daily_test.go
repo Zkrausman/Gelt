@@ -26,7 +26,7 @@ func TestDaily(t *testing.T) {
 		if !r.Synthetic || !r.ETHObservationOnly || r.Verdict != c.want {
 			t.Fatal(c.arg, r.Verdict)
 		}
-		if c.want != missing && (len(r.Chain) != 3 || r.Revision != "v1" || r.MaxPrior != "100" || r.KnownAt != r.Validated || r.KnownAt.After(r.Cutoff) || r.InputDigest == "" || r.ETHObserved != (c.arg != "eth-outage")) {
+		if c.want != missing && (len(r.Chain) != 3 || r.Revision != "v1" || r.MaxPrior != "100" || r.KnownAt != r.Validated || !r.KnownAt.Before(r.Cutoff) || r.InputDigest == "" || r.ETHObserved != (c.arg != "eth-outage")) {
 			t.Fatal(c.arg)
 		}
 	}
@@ -148,5 +148,71 @@ func TestUnserializableRejection(t *testing.T) {
 	}
 	if got, err := frozen(cold); err != nil || got.Verdict != missing {
 		t.Fatal(err, got.Verdict)
+	}
+}
+
+func TestStrictDecisionCutoff(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		offset       time.Duration
+		earlyReceipt bool
+		want         string
+	}{
+		{"before", -time.Nanosecond, false, breakout},
+		{"received-at-cutoff", 0, false, missing},
+		{"validated-at-cutoff", 0, true, missing},
+		{"validated-after-cutoff", time.Nanosecond, true, missing},
+		{"received-late", time.Second, false, missing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := sample("101")
+			p := &in.Signal.Pages[0]
+			p.Validated = in.Cutoff
+			p.Validated.UTC = p.Validated.UTC.Add(tc.offset)
+			p.Validated.Boot += tc.offset
+			if !tc.earlyReceipt {
+				p.Received = p.Validated
+				p.Rows[0].Observed = p.Received.UTC
+			}
+			got := qualify(in)
+			if got.Verdict != tc.want {
+				t.Fatalf("got %s, want %s", got.Verdict, tc.want)
+			}
+			if tc.want == missing && (got.InputDigest != "" || !got.KnownAt.IsZero()) {
+				t.Fatal("late evidence was published")
+			}
+			if tc.want == breakout && got.KnownAt != p.Validated.UTC {
+				t.Fatal("lost subsecond precision")
+			}
+		})
+	}
+}
+
+func TestCutoffRejectionSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cutoff.sqlite")
+	db := store(t, path, true)
+	in := sample("101")
+	in.Signal.Pages[0].Validated = in.Cutoff
+	r, err := freeze(db, in)
+	if err != nil || r.Verdict != missing {
+		t.Fatal("expected cutoff tombstone")
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cold := store(t, path, false)
+	if _, err = freeze(cold, sample("101")); err == nil {
+		t.Fatal("reaccepted revised input")
+	}
+	if r, err = frozen(cold); err != nil || r.Verdict != missing || r.InputDigest != "" {
+		t.Fatal("lost cutoff tombstone")
+	}
+}
+
+func TestSeedValidationAtFreeze(t *testing.T) {
+	in := sample("101")
+	in.Prior.Pages[1].Validated = in.Freeze
+	if qualify(in).Verdict != breakout {
+		t.Fatal("seed validation by freeze should qualify")
 	}
 }
