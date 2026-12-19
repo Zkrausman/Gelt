@@ -207,6 +207,7 @@ type providerTransport interface {
 }
 
 type Adapter struct {
+	scope     grossScope
 	transport mockTransport
 	provider  providerTransport
 	budget    *BudgetStore
@@ -214,11 +215,9 @@ type Adapter struct {
 	now       func() time.Time
 }
 
-// newMockAdapter creates an offline adapter with the package-owned mock
-// transport. Each evaluation requires a durable budget store and a versioned
-// rate card before the mock transport can be called.
-func newMockAdapter(transport mockTransport, budget *BudgetStore, rateCard RateCard) Adapter {
-	return Adapter{transport: transport, budget: budget, rateCard: rateCard, now: time.Now}
+// Only the package-owned offline mock can use this admission path.
+func newScopedMockAdapter(transport mockTransport, budget *BudgetStore, rateCard RateCard, scope grossScope) Adapter {
+	return Adapter{scope: scope, transport: transport, budget: budget, rateCard: rateCard, now: time.Now}
 }
 
 // Evaluate enforces a durable worst-case reservation before invoking the mock
@@ -264,7 +263,7 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	if err := a.budget.recoverAIDispatch(ctx, evaluatedAt); err != nil {
 		return MockResult{}, err
 	}
-	permit, err := a.budget.reserveAIDispatch(ctx, requestID, maxCost, evaluatedAt, snapshot)
+	permit, err := a.budget.reserveScopedDispatch(ctx, requestID, maxCost, evaluatedAt, snapshot, a.scope)
 	if err != nil {
 		return MockResult{}, fmt.Errorf("reserve worst-case AI gross usage: %w", err)
 	}
@@ -306,6 +305,11 @@ func (a Adapter) Evaluate(ctx context.Context, session Session, snapshot Snapsho
 	var liabilityErr error
 	if result.Usage.ActualMicroUSD > maxCost {
 		liabilityErr = a.budget.recordKnownAIUsageOverrun(ctx, requestID, maxCost, result.Usage.ActualMicroUSD)
+	}
+	// Cross-month attribution is unknown. Retain the consumed permit and
+	// full reservation until independent reconciliation, including on restart.
+	if a.scope.complete && (recordedAt.Before(evaluatedAt) || recordedAt.UTC().Format("2006-01") != permit.month) {
+		return reservation, errors.Join(errAIBudgetPaused, liabilityErr)
 	}
 	if err := a.budget.recordAIReceipt(ctx, receipt, result.Usage.ActualMicroUSD, recordedAt, &permit); err != nil {
 		cause := fmt.Errorf("record reserved mock usage: %w", err)
