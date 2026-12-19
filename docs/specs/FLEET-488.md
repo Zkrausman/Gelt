@@ -240,3 +240,33 @@ and unbound success responses, transport ambiguity, Stop, redaction,
 reservation retention and no repeat POST. Run with
 `go test -p 2 -race -tags=gelt_btc_paper ./cmd/gelt-btc-paper`.
 No hosted request or recovery attempt forms part of this verification.
+
+## FLEET-467 successor admission interlock
+
+`cmd/gelt-btc-paper/headless_linux.go` adds a private guard for a future
+executor. Only `headless_linux_test.go` calls it. The observer remains
+read-only and the paper CLI has no successor mode. The guard accepts
+already qualified BTC closes, recomputes strict BRK150 and checks the
+seed and signal sessions, known-at interval and original plan lifetime.
+It requires the previous pinned plan and matching account under the
+original journal lock. Only a stopped predecessor with no intent or
+conflicting broker evidence qualifies. **Any earlier intent blocks**,
+even after a 404, key change or restart. This guard has no release path.
+
+Before handoff, the successor journal permanently consumes a digest
+binding the plan, predecessor, timing and daily inputs. Losing the worker
+before intent commit forfeits the opportunity. The bounded runner rechecks
+time through the existing final grant and preserves Stop and original-ID
+recovery. Tests inject two disposable journals and fake HTTP. They cover
+an earlier ambiguous acceptance, missing lookup, revised signal after
+interruption, incomplete inputs, tie, expiry, Stop and a clean predecessor
+with one simulated POST and original-ID recovery.
+
+```sh
+go test -race -p 2 -tags gelt_btc_paper -run TestHeadless ./cmd/gelt-btc-paper
+```
+
+The focused tests passed offline. No owner state was opened. An actual
+executor still needs a fixed trusted predecessor and single successor
+location, a qualified input handoff and independently reconciled prior
+exposure. No operational admission follows from a synthetic clean case.
