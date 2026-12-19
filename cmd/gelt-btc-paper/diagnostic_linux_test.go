@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type diagnosticTransport struct {
@@ -94,5 +95,87 @@ func TestBeforePostDiagnostic(t *testing.T) {
 	}
 	if failureText([]string{"--inspect", pin}, postStatus{422, 42210000}) != "paper action unavailable; preserve state and reconcile any existing intent" {
 		t.Fatal("unrelated action changed")
+	}
+}
+
+func TestDurablePostOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     int
+		body, want string
+	}{
+		{"rejected", 422, `{"code":42210000,"message":"private","extra":"` + accountID + `","other":null}`, `{"phase":"http_status","http_status":422,"provider_code":42210000}`},
+		{"unknown", 422, `{"code":98765432}`, `{"phase":"http_status","http_status":422}`},
+		{"transport", 0, "", `{"phase":"no_response"}`},
+		{"invalid", 200, "{", `{"phase":"response_invalid","http_status":200}`},
+		{"binding", 200, `{"id":"` + orderID + `","message":"private"}`, `{"phase":"response_binding","http_status":200}`},
+		{"bound", 200, "", `{"phase":"response_bound","http_status":200}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t)
+			pin := f.arm()
+			r := f.runner()
+			r.api.rt = diagnosticTransport{f, tc.status, tc.body}
+			args := []string{"--submit-once", pin}
+			out, err := r.execute(t.Context(), args)
+			if (err == nil) != (tc.name == "bound") || err == nil && !out.Hold {
+				t.Fatal("unexpected acceptance")
+			}
+			intent := string(r.state.read("intent"))
+			f.perform("--stop")
+			f.deny(args...)
+			cold := f.runner().state
+			if got := string(cold.read("post-outcome")); got != tc.want || intent == "" || string(cold.read("intent")) != intent || f.posts != 1 || f.deletes != 0 || cold.absent("stop") {
+				t.Fatal("outcome, intent or fence changed")
+			}
+		})
+	}
+}
+
+type failRecord struct {
+	f *fixture
+	s store
+}
+
+func (x failRecord) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := x.f.RoundTrip(req)
+	if req.Method == http.MethodPost && x.s.once("post-outcome", []byte("occupied")) != nil {
+		x.f.t.Fatal("fixture")
+	}
+	return res, err
+}
+
+func TestOutcomeWriteFailure(t *testing.T) {
+	f := setup(t)
+	pin := f.arm()
+	r := f.runner()
+	r.api.rt = failRecord{f, r.state}
+	args := []string{"--submit-once", pin}
+	out, err := r.execute(t.Context(), args)
+	if err != errOutcomeUnavailable || out != (receipt{}) || !strings.Contains(failureText(args, err), "outcome_unavailable") {
+		t.Fatal("missing diagnostic failure")
+	}
+	f.deny(args...)
+	cold := f.runner().state
+	if cold.absent("intent") || string(cold.read("post-outcome")) != "occupied" || f.posts != 1 || f.deletes != 0 {
+		t.Fatal("replacement or retry")
+	}
+	if !f.perform("--inspect", pin).Hold || f.posts != 1 {
+		t.Fatal("lost hold")
+	}
+}
+
+func TestOutcomeBeforeTransport(t *testing.T) {
+	f := setup(t)
+	pin := f.arm()
+	r := f.runner()
+	r.now = func() instant {
+		if !r.state.absent("intent") {
+			f.now.Boot += int64(24 * time.Hour)
+		}
+		return f.now
+	}
+	if _, err := r.execute(t.Context(), []string{"--submit-once", pin}); err == nil || f.posts != 0 || string(f.runner().state.read("post-outcome")) != `{"phase":"before_post"}` {
+		t.Fatal("expiry")
 	}
 }

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -11,10 +12,11 @@ import (
 )
 
 var (
-	errBeforePost      = errors.New("before post")
-	errNoResponse      = errors.New("no response")
-	errInvalidResponse = errors.New("invalid response")
-	errInvalidBinding  = errors.New("invalid binding")
+	errOutcomeUnavailable = errors.New("outcome unavailable")
+	errBeforePost         = errors.New("before post")
+	errNoResponse         = errors.New("no response")
+	errInvalidResponse    = errors.New("invalid response")
+	errInvalidBinding     = errors.New("invalid binding")
 )
 
 type postStatus struct{ status, code int }
@@ -57,6 +59,8 @@ func failureText(args []string, err error) string {
 	switch err {
 	case errHold, errBeforePost:
 		category = "before_post"
+	case errOutcomeUnavailable:
+		category = "outcome_unavailable"
 	case errNoResponse:
 		category = "no_response"
 	case errInvalidResponse:
@@ -72,4 +76,23 @@ func failureText(args []string, err error) string {
 		}
 	}
 	return "paper submit " + category + "; preserve state and reconcile any existing intent"
+}
+
+// A diagnostic has no authority over admission, settlement or recovery.
+// No provider strings, headers, identifiers or error text are serialized.
+type postOutcome struct {
+	Phase        string `json:"phase"`
+	HTTPStatus   int    `json:"http_status,omitempty"`
+	ProviderCode int    `json:"provider_code,omitempty"`
+}
+
+func (o postOutcome) persist(s store, cause error) bool {
+	if cause == errInvalidBinding {
+		o.Phase = "response_binding"
+	} else if d, ok := cause.(postStatus); ok && d.status == o.HTTPStatus {
+		o.Phase = "http_status"
+		o.ProviderCode = d.code // postFailure admits only the two fixed pairs.
+	}
+	b, err := json.Marshal(o)
+	return err == nil && s.once("post-outcome", b) == nil
 }
