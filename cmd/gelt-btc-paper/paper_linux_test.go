@@ -24,6 +24,7 @@ const (
 )
 
 type fixture struct {
+	activityStart                                                                                       string
 	t                                                                                                   *testing.T
 	mu                                                                                                  sync.Mutex
 	home                                                                                                string
@@ -97,7 +98,11 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "GET /v2/positions":
 		body = f.positions
 	case "GET /v2/account/activities":
-		if r.URL.Query().Get("after") != "2030-01-01T00:00:00Z" || r.URL.Query().Get("direction") != "asc" {
+		start := f.activityStart
+		if start == "" {
+			start = "2030-01-01T00:00:00Z"
+		}
+		if r.URL.Query().Get("after") != start || r.URL.Query().Get("direction") != "asc" {
 			f.t.Error("activity scope")
 		}
 		body = f.activities

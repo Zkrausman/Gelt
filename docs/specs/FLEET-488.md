@@ -244,7 +244,7 @@ No hosted request or recovery attempt forms part of this verification.
 ## FLEET-467 successor admission interlock
 
 `cmd/gelt-btc-paper/headless_linux.go` adds a private guard for a future
-executor. Only `headless_linux_test.go` calls it. The observer remains
+executor. The private session calls it. The observer remains
 read-only and the paper CLI has no successor mode. The guard accepts
 already qualified BTC closes, recomputes strict BRK150 and checks the
 seed and signal sessions, known-at interval and original plan lifetime.
@@ -271,3 +271,36 @@ The focused tests passed offline. No owner state was opened. An actual
 executor still needs a fixed trusted predecessor and single successor
 location, a qualified input handoff and independently reconciled prior
 exposure. No operational admission follows from a synthetic clean case.
+
+## FLEET-467 offline session integration
+
+In `cmd/gelt-btc-paper/session_linux.go`, `paperSession.advance` loads the
+pinned successor plan and gives any existing intent priority over a new
+decision. With no intent it accepts the collector's typed BTC daily seed
+and signal, checks receipt chronology and acceptance times, then calls
+the one-decision guard and the bounded paper runner. The input contract
+requires already qualified native BTC/USD windows. ETH remains outside
+the decision. `headless_linux.go` also records Stop if expiry wins while
+waiting for the decision lock. Workers need independently opened journal
+handles. A predecessor intent still blocks unconditionally.
+
+Recovery uses the original client ID through the existing inspection
+procedure without cancellation. A missing lookup keeps the hold. Only
+a reconciled terminal zero-fill result clears the session hold. Even then
+the intent remains consumed. A canceled partial fill retains the residual.
+
+The private transport interface has only a test implementation. No command
+or observer selects this session. No key, account lookup, model client,
+paid admission, runtime journal selection or new operational route was
+added. The caller still needs trusted journal locations, reviewed input
+wiring and a separate operational decision before any runtime use.
+
+`session_linux_test.go` exercises the entry point with disposable journals.
+`paper_linux_test.go` checks the activity query against each fixture's
+actual start. Focused cases passed for extra metadata, restart, absent
+lookup, a stopped predecessor with unresolved intent, a revised CASH
+decision, expiry, Stop during preflight and terminal zero and partial fills.
+
+```sh
+go test -race -p 2 -tags gelt_btc_paper -run TestPaperSession ./cmd/gelt-btc-paper
+```
