@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/pkg/broker"
 	observerstyle "gelt/v2/web/components"
 	"golang.org/x/sys/unix"
 )
@@ -37,7 +38,7 @@ var page string
 //go:embed observer.js
 var script string
 
-func privateHome() (string, error) {
+func privateHome(slot string) (string, error) {
 	uid := os.Getuid()
 	if uid <= 0 || uid != os.Geteuid() {
 		return "", errClosed
@@ -55,17 +56,18 @@ func privateHome() (string, error) {
 	if err != nil || !st.IsDir() || st.Mode().Perm()&0022 != 0 || int(st.Sys().(*syscall.Stat_t).Uid) != uid {
 		return "", errClosed
 	}
-	if _, err = os.Lstat(filepath.Join(h, marker)); !os.IsNotExist(err) {
+	if _, err = os.Lstat(filepath.Join(h, slot)); !os.IsNotExist(err) {
 		return "", errClosed
 	}
 	return h, nil
 }
-func burn(home string) error {
+func burn(home string) error { return burnSlot(home, marker) }
+func burnSlot(home, slot string) error {
 	d, err := os.Open(filepath.Clean(home))
 	if err != nil {
 		return errClosed
 	}
-	if unix.Mkdirat(int(d.Fd()), marker, 0700) != nil {
+	if unix.Mkdirat(int(d.Fd()), slot, 0700) != nil {
 		_ = d.Close()
 		return errClosed
 	}
@@ -182,10 +184,19 @@ func replacementArgs(args []string) bool {
 }
 
 func run() error {
+	if headlessArgs(os.Args[1:]) {
+		home, err := privateHome(headlessMarker)
+		if err != nil || unix.Setrlimit(unix.RLIMIT_CORE, &unix.Rlimit{}) != nil {
+			return errClosed
+		}
+		ctx, done := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+		defer done()
+		return headless(ctx, home, clock, headlessBars, broker.CryptoShadowGuard.ReadBTCDaily, slog.Default())
+	}
 	if !replacementArgs(os.Args[1:]) || !foreground() {
 		return errClosed
 	}
-	home, err := privateHome()
+	home, err := privateHome(marker)
 	if err != nil {
 		return errClosed
 	}
@@ -235,6 +246,9 @@ running:
 				break running
 			}
 			app.poll()
+			if server == nil && app.status().State != "running" {
+				break running
+			}
 		}
 	}
 	app.stop()
@@ -244,7 +258,9 @@ running:
 	defer cancel()
 	finished := make(chan error, 1)
 	go func() {
-		_ = server.Close()
+		if server != nil {
+			_ = server.Close()
+		}
 		app.workers.Wait()
 		v := app.status()
 		if drain.Err() != nil {

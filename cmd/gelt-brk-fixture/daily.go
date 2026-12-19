@@ -11,11 +11,13 @@ import (
 	"math/big"
 	"regexp"
 	"time"
+
+	"gelt/internal/brk150"
 )
 
 const (
 	day        = 24 * time.Hour
-	priorCount = 150
+	priorCount = brk150.Count
 	missing    = "NO_DECISION"
 	cash       = "CASH"
 	breakout   = "LONG"
@@ -170,12 +172,11 @@ func qualify(in evidence) receipt {
 	if !ok || len(signal) != 1 || !in.Freeze.UTC.Before(signal[0].Observed) {
 		return reject
 	}
-	high := prior[0].Close
-	for _, b := range prior[1:] {
-		if positive(b.Close).Cmp(positive(high)) > 0 {
-			high = b.Close
-		}
+	closes := make([]string, len(prior))
+	for i, b := range prior {
+		closes[i] = b.Close
 	}
+	high := brk150.Maximum(closes)
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return reject
@@ -187,10 +188,7 @@ func qualify(in evidence) receipt {
 	r.Observed, r.Validated = s.Observed, r.Chain[len(r.Chain)-1].Validated.UTC
 	r.KnownAt, r.Cutoff = r.Validated, in.Cutoff.UTC
 	r.ETHObserved = in.ETHObserved
-	r.Verdict = cash
-	if positive(s.Close).Cmp(positive(high)) > 0 {
-		r.Verdict = breakout
-	}
+	r.Verdict = brk150.Decision(high, s.Close)
 	return r
 }
 
