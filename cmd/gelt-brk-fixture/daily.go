@@ -124,7 +124,8 @@ func (in evidence) read(c chain, want request, start, limit stamp, r *receipt) (
 	for i, p := range c.Pages {
 		if p.Scope != want || p.Token != token || seen[token] || p.Previous != link || len(p.Rows) == 0 ||
 			(p.Next == "") != (i == len(c.Pages)-1) || !p.Received.follows(prev) || !p.Validated.follows(p.Received) ||
-			!p.Received.follows(in.Anchor) || !p.Validated.follows(in.Anchor) || !limit.follows(p.Validated) {
+			!p.Received.follows(in.Anchor) || !p.Validated.follows(in.Anchor) || !limit.follows(p.Validated) ||
+			!p.Validated.UTC.Before(in.Cutoff.UTC) {
 			return nil, false
 		}
 		seen[token] = true
