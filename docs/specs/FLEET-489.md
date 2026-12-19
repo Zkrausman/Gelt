@@ -27,8 +27,12 @@ GOPROXY=off go build -tags=gelt_openai_costs -o "${OUT:?}/gelt-openai-costs" ./c
 "$OUT/gelt-openai-costs" --help
 ```
 
-Only the owner with separate read authorization and an existing eligible
-admin key should run the following in a private trusted Bash terminal.
+Only the owner with separate read authorization may run this procedure.
+First verify that the existing [organization Admin API key](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)
+is scoped to **Usage API Read only** for the intended organization.
+Never use a broader credential. If that scope is unavailable or uncertain,
+stop. The owner verifies permissions. The CLI checks syntax only, and
+the prefix cannot establish scope. Use a private trusted Bash terminal.
 Disable terminal recording and shell tracing. Do not paste a key into
 chat, a command, a file or an environment variable. No key creation or
 permission changes are part of this procedure. The isolated Python prompt
