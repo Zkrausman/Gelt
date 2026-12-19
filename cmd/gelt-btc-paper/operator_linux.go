@@ -24,6 +24,7 @@ const (
 // binding. Only the offline tests supply one. The native handoff is the
 // qualified pair of windows, never a caller-provided LONG assertion.
 type paperOperator struct {
+	zero                                           *terminalZero
 	root                                           *os.File
 	approval, release, priorApproval, priorRelease string
 	api                                            paperAPI
@@ -109,11 +110,10 @@ func sessionEntry(args []string, op *paperOperator, out io.Writer) error {
 		if err != nil {
 			return errHold
 		}
-		for _, j := range []store{prior, current} {
-			if !noExecution(j) {
-				return errHold
-			}
+		if !noExecution(current) || (op.zero == nil && !noExecution(prior)) {
+			return errHold
 		}
+		s.zero = op.zero
 	}
 	result, err := s.advance(ctx, d)
 	if err != nil {

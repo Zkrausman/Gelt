@@ -42,6 +42,7 @@ func (d dailyInput) gate(m plan, prior store, pin, release string) (breakoutGate
 }
 
 type paperSession struct {
+	zero                         *terminalZero
 	current                      runner
 	approval                     string
 	previous                     store
@@ -85,11 +86,12 @@ func (s paperSession) advance(ctx context.Context, d dailyInput) (receipt, error
 	if err != nil {
 		return held, errHold
 	}
+	g.zero = s.zero
 	bounded, err := r.forBreakout(m, g)
 	if err != nil {
 		return held, errHold
 	}
-	out, err := bounded.submit(ctx, m)
+	out, err := bounded.submitChecked(ctx, m, &g)
 	if err != nil {
 		return held, err
 	}

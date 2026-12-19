@@ -51,7 +51,7 @@ func replaySession(t *testing.T) (paperSession, dailyInput, *fixture, *fixture) 
 	d := dailyInput{window(g.seedEnd, g.seedAt, g.priorCloses), window(g.signalEnd, g.knownAt, []string{g.close}), g.seedAt, g.knownAt}
 	r := f.runner()
 	r.api.rt = &replayHTTP{f: f}
-	return paperSession{r, m.approval(), g.prior, g.priorPin, g.priorRelease}, d, f, old
+	return paperSession{current: r, approval: m.approval(), previous: g.prior, previousPin: g.priorPin, previousRelease: g.priorRelease}, d, f, old
 }
 func reopen(s paperSession, f, old *fixture) paperSession {
 	s.current = f.runner()

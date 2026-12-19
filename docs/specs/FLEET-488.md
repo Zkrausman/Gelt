@@ -249,9 +249,10 @@ read-only and the paper CLI has no successor mode. The guard accepts
 already qualified BTC closes, recomputes strict BRK150 and checks the
 seed and signal sessions, known-at interval and original plan lifetime.
 It requires the previous pinned plan and matching account under the
-original journal lock. Only a stopped predecessor with no intent or
-conflicting broker evidence qualifies. **Any earlier intent blocks**,
-even after a 404, key change or restart. This guard has no release path.
+original journal lock. A stopped, never-dispatched predecessor must
+have no conflicting broker evidence. Earlier intents block after a 404,
+key change or restart. The only exception is the independently reconciled
+zero-fill handoff below.
 
 Before checking the predecessor or handing off, the successor journal
 permanently consumes the first qualified CASH or LONG decision as a digest
@@ -282,7 +283,7 @@ the one-decision guard and the bounded paper runner. The input contract
 requires already qualified native BTC/USD windows. ETH remains outside
 the decision. `headless_linux.go` also records Stop if expiry wins while
 waiting for the decision lock. Workers need independently opened journal
-handles. A predecessor intent still blocks unconditionally.
+handles. Without the handoff below, a predecessor intent blocks.
 
 Recovery uses the original client ID through the existing inspection
 procedure without cancellation. A missing lookup keeps the hold. Only
@@ -316,8 +317,8 @@ argument launches a service or operates the existing one-shot command.
 opens the existing predecessor and successor directories under one pinned
 root with independent handles and no creation or link following. Stop
 needs only the successor. Admission requires the pinned plan and release,
-qualified native windows and a clean journal pair. Broker, cancellation,
-conflict, observation or activity records veto a new grant. The existing
+qualified native windows and a clean journal pair. Existing trading records veto a new
+grant except for the verified predecessor history described below. The existing
 session remains the sole decision and intent writer. Only status and hold
 are returned. On restart an intent takes the original-ID inspection path
 without requiring another daily read or the predecessor directory.
@@ -333,4 +334,38 @@ source, account, journal or activation was used or approved by these tests.
 
 ```sh
 go test -race -p 2 -tags gelt_btc_paper -run TestOperator ./cmd/gelt-btc-paper
+```
+
+## FLEET-488 stopped predecessor with terminal zero fills
+
+In `cmd/gelt-btc-paper/predecessor_linux.go`, an independent injected
+inspection uses the existing original-client-ID rollback path with no
+cancel target. It requires an already stopped matching intent. Only a
+confirmed canceled, expired or rejected order with zero fills, no open
+orders, no activities, fees or positions and unchanged cash can produce
+a private in-memory handoff. It binds the journal identity, both plan
+approvals, original client and broker IDs and terminal status. The plans
+bind account, release and economics. A new process must inspect again if
+the successor has no intent. No flag, support message, serialized receipt,
+404 or cancellation response can supply this result.
+
+The inspection may append observations through the existing journal
+protocol. The successor never changes the predecessor. The original
+intent and Stop remain permanent. `operator_linux.go` and `session_linux.go`
+pass the typed evidence to `headless_linux.go`. The one-decision gate and
+the final local grant in `runner_linux.go` recheck the original records.
+The final grant locks the predecessor before the successor and releases
+both before transport. A later conflict or execution vetoes dispatch.
+Neither the standalone command nor the observer gains a new runtime mode.
+
+`predecessor_linux_test.go` uses the disposable session and paper fixtures
+in `session_linux_test.go` and `paper_linux_test.go`. Through-entry tests passed
+for all three zero-fill terminal states, one simulated POST, lost-ack
+recovery by original ID, prior 404, cancellation pending, fills, cash or
+position mismatch, wrong identity, late conflicts, Stop and expiry.
+These synthetic receipts provide no evidence about an actual account.
+The outstanding real intent remains unresolved.
+
+```sh
+go test -race -p 2 -tags gelt_btc_paper -run 'TestPrior(ZeroEntry|Refusal)' ./cmd/gelt-btc-paper
 ```

@@ -24,6 +24,7 @@ const (
 )
 
 type fixture struct {
+	brokerID                                                                                            string
 	intentDir                                                                                           string
 	activityStart                                                                                       string
 	t                                                                                                   *testing.T
@@ -170,6 +171,9 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 func (f *fixture) order() string {
 	id := orderID
+	if f.brokerID != "" {
+		id = f.brokerID
+	}
 	if f.wrongID {
 		id = accountID
 	}
