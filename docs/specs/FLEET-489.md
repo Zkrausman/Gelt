@@ -73,13 +73,15 @@ headers, raw errors or response bodies belong in a report.
   response headers, 1 MiB per body and 4 MiB total. Cursor values must
   be fresh and contain 1 to 2048 visible ASCII characters.
 - `report.go` requires explicit page, bucket and result objects with
-  unique known fields. UTC daily buckets must increase without overlap,
+  unique keys for the fields used by the report. UTC daily buckets must
+  increase without overlap,
   with the current day clipped to end. Missing dates are allowed. Each
-  bucket accepts zero or one ungrouped total with null project and line
-  item and no non-null breakdown fields. Unexpected schemas fail closed.
+  bucket accepts zero or one result for the ungrouped query. Unused
+  metadata at every level, including repeated display fields, organization
+  labels, quantities and list amounts, is ignored and excluded from output.
+  Unix seconds and numeric USD amounts govern.
   Signed numeric USD amounts use exact rationals, up to 64 bytes per
-  JSON number and two exponent digits. Optional nullable list amounts
-  are checked when present and excluded from all totals and output.
+  JSON number and two exponent digits.
   The receipt gives the sampled window, full page receipt times in UTC,
   counts, currency and exact decimal string `reported_cost`. It always
   flags provider-only reporting, unknown coverage, disabled trading and
@@ -90,11 +92,13 @@ headers, raw errors or response bodies belong in a report.
 `main_test.go` injects a transport and clock at the CLI entry point.
 `.github/workflows/ci.yml` adds only the tagged offline race test.
 Run `go test -p 2 -race -tags=gelt_openai_costs ./cmd/gelt-openai-costs`.
-Local ordinary and race tests passed (52 named tests and subtests),
+Local ordinary and race tests passed (53 named tests and subtests),
 including midnight pagination, negative and exponent adjustments, empty
 coverage, malformed JSON, cursor cycles, interval conflicts, redirects,
 status failures, timeout and partial results. Tagged vet, lint and build
 passed. The compiled help path returned 0. Missing arguments, empty and
 malformed input and non-pipe input returned 2 in a network-isolated
 fixture. No real credential, API response or usage balance was verified.
+The synthetic metadata regression reproduced a rejected HTTP 200 before
+the compatibility change and passed afterward with the same exact amount.
 Independent review and CI are recorded separately.

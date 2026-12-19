@@ -149,20 +149,20 @@ func TestMalformed(t *testing.T) {
 		"oversize":     page("", strings.Repeat("z", 2049)),
 		"wrong-next":   replace(`"next_page":null`, `"next_page":"x"`),
 		"true-null":    replace("false", "true"),
-		"unknown":      replace(`"object":"page"`, `"object":"page","error":null`),
+		"error":        `{"error":{"message":"SYNTHETIC_PRIVATE_MARKER"}}`,
 		"wrong-object": replace(`"bucket"`, `"page"`),
 		"duplicate":    replace(`"value":12.5`, `"value":12.5,"v\u0061lue":12.5`),
 		"dup-page":     replace(`"has_more":false`, `"has_more":true,"has_more":false`),
 		"trailing":     valid + "{}",
 		"partial":      valid[:len(valid)-1],
 		"currency":     replace("usd", "eur"),
-		"list":         replace(`"list_amount":null`, `"list_amount":{"currency":"eur","value":1}`),
+		"dup-currency": replace(`"currency":"usd"`, `"currency":"usd","currency":"usd"`),
 		"bool-value":   replace("12.5", "true"),
 		"null-value":   replace("12.5", "null"),
 		"string":       replace("12.5", `"12.5"`),
 		"huge":         replace("12.5", "1e999999"),
 		"long":         replace("12.5", strings.Repeat("9", 90)),
-		"group":        replace(`"project_id":null`, `"project_id":"`+private+`"`),
+		"no-amount":    replace(`"amount":`, `"other":`),
 		"array-null":   page("null", ""),
 		"rows-null":    `{"object":"page","data":null,"has_more":false,"next_page":null}`,
 		"early":        page(bucket(0, "1"), ""),
@@ -276,5 +276,25 @@ func TestTimeAndCancellation(t *testing.T) {
 	})
 	if _, ok := fetch(context.Background(), rt, func() time.Time { return now }, fixtureKey); ok {
 		t.Fatal("reversed clock")
+	}
+}
+
+func TestAdditionalReportMetadata(t *testing.T) {
+	// Entirely synthetic. Neither the labels nor the ISO display fields
+	// participate in accounting, pagination or the sanitized receipt.
+	body := `{"object":"page","display_label":"SYNTHETIC_PRIVATE_MARKER",
+ "error":null,"extra":1,"extra":2,"notes":{"future":[true,null]},
+ "has_more":false,"next_page":null,"data":[{
+ "object":"bucket","start_time":1796083200,"end_time":1796169600,
+ "start_time_iso":"2026-12-01T00:00:00Z","end_time_iso":"2026-12-02T00:00:00Z",
+ "results":[{"object":"organization.costs.result",
+ "organization_id":"SYNTHETIC_PRIVATE_MARKER","organization_name":"SYNTHETIC_PRIVATE_MARKER",
+ "project_id":null,"line_item":null,"project_name":null,"user_email":null,
+ "quantity":0,"model_family":"SYNTHETIC_PRIVATE_MARKER",
+ "list_amount":{"future_shape":[{"value":false}]},"unused":null,"unused":1,
+ "amount":{"currency":"usd","value":12.375,"future":"SYNTHETIC_PRIVATE_MARKER","future":0}}]}]}`
+	got := collect(t, func(r *http.Request) (*http.Response, error) { return response(r, body), nil }, 0)
+	if got.Cost != "12.375" || got.Buckets != 1 || got.Pages != 1 {
+		t.Fatal("unexpected report")
 	}
 }
