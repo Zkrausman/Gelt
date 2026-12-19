@@ -306,8 +306,7 @@ same pins, substituting the installed binary path and `/etc/systemd/system`
 for the source binary and unit directory. Require identical receipts.
 Verify the operator binary separately at source and destination with
 profile `crypto-observer-operator` and its own reviewed binary digest.
-Check
-for overrides and pending starts before reload. In a trusted operator
+Check for overrides and pending starts before reload. In a trusted operator
 session run each command separately, stopping on failure.
 
 ```sh

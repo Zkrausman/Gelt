@@ -80,7 +80,7 @@ after inspection. These hashes identify only those local builds.
 Run `python3 -B scripts/test_gelt_verify_build.py -v` for the isolated
 regression. It builds disposable clean, dirty and unstamped binaries,
 checks a clean file without execute permission, and covers a wrong SHA,
-a shortened SHA, unusable inputs and replacement during inspection.
+a shortened SHA and unusable inputs. Run `go test ./cmd/gelt-verify-build -run TestReplacementBeforeReceipt` for replacement during inspection.
 
 ## Local review and completion
 

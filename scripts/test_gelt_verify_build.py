@@ -140,8 +140,13 @@ class VerifyBuild(unittest.TestCase):
         self.assertIn(stamp, clean)
         optional = re.search(rb"build\t-ldflags=[^\n]+", clean).group()
         duplicate = b"build\tvcs=git\n" + b"build\tx="
+        # Go accepts a one-digit hour. Keep the record size by extending an optional key.
+        short_hour = re.sub(rb"(build\tvcs.time=\d+-\d+-\d+T)\d\d:", rb"\g<1>1:", clean)
+        short_hour = short_hour.replace(optional, optional.replace(b"-ldflags=", b"-ldflagsx="))
+        self.assertEqual(len(short_hour), len(clean))
         bad = self.root / "bad"
         for name, data in (
+            ("short-hour", short_hour),
             ("nested", clean.replace(stamp, b"build\tvcs.revision=" + b"1"*40)),
             ("wrong-key", clean.replace(stamp, stamp.replace(b"revision", b"revisioN"))),
             ("malformed", clean.replace(stamp, stamp.replace(b"=", b"!"))),

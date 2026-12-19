@@ -102,8 +102,9 @@ func metadata(data []byte, rev, tool, profile string) bool {
 	if profile == "ai-stage1-prepare" {
 		tags = "gelt_stage1_offline_prepare"
 	}
-	_, err = time.Parse(time.RFC3339, settings["vcs.time"])
-	return err == nil && settings["vcs"] == "git" && settings["vcs.revision"] == rev &&
+	stamp, err := time.Parse(time.RFC3339, settings["vcs.time"])
+	return err == nil && stamp.UTC().Format(time.RFC3339) == settings["vcs.time"] &&
+		settings["vcs"] == "git" && settings["vcs.revision"] == rev &&
 		settings["vcs.modified"] == "false" && settings["GOOS"] == "linux" && settings["GOARCH"] == "amd64" &&
 		settings["-compiler"] == "gc" && settings["-tags"] == tags && canonical(data, *info)
 }
