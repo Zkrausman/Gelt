@@ -134,3 +134,21 @@ func TestHeadlessSignalConsumedBeforeIntent(t *testing.T) {
 		t.Fatal("revised signal rearmed")
 	}
 }
+
+func TestHeadlessCashCannotBecomeLong(t *testing.T) {
+	f, m, g, old := successor(t)
+	old.perform("--stop")
+	g.close = "100.00"
+	if attempt(t, f.runner(), m, g) == nil {
+		t.Fatal("tie admitted")
+	}
+	r := f.runner()
+	before := string(r.state.read("breakout"))
+	g.close = "100.01"
+	f.now.UTC = f.now.UTC.Add(time.Second)
+	f.now.Boot += int64(time.Second)
+	g.knownAt = f.now
+	if attempt(t, f.runner(), m, g) == nil || f.posts != 0 || len(before) != 64 || string(r.state.read("breakout")) != before || !r.state.absent("intent") {
+		t.Fatal("revised CASH decision rearmed")
+	}
+}

@@ -43,8 +43,9 @@ func (g breakoutGate) predecessor(account string) error {
 // preflight, intent commit and the final Stop-serialized transport grant.
 // The only caller is the disposable, injected transport test.
 func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
+	decision := brk150.Decision(brk150.Maximum(g.priorCloses), g.close)
 	if !m.valid() || m.Release != r.release || r.now == nil || r.state.dir == nil || r.state.dir == g.prior.dir ||
-		brk150.Decision(brk150.Maximum(g.priorCloses), g.close) != "LONG" {
+		(decision != "CASH" && decision != "LONG") {
 		return runner{}, errHold
 	}
 	end := m.Start.UTC.Truncate(24 * time.Hour).Add(24 * time.Hour)
@@ -52,7 +53,7 @@ func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 	if !g.signalEnd.Equal(end) || !g.seedEnd.Equal(end.Add(-24*time.Hour)) ||
 		m.remaining(g.seedAt) <= 0 || !g.seedAt.UTC.Before(end) ||
 		m.remaining(g.knownAt) <= 0 || g.knownAt.UTC.Before(end.Add(30*time.Second)) || !g.knownAt.UTC.Before(deadline) ||
-		g.knownAt.Boot < g.seedAt.Boot || g.predecessor(m.Account) != nil {
+		g.knownAt.Boot < g.seedAt.Boot {
 		return runner{}, errHold
 	}
 	now := r.now
@@ -78,7 +79,7 @@ func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 			return errHold
 		}
 		return r.state.once("breakout", []byte(digest(body)))
-	}) != nil {
+	}) != nil || decision != "LONG" || g.predecessor(m.Account) != nil || m.remaining(r.now()) <= 0 {
 		return runner{}, errHold
 	}
 	return r, nil

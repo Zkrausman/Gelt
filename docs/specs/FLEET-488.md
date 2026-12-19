@@ -253,7 +253,8 @@ original journal lock. Only a stopped predecessor with no intent or
 conflicting broker evidence qualifies. **Any earlier intent blocks**,
 even after a 404, key change or restart. This guard has no release path.
 
-Before handoff, the successor journal permanently consumes a digest
+Before checking the predecessor or handing off, the successor journal
+permanently consumes the first qualified CASH or LONG decision as a digest
 binding the plan, predecessor, timing and daily inputs. Losing the worker
 before intent commit forfeits the opportunity. The bounded runner rechecks
 time through the existing final grant and preserves Stop and original-ID
