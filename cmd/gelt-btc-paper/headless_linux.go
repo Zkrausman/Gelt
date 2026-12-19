@@ -41,7 +41,7 @@ func (g breakoutGate) predecessor(account string) error {
 
 // Restrict a copy so the actual runner checks the same deadline at
 // preflight, intent commit and the final Stop-serialized transport grant.
-// The only caller is the disposable, injected transport test.
+// The private session accepts an injected offline transport only.
 func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 	decision := brk150.Decision(brk150.Maximum(g.priorCloses), g.close)
 	if !m.valid() || m.Release != r.release || r.now == nil || r.state.dir == nil || r.state.dir == g.prior.dir ||
@@ -75,7 +75,13 @@ func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 	}{m.approval(), g.priorPin, g.seedEnd, g.signalEnd, g.seedAt, g.knownAt, g.priorCloses, g.close})
 	if err != nil || r.state.locked(func() error {
 		if !r.state.absent("stop") || !r.state.absent("intent") || !bytes.Equal(r.state.read("plan"), m.bytes()) ||
-			string(r.state.read("rollback")) != m.approval() || m.remaining(r.now()) <= 0 {
+			string(r.state.read("rollback")) != m.approval() {
+			return errHold
+		}
+		// Expiry can occur while waiting for the writer lock. Latch it
+		// before a later invocation could supply a younger clock.
+		if m.remaining(r.now()) <= 0 {
+			_ = r.state.once("stop", []byte("stop"))
 			return errHold
 		}
 		return r.state.once("breakout", []byte(digest(body)))
