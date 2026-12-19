@@ -13,6 +13,7 @@ import (
 // Internal only. No CLI path constructs a successor store or imports
 // observations. Inputs must come from a qualified BTC daily collector.
 type breakoutGate struct {
+	zero                   *terminalZero
 	prior                  store
 	priorPin, priorRelease string
 	seedEnd, signalEnd     time.Time
@@ -21,19 +22,26 @@ type breakoutGate struct {
 	close                  string
 }
 
-// Only a permanently stopped, never-dispatched predecessor can qualify.
-// The original lock serializes this proof with the old intent commit.
-// A missing lookup, changed credentials, or a terminal-looking observation
-// cannot authorize a successor. No reconciliation exception exists here.
-func (g breakoutGate) predecessor(account string) error {
+// Serialize the final local grant with contradictory observations. The
+// predecessor lock is always outermost and never held during transport.
+func (g breakoutGate) predecessor(next plan, grant func() error) error {
 	if g.prior.dir == nil {
 		return errHold
 	}
 	return g.prior.locked(func() error {
 		old, err := g.prior.load(g.priorPin, g.priorRelease)
-		if err != nil || old.Account != account || !bytes.Equal(g.prior.read("stop"), []byte("stop")) ||
-			!g.prior.absent("intent") || !g.prior.absent("conflict") || !g.prior.absent("broker") || !g.prior.absent("observation-0000") {
+		if err != nil || old.Account != next.Account || !bytes.Equal(g.prior.read("stop"), []byte("stop")) || !g.prior.absent("conflict") {
 			return errHold
+		}
+		if g.zero != nil {
+			if !g.zero.matches(g.prior, old, next) {
+				return errHold
+			}
+		} else if !g.prior.absent("intent") || !g.prior.absent("broker") || !g.prior.absent("observation-0000") {
+			return errHold
+		}
+		if grant != nil {
+			return grant()
 		}
 		return nil
 	})
@@ -85,7 +93,7 @@ func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 			return errHold
 		}
 		return r.state.once("breakout", []byte(digest(body)))
-	}) != nil || decision != "LONG" || g.predecessor(m.Account) != nil || m.remaining(r.now()) <= 0 {
+	}) != nil || decision != "LONG" || g.predecessor(m, nil) != nil || m.remaining(r.now()) <= 0 {
 		return runner{}, errHold
 	}
 	return r, nil

@@ -42,18 +42,28 @@ func (r runner) prepare(ctx context.Context, m plan) (receipt, error) {
 
 // Serialize the final grant with Stop, never the transport itself.
 type admission struct {
-	r runner
-	m plan
+	gate *breakoutGate
+	r    runner
+	m    plan
 }
 
 func (a admission) RoundTrip(req *http.Request) (*http.Response, error) {
 	s := a.r.state
-	if s.locked(func() error {
-		if !s.absent("stop") || !bytes.Equal(s.read("intent"), a.m.intent()) || req.Context().Err() != nil || a.m.remaining(a.r.now()) <= 0 {
-			return errHold
-		}
-		return nil
-	}) != nil {
+	grant := func() error {
+		return s.locked(func() error {
+			if !s.absent("stop") || !bytes.Equal(s.read("intent"), a.m.intent()) || req.Context().Err() != nil || a.m.remaining(a.r.now()) <= 0 {
+				return errHold
+			}
+			return nil
+		})
+	}
+	var err error
+	if a.gate == nil {
+		err = grant()
+	} else {
+		err = a.gate.predecessor(a.m, grant)
+	}
+	if err != nil {
 		return nil, errBeforePost
 	}
 	return a.r.api.rt.RoundTrip(req)
@@ -62,6 +72,10 @@ func (a admission) RoundTrip(req *http.Request) (*http.Response, error) {
 // Commit the only intent before attempting the POST. Lost acknowledgement,
 // process death and timeout all require original-ID reconciliation.
 func (r runner) submit(ctx context.Context, m plan) (receipt, error) {
+	return r.submitChecked(ctx, m, nil)
+}
+
+func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (receipt, error) {
 	s := r.state
 	if !s.absent("intent") || !s.absent("stop") {
 		return receipt{}, errHold
@@ -93,7 +107,7 @@ func (r runner) submit(ctx context.Context, m plan) (receipt, error) {
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
 	api := r.api
-	api.rt = admission{r, m}
+	api.rt = admission{r: r, m: m, gate: gate}
 	raw, err := api.request(ctx, http.MethodPost, "orders", nil, m.payload())
 	if err != nil {
 		return receipt{}, err
