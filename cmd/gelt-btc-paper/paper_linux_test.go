@@ -24,6 +24,7 @@ const (
 )
 
 type fixture struct {
+	intentDir                                                                                           string
 	activityStart                                                                                       string
 	t                                                                                                   *testing.T
 	mu                                                                                                  sync.Mutex
@@ -113,8 +114,17 @@ func (f *fixture) RoundTrip(r *http.Request) (*http.Response, error) {
 		if e != nil || json.Unmarshal(raw, &w) != nil || w != (wire{"BTC/USD", "1.00", "buy", "limit", "gtc", "100", w.Client}) || len(w.Client) != 44 || r.URL.RawQuery != "" {
 			f.t.Error("order")
 		}
-		// #nosec G703 -- test-owned temporary directory, constant child components.
-		data, e := os.ReadFile(filepath.Join(f.home, ".gelt-btc-paper-once", "intent"))
+		dir := f.intentDir
+		if dir == "" {
+			dir = filepath.Join(f.home, ".gelt-btc-paper-once")
+		}
+		root, e := os.OpenRoot(dir)
+		if e != nil {
+			f.t.Error("missing journal")
+			return nil, errHold
+		}
+		defer func() { _ = root.Close() }()
+		data, e := root.ReadFile("intent")
 		if e != nil || !strings.HasSuffix(string(data), "\n101\n"+w.Client+"\n"+string(raw)) {
 			f.t.Error("no durable reservation before POST")
 		}

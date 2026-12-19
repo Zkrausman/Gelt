@@ -304,3 +304,33 @@ decision, expiry, Stop during preflight and terminal zero and partial fills.
 ```sh
 go test -race -p 2 -tags gelt_btc_paper -run TestPaperSession ./cmd/gelt-btc-paper
 ```
+
+## FLEET-467 operator entry under offline injection
+
+In `cmd/gelt-btc-paper/main_linux.go`, the reserved arguments
+`--headless-paper` and `--headless-paper-stop` refuse before owner lookup,
+stdin or credentials. The binary supplies no operator binding. Neither
+argument launches a service or operates the existing one-shot command.
+
+`operator_linux.go` accepts a private binding only in injected tests. It
+opens the existing predecessor and successor directories under one pinned
+root with independent handles and no creation or link following. Stop
+needs only the successor. Admission requires the pinned plan and release,
+qualified native windows and a clean journal pair. Broker, cancellation,
+conflict, observation or activity records veto a new grant. The existing
+session remains the sole decision and intent writer. Only status and hold
+are returned. On restart an intent takes the original-ID inspection path
+without requiring another daily read or the predecessor directory.
+No pasted verdict, endpoint, journal path or override flag is accepted.
+
+`operator_linux_test.go` exercises the entry with disposable journals and
+the fixed-origin fake. `paper_linux_test.go` checks the durable successor
+intent at simulated POST. Focused race tests passed for missing approval,
+a predecessor 404, orphaned evidence, Stop and 24-hour expiry during
+preflight, benign metadata, partial fills and recovery without resubmission.
+Both reserved arguments exited 1 in the unbound binary. No operational
+source, account, journal or activation was used or approved by these tests.
+
+```sh
+go test -race -p 2 -tags gelt_btc_paper -run TestOperator ./cmd/gelt-btc-paper
+```
