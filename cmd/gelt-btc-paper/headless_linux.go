@@ -1,0 +1,86 @@
+//go:build gelt_btc_paper
+
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"time"
+
+	"gelt/internal/brk150"
+)
+
+// Internal only. No CLI path constructs a successor store or imports
+// observations. Inputs must come from a qualified BTC daily collector.
+type breakoutGate struct {
+	prior                  store
+	priorPin, priorRelease string
+	seedEnd, signalEnd     time.Time
+	seedAt, knownAt        instant
+	priorCloses            []string
+	close                  string
+}
+
+// Only a permanently stopped, never-dispatched predecessor can qualify.
+// The original lock serializes this proof with the old intent commit.
+// A missing lookup, changed credentials, or a terminal-looking observation
+// cannot authorize a successor. No reconciliation exception exists here.
+func (g breakoutGate) predecessor(account string) error {
+	if g.prior.dir == nil {
+		return errHold
+	}
+	return g.prior.locked(func() error {
+		old, err := g.prior.load(g.priorPin, g.priorRelease)
+		if err != nil || old.Account != account || !bytes.Equal(g.prior.read("stop"), []byte("stop")) ||
+			!g.prior.absent("intent") || !g.prior.absent("conflict") || !g.prior.absent("broker") || !g.prior.absent("observation-0000") {
+			return errHold
+		}
+		return nil
+	})
+}
+
+// Restrict a copy so the actual runner checks the same deadline at
+// preflight, intent commit and the final Stop-serialized transport grant.
+// The only caller is the disposable, injected transport test.
+func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
+	decision := brk150.Decision(brk150.Maximum(g.priorCloses), g.close)
+	if !m.valid() || m.Release != r.release || r.now == nil || r.state.dir == nil || r.state.dir == g.prior.dir ||
+		(decision != "CASH" && decision != "LONG") {
+		return runner{}, errHold
+	}
+	end := m.Start.UTC.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	deadline := end.Add(120 * time.Second)
+	if !g.signalEnd.Equal(end) || !g.seedEnd.Equal(end.Add(-24*time.Hour)) ||
+		m.remaining(g.seedAt) <= 0 || !g.seedAt.UTC.Before(end) ||
+		m.remaining(g.knownAt) <= 0 || g.knownAt.UTC.Before(end.Add(30*time.Second)) || !g.knownAt.UTC.Before(deadline) ||
+		g.knownAt.Boot < g.seedAt.Boot {
+		return runner{}, errHold
+	}
+	now := r.now
+	r.now = func() instant {
+		at := now()
+		if at.UTC.Before(g.knownAt.UTC) || at.Boot < g.knownAt.Boot || !at.UTC.Before(deadline) || time.Duration(at.Boot-g.knownAt.Boot) >= deadline.Sub(g.knownAt.UTC) {
+			return instant{}
+		}
+		return at
+	}
+	// Burn the signal before handing off. Death between this commit and
+	// intent creation loses the opportunity. A revision cannot re-arm it.
+	body, err := json.Marshal(struct {
+		Approval, Predecessor string
+		SeedEnd, SignalEnd    time.Time
+		SeedAt, KnownAt       instant
+		Prior                 []string
+		Close                 string
+	}{m.approval(), g.priorPin, g.seedEnd, g.signalEnd, g.seedAt, g.knownAt, g.priorCloses, g.close})
+	if err != nil || r.state.locked(func() error {
+		if !r.state.absent("stop") || !r.state.absent("intent") || !bytes.Equal(r.state.read("plan"), m.bytes()) ||
+			string(r.state.read("rollback")) != m.approval() || m.remaining(r.now()) <= 0 {
+			return errHold
+		}
+		return r.state.once("breakout", []byte(digest(body)))
+	}) != nil || decision != "LONG" || g.predecessor(m.Account) != nil || m.remaining(r.now()) <= 0 {
+		return runner{}, errHold
+	}
+	return r, nil
+}
