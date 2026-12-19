@@ -80,6 +80,9 @@ func (r runner) execute(ctx context.Context, args []string) (receipt, error) {
 }
 
 func entry(args []string) error {
+	if len(args) == 1 && args[0] == "--manual-ui" {
+		return serveManual()
+	}
 	if len(args) > 0 && (args[0] == sessionCommand || args[0] == sessionStop) {
 		// No operational binding in this release.
 		return sessionEntry(args, nil, os.Stdout)

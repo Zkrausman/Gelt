@@ -72,7 +72,11 @@ func (m plan) remaining(now instant) time.Duration {
 type store struct{ dir *os.File }
 
 func openStore(home string) (store, error) {
-	path := filepath.Join(home, ".gelt-btc-paper-once")
+	return openPrivateDir(filepath.Join(home, ".gelt-btc-paper-once"))
+}
+
+func openPrivateDir(path string) (store, error) {
+	home := filepath.Dir(path)
 	if err := os.Mkdir(path, 0700); err != nil && !os.IsExist(err) {
 		return store{}, errHold
 	}
