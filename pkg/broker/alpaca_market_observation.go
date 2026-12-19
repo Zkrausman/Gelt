@@ -301,6 +301,10 @@ type observationReader struct {
 }
 
 func (r observationReader) pages(ctx context.Context, started time.Time, endpoint string, query url.Values, collect func(map[string]any, int) (int, error)) (MarketRead, error) {
+	return r.walkPages(ctx, started, endpoint, query, true, collect)
+}
+
+func (r observationReader) walkPages(ctx context.Context, started time.Time, endpoint string, query url.Values, exactEnvelope bool, collect func(map[string]any, int) (int, error)) (MarketRead, error) {
 	ctx, cancel := context.WithTimeout(ctx, marketReadTimeout)
 	defer cancel()
 	read := MarketRead{Started: started}
@@ -318,7 +322,7 @@ func (r observationReader) pages(ctx context.Context, started time.Time, endpoin
 		previous = received
 		obj, err := decodeOptionsObject(body)
 		token, present := obj["next_page_token"]
-		if err != nil || !present || len(obj) != 2 {
+		if err != nil || !present || (exactEnvelope && len(obj) != 2) {
 			return MarketRead{}, ErrOptionsReadResponse
 		}
 		n, err := collect(obj, page)

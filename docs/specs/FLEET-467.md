@@ -1,6 +1,6 @@
 ---
 type: Specification
-title: FLEET-467 offline BTC daily and liability fixtures
+title: FLEET-467 headless BTC observation and offline liability fixtures
 status: offline-candidate
 execution_enabled: false
 ---
@@ -148,3 +148,97 @@ No liquidation or flattening override exists. The cold restart regression
 in `scope_test.go` retains four filled units, releases six, settles model
 usage and refuses a distinct next-day buy before any new journal event.
 Its zero-fill control admits the next reservation.
+
+## Headless BRK150 observation on Linux
+
+The separate opt-in `gelt-attended --headless-brk150` path runs one
+24-hour, public-data-only session. No browser, port, controlling terminal,
+broker credential, model client or inference is involved. LONG and CASH
+are logged observations only. The command has no account, submit, cancel
+or restart authority. It cannot establish paper lifecycle readiness.
+No flag supplies a custom endpoint, state directory or credential.
+
+### Operator procedure after exact review, CI and launch authorization
+
+Build `go build -o gelt-attended ./cmd/gelt-attended` from the approved
+clean checkout. Verify the release and absolute binary path. Use the
+non-root owner's systemd user manager with an existing persistent home.
+The following is an operator example for a separately approved start.
+The clock starts at successful one-use claim. There is no scheduled job.
+
+```sh
+systemd-run --user --unit=gelt-brk150 --property=Restart=no --property=TimeoutStopSec=8s --property=RuntimeMaxSec=86415s /usr/bin/env -i "$PWD/gelt-attended" --headless-brk150
+journalctl --user -u gelt-brk150 -o cat
+systemctl --user stop gelt-brk150
+```
+
+The last line is manual Stop. SIGTERM, SIGINT and SIGHUP stop the run.
+Use a private journal and check the final JSON result. Only the application's
+`expired` event with a successful exit confirms normal expiry. The supervisor
+timeout is a drain backstop. A killed process, lost user manager or missing
+summary leaves the outcome unconfirmed. Disconnecting a terminal does not
+stop a user service. Full logout may stop the user manager unless it already
+survives logout. Reboot ends this transient run. Neither automatically
+restarts this process. Do not enable linger or change service policy as
+part of this procedure.
+
+The command permanently consumes `.gelt-fleet-467-headless-1-used` in the
+OS owner home before reads. Concurrent and later invocations fail closed.
+Never delete or relocate the marker. Existing attended markers and paper
+state are separate. Do not run the command for a credential check.
+
+### Evidence and limits
+
+For a Sunday 2026-12-20 17:00 UTC start, the first prospective daily
+close ends Monday 2026-12-21 00:00 UTC. The observer checks completed
+BTC/USD and ETH/USD five-minute pairs, normally from slot +30s. It freezes
+150 immediately preceding completed BTC/USD UTC day closes before that
+midnight. Seed gaps allow another seed request on the next scheduled
+pair. Only the midnight slot can request that day's signal after close.
+Signal validation must finish strictly before +120s and within the existing
+25s collection budget. No late replacement, resampling or gap filling.
+A missing pair or failed daily read logs a gap and skips the slot. ETH is
+observation-only. An expired, stopped or unhealthy session cannot commit
+new evidence. The 24-hour limit uses both UTC and boot elapsed time.
+
+The public Alpaca US crypto bars route uses native 1Day requests with
+ascending, contiguous UTC starts, an exclusive end and bounded pagination.
+Only the requested BTC closes enter the comparison. The logged evidence
+includes page completion times, final local validation time, a digest of
+the typed window, the seed maximum and the signal close. Only a strict
+breakout gives LONG. The daily contract is prospective and assumes
+completed UTC intervals. It does not prove provider finality, later
+revision behavior or that a historical price was known earlier.
+
+The old uncertain FLEET-488 intent remains a separate blocker for **all**
+order admission on its account. Neither a different key, an empty account
+snapshot nor a read-only session clears that hold. Independently reconcile
+the original client ID, order, executions, fees, cash, positions and open
+orders under the reviewed paper procedure before considering admission.
+Do not route signals into the one-shot tool. A future reviewed broker
+adapter must bind only https://paper-api.alpaca.markets, authenticate the
+approved paper account and serialize durable reservations and duplicate
+checks with Stop and expiry. Its existing owner-only input must be read
+as bounded inert literals for APCA_API_KEY_ID and APCA_API_SECRET_KEY
+only, rejecting duplicate or missing fields, links and unsafe permissions.
+Never source it, discover alternate credentials, log values or accept a
+URL override. This command never opens that file.
+
+### Implementation and offline verification
+
+- `cmd/gelt-attended/main_linux.go`, `session_linux.go` and
+  `headless_linux.go` reuse the one-use claim, worker, gap accounting,
+  time checks and bounded supervisor drain.
+- `pkg/broker/alpaca_btc_daily.go` reuses guarded anonymous GETs and
+  the pagination and full-body timing in `alpaca_market_observation.go`.
+  Earlier readers retain their exact envelope rules.
+- `internal/brk150/close.go` shares exact rational comparison with
+  `cmd/gelt-brk-fixture/daily.go`. No synthetic feed becomes operational.
+- `headless_linux_test.go` and `alpaca_btc_daily_test.go` exercise
+  scheduled restart refusal, gap recovery, strict ties, cutoff, Stop
+  during collection, a simulated full day, pagination and invalid data.
+  Run `go test -p 2 -race ./cmd/gelt-attended ./cmd/gelt-brk-fixture ./pkg/broker`.
+  A compiled CLI check without a terminal in a disposable home and isolated
+  network namespace verified concurrent refusal, Stop exit 0, restart and
+  extra-argument refusal. No real feed, logout, reboot, paper interaction
+  or systemd activation was tested.

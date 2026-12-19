@@ -64,6 +64,7 @@ func publicBars(ctx context.Context, g broker.CryptoShadowGuard, symbol string) 
 }
 
 type session struct {
+	daily           *dailyRun
 	mu              sync.Mutex
 	workers         sync.WaitGroup
 	logger          *slog.Logger
@@ -99,6 +100,9 @@ func (s *session) stop() {
 }
 func (s *session) updateLocked() instant {
 	t := s.now()
+	if s.daily != nil && s.daily.ctx.Err() != nil {
+		s.haltLocked("stopped")
+	}
 	s.v.Now = t.wall
 	if t.wall.IsZero() || t.boot <= 0 {
 		s.haltLocked("clock fault")
@@ -272,6 +276,23 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 		symbol = "ETH/USD"
 		reason = read(symbol, &p.ETH)
 	}
+	var evidence *dailyEvidence
+	if reason == "" && s.daily != nil {
+		guard := broker.CryptoShadowGuard{Now: func() time.Time { return checkedNow().wall }, Check: func() error {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			now := s.updateLocked()
+			if !s.allowedLocked(now, slot) || timedOut(now) || !now.wall.Before(slot.Add(ageLimit)) {
+				return errClosed
+			}
+			s.v.GETs++
+			return nil
+		}}
+		evidence, reason = s.daily.collect(ctx, guard, slot, previous)
+		if reason != "" {
+			symbol = "BTC/USD"
+		}
+	}
 	s.mu.Lock()
 	t := s.updateLocked()
 	s.v.Busy = false
@@ -291,6 +312,12 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 			reason = "invalid"
 		}
 	}
+	if reason == "" && evidence != nil {
+		if !s.daily.accept(evidence, slot, t.wall) {
+			reason = "daily cutoff"
+			symbol = "BTC/USD"
+		}
+	}
 	if reason != "" {
 		v := s.gapLocked(slot, symbol, reason)
 		s.mu.Unlock()
@@ -304,6 +331,9 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 	v := s.v
 	s.mu.Unlock()
 	if s.logger != nil {
+		if evidence != nil {
+			s.logger.Info("BRK150", "evidence", evidence, "orders_enabled", false, "model_enabled", false, "eth_observation_only", true)
+		}
 		s.logger.Info("pair accepted", "slot", slot, "btc_received", p.BTC.Received, "eth_received", p.ETH.Received, "pairs", v.Samples, "get_admissions", v.GETs)
 	}
 }
