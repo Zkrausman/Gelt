@@ -369,3 +369,31 @@ The outstanding real intent remains unresolved.
 ```sh
 go test -race -p 2 -tags gelt_btc_paper -run 'TestPrior(ZeroEntry|Refusal)' ./cmd/gelt-btc-paper
 ```
+
+## Durable diagnostics for future submissions
+
+In `cmd/gelt-btc-paper/runner_linux.go`, only the invocation that durably
+created the intent may write `post-outcome` in the private journal.
+`diagnostic_linux.go` uses the existing exclusive, synced, mode-0600
+writer. The record has a fixed phase, HTTP status when received, and
+only the two status/code pairs specified above. No headers, correlation
+IDs, response text, payloads, credentials or account identifiers are
+copied. A header value cannot establish its own provenance.
+
+The phase is `before_post` after a committed intent but before transport,
+`no_response` on ambiguous transport failure, `http_status` for a non-200
+response, `response_invalid` for invalid response data, `response_binding`
+for failed order validation or binding, or `response_bound` after the
+response binds to the requested order. None establishes settlement.
+A failed record write returns `outcome_unavailable` and leaves the intent
+consumed. Preflight refusals without an intent create no record.
+A crash before persistence can leave no usable record. Never infer
+non-acceptance from absence. Replays and inspections cannot backfill it.
+
+`diagnostic_linux_test.go` checks the exact reopened record for synthetic
+HTTP errors, unknown metadata, timeouts, malformed or unbound success,
+successful binding, post-intent expiry and a forced persistence failure.
+All retained the original intent and prevented a second POST. Private
+loopback HTTP/1 TLS checks matched the serialized order fields on the
+earlier adapter and this revision for simulated 200 and 422 responses.
+No historical failure category was recovered. No retry is authorized.

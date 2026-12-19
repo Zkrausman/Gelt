@@ -42,9 +42,10 @@ func (r runner) prepare(ctx context.Context, m plan) (receipt, error) {
 
 // Serialize the final grant with Stop, never the transport itself.
 type admission struct {
-	gate *breakoutGate
-	r    runner
-	m    plan
+	outcome *postOutcome
+	gate    *breakoutGate
+	r       runner
+	m       plan
 }
 
 func (a admission) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -66,7 +67,13 @@ func (a admission) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, errBeforePost
 	}
-	return a.r.api.rt.RoundTrip(req)
+	a.outcome.Phase = "no_response"
+	res, err := a.r.api.rt.RoundTrip(req)
+	if res != nil && res.StatusCode >= 100 && res.StatusCode <= 599 {
+		a.outcome.HTTPStatus = res.StatusCode
+		a.outcome.Phase = "response_invalid"
+	}
+	return res, err
 }
 
 // Commit the only intent before attempting the POST. Lost acknowledgement,
@@ -75,7 +82,7 @@ func (r runner) submit(ctx context.Context, m plan) (receipt, error) {
 	return r.submitChecked(ctx, m, nil)
 }
 
-func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (receipt, error) {
+func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (result receipt, resultErr error) {
 	s := r.state
 	if !s.absent("intent") || !s.absent("stop") {
 		return receipt{}, errHold
@@ -84,6 +91,15 @@ func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (
 		_ = s.stop()
 		return receipt{}, errHold
 	}
+	// Only the writer of the immutable intent can record this attempt.
+	// A competing caller or restart must never create or replace its outcome.
+	owned := false
+	outcome := postOutcome{Phase: "before_post"}
+	defer func() {
+		if owned && !outcome.persist(s, resultErr) {
+			result, resultErr = receipt{}, errOutcomeUnavailable
+		}
+	}()
 	var remaining time.Duration
 	err := s.locked(func() error {
 		if string(s.read("rollback")) != m.approval() || !s.absent("stop") || !bytes.Equal(s.read("plan"), m.bytes()) || ctx.Err() != nil || m.remaining(r.now()) <= 0 {
@@ -92,6 +108,7 @@ func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (
 		if s.once("intent", m.intent()) != nil {
 			return errHold
 		}
+		owned = true
 		remaining = m.remaining(r.now())
 		if remaining <= 0 {
 			return errHold
@@ -107,7 +124,7 @@ func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (
 	ctx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
 	api := r.api
-	api.rt = admission{r: r, m: m, gate: gate}
+	api.rt = admission{r: r, m: m, gate: gate, outcome: &outcome}
 	raw, err := api.request(ctx, http.MethodPost, "orders", nil, m.payload())
 	if err != nil {
 		return receipt{}, err
@@ -120,6 +137,7 @@ func (r runner) submitChecked(ctx context.Context, m plan, gate *breakoutGate) (
 		}
 		return receipt{}, errInvalidBinding
 	}
+	outcome.Phase = "response_bound"
 	return receipt{Status: "submitted", ClientID: m.client(), BrokerID: o.ID, FilledBTC: o.Filled, Hold: true}, nil
 }
 
