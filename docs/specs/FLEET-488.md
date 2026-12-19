@@ -1,7 +1,7 @@
 ---
 type: Specification
-title: FLEET-488 BTC paper rollback evidence foundation
-status: offline-candidate
+title: FLEET-488 BTC paper rollback and one-shot adapter
+status: offline-tested-candidate
 execution_enabled: false
 hosted_proof: unavailable
 ---
@@ -90,3 +90,115 @@ activity, cash, fees and positions. Require exact targeted cancellation
 authority and persistent residual tracking before the one-intent attempt.
 If unavailable, keep admission closed. No operational paper validation,
 Stage 2, paid model or real-money action is authorized by this fixture.
+
+## Opt-in Linux adapter
+
+The separate `cmd/gelt-btc-paper` command has an operational paper
+transport behind the `gelt_btc_paper` build tag. Execution remains off by
+default. This specification grants no account access or order permission.
+There is no daemon, automatic invocation, model call, observer change or
+connection to strategy admission. The synthetic fixture above uses
+different precision and fees. Its state cannot authorize this tool.
+
+The reviewed release must come from a clean Linux build of the approved
+commit. Retain the original binary for recovery.
+
+```sh
+go build -tags=gelt_btc_paper -o gelt-btc-paper ./cmd/gelt-btc-paper
+sha256sum gelt-btc-paper
+./gelt-btc-paper --help
+```
+
+### Owner procedure after separate approval
+
+Use one trusted non-root OS account on one machine with a durable local
+home, reliable UTC clock and exclusive custody of the paper account.
+Check the approved release digest independently. Confirm the exact paper
+account UUID, active USD cash, no positions or outstanding orders, no
+unposted activity, BTC/USD permission, quantity and tick precision, limit
+price, worst fee allowance and maximum total. Keep an independent owner
+session and the paper console available to locate and cancel the exact
+order if the tool fails. Verify these permissions before admission.
+The CLI cannot prove sole custody, the fee schedule or cancel permissions
+from a successful account read.
+
+For each authenticated action supply only the existing dedicated paper
+key ID and secret as two lines through a private owner-controlled pipe
+to stdin, then close it. Never paste secrets into chat, arguments, logs
+or shell history. No credential discovery, endpoint choice, proxy,
+redirect or retry is available. Keep arguments, state and output private.
+The only API origin is `https://paper-api.alpaca.markets`.
+
+1. After read approval use `--prepare ACCOUNT BINARY_SHA256 END_UTC BTC_QTY LIMIT_USD MAX_FEE_USD CAP_USD BASELINE_CASH`.
+   Use positive plain decimals and a future RFC3339 UTC Z deadline at
+   most 24 hours from preparation. Quantity times limit plus maximum
+   fee must fit the cap and the cap must fit verified cash. Retain the
+   returned Approval digest and ClientID privately.
+2. From the independent session use `--verify-rollback APPROVAL` to
+   repeat the account and flat baseline checks and acknowledge readiness.
+   Approval binds the plan including the running executable hash. Local
+   custody authenticates the operator. A digest alone proves no authority.
+3. Only with explicit approval for those exact terms use
+   `--submit-once APPROVAL`. This repeats preflight and reserves the
+   entire cap and original client ID durably before the only possible
+   BTC/USD GTC limit buy. Never resubmit, even after an error or crash.
+4. Use `--stop` without credentials to latch Stop. Both `--inspect APPROVAL`
+   and `--cancel APPROVAL BROKER_ID` latch Stop first and work after
+   expiry. Inspect looks up the original client ID. Cancel requires the
+   exact matching broker UUID and can attempt a single targeted DELETE.
+   Inspect again until reconciled. On uncertainty preserve the hold and
+   check the original order in the authorized paper console. Never
+   flatten, cancel unrelated orders or start another attempt.
+
+### Boundaries and completion evidence
+
+The fixed OS-home directory `.gelt-btc-paper-once` holds a permanent
+single slot. Never remove, restore, edit or bypass it. Local file locking,
+exclusive creation and file/directory sync protect cooperating processes.
+Stop and the final dispatch grant serialize locally. UTC or elapsed boot
+time reaching the deadline, a changed boot or a clock before preparation
+vetoes admission. No lock spans HTTP. Stop cannot recall a granted request.
+A GTC order can survive exit, Stop and expiry. This requires attended
+owner follow-up. An ambiguous acknowledgement or missing lookup always
+retains the reservation.
+
+Cancel acknowledgement and pending cancellation leave Hold true.
+Terminal reconciliation requires stable matching order evidence, an empty
+account-wide open-order query before and after, complete activity since
+preparation (up to eight pages of 100 with a short final page), unique
+matching executions, exact USD cash and net BTC position. Positive fills
+require BTC fee evidence within the allowance valued at the limit. Delayed
+fees, unrelated activity, inconsistent precision or incomplete evidence
+keep reconciliation pending. Hold false on a reconciled inspection only
+resolves outstanding order uncertainty. ResidualBTC remains owned and
+the slot stays consumed. See Alpaca's [crypto orders](https://docs.alpaca.markets/docs/crypto-trading),
+[activities](https://docs.alpaca.markets/docs/account-activities) and
+[crypto fees](https://docs.alpaca.markets/docs/crypto-fees).
+
+The adapter separates CLI and credential intake (`main_linux.go`), paper
+HTTP (`api_linux.go`), durable state (`state_linux.go`), command transitions
+(`runner_linux.go`) and terminal accounting (`reconcile_linux.go`).
+`paper_linux_test.go` passed locally under
+`go test -race -p 2 -tags=gelt_btc_paper ./cmd/gelt-btc-paper` with
+injected transport only. Coverage includes concurrent admission, process
+death after acceptance, lost acknowledgement, Stop, expiry, wrong account,
+redirect refusal, late fill after cancel and missing fees. Review found four issues.
+A failed Stop lookup now refuses acknowledgement. A reduced cumulative fill or a higher
+fill after a terminal snapshot records a permanent conflict, including on
+the confirming lookup or in executions. Each validated activity ID and
+its economics now persist across incomplete scans. Cold inspection must
+include every previously seen fill and fee unchanged. A second broker
+UUID for the same client intent permanently blocks release even if the
+original UUID returns. This identity check precedes validation of order
+terms on submission and both lookups. A contradictory quantity or limit,
+or a reported fill on an invalid response for the same identity, also
+preserves the hold. The same applies to invalid required order fields, ambiguous activity or open-order IDs,
+an invalid activity on the exclusive account, including a reassigned
+execution ID, or the terminal intent appearing in the
+open list by either identifier. Invalid rows fail the page without
+discarding matching executions later in the same response. Tests include a separate clean zero-fill rejection
+and equivalent decimal formatting. Tagged lint
+passed. `.github/workflows/ci.yml` adds this offline race test only.
+Independent review and hosted verification remain separate gates. No
+paper account, credential, order, cancellation or hosted fee behavior
+was tested against a provider.
