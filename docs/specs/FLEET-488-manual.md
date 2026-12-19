@@ -32,8 +32,9 @@ actions and single-use click tokens. It commits a unique client ID and
 the exact request before one fixed Alpaca Paper POST. The pending
 record survives restart. Refresh looks up the original client ID only
 and reads positions. Ambiguous results, 404 and partial fills keep the
-controls disabled pending confirmation. Terminal orders and direct
-HTTP 403/422 rejections retire the pending record. No diagnostic or
+controls disabled pending confirmation. HTTP 403/422 responses, including duplicate
+client IDs, remain unconfirmed. Only a matching terminal order retires
+the pending record. No diagnostic or
 manual action releases the earlier automated intent.
 
 `manual.html` shows position, available value and the latest result

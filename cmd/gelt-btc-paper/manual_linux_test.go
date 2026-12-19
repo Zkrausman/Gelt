@@ -182,29 +182,62 @@ func TestManualFile(t *testing.T) {
 	}
 }
 
-type manualReject struct{ *manualFake }
+type manualReject struct {
+	*manualFake
+	code int
+	body string
+}
 
 func (x manualReject) RoundTrip(r *http.Request) (*http.Response, error) {
 	res, err := x.manualFake.RoundTrip(r)
-	if r.Method == "POST" {
-		res.StatusCode = 422
+	if err == nil && r.Method == "POST" {
+		res.StatusCode = x.code
+		if x.body != "" {
+			_ = res.Body.Close()
+			res.Body = io.NopCloser(strings.NewReader(x.body))
+			res.ContentLength = int64(len(x.body))
+		}
 	}
 	return res, err
 }
+
 func TestManualRejectAndPartial(t *testing.T) {
-	m, f := manualFixture(t)
-	m.api.rt = manualReject{f}
-	click := manualRequest(m, "buy")
-	v := manualSend(t, m, click, 200)
-	if v.Pending || v.Status != "Rejected · HTTP 422" || f.posts != 1 {
-		t.Fatal("rejection")
-	}
-	m.last = time.Time{}
-	manualSend(t, m, click, 403)
-	m.api.rt = f
-	f.status, f.filled = "partially_filled", "0.00001"
-	v = manualSend(t, m, manualRequest(m, "sell"), 200)
-	if !v.Pending || v.CanSell || v.Filled != f.filled || v.Status != "Partially filled" || f.posts != 2 {
-		t.Fatal("partial")
+	for _, tc := range []struct {
+		name string
+		code int
+		body string
+	}{
+		{"accepted-shaped", 422, ""},
+		{"duplicate", 422, `{"code":42210000,"message":"client_order_id must be unique","extra":"private"}`},
+		{"forbidden", 403, `{"code":40310000,"extra":"private"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, f := manualFixture(t)
+			m.api.rt = manualReject{f, tc.code, tc.body}
+			click := manualRequest(m, "buy")
+			v := manualSend(t, m, click, 200)
+			if !v.Pending || v.CanBuy || v.CanSell || v.Status != fmt.Sprintf("Unconfirmed · HTTP %d", tc.code) || f.posts != 1 {
+				t.Fatal("ambiguous response")
+			}
+			m.last = time.Time{}
+			manualSend(t, m, click, 403)
+			cold := newManual(m.api, m.state)
+			f.missing = true
+			v = manualSend(t, cold, manualRequest(cold, "sell"), 200)
+			if !v.Pending || v.CanSell || f.posts != 1 || f.lookups != 1 {
+				t.Fatal("missing original")
+			}
+			f.missing = false
+			f.status, f.filled = "partially_filled", "0.00001"
+			v = manualSend(t, cold, manualRequest(cold, "state"), 200)
+			if !v.Pending || v.CanSell || v.Filled != f.filled || v.Status != "Partially filled" || f.posts != 1 {
+				t.Fatal("partial")
+			}
+			f.status = "canceled"
+			v = manualSend(t, cold, manualRequest(cold, "state"), 200)
+			if v.Pending || !v.CanBuy || !v.CanSell || v.Status != "Canceled" || f.posts != 1 || f.lookups != 3 {
+				t.Fatal("terminal")
+			}
+		})
 	}
 }

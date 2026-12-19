@@ -253,8 +253,8 @@ func (m *manual) order(ctx context.Context, side string) {
 		}
 		raw, err = m.api.request(ctx, http.MethodPost, "orders", nil, body)
 		if e, ok := err.(postStatus); ok && (e.status == 422 || e.status == 403) {
-			m.status = "Rejected · HTTP " + strconv.Itoa(e.status)
-			m.finish(q)
+			// A status alone cannot distinguish a duplicate from non-creation.
+			m.status = "Unconfirmed · HTTP " + strconv.Itoa(e.status)
 			return
 		}
 	} else {
