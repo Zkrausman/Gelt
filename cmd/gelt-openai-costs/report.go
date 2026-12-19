@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/big"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -16,19 +15,18 @@ import (
 
 type object map[string]json.RawMessage
 
-// Exact names, including escaped duplicates. No case folding, unknown
-// fields, implicit zero values, or trailing JSON at any object boundary.
-func decode(raw []byte, allowed string) object {
+// Read exact keys without case folding. Reject duplicate keys and error
+// envelopes even when the caller ignores provider display metadata.
+func decode(raw []byte) object {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return nil
 	}
-	names := strings.Fields(allowed)
 	m := object{}
 	for d.More() {
 		tok, err := d.Token()
 		k, ok := tok.(string)
-		if err != nil || !ok || m[k] != nil || !slices.Contains(names, k) {
+		if err != nil || !ok || m[k] != nil || k == "error" {
 			return nil
 		}
 		var v json.RawMessage
@@ -57,9 +55,9 @@ func text(raw []byte) string {
 var number = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,2})?$`)
 
 func amount(raw []byte) *big.Rat {
-	m := decode(raw, "currency value")
+	m := decode(raw)
 	s := string(m["value"])
-	if text(m["currency"]) != "usd" || len(s) > 64 || !number.MatchString(s) {
+	if len(m) != 2 || text(m["currency"]) != "usd" || len(s) > 64 || !number.MatchString(s) {
 		return nil
 	}
 	n, ok := new(big.Rat).SetString(s)
@@ -70,24 +68,19 @@ func amount(raw []byte) *big.Rat {
 }
 
 func result(raw []byte) *big.Rat {
-	m := decode(raw, "object amount list_amount line_item project_id api_key_id api_source completion_window model model_family quantity quantity_unit token_type user_id")
-	if text(m["object"]) != "organization.costs.result" || string(m["line_item"]) != "null" || string(m["project_id"]) != "null" {
+	m := decode(raw)
+	if text(m["object"]) != "organization.costs.result" {
 		return nil
 	}
-	for name, v := range m {
-		switch name {
-		case "object", "amount":
-		case "list_amount":
-			if string(v) != "null" && amount(v) == nil {
-				return nil
-			}
-		default:
-			// No grouping was requested. Reject attributed rows rather than
-			// mixing breakdowns with organization totals.
-			if string(v) != "null" {
-				return nil
-			}
+	// Grouping dimensions can change the meaning of the total. Other
+	// metadata (names, display times, quantities) is irrelevant to it.
+	for _, field := range []string{"line_item", "project_id", "user_id", "api_key_id", "api_source", "model_family", "completion_window"} {
+		if v := m[field]; v != nil && string(v) != "null" {
+			return nil
 		}
+	}
+	if v := m["list_amount"]; v != nil && string(v) != "null" && amount(v) == nil {
+		return nil
 	}
 	return amount(m["amount"])
 }
@@ -106,7 +99,7 @@ func (r *report) cost() string {
 }
 
 func (r *report) bucket(raw []byte) bool {
-	b := decode(raw, "object start_time end_time results")
+	b := decode(raw)
 	start, e1 := strconv.ParseInt(string(b["start_time"]), 10, 64)
 	end, e2 := strconv.ParseInt(string(b["end_time"]), 10, 64)
 	const day = 86400
@@ -133,7 +126,7 @@ func (r *report) page(raw []byte) (string, bool) {
 	if !utf8.Valid(raw) {
 		return "", false
 	}
-	p := decode(raw, "object has_more next_page data")
+	p := decode(raw)
 	var buckets []json.RawMessage
 	if text(p["object"]) != "page" || json.Unmarshal(p["data"], &buckets) != nil || buckets == nil || len(buckets) > pageLimit {
 		return "", false

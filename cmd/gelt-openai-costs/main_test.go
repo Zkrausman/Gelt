@@ -278,3 +278,20 @@ func TestTimeAndCancellation(t *testing.T) {
 		t.Fatal("reversed clock")
 	}
 }
+
+func TestAdditionalReportMetadata(t *testing.T) {
+	// Entirely synthetic. Neither the labels nor the ISO display fields
+	// participate in accounting, pagination or the sanitized receipt.
+	body := `{"object":"page","display_label":"SYNTHETIC_PRIVATE_MARKER",
+ "has_more":false,"next_page":null,"data":[{
+ "object":"bucket","start_time":1796083200,"end_time":1796169600,
+ "start_time_iso":"2026-12-01T00:00:00Z","end_time_iso":"2026-12-02T00:00:00Z",
+ "results":[{"object":"organization.costs.result",
+ "organization_id":"SYNTHETIC_PRIVATE_MARKER","organization_name":"SYNTHETIC_PRIVATE_MARKER",
+ "project_id":null,"line_item":null,"project_name":null,"user_email":null,
+ "quantity":0,"amount":{"currency":"usd","value":12.375}}]}]}`
+	got := collect(t, func(r *http.Request) (*http.Response, error) { return response(r, body), nil }, 0)
+	if got.Cost != "12.375" || got.Buckets != 1 || got.Pages != 1 {
+		t.Fatal("unexpected report")
+	}
+}
