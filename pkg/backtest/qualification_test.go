@@ -111,3 +111,17 @@ func TestQualificationPins(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+func TestQualificationUTCOffsets(t *testing.T) {
+	packet, p, rows := qualificationFixture(t)
+	plan := fixtureJSON(t, p)
+	tape := fixtureJSON(t, map[string]any{"Source": "fixture", "Origin": "native", "Pair": "BTC/USD", "Rows": rows})
+	for _, tc := range []struct{ offset, want string }{{"+00:00", "PASS"}, {"+01:00", "NOT_PROVED"}} {
+		replace := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte(`Z"`), []byte(tc.offset+`"`)) }
+		a, b := replace(plan), replace(tape)
+		r := Qualify(packet, a, qualificationDigest(a), qualificationDigest(b), bytes.NewReader(b))
+		if r.Status != tc.want {
+			t.Fatalf("%s: %s %s", tc.offset, r.Status, r.Reason)
+		}
+	}
+}

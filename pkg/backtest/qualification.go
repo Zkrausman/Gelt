@@ -62,12 +62,16 @@ func maxTime(a, b time.Time) time.Time {
 	}
 	return b
 }
+func zeroOffset(t time.Time) bool {
+	_, offset := t.Zone()
+	return offset == 0
+}
 func utcHour(t time.Time) bool {
-	return !t.IsZero() && t.Location() == time.UTC && t.Equal(t.Truncate(time.Hour))
+	return !t.IsZero() && zeroOffset(t) && t.Equal(t.Truncate(time.Hour))
 }
 
 func (p QualificationPlan) valid(c *rules.Config) bool {
-	if p.Alias != "BTCUSD" || strings.TrimSpace(p.Source) == "" || p.Controls != "CASH+PASSIVE" || p.FrozenAt.IsZero() || p.FrozenAt.Location() != time.UTC || len(p.Folds) == 0 || p.MinSamples < 1 || p.MinNetReturnBps == nil || p.MaxDrawdownBps == nil || *p.MaxDrawdownBps < 0 || *p.MaxDrawdownBps > 10000 {
+	if p.Alias != "BTCUSD" || strings.TrimSpace(p.Source) == "" || p.Controls != "CASH+PASSIVE" || p.FrozenAt.IsZero() || !zeroOffset(p.FrozenAt) || len(p.Folds) == 0 || p.MinSamples < 1 || p.MinNetReturnBps == nil || p.MaxDrawdownBps == nil || *p.MaxDrawdownBps < 0 || *p.MaxDrawdownBps > 10000 {
 		return false
 	}
 	prev := p.FrozenAt
@@ -142,7 +146,7 @@ func Qualify(packet, plan []byte, planPin, tapePin string, tape io.Reader) Quali
 			return stop("insufficient_history")
 		}
 		for _, b := range t.Rows[offset:end] {
-			if b.Synthetic || b.KnownAt.Location() != time.UTC || b.KnownAt.Before(b.End) || b.KnownAt.After(maxTime(w.Start, b.End)) {
+			if b.Synthetic || !zeroOffset(b.KnownAt) || b.KnownAt.Before(b.End) || b.KnownAt.After(maxTime(w.Start, b.End)) {
 				return stop("required_feature_unavailable")
 			}
 		}
