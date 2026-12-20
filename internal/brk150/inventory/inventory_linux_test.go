@@ -238,3 +238,22 @@ func TestUnfilledCancellation(t *testing.T) {
 		t.Fatal("reused slot")
 	}
 }
+
+func TestRestartAfterInterruptedSettlement(t *testing.T) {
+	j := openJournal(t)
+	e := entry(t, j)
+	for _, name := range []string{filename + ".new", filename + ".new-123"} {
+		if err := os.WriteFile(filepath.Join(j.Dir, name), []byte("partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted := Journal{j.Dir, j.Account}
+	if s := state(t, restarted); s.Managed != 0 || s.Orders[0].Settled {
+		t.Fatal(s)
+	}
+	settle(t, restarted, e)
+	settle(t, restarted, e)
+	if i := reserve(t, restarted, "exit", "CASH", 207381); i.Qty != "0.000207381" {
+		t.Fatal(i)
+	}
+}

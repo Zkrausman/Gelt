@@ -82,7 +82,9 @@ func (j Journal) save(l ledger) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	f, err := root.OpenFile(filename+".new", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	// A killed writer may leave a staging file. Only the atomically
+	// published snapshot is authoritative, so never reuse a staging name.
+	f, err := os.CreateTemp(j.Dir, filename+".new-*")
 	if err != nil {
 		return err
 	}
@@ -92,7 +94,7 @@ func (j Journal) save(l ledger) error {
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		return err
 	}
-	if err := root.Rename(filename+".new", filename); err != nil {
+	if err := root.Rename(filepath.Base(f.Name()), filename); err != nil {
 		return err
 	}
 	d, err := root.Open(".")

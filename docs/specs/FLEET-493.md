@@ -28,3 +28,5 @@ The journal records observed BTC deductions separately from attributed fee IDs. 
 - `internal/brk150/inventory/inventory_linux_test.go` exercises restart, replay, partial and canceled IOC fills, late fees, owner isolation, competing writers and damaged storage.
 
 Injected Go race tests passed for this package. The hosted quantities from Linear are fixtures only. Gross 0.000207901 credits 0.000207381, then the full exit leaves 0.000207247. The original hosted receipt remains separate. No transport, command, supervisor, service, or launch changes. Repository checks and one independent Sol review are recorded on the PR.
+
+The single gpt-6.2-sol pass found that a crash before rename could strand a reserved order behind a stale staging file. Each write now uses a unique staging name. TestRestartAfterInterruptedSettlement leaves partial files beside a committed reservation, reopens the journal, replays settlement twice and verifies the exact CASH quantity. The focused race suite passed after this correction.
