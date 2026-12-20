@@ -24,6 +24,7 @@ const (
 // binding. Only the offline tests supply one. The native handoff is the
 // qualified pair of windows, never a caller-provided LONG assertion.
 type paperOperator struct {
+	market                                         *marketBinding
 	zero                                           *terminalZero
 	root                                           *os.File
 	approval, release, priorApproval, priorRelease string
@@ -68,7 +69,7 @@ func noExecution(j store) bool {
 }
 
 func sessionEntry(args []string, op *paperOperator, out io.Writer) error {
-	if len(args) != 1 || (args[0] != sessionCommand && args[0] != sessionStop) || op == nil {
+	if len(args) != 1 || op == nil || (args[0] != sessionCommand && args[0] != sessionStop && args[0] != marketCommand) {
 		return errHold
 	}
 	current, err := op.journal(sessionSlot)
@@ -79,7 +80,19 @@ func sessionEntry(args []string, op *paperOperator, out io.Writer) error {
 	if args[0] == sessionStop {
 		return current.stop()
 	}
-	if _, ok := op.api.rt.(replayTransport); !ok || op.now == nil {
+	if op.now == nil {
+		return errHold
+	}
+	if args[0] == marketCommand {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		result, err := op.marketStep(ctx, current)
+		if encodeErr := json.NewEncoder(out).Encode(result); encodeErr != nil {
+			return encodeErr
+		}
+		return err
+	}
+	if _, ok := op.api.rt.(replayTransport); !ok {
 		return errHold
 	}
 	m, err := current.load(op.approval, op.release)

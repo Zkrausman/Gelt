@@ -24,9 +24,9 @@ type dailyInput struct {
 
 // Read both native windows from the qualified collector's typed output.
 // Local acceptance can follow validation, never precede it.
-func (d dailyInput) gate(m plan, prior store, pin, release string) (breakoutGate, error) {
+func (d dailyInput) gate(start instant, prior store, pin, release string) (breakoutGate, error) {
 	for _, w := range []broker.BTCDaily{d.seed, d.signal} {
-		if !w.ValidTiming() || w.Started.Before(m.Start.UTC) || w.Started.Before(w.End) {
+		if !w.ValidTiming() || w.Started.Before(start.UTC) || w.Started.Before(w.End) {
 			return breakoutGate{}, errHold
 		}
 	}
@@ -82,7 +82,7 @@ func (s paperSession) advance(ctx context.Context, d dailyInput) (receipt, error
 		_ = r.state.stop()
 		return held, errHold
 	}
-	g, err := d.gate(m, s.previous, s.previousPin, s.previousRelease)
+	g, err := d.gate(m.Start, s.previous, s.previousPin, s.previousRelease)
 	if err != nil {
 		return held, errHold
 	}
