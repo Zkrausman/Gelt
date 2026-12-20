@@ -47,12 +47,12 @@ func (s *Store) LatchPaperRunnerLockout(at time.Time, reason string) error {
 	if at.IsZero() || !at.After(time.Time{}) {
 		return ErrPaperRunnerControl
 	}
-	state, err := s.LoadPaperRunnerControl()
+	state, err := s.LoadExactPaperRunnerControl()
 	if err != nil && err != ErrPaperRunnerControlMissing {
 		return err
 	}
 	if err == ErrPaperRunnerControlMissing {
-		state = PaperRunnerControlState{SchemaVersion: PaperRunnerControlSchemaVersion}
+		state = ExactPaperRunnerControl{SchemaVersion: PaperRunnerControlSchemaVersion}
 	}
 	switch reason {
 	case "operator_kill_switch", "breaker_tripped", "reconciliation_unhealthy", "risk_state_lockout":
@@ -79,7 +79,7 @@ func (s *Store) LatchPaperRunnerLockout(at time.Time, reason string) error {
 		state.LockoutReason = reason
 	}
 	state.UpdatedAt = at.UTC()
-	return s.SavePaperRunnerControl(state)
+	return s.SaveExactPaperRunnerControl(state)
 }
 
 // ClearPaperRunnerLockout requires an explicit caller acknowledgement that no
@@ -89,7 +89,7 @@ func (s *Store) ClearPaperRunnerLockout(at time.Time, noOpenOrders bool) error {
 	if at.IsZero() || !noOpenOrders {
 		return ErrPaperRunnerControl
 	}
-	state, err := s.LoadPaperRunnerControl()
+	state, err := s.LoadExactPaperRunnerControl()
 	if err != nil || state.UpdatedAt.After(at) || !state.Initialized || state.BreakerTripped || state.ReconciliationPending ||
 		state.LockoutReason == "breaker_tripped" {
 		return ErrPaperRunnerControl
@@ -99,5 +99,5 @@ func (s *Store) ClearPaperRunnerLockout(at time.Time, noOpenOrders bool) error {
 	latched := false
 	state.OperatorKillSwitchLatched = &latched
 	state.UpdatedAt = at.UTC()
-	return s.SavePaperRunnerControl(state)
+	return s.SaveExactPaperRunnerControl(state)
 }

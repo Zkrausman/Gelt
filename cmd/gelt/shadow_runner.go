@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 	"gelt/pkg/shadow"
 )
@@ -60,7 +60,7 @@ type shadowRunnerSelection struct {
 	resetPaperBreaker    bool
 	structureID          string
 	quantity             int64
-	limitPrice           float64
+	limitPrice           money.Decimal
 	spot, rate           float64
 	asOf                 time.Time
 	paths                [3]string
@@ -69,36 +69,36 @@ type shadowRunnerSelection struct {
 type shadowRunnerRiskStateInput struct {
 	ObservedAt              time.Time               `json:"observed_at"`
 	Healthy                 bool                    `json:"healthy"`
-	EquityUSD               float64                 `json:"equity_usd"`
-	DayStartEquityUSD       float64                 `json:"day_start_equity_usd"`
-	HighWaterEquityUSD      float64                 `json:"high_water_equity_usd"`
+	EquityUSD               money.Decimal           `json:"equity_usd"`
+	DayStartEquityUSD       money.Decimal           `json:"day_start_equity_usd"`
+	HighWaterEquityUSD      money.Decimal           `json:"high_water_equity_usd"`
 	OpenOptionOrders        int                     `json:"open_option_orders"`
-	ExistingPositionRiskUSD float64                 `json:"existing_position_risk_usd"`
+	ExistingPositionRiskUSD money.Decimal           `json:"existing_position_risk_usd"`
 	LockedOut               bool                    `json:"locked_out"`
 	Limits                  shadowRunnerLimitsInput `json:"limits"`
 }
 
 type shadowRunnerLimitsInput struct {
-	MaxOpenOrders      int     `json:"max_open_orders"`
-	MaxDailyLossUSD    float64 `json:"max_daily_loss_usd"`
-	MaxDrawdownPercent float64 `json:"max_drawdown_percent"`
-	MaxPositionRiskUSD float64 `json:"max_position_risk_usd"`
-	MaxQuoteAgeSeconds int64   `json:"max_quote_age_seconds"`
-	MaxStateAgeSeconds int64   `json:"max_state_age_seconds"`
+	MaxOpenOrders      int           `json:"max_open_orders"`
+	MaxDailyLossUSD    money.Decimal `json:"max_daily_loss_usd"`
+	MaxDrawdownPercent money.Decimal `json:"max_drawdown_percent"`
+	MaxPositionRiskUSD money.Decimal `json:"max_position_risk_usd"`
+	MaxQuoteAgeSeconds int64         `json:"max_quote_age_seconds"`
+	MaxStateAgeSeconds int64         `json:"max_state_age_seconds"`
 }
 
 type shadowRunnerCandidateReceipt struct {
-	ID                       string   `json:"id"`
-	StructureStatus          string   `json:"structure_status"`
-	ChecksPassed             bool     `json:"checks_passed"`
-	RiskStatus               string   `json:"risk_status"`
-	CircuitBreakerStatus     string   `json:"circuit_breaker_status"`
-	LockoutStatus            string   `json:"lockout_status"`
-	MaximumLossUSD           *float64 `json:"maximum_loss_usd,omitempty"`
-	DailyLossUSD             float64  `json:"daily_loss_usd"`
-	DrawdownPercent          float64  `json:"drawdown_percent"`
-	ProjectedPositionRiskUSD float64  `json:"projected_position_risk_usd"`
-	Reasons                  []string `json:"reasons"`
+	ID                       string         `json:"id"`
+	StructureStatus          string         `json:"structure_status"`
+	ChecksPassed             bool           `json:"checks_passed"`
+	RiskStatus               string         `json:"risk_status"`
+	CircuitBreakerStatus     string         `json:"circuit_breaker_status"`
+	LockoutStatus            string         `json:"lockout_status"`
+	MaximumLossUSD           *money.Decimal `json:"maximum_loss_usd,omitempty"`
+	DailyLossUSD             money.Decimal  `json:"daily_loss_usd"`
+	DrawdownPercent          float64        `json:"drawdown_percent"`
+	ProjectedPositionRiskUSD money.Decimal  `json:"projected_position_risk_usd"`
+	Reasons                  []string       `json:"reasons"`
 }
 
 type shadowRunnerReceipt struct {
@@ -231,7 +231,7 @@ func parseShadowRunnerArgs(args []string) (shadowRunnerSelection, error) {
 			return shadowRunnerSelection{}, fmt.Errorf("arguments")
 		}
 		quantity, err := strconv.ParseInt(values["quantity"], 10, 64)
-		limitPrice, limitErr := parseFiniteDecimal(values["limit-price"])
+		limitPrice, limitErr := money.Parse(values["limit-price"])
 		if err != nil || quantity <= 0 || quantity > 1000 || limitErr != nil {
 			return shadowRunnerSelection{}, fmt.Errorf("arguments")
 		}
@@ -386,6 +386,9 @@ func runShadowRunnerAtWithDependencies(args []string, stdout, stderr io.Writer, 
 	if err != nil {
 		return fail("structure_check_unavailable")
 	}
+	if err := attachRunnerPayoffs(chainRaw, spreadReport.Structures); err != nil {
+		return fail("structure_check_unavailable")
+	}
 	reportRaw, err := json.Marshal(spreadReport)
 	if err != nil || len(reportRaw) > scanSpreadsOutputMaxBytes {
 		return fail("report_unavailable")
@@ -481,6 +484,7 @@ func decodeShadowRunnerRiskState(data []byte) (shadowRunnerRiskStateInput, error
 		}},
 	}}
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
 	if !consumeRiskReportJSONValue(decoder, schema) {
 		return zero, fmt.Errorf("invalid state")
 	}
@@ -499,13 +503,9 @@ func decodeShadowRunnerRiskState(data []byte) (shadowRunnerRiskStateInput, error
 		"max_quote_age_seconds", "max_state_age_seconds") {
 		return zero, fmt.Errorf("invalid state")
 	}
-	for _, number := range [][]byte{
-		fields["equity_usd"], fields["day_start_equity_usd"], fields["high_water_equity_usd"],
-		fields["open_option_orders"], fields["existing_position_risk_usd"],
-		limits["max_open_orders"], limits["max_daily_loss_usd"], limits["max_drawdown_percent"],
-		limits["max_position_risk_usd"], limits["max_quote_age_seconds"], limits["max_state_age_seconds"],
-	} {
-		if !validRunnerJSONNumber(number) {
+	// Integer fields are decoded by encoding/json. Reject null explicitly.
+	for _, raw := range []json.RawMessage{fields["open_option_orders"], limits["max_open_orders"], limits["max_quote_age_seconds"], limits["max_state_age_seconds"]} {
+		if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 			return zero, fmt.Errorf("invalid state")
 		}
 	}
@@ -521,29 +521,6 @@ func decodeShadowRunnerRiskState(data []byte) (shadowRunnerRiskStateInput, error
 		return zero, fmt.Errorf("invalid state")
 	}
 	return state, nil
-}
-
-func validRunnerJSONNumber(raw []byte) bool {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return false
-	}
-	switch first := trimmed[0]; {
-	case first >= '0' && first <= '9', first == '-':
-	default:
-		return false
-	}
-	var value json.Number
-	decoder := json.NewDecoder(bytes.NewReader(trimmed))
-	decoder.UseNumber()
-	if decoder.Decode(&value) != nil {
-		return false
-	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return false
-	}
-	parsed, err := value.Float64()
-	return err == nil && finiteScanSpreadValue(parsed)
 }
 
 func validRunnerJSONBool(raw []byte) bool {
@@ -565,20 +542,20 @@ func utf8ValidRunner(data []byte) bool {
 }
 
 func shadowRunnerLimitsValid(limits shadow.PaperRunnerRiskLimits) bool {
-	return limits.MaxOpenOrders > 0 && limits.MaxOpenOrders <= 50 && finiteScanSpreadValue(limits.MaxDailyLossUSD) &&
-		limits.MaxDailyLossUSD > 0 && finiteScanSpreadValue(limits.MaxDrawdownPercent) && limits.MaxDrawdownPercent >= 0 && limits.MaxDrawdownPercent <= 100 &&
-		finiteScanSpreadValue(limits.MaxPositionRiskUSD) && limits.MaxPositionRiskUSD > 0 && limits.MaxQuoteAge >= 0 &&
+	return limits.MaxOpenOrders > 0 && limits.MaxOpenOrders <= 50 && limits.MaxDailyLossUSD.Valid() &&
+		limits.MaxDailyLossUSD.Sign() > 0 && limits.MaxDrawdownPercent.Valid() && limits.MaxDrawdownPercent.Sign() >= 0 && limits.MaxDrawdownPercent.Cmp(money.Int(100)) <= 0 &&
+		limits.MaxPositionRiskUSD.Valid() && limits.MaxPositionRiskUSD.Sign() > 0 && limits.MaxQuoteAge >= 0 &&
 		limits.MaxQuoteAge <= 24*time.Hour && limits.MaxStateAge > 0 && limits.MaxStateAge <= 24*time.Hour
 }
 
 func shadowRunnerCandidateFrom(result scanSpreadResult) (shadow.PaperRunnerCandidate, []string) {
 	candidate := shadow.PaperRunnerCandidate{StructureValid: result.Status == "analyzed"}
 	reasons := []string{}
-	if result.ExpirationPayoff == nil || result.ExpirationPayoff.MaxLossPnl.Unbounded || !finiteScanSpreadValue(result.ExpirationPayoff.MaxLossPnl.Value) || result.ExpirationPayoff.MaxLossPnl.Value == 0 {
+	if result.ExpirationPayoff == nil || result.ExpirationPayoff.MaxLossPnl.Unbounded || result.runnerRisk.loss.Sign() <= 0 {
 		candidate.StructureValid = false
 		reasons = append(reasons, "defined_maximum_loss_required")
 	} else {
-		candidate.MaximumLossUSD = math.Abs(result.ExpirationPayoff.MaxLossPnl.Value)
+		candidate.MaximumLossUSD = result.runnerRisk.loss
 	}
 	for _, leg := range result.Legs {
 		if leg.QuoteAt == nil {
@@ -602,8 +579,8 @@ func shadowRunnerCandidateFrom(result scanSpreadResult) (shadow.PaperRunnerCandi
 	return candidate, reasons
 }
 
-func candidateRiskPointer(candidate shadow.PaperRunnerCandidate) *float64 {
-	if candidate.MaximumLossUSD <= 0 || !finiteScanSpreadValue(candidate.MaximumLossUSD) {
+func candidateRiskPointer(candidate shadow.PaperRunnerCandidate) *money.Decimal {
+	if candidate.MaximumLossUSD.Sign() <= 0 || !candidate.MaximumLossUSD.Valid() {
 		return nil
 	}
 	value := candidate.MaximumLossUSD

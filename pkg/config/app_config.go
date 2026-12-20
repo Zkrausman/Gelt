@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"gelt/internal/money"
 )
 
 // ErrConfigNotFound is returned when the app configuration file cannot be found.
@@ -17,9 +18,9 @@ var ErrConfigNotFound = errors.New("configuration file not found")
 
 // SlippageConfig holds per-asset-class simulated fill slippage percentages.
 type SlippageConfig struct {
-	CryptoPct  float64 `json:"crypto_pct"`
-	EquityPct  float64 `json:"equity_pct"`
-	OptionsPct float64 `json:"options_pct"`
+	CryptoPct  money.Decimal `json:"crypto_pct"`
+	EquityPct  money.Decimal `json:"equity_pct"`
+	OptionsPct money.Decimal `json:"options_pct"`
 }
 
 // DispatcherConfig holds thresholds for the Heavy Agent Dispatcher.
@@ -69,7 +70,7 @@ type AppConfig struct {
 	FallbackStrategies    []string                      `json:"fallback_strategies,omitempty"`
 	ScanIntervalMins      int                           `json:"scan_interval_mins"`
 	MCPTimeoutMins        int                           `json:"mcp_timeout_mins,omitempty"`
-	TotalCapitalUSD       float64                       `json:"total_capital_usd"`
+	TotalCapitalUSD       money.Decimal                 `json:"total_capital_usd"`
 	DurationMode          string                        `json:"duration_mode"`
 	WatchSymbols          []string                      `json:"watch_symbols"`
 	ScreenerUniverse      []string                      `json:"screener_universe,omitempty"`
@@ -245,17 +246,17 @@ func LoadAppConfig() (*AppConfig, error) {
 	if cfg.SellThreshold == 0 {
 		cfg.SellThreshold = 35.0
 	}
-	if cfg.Slippage.CryptoPct == 0 {
-		cfg.Slippage.CryptoPct = 0.0015
+	if cfg.Slippage.CryptoPct.IsZero() {
+		cfg.Slippage.CryptoPct = money.MustParse("0.0015")
 	}
-	if cfg.Slippage.EquityPct == 0 {
-		cfg.Slippage.EquityPct = 0.0003
+	if cfg.Slippage.EquityPct.IsZero() {
+		cfg.Slippage.EquityPct = money.MustParse("0.0003")
 	}
-	if cfg.Slippage.OptionsPct == 0 {
-		cfg.Slippage.OptionsPct = 0.025
+	if cfg.Slippage.OptionsPct.IsZero() {
+		cfg.Slippage.OptionsPct = money.MustParse("0.025")
 	}
-	for _, pct := range []float64{cfg.Slippage.CryptoPct, cfg.Slippage.EquityPct, cfg.Slippage.OptionsPct} {
-		if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct >= 1 {
+	for _, pct := range []money.Decimal{cfg.Slippage.CryptoPct, cfg.Slippage.EquityPct, cfg.Slippage.OptionsPct} {
+		if !pct.Valid() || pct.Sign() < 0 || pct.Cmp(money.Int(1)) >= 0 {
 			return nil, fmt.Errorf("slippage percentages must be finite and in [0,1)")
 		}
 	}
@@ -335,7 +336,7 @@ strategies:
 		FallbackStrategies:    []string{"MACD_Crypto", "VWAP_Crypto", "AI_Choice_Crypto", "Random_Crypto"},
 		ScanIntervalMins:      15,
 		MCPTimeoutMins:        15,
-		TotalCapitalUSD:       200.00,
+		TotalCapitalUSD:       money.Int(200),
 		DurationMode:          "24h",
 		WatchSymbols:          []string{"BTC", "ETH", "SOL", "AVAX"},
 		ScreenerUniverse:      DefaultScreenerUniverse(),
@@ -369,9 +370,9 @@ strategies:
 			DecisionScoreThreshold: 85.0,
 		},
 		Slippage: SlippageConfig{
-			CryptoPct:  0.0015,
-			EquityPct:  0.0003,
-			OptionsPct: 0.025,
+			CryptoPct:  money.MustParse("0.0015"),
+			EquityPct:  money.MustParse("0.0003"),
+			OptionsPct: money.MustParse("0.025"),
 		},
 		AIFailurePolicy: "disable_strategy",
 		AIMaxRetries:    3,

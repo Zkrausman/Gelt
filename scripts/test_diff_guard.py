@@ -46,6 +46,11 @@ class Guard(unittest.TestCase):
         if rule:
             self.assertIn(json.dumps(rule), run.stdout)
 
+    def test_btc_precision(self):
+        path = "cmd/gelt-btc-paper/price.go"
+        self.verify({path: "package main\nvar price int64"})
+        self.verify({path: "package main\nvar price float64"}, "btc-float64")
+
     def test_guard(self):
         self.verify({"note": "fixed", "new_test.go": "func TestOK(t *testing.T) {}",
                      "go.mod": MOD.replace("v1.0.0", "v1.1.0"),

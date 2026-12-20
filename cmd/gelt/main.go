@@ -515,11 +515,11 @@ func main() {
 			Mode:         "SHADOW",
 			TotalTrades:  targetPerf.TotalTrades,
 			WinRate:      targetPerf.WinRate,
-			NetPnLUSD:    targetPerf.TotalPnLUSD,
+			NetPnLUSD:    targetPerf.TotalPnLUSD.Float64(),
 			ProfitFactor: targetPerf.ProfitFactor,
-			AvgWin:       targetPerf.AvgWin,
-			AvgLoss:      targetPerf.AvgLoss,
-			MaxDrawdown:  targetPerf.MaxDrawdown,
+			AvgWin:       targetPerf.AvgWin.Float64(),
+			AvgLoss:      targetPerf.AvgLoss.Float64(),
+			MaxDrawdown:  targetPerf.MaxDrawdown.Float64(),
 			Timestamp:    time.Now(),
 		}
 		if err := thesis.SyncShadowTelemetry("", shadowRec); err != nil {

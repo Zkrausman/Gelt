@@ -107,6 +107,8 @@ def check(base, head):
         for line in patch.partition(b"\n@@")[2].split(b"\n"):
             if not line.startswith(b"+"):
                 continue
+            if path.startswith("cmd/gelt-btc-paper/") and name.endswith(".go") and re.search(rb"\bfloat64\b", line):
+                flag("btc-float64")
             if re.search(rb"(?<![\w-])api\.alpaca\.markets\b", line, re.I):
                 doc = path == "AGENTS.md" or (path.startswith("docs/") and name.endswith(".md"))
                 if not ((doc or name.endswith("_test.go")) and b"Tier 3 (locked)" in line):

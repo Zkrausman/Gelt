@@ -5,62 +5,62 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
 	"sync"
-
-	"golang.org/x/text/unicode/norm"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // ShadowTrade tracks a single virtual paper trade executed by a shadow plan.
 type ShadowTrade struct {
-	ID           string    `json:"id"`
-	PlanName     string    `json:"plan_name"`
-	Symbol       string    `json:"symbol"`
-	AssetClass   string    `json:"asset_class"`
-	Side         string    `json:"side"` // "buy", "sell"
-	EntryPrice   float64   `json:"entry_price"`
-	PeakPrice    float64   `json:"peak_price"`
-	ExitPrice    float64   `json:"exit_price"`
-	MarketPrice  float64   `json:"market_price"`
-	FillPrice    float64   `json:"fill_price"`
-	Quantity     float64   `json:"quantity"`
-	AmountUSD    float64   `json:"amount_usd"`
-	PnLUSD       float64   `json:"pnl_usd"`
-	PnLPct       float64   `json:"pnl_pct"`
-	StopLossPct  float64   `json:"stop_loss_pct"`
-	TargetPct    float64   `json:"target_pct"`
-	SlippagePct  float64   `json:"slippage_pct"`
-	SlippageUSD  float64   `json:"slippage_usd"`
-	Status       string    `json:"status"` // "OPEN", "CLOSED"
-	IntradayOnly bool      `json:"intraday_only"`
-	SignalTime   time.Time `json:"signal_time"`
-	EntryTime    time.Time `json:"entry_time"`
-	ExitTime     time.Time `json:"exit_time"`
+	ID           string        `json:"id"`
+	PlanName     string        `json:"plan_name"`
+	Symbol       string        `json:"symbol"`
+	AssetClass   string        `json:"asset_class"`
+	Side         string        `json:"side"` // "buy", "sell"
+	EntryPrice   money.Decimal `json:"entry_price"`
+	PeakPrice    money.Decimal `json:"peak_price"`
+	ExitPrice    money.Decimal `json:"exit_price"`
+	MarketPrice  money.Decimal `json:"market_price"`
+	FillPrice    money.Decimal `json:"fill_price"`
+	Quantity     money.Decimal `json:"quantity"`
+	AmountUSD    money.Decimal `json:"amount_usd"`
+	PnLUSD       money.Decimal `json:"pnl_usd"`
+	PnLPct       float64       `json:"pnl_pct"`
+	StopLossPct  money.Decimal `json:"stop_loss_pct"`
+	TargetPct    money.Decimal `json:"target_pct"`
+	SlippagePct  money.Decimal `json:"slippage_pct"`
+	SlippageUSD  money.Decimal `json:"slippage_usd"`
+	Status       string        `json:"status"` // "OPEN", "CLOSED"
+	IntradayOnly bool          `json:"intraday_only"`
+	SignalTime   time.Time     `json:"signal_time"`
+	EntryTime    time.Time     `json:"entry_time"`
+	ExitTime     time.Time     `json:"exit_time"`
 }
 
 // PlanPerformance holds comparative performance stats for a trading plan.
 type PlanPerformance struct {
-	PlanName     string  `json:"plan_name"`
-	IsLive       bool    `json:"is_live"`
-	TotalTrades  int     `json:"total_trades"`
-	OpenTrades   int     `json:"open_trades"`
-	WinCount     int     `json:"win_count"`
-	LossCount    int     `json:"loss_count"`
-	WinRate      float64 `json:"win_rate"`
-	TotalPnLUSD  float64 `json:"total_pnl_usd"`
-	PnLPct       float64 `json:"pnl_pct"`
-	ProfitFactor float64 `json:"profit_factor"`
-	AvgWin       float64 `json:"avg_win"`
-	AvgLoss      float64 `json:"avg_loss"`
-	MaxDrawdown  float64 `json:"max_drawdown"`
+	PlanName     string        `json:"plan_name"`
+	IsLive       bool          `json:"is_live"`
+	TotalTrades  int           `json:"total_trades"`
+	OpenTrades   int           `json:"open_trades"`
+	WinCount     int           `json:"win_count"`
+	LossCount    int           `json:"loss_count"`
+	WinRate      float64       `json:"win_rate"`
+	TotalPnLUSD  money.Decimal `json:"total_pnl_usd"`
+	PnLPct       float64       `json:"pnl_pct"`
+	ProfitFactor float64       `json:"profit_factor"`
+	AvgWin       money.Decimal `json:"avg_win"`
+	AvgLoss      money.Decimal `json:"avg_loss"`
+	MaxDrawdown  money.Decimal `json:"max_drawdown"`
 }
 
 // Store manages persistence of shadow trades in ~/.gelt/gelt_shadow_journal.json.
@@ -92,15 +92,15 @@ type Store struct {
 // CapitalReservationState is durable provenance for a shadow-capital breach.
 // A latched state makes the journal non-promotable until an operator rebases it.
 type CapitalReservationState struct {
-	SchemaVersion      int       `json:"schema_version"`
-	Degraded           bool      `json:"degraded"`
-	Reason             string    `json:"reason,omitempty"`
-	LatchedAt          time.Time `json:"latched_at,omitempty"`
-	RebaselineRequired bool      `json:"rebaseline_required"`
-	RebaselinePending  bool      `json:"rebaseline_pending"`
-	RebaselinedAt      time.Time `json:"rebaselined_at,omitempty"`
-	RebaselineArchive  string    `json:"rebaseline_archive,omitempty"`
-	CapitalBudgetUSD   float64   `json:"capital_budget_usd,omitempty"`
+	SchemaVersion      int           `json:"schema_version"`
+	Degraded           bool          `json:"degraded"`
+	Reason             string        `json:"reason,omitempty"`
+	LatchedAt          time.Time     `json:"latched_at,omitempty"`
+	RebaselineRequired bool          `json:"rebaseline_required"`
+	RebaselinePending  bool          `json:"rebaseline_pending"`
+	RebaselinedAt      time.Time     `json:"rebaselined_at,omitempty"`
+	RebaselineArchive  string        `json:"rebaseline_archive,omitempty"`
+	CapitalBudgetUSD   money.Decimal `json:"capital_budget_usd,omitzero"`
 }
 
 // NewStore initializes a Store instance.
@@ -367,7 +367,7 @@ func (s *Store) addTrade(t ShadowTrade) error {
 // before a cycle publishes or promotion consumes its records. It permits MTM
 // and liquidation to continue, but callers must suppress new entries when it
 // returns ErrShadowCapitalDegraded.
-func (s *Store) VerifyCapitalReservation(totalCapitalUSD float64) error {
+func (s *Store) VerifyCapitalReservation(totalCapitalUSD money.Decimal) error {
 	return s.withMutation(s.filePath, func() error {
 		return s.verifyCapitalReservationLocked(totalCapitalUSD)
 	})
@@ -376,7 +376,7 @@ func (s *Store) VerifyCapitalReservation(totalCapitalUSD float64) error {
 // WithCapitalReservationGuard verifies capital-integrity provenance and holds
 // the same journal lock through fn. Use it for a promotion or alert side effect
 // that must not race a concurrent degradation latch.
-func (s *Store) WithCapitalReservationGuard(totalCapitalUSD float64, fn func() error) error {
+func (s *Store) WithCapitalReservationGuard(totalCapitalUSD money.Decimal, fn func() error) error {
 	if fn == nil {
 		return fmt.Errorf("capital reservation guard requires an action")
 	}
@@ -392,7 +392,7 @@ func (s *Store) WithCapitalReservationGuard(totalCapitalUSD float64, fn func() e
 // shadow trade. The capacity decision and append share the path-scoped journal
 // lock, so separate engines or Store instances cannot over-allocate between a
 // capacity check and the journal write.
-func (s *Store) ReserveTrade(t ShadowTrade, totalCapitalUSD float64) error {
+func (s *Store) ReserveTrade(t ShadowTrade, totalCapitalUSD money.Decimal) error {
 	if t.Status != "OPEN" || !isValidReservationAmount(t.AmountUSD) {
 		return fmt.Errorf("%w: new OPEN trade with a positive finite amount is required", ErrInvalidShadowReservation)
 	}
@@ -419,15 +419,15 @@ func (s *Store) ReserveTrade(t ShadowTrade, totalCapitalUSD float64) error {
 			}
 		}
 		deployed := totalPersistedOpenDeployment(trades)
-		if t.AmountUSD > totalCapitalUSD-deployed {
-			return fmt.Errorf("%w: requested $%.2f with $%.2f capacity remaining", ErrInsufficientShadowCapital, t.AmountUSD, totalCapitalUSD-deployed)
+		if t.AmountUSD.Cmp(totalCapitalUSD.Sub(deployed)) > 0 {
+			return fmt.Errorf("%w: requested $%s with $%s capacity remaining", ErrInsufficientShadowCapital, t.AmountUSD, totalCapitalUSD.Sub(deployed))
 		}
 		trades = append(trades, t)
 		return marshalAndReplace(s.filePath, trades, s.replace)
 	})
 }
 
-func (s *Store) verifyCapitalReservationLocked(totalCapitalUSD float64) error {
+func (s *Store) verifyCapitalReservationLocked(totalCapitalUSD money.Decimal) error {
 	return s.verifyCapitalReservationLockedMode(totalCapitalUSD, true)
 }
 
@@ -442,7 +442,7 @@ func (s *Store) verifyCapitalReservationLockedNonBinding() error {
 	return s.verifyCapitalReservationLockedMode(state.CapitalBudgetUSD, false)
 }
 
-func (s *Store) verifyCapitalReservationLockedMode(totalCapitalUSD float64, bindBudget bool) error {
+func (s *Store) verifyCapitalReservationLockedMode(totalCapitalUSD money.Decimal, bindBudget bool) error {
 	if pending, err := s.rebaselineIntentPending(); err != nil {
 		return err
 	} else if pending {
@@ -456,7 +456,7 @@ func (s *Store) verifyCapitalReservationLockedMode(totalCapitalUSD float64, bind
 		if !isValidReservationAmount(totalCapitalUSD) {
 			return fmt.Errorf("%w: positive finite total budget is required", ErrInvalidShadowReservation)
 		}
-		if state.CapitalBudgetUSD == 0 {
+		if state.CapitalBudgetUSD.Sign() == 0 {
 			state.CapitalBudgetUSD = totalCapitalUSD
 			data, marshalErr := json.MarshalIndent(state, "", "  ")
 			if marshalErr != nil {
@@ -466,9 +466,9 @@ func (s *Store) verifyCapitalReservationLockedMode(totalCapitalUSD float64, bind
 				return fmt.Errorf("durably bind canonical shadow capital budget: %w", replaceErr)
 			}
 		} else if state.CapitalBudgetUSD != totalCapitalUSD {
-			return fmt.Errorf("%w: configured budget $%.2f differs from journal budget $%.2f", ErrInvalidShadowReservation, totalCapitalUSD, state.CapitalBudgetUSD)
+			return fmt.Errorf("%w: configured budget $%s differs from journal budget $%s", ErrInvalidShadowReservation, totalCapitalUSD, state.CapitalBudgetUSD)
 		}
-	} else if state.CapitalBudgetUSD > 0 {
+	} else if state.CapitalBudgetUSD.Sign() > 0 {
 		totalCapitalUSD = state.CapitalBudgetUSD
 	}
 	trades, err := s.loadTrades()
@@ -515,7 +515,7 @@ func (s *Store) verifyCapitalReservationLockedMode(totalCapitalUSD float64, bind
 		}
 		return fmt.Errorf("%w: %s", ErrShadowCapitalDegraded, state.Reason)
 	}
-	var deployed float64
+	var deployed money.Decimal
 	for _, existing := range trades {
 		if existing.Status != "OPEN" {
 			continue
@@ -526,19 +526,19 @@ func (s *Store) verifyCapitalReservationLockedMode(totalCapitalUSD float64, bind
 			}
 			return fmt.Errorf("%w: open trade %q has invalid amount_usd", ErrShadowCapitalDegraded, existing.ID)
 		}
-		deployed += existing.AmountUSD
-		if math.IsInf(deployed, 0) || math.IsNaN(deployed) {
+		deployed = deployed.Add(existing.AmountUSD)
+		if !deployed.Valid() {
 			if err := s.latchCapitalReservation("non_finite_open_deployment"); err != nil {
 				return err
 			}
 			return fmt.Errorf("%w: open deployment is not finite", ErrShadowCapitalDegraded)
 		}
 	}
-	if totalCapitalUSD > 0 && deployed > totalCapitalUSD {
+	if totalCapitalUSD.Sign() > 0 && deployed.Cmp(totalCapitalUSD) > 0 {
 		if err := s.latchCapitalReservation("open_deployment_exceeds_budget"); err != nil {
 			return err
 		}
-		return fmt.Errorf("%w: persisted open deployment $%.2f exceeds budget $%.2f", ErrShadowCapitalDegraded, deployed, totalCapitalUSD)
+		return fmt.Errorf("%w: persisted open deployment $%s exceeds budget $%s", ErrShadowCapitalDegraded, deployed, totalCapitalUSD)
 	}
 	return nil
 }
@@ -589,8 +589,8 @@ func isIdentityDegradationReason(reason string) bool {
 	}
 }
 
-func isValidReservationAmount(amount float64) bool {
-	return amount > 0 && !math.IsNaN(amount) && !math.IsInf(amount, 0)
+func isValidReservationAmount(amount money.Decimal) bool {
+	return amount.Valid() && amount.Sign() > 0
 }
 
 func sortTradesByTime(trades []ShadowTrade) {
@@ -630,61 +630,61 @@ func (s *Store) GetPerformance(livePlanName string) ([]PlanPerformance, error) {
 	for planName, planTrades := range planTradesMap {
 		sortTradesByTime(planTrades)
 		p := PlanPerformance{PlanName: planName, IsLive: planName == livePlanName}
-		var grossProfit, grossLoss, cumPnL, peakPnL, maxDD float64
+		var grossProfit, grossLoss, cumPnL, peakPnL, maxDD money.Decimal
 		for _, t := range planTrades {
 			if t.Status == "OPEN" {
 				p.OpenTrades++
 				continue
 			}
-			if !isFinitePromotionValue(t.PnLUSD) {
+			if !t.PnLUSD.Valid() {
 				return nil, fmt.Errorf("shadow performance is unavailable: closed trade %q has non-finite pnl", t.ID)
 			}
 			p.TotalTrades++
-			p.TotalPnLUSD += t.PnLUSD
-			if !isFinitePromotionValue(p.TotalPnLUSD) {
+			p.TotalPnLUSD = p.TotalPnLUSD.Add(t.PnLUSD)
+			if !p.TotalPnLUSD.Valid() {
 				return nil, fmt.Errorf("shadow performance is unavailable: closed pnl total overflowed for plan %q", planName)
 			}
-			if t.PnLUSD > 0 {
+			if t.PnLUSD.Sign() > 0 {
 				p.WinCount++
-				grossProfit += t.PnLUSD
-			} else if t.PnLUSD < 0 {
+				grossProfit = grossProfit.Add(t.PnLUSD)
+			} else if t.PnLUSD.Sign() < 0 {
 				p.LossCount++
-				grossLoss += math.Abs(t.PnLUSD)
+				grossLoss = grossLoss.Add(t.PnLUSD.Abs())
 			}
-			cumPnL += t.PnLUSD
-			if !isFinitePromotionValue(grossProfit) || !isFinitePromotionValue(grossLoss) || !isFinitePromotionValue(cumPnL) {
+			cumPnL = cumPnL.Add(t.PnLUSD)
+			if !grossProfit.Valid() || !grossLoss.Valid() || !cumPnL.Valid() {
 				return nil, fmt.Errorf("shadow performance is unavailable: aggregate metric overflowed for plan %q", planName)
 			}
-			if cumPnL > peakPnL {
+			if cumPnL.Cmp(peakPnL) > 0 {
 				peakPnL = cumPnL
 			}
-			if dd := peakPnL - cumPnL; dd > maxDD {
+			if dd := peakPnL.Sub(cumPnL); dd.Cmp(maxDD) > 0 {
 				maxDD = dd
 			}
 		}
 		if p.TotalTrades > 0 {
 			p.WinRate = float64(p.WinCount) / float64(p.TotalTrades) * 100
 		}
-		if grossLoss > 0 {
-			p.ProfitFactor = grossProfit / grossLoss
-		} else if grossProfit > 0 {
+		if grossLoss.Sign() > 0 {
+			p.ProfitFactor = grossProfit.Quo(grossLoss).Float64()
+		} else if grossProfit.Sign() > 0 {
 			// Undefined all-win profit factor is deliberately rendered as unavailable
 			// (zero), never as an infinite operational performance claim.
 			p.ProfitFactor = 0
 		}
 		if p.WinCount > 0 {
-			p.AvgWin = grossProfit / float64(p.WinCount)
+			p.AvgWin = grossProfit.Quo(money.Int(int64(p.WinCount)))
 		}
 		if p.LossCount > 0 {
-			p.AvgLoss = grossLoss / float64(p.LossCount)
+			p.AvgLoss = grossLoss.Quo(money.Int(int64(p.LossCount)))
 		}
 		p.MaxDrawdown = maxDD
-		if !isFinitePromotionValue(p.WinRate) || !isFinitePromotionValue(p.ProfitFactor) || !isFinitePromotionValue(p.AvgWin) || !isFinitePromotionValue(p.AvgLoss) || !isFinitePromotionValue(p.MaxDrawdown) {
+		if !isFinitePromotionValue(p.WinRate) || !isFinitePromotionValue(p.ProfitFactor) || !p.AvgWin.Valid() || !p.AvgLoss.Valid() || !p.MaxDrawdown.Valid() {
 			return nil, fmt.Errorf("shadow performance is unavailable: derived metric is non-finite for plan %q", planName)
 		}
 		list = append(list, p)
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].TotalPnLUSD > list[j].TotalPnLUSD })
+	sort.Slice(list, func(i, j int) bool { return list[i].TotalPnLUSD.Cmp(list[j].TotalPnLUSD) > 0 })
 	return list, nil
 }
 
@@ -779,7 +779,7 @@ func (s *Store) updateTradesIfCurrent(expectedTrades, updatedTrades []ShadowTrad
 // integrity state permits publication. It takes the journal lock first, then
 // the independent cycle-artifact lock, preventing a halt-class transition from
 // being published as a normal cycle after its snapshot was obtained.
-func (s *Store) SaveCycleResultGuarded(totalCapitalUSD float64, result EnsembleResult) error {
+func (s *Store) SaveCycleResultGuarded(totalCapitalUSD money.Decimal, result EnsembleResult) error {
 	return s.withMutation(s.filePath, func() error {
 		if err := s.verifyCapitalReservationLocked(totalCapitalUSD); err != nil {
 			return err

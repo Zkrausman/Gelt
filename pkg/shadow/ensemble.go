@@ -5,11 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"gelt/pkg/config"
-	"gelt/pkg/notify"
-	"gelt/pkg/plans"
-	"gelt/pkg/robinhood"
-	"gelt/pkg/strategies"
 	"log/slog"
 	"math"
 	"os"
@@ -17,6 +12,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gelt/internal/money"
+	"gelt/pkg/config"
+	"gelt/pkg/notify"
+	"gelt/pkg/plans"
+	"gelt/pkg/robinhood"
+	"gelt/pkg/strategies"
 )
 
 // EnsembleConfig controls the Multi-Strategy Shadow Portfolio Engine.
@@ -24,10 +26,10 @@ type EnsembleConfig struct {
 	// StrategyNames is the ordered list of strategy names to run in ensemble.
 	StrategyNames []string
 	// TotalCapitalUSD is the unified capital budget shared across all strategies.
-	TotalCapitalUSD float64
+	TotalCapitalUSD money.Decimal
 	// CapitalSplitPct is the fractional budget allocation per strategy (0.0-1.0).
 	// If nil, capital is split evenly among strategies.
-	CapitalSplitPct []float64
+	CapitalSplitPct []money.Decimal
 	// WatchSymbols is the universe of symbols each strategy evaluates.
 	WatchSymbols      []string
 	SyntheticPriceMap map[string]float64
@@ -58,9 +60,9 @@ func DefaultEnsembleConfig(strategyNames []string) EnsembleConfig {
 		slip = appCfg.Slippage
 	} else {
 		slip = config.SlippageConfig{
-			CryptoPct:  0.0015,
-			EquityPct:  0.0003,
-			OptionsPct: 0.025,
+			CryptoPct:  money.MustParse("0.0015"),
+			EquityPct:  money.MustParse("0.0003"),
+			OptionsPct: money.MustParse("0.025"),
 		}
 	}
 	policy := "disable_strategy"
@@ -75,7 +77,7 @@ func DefaultEnsembleConfig(strategyNames []string) EnsembleConfig {
 	}
 	return EnsembleConfig{
 		StrategyNames:     strategyNames,
-		TotalCapitalUSD:   50.00,
+		TotalCapitalUSD:   money.Int(50),
 		WatchSymbols:      []string{"SPY", "QQQ", "NVDA", "TSLA", "GOOGL"},
 		SyntheticPriceMap: config.DefaultSyntheticPriceMap(),
 		ScanIntervalMins:  15,
@@ -91,16 +93,16 @@ func DefaultEnsembleConfig(strategyNames []string) EnsembleConfig {
 
 // EnsembleSignal is a single evaluated signal from one strategy for one symbol.
 type EnsembleSignal struct {
-	LastPrice      float64
+	LastPrice      money.Decimal
 	StrategyName   string
 	AssetClass     string
 	Symbol         string
 	Signal         string // "BUY", "SELL", "HOLD"
 	Score          float64
 	Rationale      string
-	AllocatedUSD   float64
-	StopLossPct    float64
-	TargetPct      float64
+	AllocatedUSD   money.Decimal
+	StopLossPct    money.Decimal
+	TargetPct      money.Decimal
 	EvalTime       time.Time
 	IsIntradayOnly bool
 }
@@ -110,7 +112,7 @@ type EnsembleResult struct {
 	CycleNumber                int
 	EvalTime                   time.Time
 	Signals                    []EnsembleSignal
-	TotalDeployed              float64
+	TotalDeployed              money.Decimal
 	PreCloseSweep              bool // true if the 3:50 PM ET gate fired this cycle
 	CapitalReservationDegraded bool `json:"capital_reservation_degraded"`
 }
@@ -137,8 +139,24 @@ func NewEnsembleEngine(cfg EnsembleConfig, store *Store) *EnsembleEngine {
 	return &EnsembleEngine{cfg: cfg, store: store, loadLocation: time.LoadLocation, disabled: make(map[string]bool), sendTradeAlert: notify.SendTradeAlert, verbosef: fmt.Printf}
 }
 
+func (t *ShadowTrade) markAt(price money.Decimal) {
+	delta := price.Sub(t.EntryPrice)
+	t.PnLUSD = delta.Mul(t.Quantity)
+	if t.EntryPrice.Sign() > 0 {
+		t.PnLPct = delta.Mul(money.Int(100)).Quo(t.EntryPrice).Float64()
+	}
+}
+
+func (t *ShadowTrade) closeAt(market, slippage money.Decimal, now time.Time) {
+	fill := market.Mul(money.Int(1).Sub(slippage))
+	t.Status, t.ExitTime = "CLOSED", now
+	t.MarketPrice, t.ExitPrice, t.FillPrice = market, fill, fill
+	t.SlippageUSD = t.SlippageUSD.Add(fill.Sub(market).Abs().Mul(t.Quantity))
+	t.markAt(fill)
+}
+
 func (e *EnsembleEngine) alert(t ShadowTrade, eventType string) {
-	e.sendTradeAlert(t.PlanName, t.Symbol, t.Side, eventType, t.EntryPrice, t.ExitPrice, t.PnLUSD, t.PnLPct)
+	e.sendTradeAlert(t.PlanName, t.Symbol, t.Side, eventType, t.EntryPrice.Float64(), t.ExitPrice.Float64(), t.PnLUSD.Float64(), t.PnLPct)
 }
 
 func (e *EnsembleEngine) verbose(format string, args ...any) {
@@ -147,16 +165,16 @@ func (e *EnsembleEngine) verbose(format string, args ...any) {
 	}
 }
 
-func totalPersistedOpenDeployment(trades []ShadowTrade) float64 {
-	var total float64
+func totalPersistedOpenDeployment(trades []ShadowTrade) money.Decimal {
+	var total money.Decimal
 	for _, trade := range trades {
 		if trade.Status == "OPEN" {
-			total += trade.AmountUSD
+			total = total.Add(trade.AmountUSD)
 		}
 	}
 	return total
 }
-func (e *EnsembleEngine) getSlippagePct(assetClass string) float64 {
+func (e *EnsembleEngine) getSlippagePct(assetClass string) money.Decimal {
 	switch strings.ToUpper(assetClass) {
 	case "CRYPTO":
 		return e.cfg.Slippage.CryptoPct
@@ -169,7 +187,7 @@ func (e *EnsembleEngine) getSlippagePct(assetClass string) float64 {
 
 // validateCapitalConfiguration rejects malformed budget allocation before any
 // journal, provider, alert, or telemetry operation. Explicit splits must cover
-// the complete budget exactly (within floating-point tolerance).
+// the complete budget exactly.
 func (e *EnsembleEngine) validateCapitalConfiguration() error {
 	const maxScanIntervalMinutes = int64(math.MaxInt64 / int64(time.Minute))
 	if e.cfg.ScanIntervalMins <= 0 || int64(e.cfg.ScanIntervalMins) > maxScanIntervalMinutes {
@@ -178,8 +196,8 @@ func (e *EnsembleEngine) validateCapitalConfiguration() error {
 	if !isValidReservationAmount(e.cfg.TotalCapitalUSD) {
 		return fmt.Errorf("shadow capital configuration requires a positive finite total budget")
 	}
-	for _, pct := range []float64{e.cfg.Slippage.CryptoPct, e.cfg.Slippage.EquityPct, e.cfg.Slippage.OptionsPct} {
-		if math.IsNaN(pct) || math.IsInf(pct, 0) || pct < 0 || pct >= 1 {
+	for _, pct := range []money.Decimal{e.cfg.Slippage.CryptoPct, e.cfg.Slippage.EquityPct, e.cfg.Slippage.OptionsPct} {
+		if !pct.Valid() || pct.Sign() < 0 || pct.Cmp(money.Int(1)) >= 0 {
 			return fmt.Errorf("shadow slippage requires finite percentages in [0,1)")
 		}
 	}
@@ -190,32 +208,32 @@ func (e *EnsembleEngine) validateCapitalConfiguration() error {
 	if len(e.cfg.CapitalSplitPct) != n {
 		return fmt.Errorf("shadow capital split count %d does not match strategy count %d", len(e.cfg.CapitalSplitPct), n)
 	}
-	var total float64
+	var total money.Decimal
 	for _, pct := range e.cfg.CapitalSplitPct {
 		if !isValidReservationAmount(pct) {
 			return fmt.Errorf("shadow capital split requires positive finite percentages")
 		}
-		total += pct
+		total = total.Add(pct)
 	}
-	if math.Abs(total-1) > 1e-9 {
+	if total != money.Int(1) {
 		return fmt.Errorf("shadow capital splits sum to %.12g, want 1", total)
 	}
 	return nil
 }
 
 // perStrategyCapital returns the capital slice, defaulting to even split.
-func (e *EnsembleEngine) perStrategyCapital() []float64 {
+func (e *EnsembleEngine) perStrategyCapital() []money.Decimal {
 	n := len(e.cfg.StrategyNames)
 	if n == 0 {
 		return nil
 	}
-	caps := make([]float64, n)
+	caps := make([]money.Decimal, n)
 	if len(e.cfg.CapitalSplitPct) == n {
 		for i, pct := range e.cfg.CapitalSplitPct {
-			caps[i] = e.cfg.TotalCapitalUSD * pct
+			caps[i] = e.cfg.TotalCapitalUSD.Mul(pct)
 		}
 	} else {
-		evenShare := e.cfg.TotalCapitalUSD / float64(n)
+		evenShare := e.cfg.TotalCapitalUSD.Quo(money.Int(int64(n)))
 		for i := range caps {
 			caps[i] = evenShare
 		}
@@ -233,7 +251,7 @@ const (
 // LiveIndicators holds provider-computed values and their provider timestamp.
 // ProviderTime is required so state changes cannot be driven by stale data.
 type LiveIndicators struct {
-	LastPrice    float64
+	LastPrice    money.Decimal
 	EMA20        float64
 	EMA50        float64
 	RSI14        float64
@@ -335,8 +353,11 @@ func validateLiveIndicators(ind LiveIndicators, now time.Time) error {
 	if ind.ProviderTime.IsZero() || ind.ProviderTime.After(now.Add(marketDataFreshness)) || now.Sub(ind.ProviderTime) > marketDataFreshness {
 		return fmt.Errorf("market data unavailable: stale or invalid provider timestamp")
 	}
+	if !ind.LastPrice.Valid() || ind.LastPrice.Sign() <= 0 || ind.LastPrice.Cmp(money.Int(maximumMarketValue)) > 0 {
+		return fmt.Errorf("market data unavailable: invalid quote value")
+	}
 	for name, value := range map[string]float64{
-		"quote": ind.LastPrice, "ema20": ind.EMA20, "ema50": ind.EMA50,
+		"ema20": ind.EMA20, "ema50": ind.EMA50,
 		"vwap": ind.VWAP, "atr": ind.ATR,
 	} {
 		if !isSensiblePositive(value) {
@@ -410,7 +431,7 @@ func (e *EnsembleEngine) fetchValidatedMarketData(symbol string) (LiveIndicators
 }
 
 // scanSymbol runs all strategies against a single symbol concurrently, returning signals.
-func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []float64) ([]EnsembleSignal, error) {
+func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []money.Decimal) ([]EnsembleSignal, error) {
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
@@ -424,7 +445,7 @@ func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []f
 	}
 	for i, name := range e.cfg.StrategyNames {
 		wg.Add(1)
-		go func(stratName string, budget float64) {
+		go func(stratName string, budget money.Decimal) {
 			defer wg.Done()
 			var sig, rationale, aClass string
 			var slPct, tpPct float64
@@ -480,8 +501,8 @@ func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []f
 				Score:          scoreForSignal(sig),
 				Rationale:      rationale,
 				AllocatedUSD:   budget,
-				StopLossPct:    slPct,
-				TargetPct:      tpPct,
+				StopLossPct:    money.Ratio(slPct),
+				TargetPct:      money.Ratio(tpPct),
 				EvalTime:       now,
 				IsIntradayOnly: isIntradayOnly,
 			})
@@ -598,38 +619,24 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 					if err != nil {
 						return fmt.Errorf("fetch market data for open trade %q: %w", t.ID, err)
 					}
-					if ind.LastPrice > 0 {
-						if ind.LastPrice > t.PeakPrice {
+					if ind.LastPrice.Sign() > 0 {
+						if ind.LastPrice.Cmp(t.PeakPrice) > 0 {
 							t.PeakPrice = ind.LastPrice
 						}
-						t.PnLUSD = (ind.LastPrice - t.EntryPrice) * t.Quantity
-						if t.EntryPrice > 0 {
-							t.PnLPct = ((ind.LastPrice - t.EntryPrice) / t.EntryPrice) * 100.0
-						}
-						var exitPrice float64
+						t.markAt(ind.LastPrice)
+						var exitPrice money.Decimal
 						var closed bool
-						stopPrice := t.PeakPrice * (1.0 - (t.StopLossPct / 100.0))
-						targetPrice := t.EntryPrice * (1.0 + (t.TargetPct / 100.0))
-						if t.StopLossPct > 0 && ind.LastPrice <= stopPrice {
+						stopPrice := t.PeakPrice.Mul(money.Int(1).Sub(t.StopLossPct.Quo(money.Int(100))))
+						targetPrice := t.EntryPrice.Mul(money.Int(1).Add(t.TargetPct.Quo(money.Int(100))))
+						if t.StopLossPct.Sign() > 0 && ind.LastPrice.Cmp(stopPrice) <= 0 {
 							exitPrice = ind.LastPrice
 							closed = true
-						} else if t.TargetPct > 0 && ind.LastPrice >= targetPrice {
+						} else if t.TargetPct.Sign() > 0 && ind.LastPrice.Cmp(targetPrice) >= 0 {
 							exitPrice = ind.LastPrice
 							closed = true
 						}
 						if closed {
-							t.Status = "CLOSED"
-							slippagePct := e.getSlippagePct(t.AssetClass)
-							t.MarketPrice = exitPrice
-							fillPrice := exitPrice * (1 - slippagePct)
-							t.ExitPrice = fillPrice
-							t.FillPrice = fillPrice
-							t.SlippageUSD += math.Abs(fillPrice-exitPrice) * t.Quantity
-							t.ExitTime = now
-							t.PnLUSD = (fillPrice - t.EntryPrice) * t.Quantity
-							if t.EntryPrice > 0 {
-								t.PnLPct = ((fillPrice - t.EntryPrice) / t.EntryPrice) * 100.0
-							}
+							t.closeAt(exitPrice, e.getSlippagePct(t.AssetClass), now)
 						}
 						openTradesToUpdate = append(openTradesToUpdate, t)
 					}
@@ -675,18 +682,7 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 						if err != nil {
 							return fmt.Errorf("fetch market data for pre-close trade %q: %w", t.ID, err)
 						}
-						t.Status = "CLOSED"
-						slippagePct := e.getSlippagePct(t.AssetClass)
-						t.MarketPrice = ind.LastPrice
-						fillPrice := ind.LastPrice * (1 - slippagePct)
-						t.ExitPrice = fillPrice
-						t.FillPrice = fillPrice
-						t.SlippageUSD += math.Abs(fillPrice-ind.LastPrice) * t.Quantity
-						t.ExitTime = now
-						t.PnLUSD = (fillPrice - t.EntryPrice) * t.Quantity
-						if t.EntryPrice > 0 {
-							t.PnLPct = ((fillPrice - t.EntryPrice) / t.EntryPrice) * 100.0
-						}
+						t.closeAt(ind.LastPrice, e.getSlippagePct(t.AssetClass), now)
 						toUpdate = append(toUpdate, t)
 					}
 				}
@@ -755,8 +751,8 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 					}
 					if s.Signal == "BUY" {
 						slippagePct := e.getSlippagePct(s.AssetClass)
-						fillPrice := s.LastPrice * (1 + slippagePct)
-						qty := s.AllocatedUSD / fillPrice
+						fillPrice := s.LastPrice.Mul(money.Int(1).Add(slippagePct))
+						qty := s.AllocatedUSD.Quo(fillPrice)
 						// Record paper trade before claiming a successful entry.
 						trade := ShadowTrade{
 							ID:           fmt.Sprintf("shadow-%s-%s-%d", strings.ToLower(s.StrategyName), strings.ToLower(sym), now.UnixNano()),
@@ -766,17 +762,15 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 							Side:         "buy",
 							EntryPrice:   fillPrice,
 							PeakPrice:    fillPrice,
-							ExitPrice:    0,
 							MarketPrice:  s.LastPrice,
 							FillPrice:    fillPrice,
 							Quantity:     qty,
 							AmountUSD:    s.AllocatedUSD,
-							PnLUSD:       0,
 							PnLPct:       0,
 							StopLossPct:  s.StopLossPct,
 							TargetPct:    s.TargetPct,
 							SlippagePct:  slippagePct,
-							SlippageUSD:  math.Abs(fillPrice-s.LastPrice) * qty,
+							SlippageUSD:  fillPrice.Sub(s.LastPrice).Abs().Mul(qty),
 							Status:       "OPEN",
 							IntradayOnly: s.IsIntradayOnly,
 							SignalTime:   s.EvalTime,
@@ -811,18 +805,7 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 						for _, t := range trades {
 							if t.Status == "OPEN" && t.Symbol == sym && t.PlanName == s.StrategyName {
 								expectedToUpdate = append(expectedToUpdate, t)
-								t.Status = "CLOSED"
-								slippagePct := e.getSlippagePct(t.AssetClass)
-								t.MarketPrice = s.LastPrice
-								fillPrice := s.LastPrice * (1 - slippagePct)
-								t.ExitPrice = fillPrice
-								t.FillPrice = fillPrice
-								t.SlippageUSD += math.Abs(fillPrice-s.LastPrice) * t.Quantity
-								t.ExitTime = now
-								t.PnLUSD = (fillPrice - t.EntryPrice) * t.Quantity
-								if t.EntryPrice > 0 {
-									t.PnLPct = ((fillPrice - t.EntryPrice) / t.EntryPrice) * 100.0
-								}
+								t.closeAt(s.LastPrice, e.getSlippagePct(t.AssetClass), now)
 								toUpdate = append(toUpdate, t)
 							}
 						}
@@ -861,18 +844,7 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 							if err != nil {
 								return fmt.Errorf("fetch market data for end-of-day trade %q: %w", t.ID, err)
 							}
-							t.Status = "CLOSED"
-							slippagePct := e.getSlippagePct(t.AssetClass)
-							t.MarketPrice = ind.LastPrice
-							fillPrice := ind.LastPrice * (1 - slippagePct)
-							t.ExitPrice = fillPrice
-							t.FillPrice = fillPrice
-							t.SlippageUSD += math.Abs(fillPrice-ind.LastPrice) * t.Quantity
-							t.ExitTime = now
-							t.PnLUSD = (fillPrice - t.EntryPrice) * t.Quantity
-							if t.EntryPrice > 0 {
-								t.PnLPct = ((fillPrice - t.EntryPrice) / t.EntryPrice) * 100.0
-							}
+							t.closeAt(ind.LastPrice, e.getSlippagePct(t.AssetClass), now)
 							toUpdate = append(toUpdate, t)
 						}
 					}

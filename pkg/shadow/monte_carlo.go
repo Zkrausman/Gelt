@@ -6,10 +6,26 @@ import (
 	"math"
 	"math/rand"
 	"sort"
+	"time"
 )
 
-// Trade is an alias for ShadowTrade.
-type Trade = ShadowTrade
+// Trade contains only the statistical inputs consumed by Monte Carlo.
+// Simulation results never feed ledger balances or reservations.
+type Trade struct {
+	ID, PlanName, Symbol, Status             string
+	PnLUSD, AmountUSD, EntryPrice, ExitPrice float64
+	EntryTime, ExitTime                      time.Time
+}
+
+func simulationTrades(trades []ShadowTrade) []Trade {
+	out := make([]Trade, len(trades))
+	for i, t := range trades {
+		out[i] = Trade{ID: t.ID, PlanName: t.PlanName, Symbol: t.Symbol, Status: t.Status,
+			PnLUSD: t.PnLUSD.Float64(), AmountUSD: t.AmountUSD.Float64(), EntryPrice: t.EntryPrice.Float64(), ExitPrice: t.ExitPrice.Float64(),
+			EntryTime: t.EntryTime, ExitTime: t.ExitTime}
+	}
+	return out
+}
 
 // SimulationResult holds the metrics calculated from the Monte Carlo simulation.
 type SimulationResult struct {

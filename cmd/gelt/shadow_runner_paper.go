@@ -7,12 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 	"gelt/pkg/config"
 	"gelt/pkg/shadow"
@@ -118,36 +117,36 @@ func paperSessionDate(at time.Time) (string, error) {
 	return at.In(location).Format("2006-01-02"), nil
 }
 
-func paperRunnerOperatorKillSwitchLatched(control shadow.PaperRunnerControlState) bool {
+func paperRunnerOperatorKillSwitchLatched(control shadow.ExactPaperRunnerControl) bool {
 	if control.OperatorKillSwitchLatched != nil {
 		return *control.OperatorKillSwitchLatched
 	}
 	return control.LockoutReason == "operator_kill_switch"
 }
 
-func paperAccountEquity(snapshot broker.PaperAccountSnapshot) (float64, error) {
+func paperAccountEquity(snapshot broker.PaperAccountSnapshot) (money.Decimal, error) {
 	if snapshot.Status != "ACTIVE" || snapshot.Currency != "USD" || snapshot.AccountBlocked || snapshot.TradingBlocked || snapshot.OptionsApprovedLevel < 3 {
-		return 0, broker.ErrPaperAccountResponse
+		return money.Decimal{}, broker.ErrPaperAccountResponse
 	}
-	equity, err := strconv.ParseFloat(snapshot.Equity, 64)
-	if err != nil || !finiteScanSpreadValue(equity) || equity <= 0 {
-		return 0, broker.ErrPaperAccountResponse
+	equity, err := money.Parse(snapshot.Equity)
+	if err != nil || !equity.Valid() || equity.Sign() <= 0 {
+		return money.Decimal{}, broker.ErrPaperAccountResponse
 	}
 	return equity, nil
 }
 
-func buildPaperOrderRequest(result scanSpreadResult, quantity int64, limitPrice float64, report []byte) (broker.PaperOrderRequest, float64, error) {
+func buildPaperOrderRequest(result scanSpreadResult, quantity int64, limitPrice money.Decimal, report []byte) (broker.PaperOrderRequest, money.Decimal, error) {
 	var zero broker.PaperOrderRequest
 	if result.Status != "analyzed" || result.ExpirationPayoff == nil || result.ExpirationPayoff.MaxLossPnl.Unbounded ||
-		!finiteScanSpreadValue(result.ExpirationPayoff.MaxLossPnl.Value) || quantity <= 0 || quantity > 1000 {
-		return zero, 0, broker.ErrPaperOrderConfig
+		result.runnerRisk.loss.Sign() <= 0 || quantity <= 0 || quantity > 1000 {
+		return zero, money.Decimal{}, broker.ErrPaperOrderConfig
 	}
-	netMidUSD := 0.0
+
 	request := broker.PaperOrderRequest{Quantity: quantity, LimitPrice: limitPrice, Legs: make([]broker.PaperOrderLeg, 0, len(result.Legs))}
 	for _, leg := range result.Legs {
 		if leg.Quantity == 0 || leg.Quantity < -8 || leg.Quantity > 8 || leg.Multiplier != 100 || leg.Midpoint == nil ||
 			!finiteScanSpreadValue(*leg.Midpoint) || *leg.Midpoint <= 0 {
-			return zero, 0, broker.ErrPaperOrderConfig
+			return zero, money.Decimal{}, broker.ErrPaperOrderConfig
 		}
 		ratio := leg.Quantity
 		side, intent := "buy", "buy_to_open"
@@ -156,29 +155,28 @@ func buildPaperOrderRequest(result scanSpreadResult, quantity int64, limitPrice 
 			side, intent = "sell", "sell_to_open"
 		}
 		request.Legs = append(request.Legs, broker.PaperOrderLeg{Symbol: leg.Symbol, Side: side, Ratio: ratio, PositionIntent: intent})
-		netMidUSD += float64(leg.Quantity) * *leg.Midpoint * float64(leg.Multiplier)
 	}
-	if len(request.Legs) == 0 || !finiteScanSpreadValue(netMidUSD) {
-		return zero, 0, broker.ErrPaperOrderConfig
+	if len(request.Legs) == 0 {
+		return zero, money.Decimal{}, broker.ErrPaperOrderConfig
 	}
 	hash := sha256.Sum256(canonicalShadowCycleJSON(report))
 	idData, err := json.Marshal(struct {
-		ReportHash string  `json:"report_hash"`
-		Structure  string  `json:"structure"`
-		Quantity   int64   `json:"quantity"`
-		LimitPrice float64 `json:"limit_price"`
+		ReportHash string        `json:"report_hash"`
+		Structure  string        `json:"structure"`
+		Quantity   int64         `json:"quantity"`
+		LimitPrice money.Decimal `json:"limit_price"`
 	}{ReportHash: hex.EncodeToString(hash[:]), Structure: result.ID, Quantity: quantity, LimitPrice: limitPrice})
 	if err != nil {
-		return zero, 0, broker.ErrPaperOrderConfig
+		return zero, money.Decimal{}, broker.ErrPaperOrderConfig
 	}
 	idHash := sha256.Sum256(idData)
 	request.ClientOrderID = "m18_" + hex.EncodeToString(idHash[:22])
 	if broker.ValidatePaperOrderRequest(request) != nil {
-		return zero, 0, broker.ErrPaperOrderConfig
+		return zero, money.Decimal{}, broker.ErrPaperOrderConfig
 	}
-	maxLossUSD := math.Abs(result.ExpirationPayoff.MaxLossPnl.Value)*float64(quantity) + (limitPrice-netMidUSD/100)*100*float64(quantity)
-	if !finiteScanSpreadValue(maxLossUSD) || maxLossUSD <= 0 {
-		return zero, 0, broker.ErrPaperOrderConfig
+	maxLossUSD := result.runnerRisk.loss.Add(limitPrice.Mul(money.Int(100))).Sub(result.runnerRisk.netPremium).Mul(money.Int(quantity))
+	if !maxLossUSD.Valid() || maxLossUSD.Sign() <= 0 {
+		return zero, money.Decimal{}, broker.ErrPaperOrderConfig
 	}
 	return request, maxLossUSD, nil
 }
@@ -240,7 +238,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 	err = store.WithPaperRunnerLock(func() error {
 		ctx := context.Background()
 		nowUTC := at.UTC()
-		control, controlErr := store.LoadPaperRunnerControl()
+		control, controlErr := store.LoadExactPaperRunnerControl()
 		if controlErr != nil && controlErr != shadow.ErrPaperRunnerControlMissing {
 			return controlErr
 		}
@@ -253,7 +251,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 		if err != nil {
 			return broker.ErrPaperAccountUnavailable
 		}
-		equity := 0.0
+		var equity money.Decimal
 		if !selection.killSwitch {
 			equity, err = paperAccountEquity(account)
 			if err != nil {
@@ -297,7 +295,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 			}
 			control.UpdatedAt, control.SessionDate = nowUTC, session
 			control.DayStartEquityUSD, control.HighWaterEquityUSD = equity, equity
-			if err := store.SavePaperRunnerControl(control); err != nil {
+			if err := store.SaveExactPaperRunnerControl(control); err != nil {
 				return err
 			}
 			if riskInput.LockedOut {
@@ -345,7 +343,7 @@ func runShadowRunnerPaperControl(selection shadowRunnerSelection, riskInput shad
 					control.LockoutLatched, control.LockoutReason = false, ""
 				}
 				control.UpdatedAt = nowUTC
-				if err := store.SavePaperRunnerControl(control); err != nil {
+				if err := store.SaveExactPaperRunnerControl(control); err != nil {
 					return err
 				}
 				receipt = shadowRunnerReceipt{Mode: "paper", DataBasis: "alpaca_paper_account", EvaluatedAt: nowUTC,
@@ -386,7 +384,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 	var receipt shadowRunnerReceipt
 	err = store.WithPaperRunnerLock(func() error {
 		ctx := context.Background()
-		control, err := store.LoadPaperRunnerControl()
+		control, err := store.LoadExactPaperRunnerControl()
 		if err != nil {
 			return shadow.ErrPaperRunnerControl
 		}
@@ -418,7 +416,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			}
 			control.ReconciliationPending, control.PendingClientOrderID = false, ""
 			control.UpdatedAt = at.UTC()
-			if err := store.SavePaperRunnerControl(control); err != nil {
+			if err := store.SaveExactPaperRunnerControl(control); err != nil {
 				return err
 			}
 		}
@@ -466,11 +464,11 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		if session != control.SessionDate && !control.BreakerTripped {
 			control.SessionDate, control.DayStartEquityUSD = session, equity
 		}
-		if equity > control.HighWaterEquityUSD {
+		if equity.Cmp(control.HighWaterEquityUSD) > 0 {
 			control.HighWaterEquityUSD = equity
 		}
 		control.UpdatedAt = evaluationAt
-		if err := store.SavePaperRunnerControl(control); err != nil {
+		if err := store.SaveExactPaperRunnerControl(control); err != nil {
 			return err
 		}
 		riskSnapshotHealthy := runnerPaperRiskSnapshotHealthy(riskInput, equity)
@@ -483,7 +481,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		selectedFound, selectedAllowed := false, false
 		gateReceipts := make([]shadowRunnerCandidateReceipt, 0, len(report.Structures))
 		var request broker.PaperOrderRequest
-		var requestedRisk float64
+		var requestedRisk money.Decimal
 		var selectedGate shadow.PaperRunnerGate
 		for _, result := range report.Structures {
 			candidate, reasons := shadowRunnerCandidateFrom(result)
@@ -542,7 +540,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			control.BreakerTripped = true
 			control.LockoutLatched, control.LockoutReason = true, "breaker_tripped"
 			control.UpdatedAt = evaluationAt
-			if err := store.SavePaperRunnerControl(control); err != nil {
+			if err := store.SaveExactPaperRunnerControl(control); err != nil {
 				return err
 			}
 			selectedGate.LockoutStatus = "halted"
@@ -621,7 +619,8 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		openOrdersReadAt := paperRunnerClockNow(now, evaluationAt)
 		finalAt := paperRunnerClockNow(now, evaluationAt)
 		finalReasons := make([]string, 0, 4)
-		if finalAccount.ID != control.AccountID || !paperEquityMatches(equity, finalEquity) {
+		// Even a sub-cent change can invalidate the evaluated loss boundary.
+		if finalAccount.ID != control.AccountID || equity != finalEquity {
 			finalReasons = appendReason(finalReasons, "final_preflight_account_changed")
 		}
 		if len(finalPositions) != 0 {
@@ -646,7 +645,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 		}
 		control.ReconciliationPending, control.PendingClientOrderID = true, request.ClientOrderID
 		control.UpdatedAt = finalAt
-		if err := store.SavePaperRunnerControl(control); err != nil {
+		if err := store.SaveExactPaperRunnerControl(control); err != nil {
 			return err
 		}
 		submitAt := paperRunnerClockNow(now, finalAt)
@@ -658,7 +657,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			!paperSnapshotReadFresh(openOrdersReadAt, submitAt, limits.MaxStateAge) {
 			control.ReconciliationPending, control.PendingClientOrderID = false, ""
 			control.UpdatedAt = submitAt
-			if err := store.SavePaperRunnerControl(control); err != nil {
+			if err := store.SaveExactPaperRunnerControl(control); err != nil {
 				return err
 			}
 			if err := blockPaperRunnerAtFinalPreflight(store, reportRaw, riskRaw, selection.structureID, gateReceipts, &selectedGate, &receipt,
@@ -686,7 +685,7 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 			receipt.PaperOrder = &observed
 			control.ReconciliationPending, control.PendingClientOrderID = false, ""
 			control.UpdatedAt = submitAt
-			if err := store.SavePaperRunnerControl(control); err != nil {
+			if err := store.SaveExactPaperRunnerControl(control); err != nil {
 				return err
 			}
 			receipt.OrderSubmissionState = "status_observed"
@@ -702,15 +701,14 @@ func runShadowRunnerPaper(selection shadowRunnerSelection, riskInput shadowRunne
 	return emitShadowRunnerReceipt(stdout, stderr, receipt)
 }
 
-func runnerPaperRiskSnapshotHealthy(state shadowRunnerRiskStateInput, paperEquity float64) bool {
-	if !state.Healthy || !finiteScanSpreadValue(state.EquityUSD) || state.EquityUSD <= 0 ||
-		!finiteScanSpreadValue(state.DayStartEquityUSD) || state.DayStartEquityUSD <= 0 ||
-		!finiteScanSpreadValue(state.HighWaterEquityUSD) || state.HighWaterEquityUSD < state.EquityUSD ||
-		state.HighWaterEquityUSD < state.DayStartEquityUSD || !finiteScanSpreadValue(state.ExistingPositionRiskUSD) || state.ExistingPositionRiskUSD < 0 {
+func runnerPaperRiskSnapshotHealthy(state shadowRunnerRiskStateInput, paperEquity money.Decimal) bool {
+	if !state.Healthy || !state.EquityUSD.Valid() || state.EquityUSD.Sign() <= 0 ||
+		!state.DayStartEquityUSD.Valid() || state.DayStartEquityUSD.Sign() <= 0 ||
+		!state.HighWaterEquityUSD.Valid() || state.HighWaterEquityUSD.Cmp(state.EquityUSD) < 0 ||
+		state.HighWaterEquityUSD.Cmp(state.DayStartEquityUSD) < 0 || !state.ExistingPositionRiskUSD.Valid() || state.ExistingPositionRiskUSD.Sign() < 0 {
 		return false
 	}
-	tolerance := math.Max(0.01, paperEquity*1e-6)
-	return math.Abs(state.EquityUSD-paperEquity) <= tolerance
+	return paperEquityMatches(paperEquity, state.EquityUSD)
 }
 
 func paperRunnerClockNow(now func() time.Time, fallback time.Time) time.Time {
@@ -724,11 +722,16 @@ func paperSnapshotReadFresh(observedAt, now time.Time, maxAge time.Duration) boo
 	return !observedAt.IsZero() && !observedAt.After(now) && now.Sub(observedAt) <= maxAge
 }
 
-func paperEquityMatches(before, after float64) bool {
-	if !finiteScanSpreadValue(before) || !finiteScanSpreadValue(after) {
+func paperEquityMatches(before, after money.Decimal) bool {
+	if !before.Valid() || !after.Valid() {
 		return false
 	}
-	return math.Abs(before-after) <= math.Max(0.01, before*1e-6)
+	tolerance := before.Quo(money.Int(1000000))
+	cent := money.Int(1).Quo(money.Int(100))
+	if tolerance.Cmp(cent) < 0 {
+		tolerance = cent
+	}
+	return before.Sub(after).Abs().Cmp(tolerance) <= 0
 }
 
 func blockPaperRunnerAtFinalPreflight(store *shadow.Store, reportRaw, riskRaw []byte, structureID string,
@@ -801,7 +804,7 @@ func runnerFailure(w interface{ Write([]byte) (int, error) }, code string) int {
 	return 1
 }
 
-func paperRunnerControlFresh(control shadow.PaperRunnerControlState, accountID string, now time.Time, maxAge time.Duration) bool {
+func paperRunnerControlFresh(control shadow.ExactPaperRunnerControl, accountID string, now time.Time, maxAge time.Duration) bool {
 	if !control.Initialized || control.AccountID != accountID || control.UpdatedAt.After(now) || now.Sub(control.UpdatedAt) > maxAge {
 		return false
 	}

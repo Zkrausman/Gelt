@@ -4,20 +4,22 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
 )
 
 func TestEvaluatePaperRunnerGate(t *testing.T) {
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
 	state := PaperRunnerRiskState{
 		ObservedAt: now.Add(-time.Minute), Healthy: true,
-		EquityUSD: 1000, DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000,
-		OpenOptionOrders: 1, ExistingPositionRiskUSD: 100,
+		EquityUSD: money.Int(1000), DayStartEquityUSD: money.Int(1000), HighWaterEquityUSD: money.Int(1000),
+		OpenOptionOrders: 1, ExistingPositionRiskUSD: money.Int(100),
 	}
 	limits := PaperRunnerRiskLimits{
-		MaxOpenOrders: 5, MaxDailyLossUSD: 50, MaxDrawdownPercent: 10,
-		MaxPositionRiskUSD: 1000, MaxQuoteAge: 15 * time.Minute, MaxStateAge: 5 * time.Minute,
+		MaxOpenOrders: 5, MaxDailyLossUSD: money.Int(50), MaxDrawdownPercent: money.Int(10),
+		MaxPositionRiskUSD: money.Int(1000), MaxQuoteAge: 15 * time.Minute, MaxStateAge: 5 * time.Minute,
 	}
-	candidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now.Add(-time.Minute), MaximumLossUSD: 200}
+	candidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now.Add(-time.Minute), MaximumLossUSD: money.Int(200)}
 
 	if got := EvaluatePaperRunnerGate(now, state, limits, candidate); !got.Allowed || got.RiskStatus != "within_limits" || got.CircuitBreakerStatus != "clear" || got.LockoutStatus != "clear" {
 		t.Fatalf("valid candidate blocked: %+v", got)
@@ -39,10 +41,10 @@ func TestEvaluatePaperRunnerGate(t *testing.T) {
 			s.ObservedAt = now.Add(time.Second)
 		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
 		{"high water below current equity", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
-			s.HighWaterEquityUSD = s.EquityUSD - 1
+			s.HighWaterEquityUSD = s.EquityUSD.Sub(money.Int(1))
 		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
 		{"high water below day start", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
-			s.HighWaterEquityUSD = s.DayStartEquityUSD - 1
+			s.HighWaterEquityUSD = s.DayStartEquityUSD.Sub(money.Int(1))
 		}, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
 		{"lockout", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { s.LockedOut = true }, "limit_exceeded", "halted", "halted", "lockout_halted"},
 		{"stale quote", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) {
@@ -58,15 +60,19 @@ func TestEvaluatePaperRunnerGate(t *testing.T) {
 			s.OpenOptionOrders = 5
 		}, "limit_exceeded", "clear", "clear", "max_open_orders_reached"},
 		{"position cap", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
-			s.ExistingPositionRiskUSD = 900
+			s.ExistingPositionRiskUSD = money.Int(900)
 		}, "limit_exceeded", "clear", "clear", "position_risk_cap_exceeded"},
-		{"daily loss", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { s.EquityUSD = 900 }, "limit_exceeded", "halted", "clear", "daily_loss_breaker_tripped"},
+		{"daily loss", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
+			s.EquityUSD = money.Int(900)
+		}, "limit_exceeded", "halted", "clear", "daily_loss_breaker_tripped"},
 		{"drawdown", func(s *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) {
-			s.EquityUSD = 890
-			s.DayStartEquityUSD = 1000
+			s.EquityUSD = money.Int(890)
+			s.DayStartEquityUSD = money.Int(1000)
 		}, "limit_exceeded", "halted", "clear", "drawdown_breaker_tripped"},
 		{"invalid limit", func(_ *PaperRunnerRiskState, l *PaperRunnerRiskLimits, _ *PaperRunnerCandidate) { l.MaxOpenOrders = 0 }, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
-		{"invalid candidate loss", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) { c.MaximumLossUSD = 0 }, "limit_exceeded", "clear", "clear", "candidate_risk_unavailable"},
+		{"invalid candidate loss", func(_ *PaperRunnerRiskState, _ *PaperRunnerRiskLimits, c *PaperRunnerCandidate) {
+			c.MaximumLossUSD = money.Int(0)
+		}, "limit_exceeded", "clear", "clear", "candidate_risk_unavailable"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -89,14 +95,14 @@ func TestEvaluatePaperRunnerGate(t *testing.T) {
 func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
 	now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 	baseState := PaperRunnerRiskState{
-		ObservedAt: now, Healthy: true, EquityUSD: 1000,
-		DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000,
+		ObservedAt: now, Healthy: true, EquityUSD: money.Int(1000),
+		DayStartEquityUSD: money.Int(1000), HighWaterEquityUSD: money.Int(1000),
 	}
 	baseLimits := PaperRunnerRiskLimits{
-		MaxOpenOrders: 5, MaxDailyLossUSD: 1000, MaxDrawdownPercent: 50,
-		MaxPositionRiskUSD: 1000, MaxQuoteAge: time.Minute, MaxStateAge: time.Minute,
+		MaxOpenOrders: 5, MaxDailyLossUSD: money.Int(1000), MaxDrawdownPercent: money.Int(50),
+		MaxPositionRiskUSD: money.Int(1000), MaxQuoteAge: time.Minute, MaxStateAge: time.Minute,
 	}
-	baseCandidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: 200}
+	baseCandidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: money.Int(200)}
 	tests := []struct {
 		name             string
 		mutate           func(*PaperRunnerRiskState, *PaperRunnerRiskLimits)
@@ -107,25 +113,25 @@ func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
 		{
 			name: "daily loss equals its cap",
 			mutate: func(state *PaperRunnerRiskState, limits *PaperRunnerRiskLimits) {
-				state.EquityUSD = 900
-				limits.MaxDailyLossUSD = 100
+				state.EquityUSD = money.Int(900)
+				limits.MaxDailyLossUSD = money.Int(100)
 			},
 			wantDailyLoss: 100, wantDrawdown: 10, wantPositionRisk: 200,
 		},
 		{
 			name: "drawdown equals its cap",
 			mutate: func(state *PaperRunnerRiskState, limits *PaperRunnerRiskLimits) {
-				state.EquityUSD = 900
-				limits.MaxDailyLossUSD = 200
-				limits.MaxDrawdownPercent = 10
+				state.EquityUSD = money.Int(900)
+				limits.MaxDailyLossUSD = money.Int(200)
+				limits.MaxDrawdownPercent = money.Int(10)
 			},
 			wantDailyLoss: 100, wantDrawdown: 10, wantPositionRisk: 200,
 		},
 		{
 			name: "projected position risk equals its cap",
 			mutate: func(state *PaperRunnerRiskState, limits *PaperRunnerRiskLimits) {
-				state.ExistingPositionRiskUSD = 300
-				limits.MaxPositionRiskUSD = 500
+				state.ExistingPositionRiskUSD = money.Int(300)
+				limits.MaxPositionRiskUSD = money.Int(500)
 			},
 			wantDailyLoss: 0, wantDrawdown: 0, wantPositionRisk: 500,
 		},
@@ -138,7 +144,7 @@ func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
 			if !got.Allowed || got.RiskStatus != "within_limits" || got.CircuitBreakerStatus != "clear" || got.LockoutStatus != "clear" {
 				t.Fatalf("exact inclusive risk boundary was blocked: %+v", got)
 			}
-			if got.DailyLossUSD != test.wantDailyLoss || got.DrawdownPercent != test.wantDrawdown || got.ProjectedPositionRiskUSD != test.wantPositionRisk {
+			if got.DailyLossUSD != money.Ratio(test.wantDailyLoss) || got.DrawdownPercent != test.wantDrawdown || got.ProjectedPositionRiskUSD != money.Ratio(test.wantPositionRisk) {
 				t.Fatalf("reported boundary metrics = daily loss %g, drawdown %g, position risk %g; want %g, %g, %g",
 					got.DailyLossUSD, got.DrawdownPercent, got.ProjectedPositionRiskUSD,
 					test.wantDailyLoss, test.wantDrawdown, test.wantPositionRisk)
@@ -153,23 +159,23 @@ func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
 func TestEvaluatePaperRunnerGateAgeBoundaries(t *testing.T) {
 	now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
 	limits := PaperRunnerRiskLimits{
-		MaxOpenOrders: 5, MaxDailyLossUSD: 100, MaxDrawdownPercent: 10,
-		MaxPositionRiskUSD: 1000, MaxQuoteAge: 15 * time.Minute, MaxStateAge: 5 * time.Minute,
+		MaxOpenOrders: 5, MaxDailyLossUSD: money.Int(100), MaxDrawdownPercent: money.Int(10),
+		MaxPositionRiskUSD: money.Int(1000), MaxQuoteAge: 15 * time.Minute, MaxStateAge: 5 * time.Minute,
 	}
 	baseState := PaperRunnerRiskState{
-		ObservedAt: now, Healthy: true, EquityUSD: 1000,
-		DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000,
+		ObservedAt: now, Healthy: true, EquityUSD: money.Int(1000),
+		DayStartEquityUSD: money.Int(1000), HighWaterEquityUSD: money.Int(1000),
 	}
-	baseCandidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: 200}
+	baseCandidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: money.Int(200)}
 	tests := []struct {
-		name      string
-		stateAge  time.Duration
-		quoteAge  time.Duration
-		allowed   bool
-		risk      string
-		breaker   string
-		lockout   string
-		reason    string
+		name     string
+		stateAge time.Duration
+		quoteAge time.Duration
+		allowed  bool
+		risk     string
+		breaker  string
+		lockout  string
+		reason   string
 	}{
 		{
 			name: "quote age equals its limit", stateAge: time.Minute, quoteAge: limits.MaxQuoteAge,
@@ -212,9 +218,9 @@ func TestEvaluatePaperRunnerGateAgeBoundaries(t *testing.T) {
 
 func TestEvaluatePaperRunnerGateConcurrent(t *testing.T) {
 	now := time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)
-	state := PaperRunnerRiskState{ObservedAt: now, Healthy: true, EquityUSD: 1000, DayStartEquityUSD: 1000, HighWaterEquityUSD: 1000}
-	limits := PaperRunnerRiskLimits{MaxOpenOrders: 5, MaxDailyLossUSD: 50, MaxDrawdownPercent: 10, MaxPositionRiskUSD: 1000, MaxQuoteAge: time.Minute, MaxStateAge: time.Minute}
-	candidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: 100}
+	state := PaperRunnerRiskState{ObservedAt: now, Healthy: true, EquityUSD: money.Int(1000), DayStartEquityUSD: money.Int(1000), HighWaterEquityUSD: money.Int(1000)}
+	limits := PaperRunnerRiskLimits{MaxOpenOrders: 5, MaxDailyLossUSD: money.Int(50), MaxDrawdownPercent: money.Int(10), MaxPositionRiskUSD: money.Int(1000), MaxQuoteAge: time.Minute, MaxStateAge: time.Minute}
+	candidate := PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: money.Int(100)}
 	const workers = 32
 	var wait sync.WaitGroup
 	wait.Add(workers)

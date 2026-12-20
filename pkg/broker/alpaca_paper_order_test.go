@@ -17,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 const paperTestID = "11111111-2222-4333-8444-555555555555"
@@ -25,7 +27,7 @@ const paperTestOtherSymbol = "DEMO270115C00110000"
 const paperOrderExample = `{"id":"` + paperTestID + `","client_order_id":"test-one","status":"new","qty":"2","filled_qty":"0","limit_price":"1.25","filled_avg_price":null,"type":"limit","time_in_force":"day","order_class":"simple","asset_class":"us_option","symbol":"` + paperTestSymbol + `","side":"buy","position_intent":"buy_to_open","legs":null}`
 
 func paperTestRequest() PaperOrderRequest {
-	return PaperOrderRequest{ClientOrderID: "test-one", Quantity: 2, LimitPrice: 1.25, Legs: []PaperOrderLeg{{paperTestSymbol, "buy", 1, "buy_to_open"}}}
+	return PaperOrderRequest{ClientOrderID: "test-one", Quantity: 2, LimitPrice: money.MustParse("1.25"), Legs: []PaperOrderLeg{{paperTestSymbol, "buy", 1, "buy_to_open"}}}
 }
 
 func paperOrderFixture(t *testing.T, handler http.Handler) (*PaperOrderAdapter, *atomic.Int32) {
@@ -304,7 +306,7 @@ func TestPaperOrderJournalUpdateIsCompareAndReplace(t *testing.T) {
 	if err := UpdatePaperOrderReceipt(path, intent, observed); err != nil {
 		t.Fatal(err)
 	}
-	average := 1.2
+	average := money.MustParse("1.2")
 	changed := newPaperReceipt(&request, &PaperOrderObservation{
 		OrderID: paperTestID, ClientOrderID: request.ClientOrderID, Status: "partially_filled",
 		Quantity: request.Quantity, FilledQuantity: 1, LimitPrice: request.LimitPrice,
@@ -351,7 +353,7 @@ func TestPaperOrderJournalRecoversFromAbandonedUpdateLockFile(t *testing.T) {
 
 func TestPaperOrderMultilegAndReject(t *testing.T) {
 	r := paperTestRequest()
-	r.LimitPrice = -1.25
+	r.LimitPrice = money.MustParse("-1.25")
 	r.Legs = append(r.Legs, PaperOrderLeg{paperTestOtherSymbol, "sell", 1, "sell_to_open"})
 	leg := func(symbol, side, intent string) string {
 		return fmt.Sprintf(`{"symbol":%q,"side":%q,"position_intent":%q,"asset_class":"us_option","ratio_qty":"1"}`, symbol, side, intent)
@@ -387,7 +389,7 @@ func TestPaperOrderValidationNoNetwork(t *testing.T) {
 	}
 	a, calls := paperOrderFixture(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached fixture") }))
 	for _, mutate := range []func(*PaperOrderRequest){
-		func(r *PaperOrderRequest) { r.Quantity = 0 }, func(r *PaperOrderRequest) { r.Quantity = -1 }, func(r *PaperOrderRequest) { r.LimitPrice = math.NaN() }, func(r *PaperOrderRequest) { r.LimitPrice = math.Inf(1) }, func(r *PaperOrderRequest) { r.LimitPrice = -1 }, func(r *PaperOrderRequest) { r.LimitPrice = 1.234 }, func(r *PaperOrderRequest) { r.Legs[0].Symbol = "" }, func(r *PaperOrderRequest) { r.Legs[0].Symbol = "AAPL" }, func(r *PaperOrderRequest) { r.Legs[0].Ratio = 0 }, func(r *PaperOrderRequest) { r.ClientOrderID = "../bad" },
+		func(r *PaperOrderRequest) { r.Quantity = 0 }, func(r *PaperOrderRequest) { r.Quantity = -1 }, func(r *PaperOrderRequest) { r.LimitPrice = money.Ratio(math.NaN()) }, func(r *PaperOrderRequest) { r.LimitPrice = money.Ratio(math.Inf(1)) }, func(r *PaperOrderRequest) { r.LimitPrice = money.Int(-1) }, func(r *PaperOrderRequest) { r.LimitPrice = money.MustParse("1.234") }, func(r *PaperOrderRequest) { r.Legs[0].Symbol = "" }, func(r *PaperOrderRequest) { r.Legs[0].Symbol = "AAPL" }, func(r *PaperOrderRequest) { r.Legs[0].Ratio = 0 }, func(r *PaperOrderRequest) { r.ClientOrderID = "../bad" },
 	} {
 		r := paperTestRequest()
 		mutate(&r)
@@ -631,5 +633,26 @@ func TestPaperOrderMultilegLifecycle(t *testing.T) {
 	}
 	if calls.Load() != 7 {
 		t.Fatal("unexpected request count", calls.Load())
+	}
+}
+
+func TestExecutionPriceUsesEveryDigit(t *testing.T) {
+	raw, err := json.Marshal(paperTestRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, price := range []string{"1.25000000000000000001", `"1.24999999999999999999"`} {
+		if _, err := DecodePaperOrderRequest([]byte(strings.Replace(string(raw), "1.25", price, 1))); err == nil {
+			t.Fatalf("sub-cent limit accepted: %s", price)
+		}
+	}
+	for _, price := range []string{"1.24999999999999999999", `"1.24999999999999999999"`} {
+		got, err := decodePaperOrder([]byte(paperExampleStatus("filled", "2", price)))
+		if err != nil || got.FilledAveragePrice == nil || got.FilledAveragePrice.String() != "1.24999999999999999999" {
+			t.Fatalf("fill %v: %v", got, err)
+		}
+	}
+	if _, err := decodePaperOrder([]byte(paperExampleStatus("filled", "2", `"1.25000000000000000001"`))); err == nil {
+		t.Fatal("buy filled above limit")
 	}
 }

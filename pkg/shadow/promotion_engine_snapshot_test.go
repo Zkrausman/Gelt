@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 	"gelt/pkg/plans"
 	"gelt/pkg/risk"
@@ -13,9 +14,9 @@ func TestPromotionEngineEvaluatesCurrentLockedSnapshot(t *testing.T) {
 	path := t.TempDir() + "/journal.json"
 	store := NewStore(path, path+".cycles")
 	qualifying := []ShadowTrade{
-		{ID: "1", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: 150},
-		{ID: "2", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: 150},
-		{ID: "3", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: 150},
+		{ID: "1", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "2", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "3", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: money.Int(150)},
 	}
 	if err := store.save(qualifying); err != nil {
 		t.Fatal(err)
@@ -27,7 +28,7 @@ func TestPromotionEngineEvaluatesCurrentLockedSnapshot(t *testing.T) {
 	registry.Register(other)
 	registry.SetActive("IntradayAlphaPlan")
 	engine := NewPromotionEngine(&config.PromotionConfig{AutoPromoEnabled: true}, &PromotionEvaluator{
-		InitialBalance: 10000, CapitalBudgetUSD: 10000,
+		InitialBalance: money.Int(10000), CapitalBudgetUSD: money.Int(10000),
 		Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 65, PromoteProfitFactor: 1.5, PromoteMaxVaR: 5},
 	}, registry, risk.NewIntradayDrawdownMonitor(registry, -1.5, "CashPlan"), store)
 

@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 func TestRecordedMetricsReplayPreservesSharedReader(t *testing.T) {
@@ -22,7 +24,7 @@ func TestRecordedMetricsReplayPreservesSharedReader(t *testing.T) {
 		t.Fatalf("load diverged: %v %v", loaded, err)
 	}
 	e := parsed[0]
-	if e.RecordedSlippageUSD == nil || *e.RecordedSlippageUSD != 0.5 || e.SlippageUSD != 0.5 || e.RecordedPnLUSD == nil || *e.RecordedPnLUSD != 2 {
+	if e.RecordedSlippageUSD == nil || *e.RecordedSlippageUSD != money.MustParse("0.5") || e.SlippageUSD != money.MustParse("0.5") || e.RecordedPnLUSD == nil || *e.RecordedPnLUSD != money.Int(2) {
 		t.Fatalf("recorded metrics lost: %+v", e)
 	}
 }

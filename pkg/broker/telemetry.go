@@ -7,19 +7,20 @@ import (
 	"net/http"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/robinhood"
 )
 
 type AccountTelemetry struct {
-	TotalEquity     float64    `json:"total_equity"`
-	CashBuyingPower float64    `json:"cash_buying_power"`
-	Positions       []Position `json:"positions"`
+	TotalEquity     money.Decimal `json:"total_equity"`
+	CashBuyingPower money.Decimal `json:"cash_buying_power"`
+	Positions       []Position    `json:"positions"`
 }
 
 type Position struct {
-	Symbol        string  `json:"symbol"`
-	Quantity      float64 `json:"quantity"`
-	UnrealizedPnL float64 `json:"unrealized_pnl"`
+	Symbol        string        `json:"symbol"`
+	Quantity      money.Decimal `json:"quantity"`
+	UnrealizedPnL money.Decimal `json:"unrealized_pnl"`
 }
 
 // GetAccountTelemetry queries the live Robinhood MCP wrapper methods for actual account data.
@@ -80,79 +81,24 @@ func GetAccountTelemetry(cfg *robinhood.MCPConfig) (*AccountTelemetry, error) {
 		return nil, fmt.Errorf("MCP Error: %s", mcpResp.Error.Message)
 	}
 
-	var resultMap map[string]interface{}
-	if len(mcpResp.Result) > 0 {
-		if err := json.Unmarshal(mcpResp.Result, &resultMap); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal result")
-		}
-	} else {
-		return nil, fmt.Errorf("empty result")
+	var result struct {
+		AccountTelemetry
+		BuyingPower    *money.Decimal `json:"buying_power"`
+		PortfolioValue money.Decimal  `json:"portfolio_value"`
+		Total          *money.Decimal `json:"total_equity"`
 	}
-
-	telemetry := &AccountTelemetry{Positions: make([]Position, 0)}
-
-	// Try buying_power or cash_buying_power
-	if bp, ok := resultMap["buying_power"]; ok {
-		switch v := bp.(type) {
-		case float64:
-			telemetry.CashBuyingPower = v
-		case string:
-			fmt.Sscanf(v, "%f", &telemetry.CashBuyingPower)
-		}
-	} else if cbp, ok := resultMap["cash_buying_power"]; ok {
-		switch v := cbp.(type) {
-		case float64:
-			telemetry.CashBuyingPower = v
-		case string:
-			fmt.Sscanf(v, "%f", &telemetry.CashBuyingPower)
-		}
+	if json.Unmarshal(mcpResp.Result, &result) != nil {
+		return nil, fmt.Errorf("failed to unmarshal result")
 	}
-
-	if eq, ok := resultMap["total_equity"]; ok {
-		switch v := eq.(type) {
-		case float64:
-			telemetry.TotalEquity = v
-		case string:
-			fmt.Sscanf(v, "%f", &telemetry.TotalEquity)
-		}
-	} else if port, ok := resultMap["portfolio_value"]; ok {
-		switch v := port.(type) {
-		case float64:
-			telemetry.TotalEquity = v
-		case string:
-			fmt.Sscanf(v, "%f", &telemetry.TotalEquity)
-		}
+	if result.BuyingPower != nil {
+		result.CashBuyingPower = *result.BuyingPower
 	}
-
-	if posList, ok := resultMap["positions"].([]interface{}); ok {
-		for _, p := range posList {
-			if pm, isMap := p.(map[string]interface{}); isMap {
-				pos := Position{}
-				if sym, ok := pm["symbol"].(string); ok {
-					pos.Symbol = sym
-				}
-
-				if qty, ok := pm["quantity"]; ok {
-					switch v := qty.(type) {
-					case float64:
-						pos.Quantity = v
-					case string:
-						fmt.Sscanf(v, "%f", &pos.Quantity)
-					}
-				}
-
-				if pnl, ok := pm["unrealized_pnl"]; ok {
-					switch v := pnl.(type) {
-					case float64:
-						pos.UnrealizedPnL = v
-					case string:
-						fmt.Sscanf(v, "%f", &pos.UnrealizedPnL)
-					}
-				}
-				telemetry.Positions = append(telemetry.Positions, pos)
-			}
-		}
+	result.TotalEquity = result.PortfolioValue
+	if result.Total != nil {
+		result.TotalEquity = *result.Total
 	}
-
-	return telemetry, nil
+	if result.Positions == nil {
+		result.Positions = []Position{}
+	}
+	return &result.AccountTelemetry, nil
 }

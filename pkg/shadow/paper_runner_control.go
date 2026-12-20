@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"gelt/internal/money"
 )
 
 const (
@@ -25,16 +27,21 @@ var (
 	paperRunnerAccountID          = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
-// PaperRunnerControlState is durable safety state for explicit paper runs.
+// ExactPaperRunnerControl is durable safety state for explicit paper runs.
 // It contains no credentials or account balances.
-type PaperRunnerControlState struct {
+type ExactPaperRunnerControl = runnerControl[money.Decimal]
+
+// PaperRunnerControlState preserves the isolated crypto replay API. Options
+// execution only uses ExactPaperRunnerControl.
+type PaperRunnerControlState = runnerControl[float64]
+type runnerControl[T any] struct {
 	SchemaVersion      int       `json:"schema_version"`
 	Initialized        bool      `json:"initialized"`
 	AccountID          string    `json:"account_id,omitempty"`
 	UpdatedAt          time.Time `json:"updated_at"`
 	SessionDate        string    `json:"session_date,omitempty"`
-	DayStartEquityUSD  float64   `json:"day_start_equity_usd,omitempty"`
-	HighWaterEquityUSD float64   `json:"high_water_equity_usd,omitempty"`
+	DayStartEquityUSD  T         `json:"day_start_equity_usd,omitzero"`
+	HighWaterEquityUSD T         `json:"high_water_equity_usd,omitzero"`
 	BreakerTripped     bool      `json:"breaker_tripped"`
 	// nil means the state predates independent operator-latch tracking.
 	OperatorKillSwitchLatched *bool  `json:"operator_kill_switch_latched,omitempty"`
@@ -61,21 +68,50 @@ func (s *Store) PaperOrderJournalPath(clientOrderID string) (string, error) {
 	return filepath.Join(filepath.Dir(s.filePath), "paper_orders", clientOrderID+".json"), nil
 }
 
-// LoadPaperRunnerControl reads the bounded, strict, durable paper safety state.
-func (s *Store) LoadPaperRunnerControl() (PaperRunnerControlState, error) {
+// LoadExactPaperRunnerControl reads the bounded, strict, durable paper safety state.
+func (s *Store) LoadExactPaperRunnerControl() (ExactPaperRunnerControl, error) {
 	return s.loadPaperRunnerControl(false)
 }
 
 // LoadCryptoReplayControl accepts only the exact control encoding produced by
-// SavePaperRunnerControl for disposable replays. In particular JSON null and
+// SaveExactPaperRunnerControl for disposable replays. In particular JSON null and
 // case aliases must never turn unknown flags into a clear boolean. Keep the
 // existing options reader's compatibility rules independent.
 func (s *Store) LoadCryptoReplayControl() (PaperRunnerControlState, error) {
-	return s.loadPaperRunnerControl(true)
+	return s.legacyControl(true)
 }
 
-func (s *Store) loadPaperRunnerControl(canonical bool) (PaperRunnerControlState, error) {
-	var zero PaperRunnerControlState
+func (s *Store) LoadPaperRunnerControl() (PaperRunnerControlState, error) {
+	return s.legacyControl(false)
+}
+
+func (s *Store) legacyControl(canonical bool) (PaperRunnerControlState, error) {
+	exact, err := s.loadPaperRunnerControl(canonical)
+	if err != nil {
+		return PaperRunnerControlState{}, err
+	}
+	raw, err := json.Marshal(exact)
+	var legacy PaperRunnerControlState
+	if err != nil || json.Unmarshal(raw, &legacy) != nil || money.Ratio(legacy.DayStartEquityUSD) != exact.DayStartEquityUSD || money.Ratio(legacy.HighWaterEquityUSD) != exact.HighWaterEquityUSD {
+		return PaperRunnerControlState{}, ErrPaperRunnerControl
+	}
+	return legacy, nil
+}
+
+func (s *Store) SavePaperRunnerControl(legacy PaperRunnerControlState) error {
+	raw, err := json.Marshal(legacy)
+	if err != nil {
+		return ErrPaperRunnerControl
+	}
+	exact, err := decodePaperRunnerControl(raw)
+	if err != nil {
+		return err
+	}
+	return s.SaveExactPaperRunnerControl(exact)
+}
+
+func (s *Store) loadPaperRunnerControl(canonical bool) (ExactPaperRunnerControl, error) {
+	var zero ExactPaperRunnerControl
 	if s == nil || s.filePath == "" {
 		return zero, ErrPaperRunnerControl
 	}
@@ -99,9 +135,9 @@ func (s *Store) loadPaperRunnerControl(canonical bool) (PaperRunnerControlState,
 	return state, nil
 }
 
-// SavePaperRunnerControl atomically replaces valid state. Corrupt history is
+// SaveExactPaperRunnerControl atomically replaces valid state. Corrupt history is
 // never repaired or overwritten by an ordinary runner operation.
-func (s *Store) SavePaperRunnerControl(state PaperRunnerControlState) error {
+func (s *Store) SaveExactPaperRunnerControl(state ExactPaperRunnerControl) error {
 	if s == nil || s.filePath == "" || !validPaperRunnerControl(state) {
 		return ErrPaperRunnerControl
 	}
@@ -162,8 +198,8 @@ func readPaperRunnerControl(path string) ([]byte, error) {
 	return data, nil
 }
 
-func decodePaperRunnerControl(data []byte) (PaperRunnerControlState, error) {
-	var state PaperRunnerControlState
+func decodePaperRunnerControl(data []byte) (ExactPaperRunnerControl, error) {
+	var state ExactPaperRunnerControl
 	if len(data) == 0 || len(data) > PaperRunnerControlMaxBytes || !validUniqueJSONKeys(data) {
 		return state, ErrPaperRunnerControl
 	}
@@ -193,12 +229,12 @@ func decodePaperRunnerControl(data []byte) (PaperRunnerControlState, error) {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&state) != nil || decoder.Decode(new(any)) != io.EOF || !validPaperRunnerControl(state) {
-		return PaperRunnerControlState{}, ErrPaperRunnerControl
+		return ExactPaperRunnerControl{}, ErrPaperRunnerControl
 	}
 	return state, nil
 }
 
-func validPaperRunnerControl(state PaperRunnerControlState) bool {
+func validPaperRunnerControl(state ExactPaperRunnerControl) bool {
 	if state.SchemaVersion != PaperRunnerControlSchemaVersion || state.UpdatedAt.IsZero() || state.UpdatedAt.Location() != time.UTC {
 		return false
 	}
@@ -211,12 +247,12 @@ func validPaperRunnerControl(state PaperRunnerControlState) bool {
 	if state.Initialized {
 		parsedDate, dateErr := time.Parse("2006-01-02", state.SessionDate)
 		if !paperRunnerAccountID.MatchString(state.AccountID) || dateErr != nil || parsedDate.Format("2006-01-02") != state.SessionDate ||
-			!finiteRunnerValue(state.DayStartEquityUSD) || state.DayStartEquityUSD <= 0 ||
-			!finiteRunnerValue(state.HighWaterEquityUSD) || state.HighWaterEquityUSD < state.DayStartEquityUSD ||
+			!state.DayStartEquityUSD.Valid() || state.DayStartEquityUSD.Sign() <= 0 ||
+			!state.HighWaterEquityUSD.Valid() || state.HighWaterEquityUSD.Cmp(state.DayStartEquityUSD) < 0 ||
 			strings.TrimSpace(state.AccountID) != state.AccountID {
 			return false
 		}
-	} else if state.SessionDate != "" || state.DayStartEquityUSD != 0 || state.HighWaterEquityUSD != 0 {
+	} else if state.SessionDate != "" || state.DayStartEquityUSD.Sign() != 0 || state.HighWaterEquityUSD.Sign() != 0 {
 		return false
 	}
 	if state.ReconciliationPending != (state.PendingClientOrderID != "") {

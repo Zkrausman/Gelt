@@ -63,7 +63,7 @@ func TestShadowMetricsRejectsInvalidInput(t *testing.T) {
 		{"wrong top level", `{}`, "invalid_journal"},
 		{"duplicate", `[{"id":"x","status":"CLOSED"},{"id":"X","status":"CLOSED"}]`, "invalid_journal"},
 		{"unknown status", `[{"id":"x","status":"MAYBE"}]`, "invalid_journal"},
-		{"wrong slippage type", `[{"id":"x","status":"CLOSED","slippage_usd":"1"}]`, "invalid_journal"},
+		{"malformed slippage", `[{"id":"x","status":"CLOSED","slippage_usd":"1x"}]`, "invalid_journal"},
 		{"over rows", "[" + strings.Repeat(`{},`, shadow.RecordedReplayMaxEntries) + `{}]`, "resource_limit"},
 		{"over bytes", strings.Repeat(" ", shadowMetricsMaxBytes+1), "resource_limit"},
 	} {

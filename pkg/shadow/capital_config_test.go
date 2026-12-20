@@ -5,6 +5,8 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 func TestEnsembleRejectsInvalidCapitalSplitBeforeArtifactsOrAlerts(t *testing.T) {
@@ -12,7 +14,7 @@ func TestEnsembleRejectsInvalidCapitalSplitBeforeArtifactsOrAlerts(t *testing.T)
 	store := NewStore(path, path+".cycles")
 	engine := newCapitalReservationTestEngine(t, store, []string{"SPY"})
 	engine.cfg.StrategyNames = []string{"CapitalReservationBuy", "second"}
-	engine.cfg.CapitalSplitPct = []float64{0.5, math.NaN()}
+	engine.cfg.CapitalSplitPct = []money.Decimal{money.MustParse("0.5"), money.Ratio(math.NaN())}
 	alerts := 0
 	engine.sendTradeAlert = func(string, string, string, string, float64, float64, float64, float64) { alerts++ }
 

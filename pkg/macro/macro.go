@@ -197,12 +197,12 @@ func (p *MCPMacroProvider) FetchVIX(ctx context.Context) (float64, error) {
 
 	p.mu.Lock()
 	p.cache["VIX"] = &cachedMacroValue{
-		value:     quote.LastPrice,
+		value:     quote.LastPrice.Float64(),
 		timestamp: time.Now(),
 	}
 	p.mu.Unlock()
 
-	return quote.LastPrice, nil
+	return quote.LastPrice.Float64(), nil
 }
 
 // FetchSPYTrend retrieves a recent SPY trend value (e.g. SMA) using the MCP, returning cached version if fetched same-day.

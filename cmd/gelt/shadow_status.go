@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"gelt/internal/money"
 	"gelt/pkg/shadow"
 )
 
@@ -31,21 +31,21 @@ func runShadowStatus(args []string, stdout, stderr io.Writer) int {
 }
 
 type shadowStatusJSON struct {
-	DataBasis                             string   `json:"data_basis"`
-	EntryCount                            int      `json:"entry_count"`
-	OpenCount                             int      `json:"open_count"`
-	ClosedCount                           int      `json:"closed_count"`
-	OpenSimulatedPnLUSD                   *float64 `json:"open_simulated_pnl_usd"`
-	OpenPnLKnownCount                     int      `json:"open_pnl_known_count"`
-	ClosedSimulatedPnLUSD                 *float64 `json:"closed_simulated_pnl_usd"`
-	ClosedPnLKnownCount                   int      `json:"closed_pnl_known_count"`
-	AnalyticalObservations                int      `json:"analytical_observation_count"`
-	RiskWithinLimitsObservations          int      `json:"supplied_risk_within_limits_count"`
-	RiskLimitExceededObservations         int      `json:"supplied_risk_limit_exceeded_count"`
-	RiskUnavailableObservations           int      `json:"supplied_risk_unavailable_count"`
-	CircuitBreakerClearObservations       int      `json:"supplied_circuit_breaker_clear_count"`
-	CircuitBreakerHaltedObservations      int      `json:"supplied_circuit_breaker_halted_count"`
-	CircuitBreakerUnavailableObservations int      `json:"supplied_circuit_breaker_unavailable_count"`
+	DataBasis                             string         `json:"data_basis"`
+	EntryCount                            int            `json:"entry_count"`
+	OpenCount                             int            `json:"open_count"`
+	ClosedCount                           int            `json:"closed_count"`
+	OpenSimulatedPnLUSD                   *money.Decimal `json:"open_simulated_pnl_usd"`
+	OpenPnLKnownCount                     int            `json:"open_pnl_known_count"`
+	ClosedSimulatedPnLUSD                 *money.Decimal `json:"closed_simulated_pnl_usd"`
+	ClosedPnLKnownCount                   int            `json:"closed_pnl_known_count"`
+	AnalyticalObservations                int            `json:"analytical_observation_count"`
+	RiskWithinLimitsObservations          int            `json:"supplied_risk_within_limits_count"`
+	RiskLimitExceededObservations         int            `json:"supplied_risk_limit_exceeded_count"`
+	RiskUnavailableObservations           int            `json:"supplied_risk_unavailable_count"`
+	CircuitBreakerClearObservations       int            `json:"supplied_circuit_breaker_clear_count"`
+	CircuitBreakerHaltedObservations      int            `json:"supplied_circuit_breaker_halted_count"`
+	CircuitBreakerUnavailableObservations int            `json:"supplied_circuit_breaker_unavailable_count"`
 }
 
 func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
@@ -76,26 +76,26 @@ func writeShadowStatusJSON(store *shadow.Store, stdout, stderr io.Writer) int {
 	summary.CircuitBreakerClearObservations = observationSummary.CircuitBreakerClearCount
 	summary.CircuitBreakerHaltedObservations = observationSummary.CircuitBreakerHaltedCount
 	summary.CircuitBreakerUnavailableObservations = observationSummary.CircuitBreakerUnavailableCount
-	var openPnL, closedPnL float64
+	var openPnL, closedPnL money.Decimal
 	for _, entry := range entries {
 		if entry.Status == "OPEN" {
 			summary.OpenCount++
 			if entry.RecordedPnLUSD != nil {
 				summary.OpenPnLKnownCount++
-				openPnL += *entry.RecordedPnLUSD
+				openPnL = openPnL.Add(*entry.RecordedPnLUSD)
 			}
 		} else {
 			summary.ClosedCount++
 			if entry.RecordedPnLUSD != nil {
 				summary.ClosedPnLKnownCount++
-				closedPnL += *entry.RecordedPnLUSD
+				closedPnL = closedPnL.Add(*entry.RecordedPnLUSD)
 			}
 		}
 	}
-	if summary.OpenCount > 0 && summary.OpenPnLKnownCount == summary.OpenCount && !math.IsInf(openPnL, 0) && !math.IsNaN(openPnL) {
+	if summary.OpenCount > 0 && summary.OpenPnLKnownCount == summary.OpenCount && openPnL.Valid() {
 		summary.OpenSimulatedPnLUSD = &openPnL
 	}
-	if summary.ClosedCount > 0 && summary.ClosedPnLKnownCount == summary.ClosedCount && !math.IsInf(closedPnL, 0) && !math.IsNaN(closedPnL) {
+	if summary.ClosedCount > 0 && summary.ClosedPnLKnownCount == summary.ClosedCount && closedPnL.Valid() {
 		summary.ClosedSimulatedPnLUSD = &closedPnL
 	}
 	body, err := json.Marshal(summary)
@@ -124,7 +124,7 @@ func writeShadowStatus(store *shadow.Store, stdout, stderr io.Writer) int {
 	observationSummary := shadow.SummarizeShadowObservations(observations)
 	var out strings.Builder
 	var open, closed, openKnown, closedKnown int
-	var openPnL, closedPnL float64
+	var openPnL, closedPnL money.Decimal
 	fmt.Fprintln(&out, "GELT SHADOW STATUS (RECORDED SIMULATION ONLY; NOT LIVE)")
 	fmt.Fprintln(&out, "Journal rows only; no market refresh, account or capital-integrity assertion.")
 	fmt.Fprintf(&out, "Supplied analytical observations (not trades): %d (risk within_limits=%d limit_exceeded=%d unavailable=%d; circuit clear=%d halted=%d unavailable=%d)\n",
@@ -137,13 +137,13 @@ func writeShadowStatus(store *shadow.Store, stdout, stderr io.Writer) int {
 			fmt.Fprintf(&out, "  OPEN id=%q plan=%q symbol=%q simulated_pnl_usd=%s\n", e.ID, e.PlanName, e.Symbol, formatRecordedPnL(e.RecordedPnLUSD))
 			if e.RecordedPnLUSD != nil {
 				openKnown++
-				openPnL += *e.RecordedPnLUSD
+				openPnL = openPnL.Add(*e.RecordedPnLUSD)
 			}
 		} else {
 			closed++
 			if e.RecordedPnLUSD != nil {
 				closedKnown++
-				closedPnL += *e.RecordedPnLUSD
+				closedPnL = closedPnL.Add(*e.RecordedPnLUSD)
 			}
 		}
 	}
@@ -157,14 +157,14 @@ func writeShadowStatus(store *shadow.Store, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func formatRecordedPnL(pnl *float64) string {
-	if pnl == nil || math.IsNaN(*pnl) || math.IsInf(*pnl, 0) {
+func formatRecordedPnL(pnl *money.Decimal) string {
+	if pnl == nil || !pnl.Valid() {
 		return "unknown"
 	}
-	return fmt.Sprintf("%g", *pnl)
+	return pnl.String()
 }
 
-func formatRecordedTotal(total float64, known, count int) string {
+func formatRecordedTotal(total money.Decimal, known, count int) string {
 	if known == 0 || known != count {
 		return "unknown"
 	}

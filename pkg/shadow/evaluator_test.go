@@ -1,19 +1,21 @@
 package shadow
 
 import (
-	"gelt/pkg/config"
 	"math"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
+	"gelt/pkg/config"
 )
 
 func TestPromotionEvaluatorRejectsInvalidBudgetBeforeStoreAccess(t *testing.T) {
 	loc, _ := time.LoadLocation("America/New_York")
 	evalTime := time.Date(2026, time.August, 12, 10, 0, 0, 0, loc)
 	for _, budget := range []float64{0, -1, math.NaN(), math.Inf(1)} {
-		evaluator := &PromotionEvaluator{CapitalBudgetUSD: budget}
+		evaluator := &PromotionEvaluator{CapitalBudgetUSD: money.Ratio(budget)}
 		if _, err := evaluator.EvaluateAt(NewStore(filepath.Join(t.TempDir(), "missing", "journal.json"), ""), evalTime); err == nil {
 			t.Fatalf("EvaluateAt accepted invalid budget %v", budget)
 		}
@@ -21,11 +23,11 @@ func TestPromotionEvaluatorRejectsInvalidBudgetBeforeStoreAccess(t *testing.T) {
 }
 
 func TestPromotionEvaluatorRejectsClosedPnLOverflow(t *testing.T) {
-	e := &PromotionEvaluator{InitialBalance: 10000, Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 50, PromoteProfitFactor: 1, PromoteMaxVaR: 100}}
+	e := &PromotionEvaluator{InitialBalance: money.Int(10000), Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 50, PromoteProfitFactor: 1, PromoteMaxVaR: 100}}
 	trades := []ShadowTrade{
-		{ID: "a", PlanName: "plan", Status: "CLOSED", PnLUSD: math.MaxFloat64},
-		{ID: "b", PlanName: "plan", Status: "CLOSED", PnLUSD: math.MaxFloat64},
-		{ID: "c", PlanName: "plan", Status: "CLOSED", PnLUSD: math.MaxFloat64},
+		{ID: "a", PlanName: "plan", Status: "CLOSED", PnLUSD: money.Ratio(math.MaxFloat64)},
+		{ID: "b", PlanName: "plan", Status: "CLOSED", PnLUSD: money.Ratio(math.MaxFloat64)},
+		{ID: "c", PlanName: "plan", Status: "CLOSED", PnLUSD: money.Ratio(math.MaxFloat64)},
 	}
 	if got := e.evaluateTrades(trades); len(got) != 0 {
 		t.Fatalf("overflowing closed PnL qualified plans: %v", got)
@@ -40,29 +42,29 @@ func TestPromotionEvaluator_Evaluate(t *testing.T) {
 	// Synthetic trades
 	trades := []ShadowTrade{
 		// 1. Qualifying Plan: Win Rate > 65%, PF > 1.5, Trades >= 3, VaR < 5% (Low drawdown)
-		{ID: "q1", PlanName: "QualifyingPlan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "q2", PlanName: "QualifyingPlan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "q3", PlanName: "QualifyingPlan", PnLUSD: -10, Status: "CLOSED"}, // PF = 200/10 = 20, WR = 2/3 = 66.6%
+		{ID: "q1", PlanName: "QualifyingPlan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "q2", PlanName: "QualifyingPlan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "q3", PlanName: "QualifyingPlan", PnLUSD: money.Int(-10), Status: "CLOSED"}, // PF = 200/10 = 20, WR = 2/3 = 66.6%
 
 		// 2. Low Win Rate: Win Rate <= 65%
-		{ID: "lwr1", PlanName: "LowWinRatePlan", PnLUSD: 1000, Status: "CLOSED"}, // Big win so PF is high
-		{ID: "lwr2", PlanName: "LowWinRatePlan", PnLUSD: -10, Status: "CLOSED"},
-		{ID: "lwr3", PlanName: "LowWinRatePlan", PnLUSD: -10, Status: "CLOSED"}, // PF = 1000/20 = 50, WR = 1/3 = 33.3%
+		{ID: "lwr1", PlanName: "LowWinRatePlan", PnLUSD: money.Int(1000), Status: "CLOSED"}, // Big win so PF is high
+		{ID: "lwr2", PlanName: "LowWinRatePlan", PnLUSD: money.Int(-10), Status: "CLOSED"},
+		{ID: "lwr3", PlanName: "LowWinRatePlan", PnLUSD: money.Int(-10), Status: "CLOSED"}, // PF = 1000/20 = 50, WR = 1/3 = 33.3%
 
 		// 3. High VaR: (Simulation might pick a path with huge drawdown, so we just give it massive losses)
 		// To consistently hit VaR >= 5% ($500), we add massive drawdown possibilities.
-		{ID: "hvr1", PlanName: "HighVaRPlan", PnLUSD: 1000, Status: "CLOSED"},
-		{ID: "hvr2", PlanName: "HighVaRPlan", PnLUSD: 1000, Status: "CLOSED"},
-		{ID: "hvr3", PlanName: "HighVaRPlan", PnLUSD: -600, Status: "CLOSED"}, // PF = 2000/600 = 3.33, WR = 2/3 = 66.6%, Max drawdown can be $600 or more if sampled repeatedly
+		{ID: "hvr1", PlanName: "HighVaRPlan", PnLUSD: money.Int(1000), Status: "CLOSED"},
+		{ID: "hvr2", PlanName: "HighVaRPlan", PnLUSD: money.Int(1000), Status: "CLOSED"},
+		{ID: "hvr3", PlanName: "HighVaRPlan", PnLUSD: money.Int(-600), Status: "CLOSED"}, // PF = 2000/600 = 3.33, WR = 2/3 = 66.6%, Max drawdown can be $600 or more if sampled repeatedly
 
 		// 4. Low Trade Count: < 3 trades
-		{ID: "ltc1", PlanName: "LowTradeCountPlan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "ltc2", PlanName: "LowTradeCountPlan", PnLUSD: 100, Status: "CLOSED"}, // WR = 100%, PF = Inf, Trades = 2
+		{ID: "ltc1", PlanName: "LowTradeCountPlan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "ltc2", PlanName: "LowTradeCountPlan", PnLUSD: money.Int(100), Status: "CLOSED"}, // WR = 100%, PF = Inf, Trades = 2
 
 		// 5. Low Profit Factor: <= 1.5
-		{ID: "lpf1", PlanName: "LowProfitFactorPlan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "lpf2", PlanName: "LowProfitFactorPlan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "lpf3", PlanName: "LowProfitFactorPlan", PnLUSD: -200, Status: "CLOSED"}, // PF = 200/200 = 1.0, WR = 2/3 = 66.6%
+		{ID: "lpf1", PlanName: "LowProfitFactorPlan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "lpf2", PlanName: "LowProfitFactorPlan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "lpf3", PlanName: "LowProfitFactorPlan", PnLUSD: money.Int(-200), Status: "CLOSED"}, // PF = 200/200 = 1.0, WR = 2/3 = 66.6%
 	}
 
 	if err := store.save(trades); err != nil {
@@ -70,8 +72,8 @@ func TestPromotionEvaluator_Evaluate(t *testing.T) {
 	}
 
 	evaluator := &PromotionEvaluator{
-		InitialBalance:   10000.0,
-		CapitalBudgetUSD: 10000.0,
+		InitialBalance:   money.Int(10000),
+		CapitalBudgetUSD: money.Int(10000),
 		Gate: config.PromotionGate{
 			MinTrades:           3,
 			PromoteWinRate:      65.0,
@@ -99,14 +101,14 @@ func TestPromotionEvaluatorRejectsLatchedCapitalHistory(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
 	if err := store.save([]ShadowTrade{
-		{ID: "winner-1", PlanName: "Plan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "winner-2", PlanName: "Plan", PnLUSD: 100, Status: "CLOSED"},
-		{ID: "winner-3", PlanName: "Plan", PnLUSD: -10, Status: "CLOSED"},
-		{ID: "invalid-open", PlanName: "Plan", AmountUSD: 0, Status: "OPEN"},
+		{ID: "winner-1", PlanName: "Plan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "winner-2", PlanName: "Plan", PnLUSD: money.Int(100), Status: "CLOSED"},
+		{ID: "winner-3", PlanName: "Plan", PnLUSD: money.Int(-10), Status: "CLOSED"},
+		{ID: "invalid-open", PlanName: "Plan", AmountUSD: money.Int(0), Status: "OPEN"},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	evaluator := &PromotionEvaluator{InitialBalance: 10000, CapitalBudgetUSD: 10000, Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 65, PromoteProfitFactor: 1.5, PromoteMaxVaR: 5}}
+	evaluator := &PromotionEvaluator{InitialBalance: money.Int(10000), CapitalBudgetUSD: money.Int(10000), Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 65, PromoteProfitFactor: 1.5, PromoteMaxVaR: 5}}
 	plans, err := evaluator.EvaluateAt(store, time.Date(2023, 1, 10, 10, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)
@@ -136,7 +138,7 @@ func TestShadowPerformanceEvaluator(t *testing.T) {
 	generateTrades := func(n int, pnl float64) []ShadowTrade {
 		var trades []ShadowTrade
 		for i := 0; i < n; i++ {
-			trades = append(trades, ShadowTrade{Status: "CLOSED", PnLUSD: pnl})
+			trades = append(trades, ShadowTrade{Status: "CLOSED", PnLUSD: money.Ratio(pnl)})
 		}
 		return trades
 	}
@@ -154,7 +156,7 @@ func TestShadowPerformanceEvaluator(t *testing.T) {
 
 	t.Run("Promote when PF > 1.5 and trades >= 20", func(t *testing.T) {
 		trades := generateTrades(20, 100)
-		trades = append(trades, ShadowTrade{Status: "CLOSED", PnLUSD: -50})
+		trades = append(trades, ShadowTrade{Status: "CLOSED", PnLUSD: money.Int(-50)})
 		// PF = 2000 / 50 = 40.0
 
 		signal, _ := evaluator.EvaluatePlan(trades)

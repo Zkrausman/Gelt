@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 func TestStoreSubprocessAppend(t *testing.T) {
@@ -99,7 +101,7 @@ func TestStoreConcurrentAppendAndUpdatePreservesBoth(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		if err := store.updateTrades([]ShadowTrade{{ID: "seed", Status: "CLOSED", PnLUSD: 12}}); err != nil {
+		if err := store.updateTrades([]ShadowTrade{{ID: "seed", Status: "CLOSED", PnLUSD: money.Int(12)}}); err != nil {
 			t.Error(err)
 		}
 	}()
@@ -123,7 +125,7 @@ func TestStoreConcurrentAppendAndUpdatePreservesBoth(t *testing.T) {
 	for _, trade := range trades {
 		found[trade.ID] = trade
 	}
-	if found["seed"].Status != "CLOSED" || found["seed"].PnLUSD != 12 {
+	if found["seed"].Status != "CLOSED" || found["seed"].PnLUSD != money.Int(12) {
 		t.Fatalf("seed update lost: %+v", found["seed"])
 	}
 	if _, ok := found["append"]; !ok {
@@ -134,11 +136,11 @@ func TestStoreConcurrentAppendAndUpdatePreservesBoth(t *testing.T) {
 func TestStoreConditionalUpdateRejectsStaleSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	first, second := NewStore(path, path+".cycles"), NewStore(path, path+".cycles")
-	seed := ShadowTrade{ID: "seed", Status: "OPEN", PnLUSD: 1}
+	seed := ShadowTrade{ID: "seed", Status: "OPEN", PnLUSD: money.Int(1)}
 	if err := first.addTrade(seed); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.updateTrades([]ShadowTrade{{ID: "seed", Status: "OPEN", PnLUSD: 2}}); err != nil {
+	if err := second.updateTrades([]ShadowTrade{{ID: "seed", Status: "OPEN", PnLUSD: money.Int(2)}}); err != nil {
 		t.Fatal(err)
 	}
 	staleUpdate := seed
@@ -150,7 +152,7 @@ func TestStoreConditionalUpdateRejectsStaleSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(trades) != 1 || trades[0].PnLUSD != 2 || trades[0].Status != "OPEN" {
+	if len(trades) != 1 || trades[0].PnLUSD != money.Int(2) || trades[0].Status != "OPEN" {
 		t.Fatalf("newer journal state overwritten: %+v", trades)
 	}
 }
@@ -240,7 +242,7 @@ func TestStoreCorruptCycleJournalIsPreserved(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewStore(path, cyclePath)
-	if err := s.SaveCycleResultGuarded(100, EnsembleResult{CycleNumber: 1}); err == nil {
+	if err := s.SaveCycleResultGuarded(money.Int(100), EnsembleResult{CycleNumber: 1}); err == nil {
 		t.Fatal("SaveCycleResultGuarded succeeded on corrupt cycle journal")
 	}
 	got, err := os.ReadFile(cyclePath)

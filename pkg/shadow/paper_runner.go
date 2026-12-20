@@ -1,19 +1,18 @@
 package shadow
 
 import (
-	"math"
 	"time"
 
-	"gelt/pkg/risk"
+	"gelt/internal/money"
 )
 
 // PaperRunnerRiskLimits are explicit, caller supplied limits for a bounded
 // paper-runner evaluation. They contain no broker or credential settings.
 type PaperRunnerRiskLimits struct {
 	MaxOpenOrders      int
-	MaxDailyLossUSD    float64
-	MaxDrawdownPercent float64
-	MaxPositionRiskUSD float64
+	MaxDailyLossUSD    money.Decimal
+	MaxDrawdownPercent money.Decimal
+	MaxPositionRiskUSD money.Decimal
 	MaxQuoteAge        time.Duration
 	MaxStateAge        time.Duration
 }
@@ -24,11 +23,11 @@ type PaperRunnerRiskLimits struct {
 type PaperRunnerRiskState struct {
 	ObservedAt              time.Time
 	Healthy                 bool
-	EquityUSD               float64
-	DayStartEquityUSD       float64
-	HighWaterEquityUSD      float64
+	EquityUSD               money.Decimal
+	DayStartEquityUSD       money.Decimal
+	HighWaterEquityUSD      money.Decimal
 	OpenOptionOrders        int
-	ExistingPositionRiskUSD float64
+	ExistingPositionRiskUSD money.Decimal
 	LockedOut               bool
 }
 
@@ -38,7 +37,7 @@ type PaperRunnerCandidate struct {
 	StructureValid bool
 	QuoteAt        time.Time
 	QuoteCrossed   bool
-	MaximumLossUSD float64
+	MaximumLossUSD money.Decimal
 }
 
 // PaperRunnerGate is an auditable result with stable reason codes.
@@ -48,9 +47,9 @@ type PaperRunnerGate struct {
 	CircuitBreakerStatus     string
 	LockoutStatus            string
 	Reasons                  []string
-	DailyLossUSD             float64
+	DailyLossUSD             money.Decimal
 	DrawdownPercent          float64
-	ProjectedPositionRiskUSD float64
+	ProjectedPositionRiskUSD money.Decimal
 }
 
 // EvaluatePaperRunnerGate checks one proposed structure without performing
@@ -62,12 +61,12 @@ func EvaluatePaperRunnerGate(now time.Time, state PaperRunnerRiskState, limits P
 	}
 	if now.IsZero() || !validPaperRunnerLimits(limits) || !state.Healthy || state.ObservedAt.IsZero() ||
 		state.ObservedAt.After(now) || now.Sub(state.ObservedAt) > limits.MaxStateAge ||
-		!finiteRunnerValue(state.EquityUSD) || state.EquityUSD <= 0 ||
-		!finiteRunnerValue(state.DayStartEquityUSD) || state.DayStartEquityUSD <= 0 ||
-		!finiteRunnerValue(state.HighWaterEquityUSD) || state.HighWaterEquityUSD <= 0 ||
-		state.HighWaterEquityUSD < state.EquityUSD || state.HighWaterEquityUSD < state.DayStartEquityUSD ||
+		!state.EquityUSD.Valid() || state.EquityUSD.Sign() <= 0 ||
+		!state.DayStartEquityUSD.Valid() || state.DayStartEquityUSD.Sign() <= 0 ||
+		!state.HighWaterEquityUSD.Valid() || state.HighWaterEquityUSD.Sign() <= 0 ||
+		state.HighWaterEquityUSD.Cmp(state.EquityUSD) < 0 || state.HighWaterEquityUSD.Cmp(state.DayStartEquityUSD) < 0 ||
 		state.OpenOptionOrders < 0 || state.OpenOptionOrders > 50 ||
-		!finiteRunnerValue(state.ExistingPositionRiskUSD) || state.ExistingPositionRiskUSD < 0 {
+		!state.ExistingPositionRiskUSD.Valid() || state.ExistingPositionRiskUSD.Sign() < 0 {
 		gate.Reasons = append(gate.Reasons, "risk_state_unavailable_or_stale")
 		return gate
 	}
@@ -85,7 +84,7 @@ func EvaluatePaperRunnerGate(now time.Time, state PaperRunnerRiskState, limits P
 		gate.RiskStatus = "limit_exceeded"
 		gate.Reasons = append(gate.Reasons, "structure_invalid_or_unavailable")
 	}
-	if !finiteRunnerValue(candidate.MaximumLossUSD) || candidate.MaximumLossUSD <= 0 {
+	if !candidate.MaximumLossUSD.Valid() || candidate.MaximumLossUSD.Sign() <= 0 {
 		gate.RiskStatus = "limit_exceeded"
 		gate.Reasons = append(gate.Reasons, "candidate_risk_unavailable")
 	}
@@ -101,22 +100,27 @@ func EvaluatePaperRunnerGate(now time.Time, state PaperRunnerRiskState, limits P
 		gate.RiskStatus = "limit_exceeded"
 		gate.Reasons = append(gate.Reasons, "max_open_orders_reached")
 	}
-	gate.ProjectedPositionRiskUSD = state.ExistingPositionRiskUSD + math.Max(0, candidate.MaximumLossUSD)
-	if !finiteRunnerValue(gate.ProjectedPositionRiskUSD) || gate.ProjectedPositionRiskUSD > limits.MaxPositionRiskUSD {
+	gate.ProjectedPositionRiskUSD = state.ExistingPositionRiskUSD
+	if candidate.MaximumLossUSD.Valid() && candidate.MaximumLossUSD.Sign() > 0 {
+		gate.ProjectedPositionRiskUSD = gate.ProjectedPositionRiskUSD.Add(candidate.MaximumLossUSD)
+	}
+	if !gate.ProjectedPositionRiskUSD.Valid() || gate.ProjectedPositionRiskUSD.Cmp(limits.MaxPositionRiskUSD) > 0 {
 		gate.RiskStatus = "limit_exceeded"
 		gate.Reasons = append(gate.Reasons, "position_risk_cap_exceeded")
 	}
-	gate.DailyLossUSD = math.Max(0, state.DayStartEquityUSD-state.EquityUSD)
-	gate.DrawdownPercent = math.Max(0, (state.HighWaterEquityUSD-state.EquityUSD)/state.HighWaterEquityUSD*100)
-	monitor := risk.NewEquityCurveMonitor(state.HighWaterEquityUSD)
-	monitor.CheckDrawdown(state.EquityUSD, limits.MaxDrawdownPercent)
-	if monitor.IsHalted() || gate.DailyLossUSD > limits.MaxDailyLossUSD {
+	if state.DayStartEquityUSD.Cmp(state.EquityUSD) > 0 {
+		gate.DailyLossUSD = state.DayStartEquityUSD.Sub(state.EquityUSD)
+	}
+	drawdown := state.HighWaterEquityUSD.Sub(state.EquityUSD).Mul(money.Int(100)).Quo(state.HighWaterEquityUSD)
+	gate.DrawdownPercent = drawdown.Float64()
+	halted := drawdown.Cmp(limits.MaxDrawdownPercent) > 0
+	if halted || gate.DailyLossUSD.Cmp(limits.MaxDailyLossUSD) > 0 {
 		gate.CircuitBreakerStatus = "halted"
 		gate.RiskStatus = "limit_exceeded"
-		if gate.DailyLossUSD > limits.MaxDailyLossUSD {
+		if gate.DailyLossUSD.Cmp(limits.MaxDailyLossUSD) > 0 {
 			gate.Reasons = append(gate.Reasons, "daily_loss_breaker_tripped")
 		}
-		if monitor.IsHalted() {
+		if halted {
 			gate.Reasons = append(gate.Reasons, "drawdown_breaker_tripped")
 		}
 	}
@@ -126,13 +130,9 @@ func EvaluatePaperRunnerGate(now time.Time, state PaperRunnerRiskState, limits P
 
 func validPaperRunnerLimits(limits PaperRunnerRiskLimits) bool {
 	return limits.MaxOpenOrders > 0 && limits.MaxOpenOrders <= 50 &&
-		finiteRunnerValue(limits.MaxDailyLossUSD) && limits.MaxDailyLossUSD > 0 &&
-		finiteRunnerValue(limits.MaxDrawdownPercent) && limits.MaxDrawdownPercent >= 0 && limits.MaxDrawdownPercent <= 100 &&
-		finiteRunnerValue(limits.MaxPositionRiskUSD) && limits.MaxPositionRiskUSD > 0 &&
+		limits.MaxDailyLossUSD.Valid() && limits.MaxDailyLossUSD.Sign() > 0 &&
+		limits.MaxDrawdownPercent.Valid() && limits.MaxDrawdownPercent.Sign() >= 0 && limits.MaxDrawdownPercent.Cmp(money.Int(100)) <= 0 &&
+		limits.MaxPositionRiskUSD.Valid() && limits.MaxPositionRiskUSD.Sign() > 0 &&
 		limits.MaxQuoteAge >= 0 && limits.MaxQuoteAge <= 24*time.Hour &&
 		limits.MaxStateAge > 0 && limits.MaxStateAge <= 24*time.Hour
-}
-
-func finiteRunnerValue(value float64) bool {
-	return !math.IsNaN(value) && !math.IsInf(value, 0)
 }

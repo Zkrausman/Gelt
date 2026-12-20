@@ -13,7 +13,7 @@ func TestLegacyFlagRejection(t *testing.T) {
 	reject := func(t *testing.T, raw string) {
 		t.Helper()
 		got, err := decodePaperRunnerControl([]byte(raw))
-		if !errors.Is(err, ErrPaperRunnerControl) || got != (PaperRunnerControlState{}) {
+		if !errors.Is(err, ErrPaperRunnerControl) || got != (ExactPaperRunnerControl{}) {
 			t.Error("expected fixed refusal and no state")
 		}
 	}
@@ -65,7 +65,7 @@ func TestLegacyFlagNoRepair(t *testing.T) {
 	for _, call := range []func() error{
 		func() error { return s.LatchPaperRunnerLockout(at, "operator_kill_switch") },
 		func() error { return s.ClearPaperRunnerLockout(at, true) },
-		func() error { return s.SavePaperRunnerControl(valid) },
+		func() error { return s.SaveExactPaperRunnerControl(valid) },
 	} {
 		if !errors.Is(call(), ErrPaperRunnerControl) {
 			t.Fatal("mutation did not refuse invalid history")
