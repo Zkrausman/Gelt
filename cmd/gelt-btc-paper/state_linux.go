@@ -148,10 +148,14 @@ func (s store) read(name string) []byte {
 	f := os.NewFile(uintptr(fd), name)
 	defer func() { _ = f.Close() }()
 	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > 4096 {
+	limit := int64(4096)
+	if name == "seed" {
+		limit = 16384
+	}
+	if err != nil || !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || st.Size() > limit {
 		return nil
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 4097))
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(b)) != st.Size() {
 		return nil
 	}

@@ -38,7 +38,9 @@ func (fixedMarketPaper) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type marketBinding struct {
-	run marketRun
+	run      marketRun
+	client   string
+	observed func([]byte)
 	// Acquire sole account mutation authority until release, including
 	// across transport and outcome persistence. Refuse if another writer
 	// can act or an earlier intent is unresolved. Stop remains independent.
@@ -49,6 +51,7 @@ type inventoryLease struct {
 	// Reconcile a fresh snapshot under the same reservation on each call.
 	snapshot func(context.Context) (managed, available string, err error)
 	release  func()
+	reserve  func(string, []byte) error
 }
 
 func encoded(v any) []byte { b, _ := json.Marshal(v); return b }
@@ -125,6 +128,9 @@ func (op *paperOperator) marketStep(ctx context.Context, s store) (marketReceipt
 	// Recovery still verifies the account, but needs no fresh signal,
 	// inventory, trading permission, or remaining run time.
 	client := "brk-" + op.approval[:40]
+	if op.market.client != "" {
+		client = op.market.client
+	}
 	if !s.absent("intent") {
 		raw := s.read("intent")
 		var i marketIntent
@@ -141,7 +147,13 @@ func (op *paperOperator) marketStep(ctx context.Context, s store) (marketReceipt
 		if err != nil {
 			return held, errHold
 		}
-		return held, bindMarket(s, i.Payload, body)
+		if err := bindMarket(s, i.Payload, body); err != nil {
+			return held, err
+		}
+		if op.market.observed != nil {
+			op.market.observed(body)
+		}
+		return held, nil
 	}
 	if !s.absent("stop") || !s.absent("market-signal") || !s.absent("breakout") || !s.absent("no-order") || !s.absent("post-outcome") || !noExecution(s) || op.daily == nil || op.market.inventory == nil {
 		return held, errHold
@@ -244,6 +256,13 @@ func (op *paperOperator) marketStep(ctx context.Context, s store) (marketReceipt
 	}
 	if len(payload) == 0 {
 		return marketReceipt{Decision: decision, Phase: "no_order"}, nil
+	}
+	if lease.reserve != nil {
+		if lease.reserve(decision, payload) != nil {
+			return held, errHold
+		}
+	} else if _, replay := api.rt.(replayTransport); !replay {
+		return held, errHold
 	}
 	diagnostic := marketOutcome{Phase: "before_post"}
 	api.rt = marketTransport{api: api, out: &diagnostic, grant: func() error {

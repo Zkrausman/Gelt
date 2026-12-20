@@ -1,0 +1,21 @@
+[Unit]
+Description=Gelt approved BRK150 Alpaca Paper window
+StartLimitIntervalSec=5min
+StartLimitBurst=4
+
+[Service]
+Type=notify
+NotifyAccess=main
+EnvironmentFile=%h/.gelt-brk150-paper/window.env
+StandardInput=file:%h/.gelt-brk150-paper/paper.env
+ExecStart=%h/.local/bin/gelt-brk150-paper --window-run ${SLOT} ${APPROVAL}
+Restart=on-failure
+RestartSec=5s
+WatchdogSec=35s
+TimeoutStartSec=30s
+TimeoutStopSec=30s
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+StandardOutput=journal
+StandardError=journal

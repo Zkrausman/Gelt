@@ -11,9 +11,12 @@ import (
 	"io"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const usage = `gelt-btc-paper --prepare ACCOUNT BINARY_SHA256 END_UTC BTC_QTY LIMIT_USD MAX_FEE_USD CAP_USD BASELINE_CASH
@@ -80,6 +83,13 @@ func (r runner) execute(ctx context.Context, args []string) (receipt, error) {
 }
 
 func entry(args []string) error {
+	return dispatch(args, windowMain)
+}
+
+func dispatch(args []string, runWindow func([]string) error) error {
+	if len(args) > 0 && strings.HasPrefix(args[0], "--window-") {
+		return runWindow(args)
+	}
 	if len(args) == 1 && args[0] == "--manual-ui" {
 		return serveManual()
 	}
@@ -133,6 +143,17 @@ func entry(args []string) error {
 		r.api = paperAPI{parts[0], parts[1], fixedTransport()}
 		r.release = binaryHash()
 		if r.release == "" {
+			return errHold
+		}
+	}
+	// Cover in-flight legacy POSTs as well as the short journal grant.
+	if args[0] == "--submit-once" {
+		guard, e := openPrivateDir(filepath.Join(owner.HomeDir, ".gelt-brk150-paper"))
+		if e != nil {
+			return errHold
+		}
+		defer func() { _ = guard.dir.Close() }()
+		if unix.Flock(int(guard.dir.Fd()), unix.LOCK_SH|unix.LOCK_NB) != nil {
 			return errHold
 		}
 	}
