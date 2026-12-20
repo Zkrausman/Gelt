@@ -123,6 +123,12 @@ func (r *Registry) Compile(raw []byte) Receipt {
 	if !buy || !sell {
 		return reject("invalid_rules")
 	}
+	// Blank evidence is absent. Keep nonblank values exact for policy checks.
+	for _, field := range []*string{&p.Rights, &p.KnownAt, &p.SourceURL, &p.Pinpoint} {
+		if strings.TrimSpace(*field) == "" {
+			*field = ""
+		}
+	}
 	if p.CompletedBar != nil && !*p.CompletedBar || p.KnownAt != "" && p.KnownAt != "observed_at_or_before_decision" || p.Rights != "" && p.Rights != "synthetic-only" {
 		return reject("unsupported_evidence")
 	}
@@ -156,7 +162,7 @@ func (r *Registry) Compile(raw []byte) Receipt {
 	if exists && old.economics != candidate.economics {
 		return reject("revision_conflict")
 	}
-	if p.SourceURL == "" || strings.TrimSpace(p.Pinpoint) == "" || p.Rights == "" || p.CompletedBar == nil || p.KnownAt == "" {
+	if p.SourceURL == "" || p.Pinpoint == "" || p.Rights == "" || p.CompletedBar == nil || p.KnownAt == "" {
 		return Receipt{Status: ResearchOnly, Reason: "missing_evidence", Digest: digest}
 	}
 	if exists && old.digest != digest {
