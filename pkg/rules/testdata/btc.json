@@ -1,0 +1,27 @@
+{
+  "packet": {
+    "strategy_id": "btc.momentum",
+    "revision": 1,
+    "source_url": "https://doi.org/10.1016/j.jfineco.2011.11.003",
+    "pinpoint": "Time series momentum (2012), abstract, direction of past returns",
+    "hypothesis": "After a 24-hour gain above 2%, the next BTC/USD hourly return averages above zero.",
+    "invalidation": "Reject if mean next-hour return is nonpositive after 100 nonoverlapping entries.",
+    "expires_at": "2030-01-01T00:00:00Z",
+    "rights": "synthetic-only",
+    "completed_bar": true,
+    "known_at": "observed_at_or_before_decision",
+    "venue": "alpaca",
+    "symbol": "BTC/USD",
+    "cadence": "1h",
+    "session": "24x7",
+    "feature": {"name":"close_return","lookback_bars":24},
+    "entry": {
+      "asset_class":"CRYPTO","intraday_only":false,"signal":"BUY","logical_op":"AND",
+      "conditions":[{"feature_key":"close_return","operator":">","threshold":0.02}]
+    },
+    "exit": {
+      "asset_class":"CRYPTO","intraday_only":false,"signal":"SELL","logical_op":"OR",
+      "conditions":[{"feature_key":"close_return","operator":"<=","threshold":0}]
+    }
+  }
+}
