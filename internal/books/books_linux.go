@@ -1,0 +1,284 @@
+package books
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"time"
+
+	"gelt/internal/brk150"
+	"gelt/internal/brk150/inventory"
+	"gelt/pkg/rules"
+	"gelt/pkg/strategies"
+)
+
+// All USD amounts are microdollars. BTC amounts are billionths.
+const (
+	Pair            = "BTC/USD"
+	Fixed           = "BRK150"
+	Ticket    int64 = 10_000_000
+	maxAmount int64 = 1_000_000_000
+)
+
+var id = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,100}$`)
+
+// SHA-256 of JSON string "BRK150:BTC/USD:150-prior-UTC-daily-closes:v1".
+const FixedDigest = "2018d0b35beee361f4b7419eab3cbe7fc79b82b0631b014982980c6d5c5fd9d2"
+
+type Evidence struct {
+	Strategy, ConfigSHA256, ReceiptID, Status string
+	Synthetic                                 bool
+}
+type Approval struct {
+	Strategy, Name, ConfigSHA256 string
+	Packet                       []byte // empty only for BRK150
+	Initial                      int64
+	Paper                        bool
+	Proof                        Evidence
+}
+type Window struct {
+	Run        string
+	Start, End time.Time
+}
+type Plan struct {
+	Approvals []Approval
+	Windows   []Window
+	Cap       int64
+}
+type Book struct {
+	Approval       Approval
+	Asset          string
+	Paused         bool
+	Virtual, Paper Balance
+}
+type Balance struct{ Initial, Cash, Qty, Basis, Realized, Fees, BTCFees int64 }
+type Decision struct {
+	Strategy, ConfigSHA256, Run, Pair, Signal, InputSHA256 string
+	Slot, At                                               time.Time
+	VirtualSide                                            string
+	VirtualQty                                             int64
+}
+type State struct {
+	Account           string
+	Windows           []Window
+	Books             map[string]*Book
+	Cap, Committed    int64
+	Last, Clock       time.Time
+	Stopped, Conflict bool
+	Decisions         []Decision
+	Virtual           []VirtualFill
+	Orders            []Order
+	Settled           []Exit
+}
+
+func initialize(account string, p Plan) (*State, error) {
+	if p.Cap < Ticket || p.Cap > 90_000_000 || len(p.Windows) == 0 || len(p.Approvals) == 0 {
+		return nil, ErrHold
+	}
+	s := &State{Account: account, Cap: p.Cap, Windows: p.Windows, Books: map[string]*Book{}}
+	seen := map[string]bool{}
+	for i, w := range p.Windows {
+		if !id.MatchString(w.Run) || seen[w.Run] || w.Start.IsZero() || !w.End.After(w.Start) || w.End.Sub(w.Start) > 24*time.Hour || i > 0 && w.Start.Before(p.Windows[i-1].End) {
+			return nil, ErrHold
+		}
+		seen[w.Run] = true
+	}
+	registry := new(rules.Registry)
+	receipts := map[string]bool{}
+	for _, a := range p.Approvals {
+		e := a.Proof
+		if !id.MatchString(a.Strategy) || s.Books[a.Strategy] != nil || a.Initial < Ticket || a.Initial > maxAmount || !e.Synthetic || e.Status != "PASS" || !id.MatchString(e.ReceiptID) || receipts[e.ReceiptID] || e.Strategy != a.Strategy || e.ConfigSHA256 != a.ConfigSHA256 {
+			return nil, ErrHold
+		}
+		receipts[e.ReceiptID] = true
+		if a.Strategy == Fixed {
+			if len(a.Packet) != 0 || a.ConfigSHA256 != FixedDigest {
+				return nil, ErrHold
+			}
+		} else {
+			r := registry.Compile(a.Packet)
+			if r.Status != rules.Accepted || r.Config.StrategyID != a.Strategy || r.Digest != a.ConfigSHA256 {
+				return nil, ErrHold
+			}
+		}
+		bal := Balance{Initial: a.Initial, Cash: a.Initial}
+		s.Books[a.Strategy] = &Book{Approval: a, Asset: Pair, Virtual: bal, Paper: bal}
+	}
+	return s, nil
+}
+
+// Feed contains only finalized BTC/USD hourly closes in ascending order.
+// Midnight samples also supply the daily close series.
+type Feed struct {
+	Pair string
+	Bars []rules.Bar
+}
+
+func matches(d rules.Definition, x float64) bool {
+	anyMatch := d.LogicalOp == strategies.LogOpOr
+	for _, c := range d.Conditions {
+		if c.Matches(x) == anyMatch {
+			return anyMatch
+		}
+	}
+	return !anyMatch
+}
+func signal(a Approval, f Feed, slot, at time.Time) string {
+	if f.Pair != Pair {
+		return "GAP"
+	}
+	if a.Strategy == Fixed {
+		if slot.UTC().Hour() != 0 || at.Sub(slot) < 30*time.Second || at.Sub(slot) >= 120*time.Second {
+			return "GAP"
+		}
+		var daily []string
+		for _, b := range f.Bars {
+			if b.End.Before(slot.AddDate(0, 0, -brk150.Count)) || b.End.UTC().Hour() != 0 || !b.End.Equal(b.End.Truncate(time.Hour)) {
+				continue
+			}
+			if len(daily) > brk150.Count || !b.End.Equal(slot.AddDate(0, 0, len(daily)-brk150.Count)) || b.KnownAt.Before(b.End) || b.KnownAt.After(at) || len(daily) < brk150.Count && !b.KnownAt.Before(slot) {
+				return "GAP"
+			}
+			daily = append(daily, strconv.FormatFloat(b.Close, 'g', -1, 64))
+		}
+		if len(daily) != brk150.Count+1 {
+			return "GAP"
+		}
+		return brk150.Decision(brk150.Maximum(daily[:brk150.Count]), daily[brk150.Count])
+	}
+	c := new(rules.Registry).Compile(a.Packet).Config
+	n := c.Feature.Lookback + 1
+	if len(f.Bars) < n || !at.Before(c.ExpiresAt) {
+		return "GAP"
+	}
+	v, ok := c.Feature.AsOf(f.Bars[len(f.Bars)-n:], at)
+	if !ok {
+		return "GAP"
+	}
+	if matches(c.Exit, v) {
+		return "CASH"
+	}
+	if matches(c.Entry, v) {
+		return "LONG"
+	}
+	return "HOLD"
+}
+
+func (b Balance) target(signal string, minimum int64) (string, int64) {
+	if signal == "LONG" && b.Qty == 0 && b.Cash >= Ticket {
+		return "buy", 0
+	}
+	if signal == "CASH" && b.Qty >= minimum {
+		return "sell", b.Qty
+	}
+	return "", 0
+}
+func (s *State) window(at time.Time) string {
+	for _, w := range s.Windows {
+		if !at.Before(w.Start) && at.Before(w.End) {
+			return w.Run
+		}
+	}
+	return ""
+}
+func (s *State) managed() int64 {
+	var sum int64
+	for _, b := range s.Books {
+		sum += b.Paper.Qty
+	}
+	return sum
+}
+func position(p inventory.Position, account string, qty int64) bool {
+	return p.Account == account && p.Total == inventory.Floor+qty && p.Available == p.Total && p.OpenOrdersChecked && p.OpenBTCOrders == 0
+}
+
+type Sample struct {
+	At       time.Time
+	Feed     Feed
+	Allocate string // at most one requested Paper strategy
+	Before   inventory.Position
+	Minimum  int64
+}
+
+// Tick is the sole synthetic writer grant. Stored orders are lookup-only.
+// One transaction evaluates every book and consumes the shared window.
+func (j Journal) Tick(x Sample) (Intent, error) {
+	var grant Intent
+	blocked := false
+	err := j.update(func(s *State) error {
+		at := x.At.UTC()
+		slot := at.Truncate(time.Hour)
+		run := s.window(at)
+		if s.Stopped || s.Conflict || at.Before(s.Clock) {
+			return ErrHold
+		}
+		s.Clock = at
+		if !slot.After(s.Last) || run == "" || at.Sub(slot) >= 120*time.Second {
+			blocked = true
+			return nil
+		}
+		if len(x.Feed.Bars) > 10000 {
+			return ErrHold
+		}
+		s.Last = slot
+		keys := make([]string, 0, len(s.Books))
+		for k := range s.Books {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		input := digest(x.Feed)
+		if input == "" {
+			x.Feed = Feed{}
+		}
+		for _, k := range keys {
+			b := s.Books[k]
+			if b.Paused {
+				continue
+			}
+			sig := signal(b.Approval, x.Feed, slot, at)
+			side, qty := b.Virtual.target(sig, 1)
+			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty}
+			s.Decisions = append(s.Decisions, d)
+			if k != x.Allocate || !b.Approval.Paper {
+				continue
+			}
+			side, qty = b.Paper.target(sig, x.Minimum)
+			if side == "" {
+				continue
+			}
+			if x.Minimum <= 0 || s.pending() != nil || len(s.Orders) > 0 && s.Orders[len(s.Orders)-1].Intent.Run == run {
+				blocked = true
+				continue
+			}
+			if !position(x.Before, s.Account, s.managed()) {
+				s.Conflict = true
+				blocked = true
+				continue
+			}
+			i := Intent{Strategy: k, Run: run, DecisionSlot: slot, ConfigSHA256: d.ConfigSHA256}
+			i.Intent = inventory.Intent{Account: s.Account, Slot: slot.Format(time.RFC3339), Symbol: Pair, Side: side, Type: "market", TimeInForce: "ioc"}
+			if side == "buy" {
+				if s.Committed+Ticket > s.Cap {
+					blocked = true
+					continue
+				}
+				i.Notional = "10.00"
+				s.Committed += Ticket
+			} else {
+				i.Qty = inventory.Decimal(qty)
+			}
+			i.ClientID = fmt.Sprintf("books-%.40s", digest(i))
+			s.Orders = append(s.Orders, Order{Intent: i, At: at, Before: x.Before})
+			grant = i
+		}
+		return nil
+	})
+	if err != nil {
+		return Intent{}, err
+	}
+	if blocked {
+		return Intent{}, ErrHold
+	}
+	return grant, nil
+}
