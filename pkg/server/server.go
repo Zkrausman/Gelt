@@ -200,13 +200,21 @@ func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// Keep rational amounts exact in the ledger. The dashboard formats P&L
+	// with Number.toFixed, so override only this field on the wire.
+	type dashboardPlan struct {
+		shadow.PlanPerformance
+		TotalPnLUSD float64 `json:"total_pnl_usd"`
+	}
+	rows := make([]dashboardPlan, len(perf))
 	for i := range perf {
 		if math.IsInf(perf[i].ProfitFactor, 0) || math.IsNaN(perf[i].ProfitFactor) {
 			perf[i].ProfitFactor = 999.0
 		}
+		rows[i] = dashboardPlan{PlanPerformance: perf[i], TotalPnLUSD: perf[i].TotalPnLUSD.Float64()}
 	}
 
-	if err := json.NewEncoder(w).Encode(perf); err != nil {
+	if err := json.NewEncoder(w).Encode(rows); err != nil {
 		slog.Warn("failed to encode shadow response", "error", err)
 	}
 }
