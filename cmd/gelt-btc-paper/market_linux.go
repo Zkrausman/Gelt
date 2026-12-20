@@ -39,9 +39,16 @@ func (fixedMarketPaper) RoundTrip(req *http.Request) (*http.Response, error) {
 
 type marketBinding struct {
 	run marketRun
-	// The inventory owner returns settled, net strategy BTC and broker
-	// available BTC for this run, or an error for any unresolved intent.
-	inventory func(context.Context, marketRun) (managed, available string, err error)
+	// Acquire sole account mutation authority until release, including
+	// across transport and outcome persistence. Refuse if another writer
+	// can act or an earlier intent is unresolved. Stop remains independent.
+	inventory func(context.Context, marketRun) (inventoryLease, error)
+}
+
+type inventoryLease struct {
+	// Reconcile a fresh snapshot under the same reservation on each call.
+	snapshot func(context.Context) (managed, available string, err error)
+	release  func()
 }
 
 func encoded(v any) []byte { b, _ := json.Marshal(v); return b }
@@ -170,7 +177,15 @@ func (op *paperOperator) marketStep(ctx context.Context, s store) (marketReceipt
 	}) != nil {
 		return held, errHold
 	}
-	managed, available, err := op.market.inventory(ctx, run)
+	lease, err := op.market.inventory(ctx, run)
+	if err != nil || lease.release == nil {
+		return held, errHold
+	}
+	defer lease.release()
+	if lease.snapshot == nil {
+		return held, errHold
+	}
+	managed, available, err := lease.snapshot(ctx)
 	if err != nil {
 		return held, errHold
 	}
@@ -187,6 +202,16 @@ func (op *paperOperator) marketStep(ctx context.Context, s store) (marketReceipt
 			return held, errHold
 		}
 		if _, err := api.checkedAccount(ctx, run.Account, true); err != nil {
+			return held, errHold
+		}
+		// A previously open IOC can finish during preflight. Re-read
+		// available and managed BTC before committing, never resize an exit.
+		net, free, e := lease.snapshot(ctx)
+		if e != nil {
+			return held, errHold
+		}
+		refreshed, e := marketPayload(decision, net, free, client)
+		if e != nil || !bytes.Equal(payload, refreshed) {
 			return held, errHold
 		}
 	}

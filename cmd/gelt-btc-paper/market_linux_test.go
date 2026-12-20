@@ -17,6 +17,8 @@ import (
 
 type marketReplay struct {
 	*fixture
+	reserved                    bool
+	afterAccount                func()
 	state                       store
 	payload                     []byte
 	failure, managed, available string
@@ -31,6 +33,9 @@ func (h *marketReplay) RoundTrip(r *http.Request) (*http.Response, error) {
 	body := ""
 	switch r.Method + " " + r.URL.Path {
 	case "POST /v2/orders":
+		if !h.reserved {
+			h.t.Fatal("reservation lost")
+		}
 		h.posts++
 		h.payload, _ = io.ReadAll(r.Body)
 		var i marketIntent
@@ -53,6 +58,11 @@ func (h *marketReplay) RoundTrip(r *http.Request) (*http.Response, error) {
 		if h.missing {
 			code, body = 404, "{}"
 		}
+	case "GET /v2/account":
+		if h.afterAccount != nil {
+			h.afterAccount()
+		}
+		return h.fixture.RoundTrip(r)
 	default:
 		return h.fixture.RoundTrip(r)
 	}
@@ -90,11 +100,15 @@ func newMarket(t *testing.T) (*paperOperator, *marketReplay, *dailyInput) {
 	h := &marketReplay{fixture: f, state: s, managed: "0", available: ownerBTC}
 	op := &paperOperator{root: root, approval: digest(encoded(run)), release: release, api: paperAPI{"test-only", "fake", h}, now: session.current.now,
 		daily: func(context.Context) (dailyInput, error) { return d, nil },
-		market: &marketBinding{run: run, inventory: func(_ context.Context, r marketRun) (string, string, error) {
+		market: &marketBinding{run: run, inventory: func(_ context.Context, r marketRun) (inventoryLease, error) {
 			if r != run {
 				t.Fatal("wrong account or release")
 			}
-			return h.managed, h.available, nil
+			if h.reserved {
+				return inventoryLease{}, errHold
+			}
+			h.reserved = true
+			return inventoryLease{snapshot: func(context.Context) (string, string, error) { return h.managed, h.available, nil }, release: func() { h.reserved = false }}, nil
 		}}}
 	return op, h, &d
 }
@@ -223,7 +237,7 @@ func TestMarketFence(t *testing.T) {
 				d.signal.Closes[0] = "99"
 				h.managed, h.available = "0.000123456", "0.000330702"
 			case "unsettled":
-				op.market.inventory = func(context.Context, marketRun) (string, string, error) { return "0", ownerBTC, errHold }
+				op.market.inventory = func(context.Context, marketRun) (inventoryLease, error) { return inventoryLease{}, errHold }
 			case "partial":
 				if h.state.once("intent", []byte("{")) != nil {
 					t.Fatal("fixture")
@@ -289,5 +303,21 @@ func TestMarketRevisedCashDoesNotRearm(t *testing.T) {
 	invokeMarket(t, op, true)
 	if h.posts != 0 {
 		t.Fatal("revised signal admitted")
+	}
+}
+
+func TestMarketSellFloorAfterPreflightFill(t *testing.T) {
+	op, h, d := newMarket(t)
+	d.signal.Closes[0] = "99"
+	h.managed, h.available = "0.000123456", "0.000330703"
+	h.afterAccount = func() {
+		if !h.reserved {
+			t.Fatal("missing exclusive lease")
+		}
+		h.available = "0.000230703"
+	}
+	got := invokeMarket(t, op, true)
+	if !got.Hold || h.posts != 0 || h.reserved || !h.state.absent("intent") || h.available != "0.000230703" {
+		t.Fatal("stale sell reservation")
 	}
 }

@@ -23,7 +23,12 @@ account, release, POST route, UTC start, boot epoch and elapsed clock to an
 expiry within 24 hours. Legacy limit plans cannot authorize a market order.
 Historical one-shot and manual journals are neither read nor changed. The
 inventory provider must reconcile any new uncertain intent before reporting
-settled net strategy BTC and available broker BTC for this run.
+settled net strategy BTC and available broker BTC for this run. It must
+reserve exclusive account mutation authority through outcome persistence
+and refuse if exclusivity cannot be guaranteed. The adapter refreshes both
+quantities after broker preflight and refuses a changed order or breached
+floor. The reservation does not block Stop. Fixtures simulate this contract.
+A production reservation provider is outside this change.
 
 The existing typed native input gate and BRK150 comparator consume 150 prior
 daily closes and one decision close. The collector owns continuity. The
