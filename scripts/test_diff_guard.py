@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -11,6 +12,8 @@ MOD = "module demo\nrequire example.org/old v1.0.0\n"
 
 class Guard(unittest.TestCase):
     def setUp(self):
+        # A linked-worktree build can export Git paths pointing outside the fixture.
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -20,7 +23,7 @@ class Guard(unittest.TestCase):
     def git(self, *args):
         return subprocess.check_output(["git", "-c", "user.name=Fixture",
                                         "-c", "user.email=test@example.org", *args],
-                                       cwd=self.root).decode().strip()
+                                       cwd=self.root, env=self.env).decode().strip()
 
     def commit(self, changes):
         for name, content in changes.items():
@@ -36,7 +39,7 @@ class Guard(unittest.TestCase):
 
     def verify(self, changes, rule=None):
         head = self.commit(changes)
-        run = subprocess.run(["python3", GUARD, head+"^", head], cwd=self.root,
+        run = subprocess.run(["python3", GUARD, head+"^", head], cwd=self.root, env=self.env,
                              capture_output=True, text=True)
         self.assertEqual(run.returncode, int(bool(rule)), run.stderr + run.stdout)
         if rule:
@@ -53,6 +56,9 @@ class Guard(unittest.TestCase):
         self.verify({"a_test.go": None}, "delete")
         self.verify({"x_test.go": 't.Skip("later")'}, "skip")
         self.verify({"x_test.go": 'other.Skipf("later")'}, "skip")
+        self.verify({"x_test.go": 'package demo\nimport "testing"\nfunc TestX(t *testing.T) { t.\nSkip("reason") }'}, "skip")
+        self.verify({"x_test.go": 'package demo\nimport "testing"\nfunc TestX(t *testing.T) { t.\nLog("reason") }'})
+        self.verify({"x_test.go": 'package demo\nimport "testing"\nfunc TestX(t *testing.T) { t.\nSkipNow() }'}, "skip")
         self.verify({"go.mod": MOD + "require (\n example.org/new v1.0.0 // indirect\n)\n"}, "require")
 
     def test_scoped_marker(self):

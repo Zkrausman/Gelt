@@ -16,6 +16,19 @@ def modules(blob):
     return {item["Path"] for item in json.loads(data)["Require"] or []}
 
 
+def added_skip(source, patch):
+    # A selector can span lines, including unchanged context outside the hunk.
+    added = set()
+    for start, count in re.findall(rb"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", patch, re.M):
+        added.update(range(int(start), int(start) + int(count or 1)))
+    selector = rb"\.(?:\s|//[^\n]*\n|/\*.*?\*/)*Skip(?:Now|f)?\b"
+    for match in re.finditer(selector, source, re.S):
+        start = 1 + source.count(b"\n", 0, match.start())
+        if any(i in added for i in range(start, start + match[0].count(b"\n") + 1)):
+            return True
+    return False
+
+
 def check(base, head):
     def read(rev, path):
         return git("show", f"{rev}:{path}")
@@ -53,8 +66,8 @@ def check(base, head):
                 doc = path == "AGENTS.md" or (path.startswith("docs/") and name.endswith(".md"))
                 if not ((doc or name.endswith("_test.go")) and b"Tier 3 (locked)" in line):
                     flag("live")
-            if name.endswith(".go") and re.search(rb"\.\s*Skip(?:Now|f)?\b", line):
-                flag("skip")
+        if name.endswith(".go") and added_skip(read(head, path), patch):
+            flag("skip")
     return sorted(set(failures))
 
 
