@@ -13,6 +13,26 @@ permissions:
   pull-requests: read
 
 jobs:
+  diff-guard:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Exercise fixtures and check proposed changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 scripts/test_diff_guard.py
+          python3 scripts/diff_guard.py "$(git merge-base "$BASE" "$HEAD_SHA")" "$HEAD_SHA"
+
   build-and-test:
     runs-on: ubuntu-latest
     steps:

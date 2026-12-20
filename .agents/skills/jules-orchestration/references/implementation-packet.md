@@ -41,14 +41,13 @@ A failed gate is a stop-and-report condition, not permission for speculative wor
 
 ## 5. PR and review protocol
 
-This is the same closed-loop acceptance protocol as local ticket delivery; the only Jules-specific difference is that Jules performs assigned changes on the ticket branch while the parent monitors and waits.
+Follow ticket-delivery once per ticket. Send only the spec and diff to one fresh read-only reviewer, gpt-6-luna (max) for routine work or gpt-6.2-sol (high) for money, order, Stop or promotion. On PASS verify the final source. On REAL BUG: <concrete repro> fix on the same branch and rerun focused and required checks. Accept STATUS: BLOCKED as a stop. Never repeat review.
 
 - One Jules session owns one ticket, branch, and draft PR. Remediation updates that same PR; the parent resolves conflicts locally if Jules cannot.
 - The PR description must identify the ticket, acceptance invariants, changed files, and commands actually run.
-- Jules may perform a self-check, but it is never an acceptance gate. The parent builds the shared `ticket-delivery` review packet (SHA/base, manifest/stat, targeted patch, named seams/tests, invariants, evidence, and remediation delta) and runs both a fresh independent review and a fresh adversarial review of the actual first PR/head SHA. Reviewers inspect only packet-named evidence and request exact missing seams rather than rediscovering repository scope.
-- If either review has blocker/high findings, send one consolidated GitHub remediation comment naming exact paths, violated invariants, required proof, and rerun commands. After each head SHA or completion-specification change, repeat both fresh reviews. Continue until both final reviews explicitly report no blocker/high finding; escalate an unresolved material design decision rather than silently waiving it.
-- Draft the completion specification before final review. Run final required verification only after the final clean reviews. A clean review becomes stale when any ticket artifact changes, including code, tests, configuration, documentation, prompts, skills, generated/operational artifacts, or the completion specification.
-- Bind final acceptance to the exact reviewed PR head SHA and target-base SHA. Immediately before merge, confirm both remain unchanged, the PR is mergeable, and no merge-queue/conflict-resolution tree or artifact has changed; otherwise restart final reviews and verification.
+- Draft the completion specification before review. Jules self-checks cannot approve a change.
+- Consolidate any concrete repro, path, invariant and required proof into one authorized remediation comment.
+- Record reviewed and final SHAs. Recheck base, head, tree, CI and mergeability before authorized merge. Halt on drift.
 
 ## 6. Parent monitoring metrics
 
