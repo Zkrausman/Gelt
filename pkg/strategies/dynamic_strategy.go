@@ -75,22 +75,7 @@ func (s *DynamicStrategy) Evaluate(ctx context.Context, evalTime time.Time, symb
 
 		// Use the latest point returned
 		latest := pts[len(pts)-1].Value
-		matched := false
-
-		switch cond.Operator {
-		case OpGreaterThan:
-			matched = latest > cond.Threshold
-		case OpLessThan:
-			matched = latest < cond.Threshold
-		case OpEquals:
-			matched = latest == cond.Threshold
-		case OpGreaterThanOrEqual:
-			matched = latest >= cond.Threshold
-		case OpLessThanOrEqual:
-			matched = latest <= cond.Threshold
-		case OpNotEquals:
-			matched = latest != cond.Threshold
-		}
+		matched := cond.Matches(latest)
 
 		if matched {
 			matchCount++
@@ -146,4 +131,24 @@ func (s *DynamicStrategy) IsIntradayOnly() bool {
 // SetParams sets strategy parameters.
 func (s *DynamicStrategy) SetParams(params map[string]float64) {
 	// Default implementation, overridden by specific strategies if needed.
+}
+
+// Matches compares one already selected point without consulting a registry.
+func (cond Condition) Matches(latest float64) bool {
+	switch cond.Operator {
+	case OpGreaterThan:
+		return latest > cond.Threshold
+	case OpLessThan:
+		return latest < cond.Threshold
+	case OpEquals:
+		return latest == cond.Threshold
+	case OpGreaterThanOrEqual:
+		return latest >= cond.Threshold
+	case OpLessThanOrEqual:
+		return latest <= cond.Threshold
+	case OpNotEquals:
+		return latest != cond.Threshold
+	}
+
+	return false
 }

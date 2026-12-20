@@ -257,11 +257,15 @@ func windowFlat(m ExecutionScenarioCausalCloseMark, initial int64) bool {
 	return m.ModelCashUnits == fundedUnits(initial) && m.EquityUnits == fundedUnits(initial) && m.PeakEquityUnits == fundedUnits(initial) && m.ModelQuantity == 0 && m.PositionPrincipalUnits == "0" && m.PositionEntryFeeUnits == "0" && m.PositionTotalBasisUnits == "0" && m.PositionValueUnits == "0" && m.GrossRealizedAccountingPnLUnits == "0" && m.GrossUnrealizedAccountingPnLUnits == "0" && m.NetRealizedAccountingPnLUnits == "0" && m.NetUnrealizedAccountingPnLUnits == "0" && m.ClosedAttributedFeeUnits == "0" && m.OpenAttributedFeeUnits == "0" && m.AggregateFeeUnits == "0" && reflect.DeepEqual(m.CloseMarkDrawdown, fundedDrawdown(0, initial, m.BarIndex))
 }
 func windowScore(ctx context.Context, model string, marks []ExecutionScenarioCausalCloseMark, initial int64, offset int, expected FundedCausalDrawdown) (WindowComparisonScore, bool) {
-	if len(marks) < 21 || len(marks) > CausalMaxBars || offset < 0 || offset+len(marks) > CausalMaxBars {
+	return scoreAfter(ctx, model, marks, initial, offset, expected, 20)
+}
+
+func scoreAfter(ctx context.Context, model string, marks []ExecutionScenarioCausalCloseMark, initial int64, offset int, expected FundedCausalDrawdown, warmup int) (WindowComparisonScore, bool) {
+	if warmup < 1 || len(marks) <= warmup || len(marks) > CausalMaxBars || offset < 0 || offset+len(marks) > CausalMaxBars {
 		return WindowComparisonScore{}, false
 	}
 	peak, maxLoss, maxPeak, maxIndex := initial, int64(0), int64(0), -1
-	for i := 20; i < len(marks); i++ {
+	for i := warmup; i < len(marks); i++ {
 		if ctx.Err() != nil {
 			return WindowComparisonScore{}, false
 		}
@@ -311,7 +315,7 @@ func windowScore(ctx context.Context, model string, marks []ExecutionScenarioCau
 	eq, _ := strconv.ParseInt(last.EquityUnits, 10, 64)
 	score := WindowComparisonScore{ModelIdentity: model, StartingEquityUnits: fundedUnits(initial), EndingCashUnits: last.ModelCashUnits, EndingPositionValueUnits: last.PositionValueUnits, EndingEquityUnits: last.EquityUnits, NetRealizedAccountingPnLUnits: last.NetRealizedAccountingPnLUnits, NetUnrealizedAccountingPnLUnits: last.NetUnrealizedAccountingPnLUnits, NetAccountingPnLUnits: fundedUnits(eq - initial), AggregateFeeUnits: last.AggregateFeeUnits, EndingModelQuantity: last.ModelQuantity, MaxCloseMarkDrawdown: dd}
 	if dd.BarIndex != nil {
-		source, scored := offset+*dd.BarIndex, *dd.BarIndex-20
+		source, scored := offset+*dd.BarIndex, *dd.BarIndex-warmup
 		score.DrawdownSourceBarIndex = &source
 		score.DrawdownScoredBarIndex = &scored
 	}

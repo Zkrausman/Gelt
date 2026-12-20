@@ -341,9 +341,9 @@ func (v causalEvaluator) unchanged() bool {
 	return true
 }
 
-func causalSignalIdentity(s strategies.StrategySignal, name, symbol string, at time.Time) bool {
+func causalSignalIdentity(s strategies.StrategySignal, name, symbol string, at time.Time, asset strategies.AssetClass) bool {
 	return s.StrategyName == name && s.Symbol == symbol &&
-		s.Timestamp.Equal(at) && s.AssetClass == strategies.AssetEquity
+		s.Timestamp.Equal(at) && s.AssetClass == asset
 }
 
 func causalDomain(signal strategies.SignalType, score, stop, target float64) CausalErrorCode {
@@ -371,7 +371,7 @@ func causalStrategyDomain(s strategies.StrategySignal) CausalErrorCode {
 func causalNormalized(s strategies.StrategySignal, at time.Time) CausalSignal {
 	return CausalSignal{
 		Name: s.StrategyName, Symbol: s.Symbol, Timestamp: at,
-		AssetClass: strategies.AssetEquity, Signal: s.Signal, Score: s.Score,
+		AssetClass: s.AssetClass, Signal: s.Signal, Score: s.Score,
 		StopLossPct: s.StopLossPct, TargetPct: s.TargetPct,
 	}
 }
@@ -393,7 +393,11 @@ func (v causalEvaluator) evaluate(
 		if err != nil {
 			return CausalEvaluation{}, CausalEvaluatorError
 		}
-		if !v.unchanged() || !causalSignalIdentity(s, v.name, symbol, at) {
+		asset := strategies.AssetEquity
+		if _, ok := v.strategy.(*qualificationStrategy); ok {
+			asset = strategies.AssetCrypto
+		}
+		if !v.unchanged() || !causalSignalIdentity(s, v.name, symbol, at, asset) {
 			return CausalEvaluation{}, CausalEvaluatorIdentity
 		}
 		if code := causalStrategyDomain(s); code != "" {
@@ -436,7 +440,7 @@ func (v causalEvaluator) evaluate(
 				break
 			}
 		}
-		if !found || !causalSignalIdentity(s, s.StrategyName, symbol, at) {
+		if !found || !causalSignalIdentity(s, s.StrategyName, symbol, at, strategies.AssetEquity) {
 			return CausalEvaluation{}, CausalEvaluatorIdentity
 		}
 		byName[s.StrategyName] = s
@@ -695,6 +699,10 @@ func (e *Engine) runCausalCore(profile causalReplayProfile, ctx context.Context,
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	rule, qualifying := evaluator.strategy.(*qualificationStrategy)
+	if qualifying {
+		firstEvaluation = rule.feature.Lookback
+	}
 	res := CausalResult{
 		ModelIdentity: CausalModelIdentity, CostIdentity: CausalCostIdentity,
 		DataLabel: CausalOfflineLabel, AuthorityLabel: CausalOfflineLabel,
@@ -822,6 +830,9 @@ func (e *Engine) runCausalCore(profile causalReplayProfile, ctx context.Context,
 			closes[j], volumes[j] = bars[j].Close, bars[j].Volume
 		}
 		at := time.Unix(bar.Timestamp, 0).UTC()
+		if qualifying {
+			at = at.Add(time.Hour)
+		} // Native timestamps identify opens.
 		evaluation, evalCode := evaluator.evaluate(ctx, at, symbol, i, closes, volumes)
 		if evalCode != "" {
 			return causalFailure(evalCode, i)
