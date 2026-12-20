@@ -103,15 +103,29 @@ func run(j books.Journal, packet []byte) (books.State, error) {
 
 func main() {
 	packet, err := os.ReadFile("pkg/rules/testdata/btc-native.json")
-	if err != nil || len(os.Args) != 1 {
-		fmt.Fprintln(os.Stderr, "run gelt-books-fixture from checkout root without arguments")
+	allocate := len(os.Args) == 2 && os.Args[1] == "--allocation"
+	if err != nil || len(os.Args) != 1 && !allocate {
+		fmt.Fprintln(os.Stderr, "run gelt-books-fixture from checkout root [--allocation]")
 		os.Exit(2)
 	}
 	dir, err := os.MkdirTemp("", "synthetic-books-*")
 	if err != nil {
 		os.Exit(1)
 	}
-	s, err := run(books.Journal{Dir: dir, Account: "fixture"}, packet)
+	j := books.Journal{Dir: dir, Account: "fixture"}
+	if allocate {
+		s, runErr := allocationRun(j, packet)
+		if os.RemoveAll(dir) != nil || runErr != nil || json.NewEncoder(os.Stdout).Encode(struct {
+			Synthetic   bool
+			Committed   int64
+			Transitions []books.Transition
+		}{true, s.Committed, s.Transitions}) != nil {
+			fmt.Fprintln(os.Stderr, "allocation fixture held")
+			os.Exit(1)
+		}
+		return
+	}
+	s, err := run(j, packet)
 	if os.RemoveAll(dir) != nil || err != nil || len(s.Settled) != 4 || len(s.Orders) != 4 {
 		fmt.Fprintln(os.Stderr, "synthetic fixture held")
 		os.Exit(1)

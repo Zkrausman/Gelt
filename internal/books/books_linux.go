@@ -42,11 +42,13 @@ type Window struct {
 	Start, End time.Time
 }
 type Plan struct {
+	Policies  map[string]Policy
 	Approvals []Approval
 	Windows   []Window
 	Cap       int64
 }
 type Book struct {
+	Allocation     *Allocation `json:",omitempty"`
 	Approval       Approval
 	Asset          string
 	Paused         bool
@@ -58,6 +60,7 @@ type Decision struct {
 	Slot, At                                               time.Time
 	VirtualSide                                            string
 	VirtualQty                                             int64
+	Close                                                  float64 `json:",omitempty"`
 }
 type State struct {
 	Account           string
@@ -70,6 +73,7 @@ type State struct {
 	Virtual           []VirtualFill
 	Orders            []Order
 	Settled           []Exit
+	Transitions       []Transition `json:",omitempty"`
 }
 
 func initialize(account string, p Plan) (*State, error) {
@@ -83,6 +87,9 @@ func initialize(account string, p Plan) (*State, error) {
 			return nil, ErrHold
 		}
 		seen[w.Run] = true
+	}
+	if p.Policies != nil && len(p.Policies) != len(p.Approvals) {
+		return nil, ErrHold
 	}
 	registry := new(rules.Registry)
 	receipts := map[string]bool{}
@@ -104,6 +111,13 @@ func initialize(account string, p Plan) (*State, error) {
 		}
 		bal := Balance{Initial: a.Initial, Cash: a.Initial}
 		s.Books[a.Strategy] = &Book{Approval: a, Asset: Pair, Virtual: bal, Paper: bal}
+		if p.Policies != nil {
+			policy := p.Policies[a.Strategy]
+			if !policy.valid(a, p.Cap) {
+				return nil, ErrHold
+			}
+			s.Books[a.Strategy].Allocation = &Allocation{Policy: policy, Stage: Candidate}
+		}
 	}
 	return s, nil
 }
@@ -233,18 +247,35 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 		}
 		for _, k := range keys {
 			b := s.Books[k]
-			if b.Paused {
+			a := b.Allocation
+			if b.Paused || a != nil && (!a.active(at) || a.Stage != Shadow && a.Stage != Allocated) {
 				continue
 			}
 			sig := signal(b.Approval, x.Feed, slot, at)
 			side, qty := b.Virtual.target(sig, 1)
-			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty}
+			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty, 0}
+			if a != nil && a.Stage == Shadow {
+				if a.AwaitingVirtual || sig == "GAP" {
+					a.Shadow.Incomplete = true
+				}
+				a.AwaitingVirtual = side != ""
+			}
+			if a != nil && sig != "GAP" && len(x.Feed.Bars) > 0 {
+				last := x.Feed.Bars[len(x.Feed.Bars)-1]
+				if last.End.Equal(slot) && last.Close > 0 {
+					d.Close = last.Close
+				}
+			}
 			s.Decisions = append(s.Decisions, d)
 			if k != x.Allocate || !b.Approval.Paper {
 				continue
 			}
 			side, qty = b.Paper.target(sig, x.Minimum)
 			if side == "" {
+				continue
+			}
+			if a != nil && (!a.admit(at, side) || d.Close <= 0) {
+				blocked = true
 				continue
 			}
 			if x.Minimum <= 0 || s.pending() != nil || len(s.Orders) > 0 && s.Orders[len(s.Orders)-1].Intent.Run == run {
@@ -259,7 +290,9 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			i := Intent{Strategy: k, Run: run, DecisionSlot: slot, ConfigSHA256: d.ConfigSHA256}
 			i.Intent = inventory.Intent{Account: s.Account, Slot: slot.Format(time.RFC3339), Symbol: Pair, Side: side, Type: "market", TimeInForce: "ioc"}
 			if side == "buy" {
-				if s.Committed+Ticket > s.Cap {
+				if a != nil {
+					a.Reserved -= Ticket
+				} else if s.Committed+Ticket > s.Cap {
 					blocked = true
 					continue
 				}

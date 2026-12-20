@@ -136,6 +136,9 @@ func (j Journal) Simulate(v VirtualFill) error {
 		if b == nil || b.Paused || s.Stopped || s.Conflict || !id.MatchString(v.ID) || !v.Slot.Equal(s.Last) || v.At.Before(s.Clock) || s.window(v.At) != v.Run || !v.At.Before(v.Slot.Add(time.Hour)) {
 			return ErrHold
 		}
+		if a := b.Allocation; a != nil && (!a.active(v.At) || a.Stage != Shadow && a.Stage != Allocated) {
+			return ErrHold
+		}
 		for _, d := range s.Decisions {
 			if d.Strategy != v.Strategy || !d.Slot.Equal(v.Slot) || d.Run != v.Run || d.VirtualSide != v.Side || !v.At.After(d.At) {
 				continue
@@ -145,6 +148,11 @@ func (j Journal) Simulate(v VirtualFill) error {
 				return ErrHold
 			}
 			s.record(v.Strategy, v.Run, "virtual", v.Execution, v.Fee, b.Virtual, next)
+			s.observe(b, Virtual, v.Slot, v.Side, []Execution{v.Execution}, next, v.At)
+			if b.Allocation != nil {
+				b.Allocation.AwaitingVirtual = false
+				s.Clock = v.At
+			}
 			b.Virtual = next
 			s.Virtual = append(s.Virtual, v)
 			return nil
@@ -201,6 +209,7 @@ func (s *State) settle(scan Scan) bool {
 	var x Execution
 	var fee, btcFee int64
 	var fresh []Activity
+	var fills []Execution
 	for _, a := range scan.Activities {
 		a.At = a.At.UTC()
 		if prior, ok := known[a.ID]; ok {
@@ -219,6 +228,7 @@ func (s *State) settle(scan Scan) bool {
 			if !amount(a.Qty) || !amount(a.USD) {
 				return false
 			}
+			fills = append(fills, a.Execution)
 			x.Qty += a.Qty
 			x.USD += a.USD
 			if a.At.After(x.At) || a.At.Equal(x.At) && a.ID > x.ID {
@@ -264,10 +274,19 @@ func (s *State) settle(scan Scan) bool {
 		return false
 	}
 	s.record(t.Intent.Strategy, t.Intent.Run, "synthetic-paper", x, fee, b.Paper, next)
+	asOf := x.At
+	if b.Allocation != nil {
+		for _, activity := range fresh {
+			if activity.At.After(asOf) {
+				asOf = activity.At
+			}
+		}
+	}
+	s.observe(b, SyntheticPaper, t.Intent.DecisionSlot, t.Intent.Side, fills, next, asOf)
 	b.Paper = next
 	order.After = scan.After
-	if x.At.After(s.Clock) {
-		s.Clock = x.At
+	if asOf.After(s.Clock) {
+		s.Clock = asOf
 	}
 	order.Terminal = &t
 	order.Activities = fresh
