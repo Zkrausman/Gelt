@@ -22,7 +22,7 @@ After Jules completes, the parent agent owns delivery:
 
 1. Read and validate the report against the current `master` code and Gelt guardrails.
 2. Save the validated report under `docs/specs/` using the ticket identifier and a descriptive filename. Include YAML frontmatter with `ticket_id`, `type: research`, `status`, timestamp, and Jules session identifier.
-3. Draft the report's completion specification and run its focused deterministic checks. Then follow every `ticket-delivery` stage: fresh independent review, fresh adversarial review, remediation as needed, repeat both reviews after every change, and final verification only after both final reviews are clean.
+3. Draft the completion specification and run focused checks. Follow ticket-delivery once per ticket. Send only the spec and diff to one fresh read-only reviewer, gpt-6-luna (max) for routine work or gpt-6.2-sol (high) for money, order, Stop or promotion. On PASS verify the final source. On REAL BUG: <concrete repro> fix on the same branch and rerun focused and required checks. Accept STATUS: BLOCKED as a stop. Never repeat review.
 4. Commit and push the finalized report on the ticket branch, and open a PR whose title contains `[<TICKET>]` and whose body contains `Resolves <TICKET>`. The PR must include actual review and verification evidence.
 5. Confirm the PR URL, head commit, and mergeability before reporting completion.
 6. Keep the Jules conversation open until its associated PR is **merged**. For implementation sessions this is a mandatory code-change gate; apply the same gate to research-report documentation PRs unless the human explicitly approves earlier archival.
