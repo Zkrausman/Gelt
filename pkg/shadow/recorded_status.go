@@ -36,6 +36,27 @@ type RecordedStatusEntry struct {
 	RecordedSlippageUSD *money.Decimal `json:"slippage_usd"`
 }
 
+// Only historical fill details may be null. Decode through pointers so
+// missing observations stay unknown without relaxing mandatory risk inputs.
+func (e *RecordedStatusEntry) UnmarshalJSON(data []byte) error {
+	type recorded RecordedStatusEntry
+	var row recorded
+	wire := struct {
+		*recorded
+		Entry  *money.Decimal `json:"entry_price"`
+		Peak   *money.Decimal `json:"peak_price"`
+		Exit   *money.Decimal `json:"exit_price"`
+		Market *money.Decimal `json:"market_price"`
+		Fill   *money.Decimal `json:"fill_price"`
+		Qty    *money.Decimal `json:"quantity"`
+	}{&row, &row.EntryPrice, &row.PeakPrice, &row.ExitPrice, &row.MarketPrice, &row.FillPrice, &row.Quantity}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*e = RecordedStatusEntry(row)
+	return nil
+}
+
 // LoadRecordedStatus uses the same atomic journal JSON replay reader as Load
 // and GetPerformance, without acquiring a writer lock, migration or latching.
 // This is a view of recorded rows, not a capital-integrity or promotion check.
@@ -120,8 +141,8 @@ func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
 func rejectDuplicateJournalJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	var consume func() error
-	consume = func() error {
+	var consume func(int) error
+	consume = func(depth int) error {
 		token, err := decoder.Token()
 		if err != nil {
 			return err
@@ -142,7 +163,7 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 				if !ok {
 					return fmt.Errorf("invalid JSON object key")
 				}
-				if _, allowed := recordedStatusJournalFields[key]; !allowed {
+				if _, allowed := recordedStatusJournalFields[key]; depth == 1 && !allowed {
 					// Ignore extensions, but never let case aliases shadow known fields.
 					for field := range recordedStatusJournalFields {
 						if strings.EqualFold(key, field) {
@@ -154,7 +175,7 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 					return fmt.Errorf("duplicate JSON object key")
 				}
 				seen[key] = struct{}{}
-				if err := consume(); err != nil {
+				if err := consume(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -164,7 +185,7 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 			}
 		case '[':
 			for decoder.More() {
-				if err := consume(); err != nil {
+				if err := consume(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -177,7 +198,7 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 		}
 		return nil
 	}
-	if err := consume(); err != nil {
+	if err := consume(0); err != nil {
 		return err
 	}
 	if _, err := decoder.Token(); err != io.EOF {

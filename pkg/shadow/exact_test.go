@@ -101,3 +101,19 @@ func TestExactRunnerRestartAndBreakers(t *testing.T) {
 		t.Fatalf("%+v", gate)
 	}
 }
+
+func TestSparseRecordedDecimalsAndExtensionMetadata(t *testing.T) {
+	for _, raw := range []string{
+		`[{"id":"old","status":"CLOSED","pnl_usd":0.1,"exit_price":null}]`,
+		`[{"id":"old","status":"CLOSED","pnl_usd":0.1,"extra":{"Status":"metadata"}}]`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			for _, read := range []func([]byte) ([]RecordedStatusEntry, error){ReplayRecordedStatus, replayRecordedStatusForReport} {
+				rows, err := read([]byte(raw))
+				if err != nil || len(rows) != 1 || rows[0].RecordedPnLUSD == nil || *rows[0].RecordedPnLUSD != exact(t, "0.1") || rows[0].RecordedSlippageUSD != nil {
+					t.Fatalf("legacy replay: %v %v", rows, err)
+				}
+			}
+		})
+	}
+}
