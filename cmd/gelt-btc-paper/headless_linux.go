@@ -56,21 +56,9 @@ func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 		(decision != "CASH" && decision != "LONG") {
 		return runner{}, errHold
 	}
-	end := m.Start.UTC.Truncate(24 * time.Hour).Add(24 * time.Hour)
-	deadline := end.Add(120 * time.Second)
-	if !g.signalEnd.Equal(end) || !g.seedEnd.Equal(end.Add(-24*time.Hour)) ||
-		m.remaining(g.seedAt) <= 0 || !g.seedAt.UTC.Before(end) ||
-		m.remaining(g.knownAt) <= 0 || g.knownAt.UTC.Before(end.Add(30*time.Second)) || !g.knownAt.UTC.Before(deadline) ||
-		g.knownAt.Boot < g.seedAt.Boot {
+	r.now = g.signalClock(m.Start, m.End, r.now)
+	if r.now == nil {
 		return runner{}, errHold
-	}
-	now := r.now
-	r.now = func() instant {
-		at := now()
-		if at.UTC.Before(g.knownAt.UTC) || at.Boot < g.knownAt.Boot || !at.UTC.Before(deadline) || time.Duration(at.Boot-g.knownAt.Boot) >= deadline.Sub(g.knownAt.UTC) {
-			return instant{}
-		}
-		return at
 	}
 	// Burn the signal before handing off. Death between this commit and
 	// intent creation loses the opportunity. A revision cannot re-arm it.
@@ -97,4 +85,22 @@ func (r runner) forBreakout(m plan, g breakoutGate) (runner, error) {
 		return runner{}, errHold
 	}
 	return r, nil
+}
+
+func (g breakoutGate) signalClock(start instant, expiry time.Time, now func() instant) func() instant {
+	end := start.UTC.Truncate(24 * time.Hour).Add(24 * time.Hour)
+	deadline := end.Add(120 * time.Second)
+	if !g.signalEnd.Equal(end) || !g.seedEnd.Equal(end.Add(-24*time.Hour)) ||
+		remainingWindow(start, expiry, g.seedAt) <= 0 || !g.seedAt.UTC.Before(end) ||
+		remainingWindow(start, expiry, g.knownAt) <= 0 || g.knownAt.UTC.Before(end.Add(30*time.Second)) || !g.knownAt.UTC.Before(deadline) ||
+		g.knownAt.Boot < g.seedAt.Boot {
+		return nil
+	}
+	return func() instant {
+		at := now()
+		if at.UTC.Before(g.knownAt.UTC) || at.Boot < g.knownAt.Boot || !at.UTC.Before(deadline) || time.Duration(at.Boot-g.knownAt.Boot) >= deadline.Sub(g.knownAt.UTC) {
+			return instant{}
+		}
+		return at
+	}
 }

@@ -60,11 +60,18 @@ func (m plan) valid() bool {
 }
 
 func (m plan) remaining(now instant) time.Duration {
-	elapsed := time.Duration(now.Boot - m.Start.Boot)
-	if !m.valid() || now.Epoch != m.Start.Epoch || elapsed < 0 || now.UTC.Before(m.Start.UTC) || !now.UTC.Before(m.End) {
+	if !m.valid() {
 		return 0
 	}
-	return min(m.End.Sub(now.UTC), m.End.Sub(m.Start.UTC)-elapsed)
+	return remainingWindow(m.Start, m.End, now)
+}
+
+func remainingWindow(start instant, end time.Time, now instant) time.Duration {
+	elapsed := time.Duration(now.Boot - start.Boot)
+	if now.Boot < start.Boot || now.Epoch != start.Epoch || elapsed < 0 || now.UTC.Before(start.UTC) || !now.UTC.Before(end) {
+		return 0
+	}
+	return min(end.Sub(now.UTC), end.Sub(start.UTC)-elapsed)
 }
 
 // One permanent slot for this owner, not a caller-selected campaign path.

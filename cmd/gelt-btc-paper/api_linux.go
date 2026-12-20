@@ -159,16 +159,24 @@ func (a paperAPI) list(ctx context.Context, path string, q url.Values) ([]json.R
 }
 
 func (a paperAPI) account(ctx context.Context, m plan, admit bool) (string, error) {
+	cash, err := a.checkedAccount(ctx, m.Account, admit)
+	if err != nil || num(cash) == nil || admit && !same(cash, num(m.Cash)) {
+		return "", errHold
+	}
+	return cash, nil
+}
+
+func (a paperAPI) checkedAccount(ctx context.Context, account string, admit bool) (string, error) {
 	raw, err := a.request(ctx, http.MethodGet, "account", nil, nil)
 	if err != nil {
 		return "", errHold
 	}
 	f := selectFields(raw, "id", "currency", "cash", "status", "trading_blocked", "account_blocked", "trade_suspended_by_user")
 	cash := f.str("cash")
-	if f.str("id") != m.Account || f.str("currency") != "USD" || num(cash) == nil {
+	if f.str("id") != account || f.str("currency") != "USD" {
 		return "", errHold
 	}
-	if admit && (!same(cash, num(m.Cash)) || f.str("status") != "ACTIVE" || string(f["trading_blocked"]) != "false" || string(f["account_blocked"]) != "false" ||
+	if admit && (f.str("status") != "ACTIVE" || string(f["trading_blocked"]) != "false" || string(f["account_blocked"]) != "false" ||
 		(f["trade_suspended_by_user"] != nil && string(f["trade_suspended_by_user"]) != "false")) {
 		return "", errHold
 	}
