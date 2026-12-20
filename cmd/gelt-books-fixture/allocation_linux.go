@@ -8,7 +8,11 @@ import (
 )
 
 func allocationPlan(packet []byte) books.Plan {
-	a := approval(momentum, pin, packet, 50_000_000)
+	return planWithProof(packet, approval(momentum, pin, packet, 50_000_000).Proof)
+}
+
+func planWithProof(packet []byte, proof books.Evidence) books.Plan {
+	a := books.Approval{Strategy: momentum, Name: "Same display name", ConfigSHA256: pin, Packet: packet, Initial: 50_000_000, Paper: true, Proof: proof}
 	p := books.Policy{Version: "offline-v1", ConfigSHA256: pin, ReceiptID: a.Proof.ReceiptID,
 		Start: start, End: start.AddDate(0, 0, 8), MaxAge: 72 * time.Hour, Capital: a.Initial, Reserve: 2 * books.Ticket,
 		MinTrips: 1, MinReturnBP: 30, ReferenceReturnBP: 50, MaxDriftBP: 20, MaxDrawdownBP: 200, MaxSlippageBP: 50}
