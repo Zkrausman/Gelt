@@ -33,10 +33,10 @@ func TestScopedPause(t *testing.T) {
 	wrong := books.Journal{Dir: j.Dir, Account: "wrong"}
 	_, err := wrong.PauseStrategy(x)
 	held(t, err)
-	check(t, os.Chmod(j.Dir, 0755))
-	_, err = j.PauseStrategy(x)
+	alias := books.Journal{Dir: filepath.Join(t.TempDir(), "alias"), Account: j.Account}
+	check(t, os.Symlink(j.Dir, alias.Dir))
+	_, err = alias.PauseStrategy(x)
 	held(t, err)
-	check(t, os.Chmod(j.Dir, 0700))
 	if !reflect.DeepEqual(before, read(t, j)) {
 		t.Fatal("rejected pause changed journal")
 	}
