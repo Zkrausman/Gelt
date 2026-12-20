@@ -66,6 +66,7 @@ func TestValidation(t *testing.T) {
 		{"observed_at_or_before_decision", " ", ResearchOnly},
 		{"https://doi.org/10.1016/j.jfineco.2011.11.003", " ", ResearchOnly},
 		{"synthetic-only", "unknown", Rejected},
+		{"synthetic-only", "native-local-offline-only-trading", Rejected},
 		{"observed_at_or_before_decision", "next_bar", Rejected},
 		{"true", "false", Rejected},
 		{"close_return", "unknown", Rejected},
@@ -109,6 +110,36 @@ func TestAsOf(t *testing.T) {
 		bars[1] = b
 		if _, ok := f.AsOf(bars, end); ok {
 			t.Fatal(b)
+		}
+	}
+}
+
+func TestNativePacket(t *testing.T) {
+	raw, err := os.ReadFile("testdata/btc-native.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r Registry
+	synthetic := r.Compile([]byte(fixture(t)))
+	got := r.Compile(raw)
+	if got.Status != Accepted || got.Config == nil || got.Config.Rights != "native-local-offline-only" || got.Config.Symbol != "BTC/USD" || got.Digest == "" {
+		t.Fatalf("native packet: %+v", got)
+	}
+	if synthetic.Status != Accepted || synthetic.Config.StrategyID != got.Config.StrategyID || synthetic.Config.Revision == got.Config.Revision {
+		t.Fatal("expected separate revisions for synthetic and native data")
+	}
+	annotated := bytes.Replace(raw, []byte(`"packet":`), []byte(`"source_note":"local copy","packet":`), 1)
+	if replay := r.Compile(annotated); replay.Status != Accepted || replay.Digest != got.Digest {
+		t.Fatal(replay)
+	}
+	for _, tc := range []struct{ rights, status string }{
+		{"", ResearchOnly},
+		{`"rights":"native-local-offline-only-trading",`, Rejected},
+		{`"rights":"synthetic-only",`, Rejected}, // Cannot change rights on an accepted revision.
+	} {
+		input := bytes.Replace(raw, []byte(`"rights": "native-local-offline-only",`), []byte(tc.rights), 1)
+		if result := r.Compile(input); result.Status != tc.status || result.Config != nil || len(r.pins) != 2 {
+			t.Fatal(result)
 		}
 	}
 }

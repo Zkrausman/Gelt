@@ -129,7 +129,14 @@ func (r *Registry) Compile(raw []byte) Receipt {
 			*field = ""
 		}
 	}
-	if p.CompletedBar != nil && !*p.CompletedBar || p.KnownAt != "" && p.KnownAt != "observed_at_or_before_decision" || p.Rights != "" && p.Rights != "synthetic-only" {
+	if p.CompletedBar != nil && !*p.CompletedBar || p.KnownAt != "" && p.KnownAt != "observed_at_or_before_decision" {
+		return reject("unsupported_evidence")
+	}
+	// Caller declarations only. Neither value establishes a license or trading authority.
+	switch p.Rights {
+	case "", "synthetic-only", "native-local-offline-only":
+		// Missing rights are classified after checking for conflicting rules.
+	default:
 		return reject("unsupported_evidence")
 	}
 	if p.SourceURL != "" {

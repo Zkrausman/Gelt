@@ -14,7 +14,7 @@ func (f Feature) valid() bool {
 	return f.Name == "close_return" && f.Lookback >= 1 && f.Lookback <= 8760
 }
 
-// Bar is a finalized synthetic BTC/USD hourly bar, timestamped at its end.
+// Bar is a finalized BTC/USD hourly bar, timestamped at its end.
 type Bar struct {
 	End, KnownAt time.Time
 	Close        float64
