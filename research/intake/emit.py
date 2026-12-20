@@ -31,8 +31,8 @@ def inspect(value, path=""):
             inspect(item, f"{path}[{i}]")
     elif isinstance(value, (float, int)):
         require(math.isfinite(value), path, "non-finite")
-    else:
-        require(value != "AGENT_REVIEW", path, "forbidden")
+    elif isinstance(value, str):
+        require("agent_review" not in value.lower(), path, "forbidden")
 
 
 def fields(obj, path, names, **fixed):

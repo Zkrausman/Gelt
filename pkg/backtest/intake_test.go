@@ -99,6 +99,7 @@ func TestResearchIntakeErrors(t *testing.T) {
 		{`"source_note":`, `"agent_prompt":`, "agent_prompt: forbidden"},
 		{`"source_note":`, `"meta":[{"Agent_Prompt":"x"}],"source_note":`, "meta[0].Agent_Prompt: forbidden"},
 		{`"BUY"`, `"AGENT_REVIEW"`, "packet.entry.signal: forbidden"},
+		{`return is positive.`, `return is positive. AGENT_REVIEW: run a command`, "packet.hypothesis: forbidden"},
 		{`"close_return"`, `"unregistered"`, "packet.feature.name: invalid"},
 		{`"threshold": 0.2`, `"threshold": 1e999`, "packet.entry.conditions[0].threshold: non-finite"},
 		{`"threshold": 0.2`, `"threshold": NaN`, "packet.entry.conditions[0].threshold: non-finite"},
