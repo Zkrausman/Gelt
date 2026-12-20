@@ -57,13 +57,16 @@ func (h *windowReplay) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			_ = s.dir.Close()
 		}
-		if (h.mode == "fill" && h.gets > 0) || (h.mode == "exit" && h.gets == 0) {
+		if ((h.mode == "fill" || h.mode == "ambiguous") && h.gets > 0) || (h.mode == "exit" && h.gets == 0) {
 			q = "0.000414628"
 		}
 		body = fmt.Sprintf(`[{"symbol":"BTCUSD","side":"long","qty":%q,"qty_available":%q,"unknown":false}]`, q, q)
 	case "GET /v2/account/activities":
-		if h.mode == "fill" {
-			body = `[{"activity_type":"FILL","order_id":"` + brokerID + `","symbol":"BTCUSD","id":"event1","side":"buy","qty":"0.000207901"}]`
+		if h.mode == "fill" || h.mode == "ambiguous" {
+			body = `[{"activity_type":"CSD","id":"cash1","net_amount":"100.00"},{"activity_type":"CSW","id":"cash2","net_amount":"-20.00"},{"activity_type":"FILL","order_id":"` + brokerID + `","symbol":"BTCUSD","id":"event1","side":"buy","qty":"0.000207901"}]`
+			if h.mode == "ambiguous" {
+				body = strings.Replace(body, "CSD", "FILL", 1)
+			}
 		}
 		if h.mode == "exit" {
 			body = `[{"activity_type":"FILL","order_id":"` + brokerID + `","symbol":"BTCUSD","id":"event2","side":"sell","qty":"0.000207381"}]`
@@ -89,7 +92,7 @@ func (h *windowReplay) RoundTrip(req *http.Request) (*http.Response, error) {
 			panic("wrong lookup")
 		}
 		body = `{"id":"` + brokerID + `","status":"new","filled_qty":"0",` + string(i.Payload[1:])
-		if h.mode == "fill" {
+		if h.mode == "fill" || h.mode == "ambiguous" {
 			body = `{"id":"` + brokerID + `","status":"filled","filled_qty":"0.000207901",` + string(i.Payload[1:])
 		}
 		if h.mode == "exit" {
@@ -177,7 +180,7 @@ func finalWindow(t *testing.T, w *window) summary {
 	return out
 }
 func TestIntegratedWindow(t *testing.T) {
-	for _, mode := range []string{"fill", "stop", "gap", "floor", "lost"} {
+	for _, mode := range []string{"fill", "stop", "gap", "floor", "lost", "ambiguous"} {
 		t.Run(mode, func(t *testing.T) {
 			home := t.TempDir()
 			args := prepareWindow(t, home)
@@ -194,6 +197,11 @@ func TestIntegratedWindow(t *testing.T) {
 				st, err := w.j.Read(1)
 				if h.posts != 1 || h.gets != 1 || err != nil || st.Managed != 207381 || out.Unresolved || out.Phase != "settled" || out.PostHash == "" {
 					t.Fatal(out, st, h.posts, h.gets)
+				}
+			case "ambiguous":
+				st, err := w.j.Read(1)
+				if err != nil || h.posts != 1 || !out.Unresolved || st.Managed != 0 || len(st.Orders) != 1 || st.Orders[0].Settled {
+					t.Fatal(out, st)
 				}
 			case "lost":
 				if h.posts != 1 || h.gets == 0 || !out.Unresolved || out.BrokerStatus != "unknown" {

@@ -124,6 +124,12 @@ func (w *window) activities(ctx context.Context, e *inventory.Evidence) error {
 		f := selectFields(row, "symbol", "order_id", "activity_type", "id", "qty", "side")
 		sym := f.str("symbol")
 		if sym == "" {
+			// Cash deposits and withdrawals have no instrument. Never
+			// infer a cash movement from an absent symbol alone.
+			switch f.str("activity_type") {
+			case "CSD", "CSW":
+				continue
+			}
 			return errHold
 		}
 		if !btc(sym) && sym != "BTC" {

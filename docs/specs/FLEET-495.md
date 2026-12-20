@@ -147,3 +147,9 @@ Focused tagged tests passed. Static user-unit verification used a temporary
 build path. The PR records repository checks and the single requested
 independent review. No hosted elapsed time, service behavior, provider
 responses, or real cancellation has been verified.
+
+The single Sol review of `8885ec5` reproduced a symbol-less cash deposit
+blocking otherwise complete BTC settlement. The activity scan now skips
+symbol-less CSD and CSW records. The focused integrated window and renewal
+tests passed with those records present. A symbol-less FILL still holds
+inventory. No second independent review was requested or performed.
