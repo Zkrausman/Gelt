@@ -187,6 +187,20 @@ func reject(reason string) Receipt { return Receipt{Status: Rejected, Reason: re
 // decode ignores envelope annotations only. Check duplicate keys before Go's
 // decoder can merge objects or silently replace a conflicting scalar.
 func decode(raw []byte, p *packet) bool {
+	if !UnambiguousJSON(raw) {
+		return false
+	}
+	var envelope map[string]json.RawMessage
+	if json.Unmarshal(raw, &envelope) != nil {
+		return false
+	}
+	d := json.NewDecoder(bytes.NewReader(envelope["packet"]))
+	d.DisallowUnknownFields()
+	return d.Decode(p) == nil
+}
+
+// UnambiguousJSON rejects duplicate fields and unsupported agent directives in offline rule inputs.
+func UnambiguousJSON(raw []byte) bool {
 	if !utf8.Valid(raw) {
 		return false
 	}
@@ -198,13 +212,7 @@ func decode(raw []byte, p *packet) bool {
 	if _, err := d.Token(); err != io.EOF {
 		return false
 	}
-	var envelope map[string]json.RawMessage
-	if json.Unmarshal(raw, &envelope) != nil {
-		return false
-	}
-	d = json.NewDecoder(bytes.NewReader(envelope["packet"]))
-	d.DisallowUnknownFields()
-	return d.Decode(p) == nil
+	return true
 }
 
 func uniqueValue(d *json.Decoder, strict bool) bool {

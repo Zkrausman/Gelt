@@ -162,6 +162,10 @@ func comparisonControlsForProfile(profile causalReplayProfile, ctx context.Conte
 	} else if profile != causalProfileShipped20 {
 		return ComparisonControlResult{}, ComparisonControlResult{}, CausalInvalidInput, -1
 	}
+	return controlsAt(ctx, symbol, bars, initial, fixed, bps, target, buy, cashID, passiveID, policy, reason, entry)
+}
+
+func controlsAt(ctx context.Context, symbol string, bars []OHLCV, initial, fixed, bps, target, buy int64, cashID, passiveID, policy, reason string, entry int) (ComparisonControlResult, ComparisonControlResult, CausalErrorCode, int) {
 	cash := newComparisonControl(cashID, ComparisonCashPolicy, symbol, len(bars), initial)
 	passive := newComparisonControl(passiveID, policy, symbol, len(bars), initial)
 	for i, bar := range bars {
