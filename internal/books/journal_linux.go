@@ -17,6 +17,7 @@ import (
 var ErrHold = errors.New("shadow admission held")
 
 const file = "synthetic-books.json"
+const provisioned = "account-provisioned"
 
 type Journal struct{ Dir, Account string }
 
@@ -45,6 +46,12 @@ func (j Journal) Init(plan Plan) error {
 		if err != nil {
 			return err
 		}
+		// A missing snapshot must never look like a fresh account. Create
+		// this marker exclusively before publishing the initial snapshot.
+		// The directory sync in save commits both before any grant.
+		if err := os.Mkdir(filepath.Join(j.Dir, provisioned), 0700); err != nil {
+			return err
+		}
 		return j.save(s)
 	})
 }
@@ -59,6 +66,10 @@ func (j Journal) lock(fn func() error) error {
 
 func (j Journal) update(fn func(*State) error) error {
 	return j.lock(func() error {
+		marker, err := os.Lstat(filepath.Join(j.Dir, provisioned))
+		if err != nil || !marker.IsDir() || marker.Mode().Perm() != 0700 {
+			return ErrHold
+		}
 		path := filepath.Join(j.Dir, file)
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {

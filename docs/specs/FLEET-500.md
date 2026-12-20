@@ -18,7 +18,10 @@ V1 plan names grant no authority.
 ## Contract
 
 Use one permanent private root per synthetic account across all windows.
-Provision once with Init. Never reprovision a lost journal. Approvals bind
+Provision once with Init. Keep the permanent account-provisioned directory
+beside the journal. A missing snapshot blocks both admission and Init.
+Restore authoritative state before lookup if the original ID is lost.
+Never delete or replace the account root. Approvals bind
 unique strategy IDs to evidence and immutable config digests. BTC/USD is the
 only asset. Feed one ordered trailing prefix of finalized hourly closes at
 each UTC decision, including the prior 150 midnight closes for BRK150.

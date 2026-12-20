@@ -311,3 +311,23 @@ func TestMetadataAndPartialExit(t *testing.T) {
 		t.Fatal(bal)
 	}
 }
+
+func TestMissingSnapshotCannotReprovision(t *testing.T) {
+	j := setup(t)
+	x := sample(0, books.Fixed, 0)
+	original := grant(t, j, x)
+	key, err := j.Lookup()
+	check(t, err)
+	if key != original.ClientID {
+		t.Fatal("lost original ID")
+	}
+	check(t, os.Remove(filepath.Join(j.Dir, "synthetic-books.json")))
+	reopened := books.Journal{Dir: j.Dir, Account: j.Account}
+	initErr := reopened.Init(plan(t))
+	retry, tickErr := reopened.Tick(x)
+	if initErr == nil || tickErr == nil || retry.ClientID != "" {
+		t.Fatalf("missing journal allowed reprovision: init=%v tick=%v repeated=%v", initErr, tickErr, retry.ClientID == original.ClientID)
+	}
+	held(t, initErr)
+	held(t, tickErr)
+}
