@@ -113,3 +113,19 @@ func allocationRun(j books.Journal, packet []byte) (books.State, error) {
 	}
 	return s, nil
 }
+
+func lifecycleRun(j books.Journal, packet []byte) (books.LifecycleView, error) {
+	e, err := shadowRun(j, allocationPlan(packet))
+	if err != nil {
+		return books.LifecycleView{}, err
+	}
+	t, _, err := j.Evaluate(e)
+	if err != nil {
+		return books.LifecycleView{}, err
+	}
+	x := books.PauseCommand{Strategy: e.Strategy, ConfigSHA256: e.ConfigSHA256, Generation: t.Generation, At: e.At}
+	if _, err = j.PauseStrategy(x); err != nil {
+		return books.LifecycleView{}, err
+	}
+	return j.Lifecycle(start.AddDate(0, 0, 7))
+}

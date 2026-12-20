@@ -139,6 +139,14 @@ try {
   await page.getByText(/\d+ entr(?:y|ies) · supplied status · historical/).waitFor();
   assert.equal(await page.getByText('Evidence basis').first().isVisible(), true);
   assert.equal(await page.getByText('Caller-supplied · unverified').first().isVisible(), true);
+  await page.getByLabel('Choose lifecycle export').setInputFiles(join(root, 'tests/research-browser/lifecycle.json'));
+  await page.getByText('manual pause', { exact: true }).last().waitFor();
+  const lifecycle = await page.getByRole('region', { name: 'Strategy lifecycle' }).innerText();
+  assert.match(lifecycle, /btc\.momentum · revision 2/);
+  assert.match(lifecycle, /paper-allocated/);
+  assert.match(lifecycle, /2026-01-03T00:00:00Z · stale/);
+  assert.match(lifecycle, /Virtual\s+\$0\.198000 P\/L/);
+  assert.match(lifecycle, /Hosted\s+Unknown/);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'desktop page must not overflow');
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'paper-journal-desktop.png'), fullPage: true });
 

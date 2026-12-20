@@ -648,3 +648,46 @@ export function buildRiskBars(risk: RiskReport | null): RiskBar[] {
     return { label, value: metric.value, available: metric.coverage.available_count, required: metric.coverage.required_count };
   });
 }
+
+export const LIFECYCLE_MAX_BYTES = 64 << 10;
+
+function realizedEvidence(value: unknown): string {
+  if (value == null) return 'Unknown';
+  const { net_micro_usd: net, drawdown_micro_usd: drawdown } = record(value);
+  if (!safeInteger(net) || !safeInteger(drawdown) || drawdown < 0) return fail();
+  const usd = (n: number) => {
+    const digits = Math.abs(n).toString().padStart(7, '0');
+    return `${n < 0 ? '-' : ''}$${digits.slice(0, -6)}.${digits.slice(-6)}`;
+  };
+  return `${usd(net)} P/L · ${usd(drawdown)} max drawdown`;
+}
+
+// Select only bounded display fields. Synthetic files cannot attest hosted activity.
+export function parseLifecycle(source: string) {
+  const root = record(parseRoot(source, LIFECYCLE_MAX_BYTES));
+  if (root.schema !== 'gelt.synthetic.lifecycle.v1' || typeof root.global_stop !== 'boolean' ||
+      !Array.isArray(root.strategies) || !root.strategies.length || root.strategies.length > 64) return fail();
+  const ids = new Set<string>();
+  const rows = root.strategies.map(value => {
+    const row = record(value);
+    const id = string(row.strategy_id, 64);
+    const stage = string(row.stage, 24);
+    const reason = string(row.reason, 40);
+    const status = string(row.sample_status, 16);
+    const sample = row.last_qualified_sample;
+    if (!/^(?:BRK150|[a-z][a-z0-9._-]{0,63})$/.test(id) || ids.has(id) ||
+        !safeInteger(row.revision) || row.revision < 1 || row.revision > 4294967295 ||
+        !safeInteger(row.generation) || row.generation < 0 || typeof row.manual_pause !== 'boolean' ||
+        !['candidate', 'backtest-gated', 'shadow', 'paper-allocated', 'paused'].includes(stage) ||
+        !['unknown', 'manual pause', 'backtest gate passed', 'virtual allocation approved',
+          'drawdown', 'slippage', 'drift', 'after-cost return'].includes(reason) ||
+        !['unknown', 'gap', 'historical', 'stale'].includes(status) ||
+        (sample == null ? !['unknown', 'gap'].includes(status) :
+          !validTimestamp(sample) || !sample.endsWith('Z') || status === 'unknown')) return fail();
+    ids.add(id);
+    return { id, revision: row.revision, generation: row.generation, stage, manual: row.manual_pause,
+      reason, status, sample: sample ?? 'Unknown', virtual: realizedEvidence(row.virtual),
+      paper: realizedEvidence(row.synthetic_paper) };
+  });
+  return { stopped: root.global_stop, rows };
+}

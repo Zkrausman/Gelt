@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { M18_CONTROL_MAX_BYTES, OptionsDeskError, parseM18PaperControl } from './options-desk';
+import { M18_CONTROL_MAX_BYTES, OptionsDeskError, parseLifecycle, parseM18PaperControl } from './options-desk';
 
 const validControl = () => ({
   schema_version: 1,
@@ -86,5 +86,32 @@ describe('M18 paper-runner control snapshot view', () => {
   it('rejects non-integer schema-version tokens that JSON.parse would normalize', () => {
     const source = JSON.stringify(validControl()).replace('"schema_version":1,', '"schema_version":1.0,');
     expect(() => parseM18PaperControl(source)).toThrow(OptionsDeskError);
+  });
+});
+
+describe('synthetic strategy lifecycle', () => {
+  const row = { strategy_id: 'btc.momentum', revision: 2, generation: 4, stage: 'paper-allocated',
+    manual_pause: true, reason: 'manual pause', last_qualified_sample: null, sample_status: 'unknown',
+    virtual: { net_micro_usd: -198000, drawdown_micro_usd: 198000, account: 'SECRET' },
+    private_path: '/SECRET', hosted: { status: 'PASS' } };
+  const parse = (rows: unknown[]) => parseLifecycle(JSON.stringify({
+    schema: 'gelt.synthetic.lifecycle.v1', global_stop: true, strategies: rows,
+  }));
+
+  it('keeps absent samples and Paper unknown, strips metadata and ignores unverifiable hosted claims', () => {
+    const view = parse([row]);
+    expect(view.stopped).toBe(true);
+    expect(view.rows[0]).toMatchObject({ sample: 'Unknown', paper: 'Unknown', manual: true,
+      virtual: '-$0.198000 P/L · $0.198000 max drawdown' });
+    expect(JSON.stringify(view)).not.toMatch(/SECRET|PASS/);
+  });
+
+  it('rejects duplicate books, oversized lists, arbitrary labels and invalid evidence', () => {
+    expect(() => parse([row, row])).toThrow();
+    expect(() => parse(Array(65).fill(row))).toThrow();
+    for (const patch of [{ strategy_id: '/private' }, { reason: 'SECRET' }, { stage: 'live' },
+      { sample_status: 'historical' }, { virtual: {} }, { manual_pause: 'false' }]) {
+      expect(() => parse([{ ...row, ...patch }])).toThrow();
+    }
   });
 });

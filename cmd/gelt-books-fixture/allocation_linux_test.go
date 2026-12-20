@@ -164,7 +164,7 @@ func TestAllocationRoundTrip(t *testing.T) {
 	j = books.Journal{Dir: j.Dir, Account: j.Account}
 	check(t, j.Reconcile(final))
 	check(t, j.Reconcile(partial))
-	check(t, j.Pause(momentum, false))
+	held(t, j.Pause(momentum, false))
 	if i, _ := j.Tick(allocationSample(7, 0)); i.ClientID != "" {
 		t.Fatal("demotion bypass")
 	}
@@ -192,9 +192,10 @@ func TestSlippagePausesOpenLot(t *testing.T) {
 	}
 }
 
-func TestAccountEnvelope(t *testing.T) {
-	j := journal(t)
+func twoBooks(t *testing.T, j books.Journal, capUSD int64) []books.Evaluation {
+	t.Helper()
 	plan := allocationPlan(packet(t))
+	plan.Cap = capUSD
 	fixed := approval(books.Fixed, books.FixedDigest, nil, 50_000_000)
 	plan.Approvals = append(plan.Approvals, fixed)
 	p := plan.Policies[momentum]
@@ -228,6 +229,12 @@ func TestAccountEnvelope(t *testing.T) {
 			requests[i].At = v.At
 		}
 	}
+	return requests
+}
+
+func TestAccountEnvelope(t *testing.T) {
+	j := journal(t)
+	requests := twoBooks(t, j, 2*books.Ticket)
 	var wg sync.WaitGroup
 	for _, e := range requests {
 		wg.Go(func() {
@@ -239,7 +246,7 @@ func TestAccountEnvelope(t *testing.T) {
 	}
 	wg.Wait()
 	s := read(t, j)
-	if len(s.Transitions) != 5 || s.Books[momentum].Allocation.Reserved+s.Books[books.Fixed].Allocation.Reserved != plan.Cap {
+	if len(s.Transitions) != 5 || s.Books[momentum].Allocation.Reserved+s.Books[books.Fixed].Allocation.Reserved != s.Cap {
 		t.Fatal("competing reservations")
 	}
 }

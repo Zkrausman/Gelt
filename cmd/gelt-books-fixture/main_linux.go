@@ -104,8 +104,9 @@ func run(j books.Journal, packet []byte) (books.State, error) {
 func main() {
 	packet, err := os.ReadFile("pkg/rules/testdata/btc-native.json")
 	allocate := len(os.Args) == 2 && os.Args[1] == "--allocation"
-	if err != nil || len(os.Args) != 1 && !allocate {
-		fmt.Fprintln(os.Stderr, "run gelt-books-fixture from checkout root [--allocation]")
+	lifecycle := len(os.Args) == 2 && os.Args[1] == "--lifecycle"
+	if err != nil || len(os.Args) != 1 && !allocate && !lifecycle {
+		fmt.Fprintln(os.Stderr, "run gelt-books-fixture from checkout root [--allocation|--lifecycle]")
 		os.Exit(2)
 	}
 	dir, err := os.MkdirTemp("", "synthetic-books-*")
@@ -113,6 +114,14 @@ func main() {
 		os.Exit(1)
 	}
 	j := books.Journal{Dir: dir, Account: "fixture"}
+	if lifecycle {
+		view, runErr := lifecycleRun(j, packet)
+		if os.RemoveAll(dir) != nil || runErr != nil || json.NewEncoder(os.Stdout).Encode(view) != nil {
+			fmt.Fprintln(os.Stderr, "lifecycle fixture held")
+			os.Exit(1)
+		}
+		return
+	}
 	if allocate {
 		s, runErr := allocationRun(j, packet)
 		if os.RemoveAll(dir) != nil || runErr != nil || json.NewEncoder(os.Stdout).Encode(struct {
