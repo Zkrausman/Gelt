@@ -111,7 +111,7 @@ def check(base, head):
                 doc = path == "AGENTS.md" or (path.startswith("docs/") and name.endswith(".md"))
                 if not ((doc or name.endswith("_test.go")) and b"Tier 3 (locked)" in line):
                     flag("live")
-        if path.startswith("pkg/broker/") and name.endswith(".go") and not name.endswith("_test.go"):
+        if path.startswith(("pkg/broker/", "cmd/gelt-btc-paper/")) and name.endswith(".go") and not name.endswith("_test.go"):
             if dropped(read(head, path)) - dropped(read(base, path) if status == "M" else b""):
                 flag("http-raw-error")
         if name.endswith(".go") and added_skip(read(head, path), patch):
