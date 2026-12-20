@@ -11,11 +11,11 @@ import (
 	"time"
 
 	"gelt/pkg/broker"
+	"gelt/pkg/config"
 	"gelt/pkg/data"
 	"gelt/pkg/health"
 	"gelt/pkg/plans"
 	"gelt/pkg/regime"
-	"gelt/pkg/config"
 	"gelt/pkg/risk"
 	"gelt/pkg/robinhood"
 	"gelt/pkg/shadow"
@@ -197,7 +197,6 @@ func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
 			IsLive:      true,
 			TotalTrades: 0,
 			WinRate:     0.0,
-			TotalPnLUSD: 0.0,
 		})
 	}
 

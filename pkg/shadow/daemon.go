@@ -11,17 +11,18 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 )
 
 type DaemonStatus struct {
-	Status          string    `json:"status"`
-	Reason          string    `json:"reason,omitempty"`
-	CycleNumber     int       `json:"cycle_number"`
-	LastScanTime    time.Time `json:"last_scan_time"`
-	TotalDeployed   float64   `json:"total_deployed"`
-	PID             int       `json:"pid"`
-	OrchestratorPID int       `json:"orchestrator_pid,omitempty"`
+	Status          string        `json:"status"`
+	Reason          string        `json:"reason,omitempty"`
+	CycleNumber     int           `json:"cycle_number"`
+	LastScanTime    time.Time     `json:"last_scan_time"`
+	TotalDeployed   money.Decimal `json:"total_deployed"`
+	PID             int           `json:"pid"`
+	OrchestratorPID int           `json:"orchestrator_pid,omitempty"`
 }
 
 type Daemon struct {
@@ -136,7 +137,7 @@ func (d *Daemon) RunBackground(ctx context.Context) error {
 	}
 	if err != nil && err != context.Canceled && err != context.DeadlineExceeded {
 		trades, loadErr := d.engine.store.Load()
-		deployed := 0.0
+		var deployed money.Decimal
 		if loadErr == nil {
 			deployed = totalPersistedOpenDeployment(trades)
 		}

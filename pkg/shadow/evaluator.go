@@ -3,18 +3,20 @@ package shadow
 import (
 	"errors"
 	"fmt"
-	"gelt/pkg/config"
 	"math"
 	"sort"
 	"time"
+
+	"gelt/internal/money"
+	"gelt/pkg/config"
 )
 
 // PromotionEvaluator evaluates shadow trading plans to determine if they meet
 // criteria for promotion.
 type PromotionEvaluator struct {
 	Gate             config.PromotionGate
-	InitialBalance   float64
-	CapitalBudgetUSD float64
+	InitialBalance   money.Decimal
+	CapitalBudgetUSD money.Decimal
 }
 
 // Evaluate analyzes trades from the store and returns a list of plan names
@@ -24,9 +26,9 @@ type PromotionEvaluator struct {
 // - Total Trades >= 3
 // - VaR (5th percentile) < 5%
 
-func (e *PromotionEvaluator) getInitialBalance() (float64, error) {
-	if e == nil || !isFinitePromotionValue(e.InitialBalance) || e.InitialBalance <= 0 {
-		return 0, fmt.Errorf("promotion requires a positive finite initial balance")
+func (e *PromotionEvaluator) getInitialBalance() (money.Decimal, error) {
+	if e == nil || !e.InitialBalance.Valid() || e.InitialBalance.Sign() <= 0 {
+		return money.Decimal{}, fmt.Errorf("promotion requires a positive finite initial balance")
 	}
 	return e.InitialBalance, nil
 }
@@ -45,9 +47,9 @@ func (e *PromotionEvaluator) validateGate() error {
 // validate legacy OPEN journal records before historical PnL is considered.
 // It must be supplied by production promotion wiring; InitialBalance is a
 // valuation baseline, not an authorization to exceed the shadow budget.
-func (e *PromotionEvaluator) capitalBudgetUSD() float64 {
+func (e *PromotionEvaluator) capitalBudgetUSD() money.Decimal {
 	if e == nil {
-		return 0
+		return money.Decimal{}
 	}
 	return e.CapitalBudgetUSD
 }
@@ -120,22 +122,22 @@ func (e *PromotionEvaluator) evaluateTrades(trades []ShadowTrade) []string {
 		}
 
 		var winCount int
-		var grossProfit float64
-		var grossLoss float64
+		var grossProfit money.Decimal
+		var grossLoss money.Decimal
 
 		validMetrics := true
 		for _, t := range planTrades {
-			if !isFinitePromotionValue(t.PnLUSD) {
+			if !t.PnLUSD.Valid() {
 				validMetrics = false
 				break
 			}
-			if t.PnLUSD > 0 {
+			if t.PnLUSD.Sign() > 0 {
 				winCount++
-				grossProfit += t.PnLUSD
-			} else if t.PnLUSD < 0 {
-				grossLoss += math.Abs(t.PnLUSD)
+				grossProfit = grossProfit.Add(t.PnLUSD)
+			} else if t.PnLUSD.Sign() < 0 {
+				grossLoss = grossLoss.Add(t.PnLUSD.Abs())
 			}
-			if !isFinitePromotionValue(grossProfit) || !isFinitePromotionValue(grossLoss) {
+			if !grossProfit.Valid() || !grossLoss.Valid() {
 				validMetrics = false
 				break
 			}
@@ -150,9 +152,9 @@ func (e *PromotionEvaluator) evaluateTrades(trades []ShadowTrade) []string {
 		}
 
 		var profitFactor float64
-		if grossLoss > 0 {
-			profitFactor = grossProfit / grossLoss
-		} else if grossProfit > 0 {
+		if grossLoss.Sign() > 0 {
+			profitFactor = grossProfit.Quo(grossLoss).Float64()
+		} else if grossProfit.Sign() > 0 {
 			profitFactor = math.Inf(1)
 		} else {
 			profitFactor = 0.0
@@ -165,10 +167,10 @@ func (e *PromotionEvaluator) evaluateTrades(trades []ShadowTrade) []string {
 		}
 
 		// Run Monte Carlo simulation for VaR
-		simResult := RunSimulation(planTrades, 1000, initialBalance)
+		simResult := RunSimulation(simulationTrades(planTrades), 1000, initialBalance.Float64())
 
 		// Calculate VaR as a percentage of initial balance
-		varPct := (math.Abs(simResult.ValueAtRisk) / initialBalance) * 100.0
+		varPct := (math.Abs(simResult.ValueAtRisk) / initialBalance.Float64()) * 100.0
 		if !isFinitePromotionValue(simResult.ExpectedValue) || !isFinitePromotionValue(simResult.ValueAtRisk) || !isFinitePromotionValue(simResult.ProbabilityOfRuin) || !isFinitePromotionValue(varPct) {
 			continue
 		}
@@ -202,7 +204,7 @@ const (
 type StrategyMetrics struct {
 	ProfitFactor float64
 	WinRate      float64
-	NetPnLUSD    float64
+	NetPnLUSD    money.Decimal
 	MaxDrawdown  float64
 	ClosedTrades int
 }
@@ -223,7 +225,7 @@ func (e *ShadowPerformanceEvaluator) EvaluatePlan(trades []ShadowTrade) (Evaluat
 
 	for _, t := range trades {
 		if t.Status == "CLOSED" {
-			if !isFinitePromotionValue(t.PnLUSD) {
+			if !t.PnLUSD.Valid() {
 				return HOLD, StrategyMetrics{}
 			}
 			metrics.ClosedTrades++
@@ -235,45 +237,45 @@ func (e *ShadowPerformanceEvaluator) EvaluatePlan(trades []ShadowTrade) (Evaluat
 	}
 
 	var winCount int
-	var grossProfit float64
-	var grossLoss float64
+	var grossProfit money.Decimal
+	var grossLoss money.Decimal
 
-	var cumPnL float64
-	var peakPnL float64
-	var maxDD float64
+	var cumPnL money.Decimal
+	var peakPnL money.Decimal
+	var maxDD money.Decimal
 
-	initialBalance := 10000.0
+	initialBalance := money.Int(10000)
 
 	for _, t := range trades {
 		if t.Status == "CLOSED" {
-			metrics.NetPnLUSD += t.PnLUSD
-			cumPnL += t.PnLUSD
-			if !isFinitePromotionValue(metrics.NetPnLUSD) || !isFinitePromotionValue(cumPnL) {
+			metrics.NetPnLUSD = metrics.NetPnLUSD.Add(t.PnLUSD)
+			cumPnL = cumPnL.Add(t.PnLUSD)
+			if !metrics.NetPnLUSD.Valid() || !cumPnL.Valid() {
 				return HOLD, StrategyMetrics{}
 			}
 
-			if cumPnL > peakPnL {
+			if cumPnL.Cmp(peakPnL) > 0 {
 				peakPnL = cumPnL
 			}
 
-			dd := peakPnL - cumPnL
-			if dd > maxDD {
+			dd := peakPnL.Sub(cumPnL)
+			if dd.Cmp(maxDD) > 0 {
 				maxDD = dd
 			}
 
-			if t.PnLUSD > 0 {
+			if t.PnLUSD.Sign() > 0 {
 				winCount++
-				grossProfit += t.PnLUSD
-			} else if t.PnLUSD < 0 {
-				grossLoss += math.Abs(t.PnLUSD)
+				grossProfit = grossProfit.Add(t.PnLUSD)
+			} else if t.PnLUSD.Sign() < 0 {
+				grossLoss = grossLoss.Add(t.PnLUSD.Abs())
 			}
 		}
 	}
 
 	metrics.WinRate = float64(winCount) / float64(metrics.ClosedTrades) * 100.0
 
-	if grossLoss > 0 {
-		metrics.ProfitFactor = grossProfit / grossLoss
+	if grossLoss.Sign() > 0 {
+		metrics.ProfitFactor = grossProfit.Quo(grossLoss).Float64()
 	} else {
 		return HOLD, metrics
 	}
@@ -281,7 +283,8 @@ func (e *ShadowPerformanceEvaluator) EvaluatePlan(trades []ShadowTrade) (Evaluat
 		return HOLD, StrategyMetrics{}
 	}
 
-	metrics.MaxDrawdown = (maxDD / initialBalance) * 100.0
+	drawdown := maxDD.Mul(money.Int(100)).Quo(initialBalance)
+	metrics.MaxDrawdown = drawdown.Float64()
 	if !isFinitePromotionValue(metrics.MaxDrawdown) {
 		return HOLD, StrategyMetrics{}
 	}
@@ -290,7 +293,7 @@ func (e *ShadowPerformanceEvaluator) EvaluatePlan(trades []ShadowTrade) (Evaluat
 		return HOLD, metrics
 	}
 
-	if metrics.ProfitFactor < e.Gate.DemoteProfitFactor || metrics.MaxDrawdown > e.Gate.DemoteMaxDrawdown {
+	if metrics.ProfitFactor < e.Gate.DemoteProfitFactor || drawdown.Cmp(money.Ratio(e.Gate.DemoteMaxDrawdown)) > 0 {
 		return DEMOTE, metrics
 	}
 

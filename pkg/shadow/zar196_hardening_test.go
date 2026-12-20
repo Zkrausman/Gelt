@@ -9,21 +9,22 @@ import (
 	"path/filepath"
 	"testing"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 )
 
 func TestStoreBindsCapitalBudgetAndRejectsMismatchAcrossStores(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	first := NewStore(path, path+".cycles")
-	if err := first.ReserveTrade(ShadowTrade{ID: "one", PlanName: "a", Symbol: "SPY", Status: "OPEN", AmountUSD: 50}, 100); err != nil {
+	if err := first.ReserveTrade(ShadowTrade{ID: "one", PlanName: "a", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(50)}, money.Int(100)); err != nil {
 		t.Fatal(err)
 	}
 	second := NewStore(path, path+".cycles")
-	if err := second.ReserveTrade(ShadowTrade{ID: "two", PlanName: "b", Symbol: "QQQ", Status: "OPEN", AmountUSD: 50}, 200); !errors.Is(err, ErrInvalidShadowReservation) {
+	if err := second.ReserveTrade(ShadowTrade{ID: "two", PlanName: "b", Symbol: "QQQ", Status: "OPEN", AmountUSD: money.Int(50)}, money.Int(200)); !errors.Is(err, ErrInvalidShadowReservation) {
 		t.Fatalf("mismatched budget error = %v, want invalid reservation", err)
 	}
 	state, err := first.LoadCapitalReservationState()
-	if err != nil || state.CapitalBudgetUSD != 100 {
+	if err != nil || state.CapitalBudgetUSD != money.Int(100) {
 		t.Fatalf("canonical budget state = %+v, err=%v", state, err)
 	}
 }
@@ -33,7 +34,7 @@ func TestEnsembleRejectsNonPositiveIntervalBeforeJournalOrProviderWork(t *testin
 		t.Run(fmt.Sprintf("interval-%d", interval), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "journal.json")
 			store := NewStore(path, path+".cycles")
-			engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: 100, ScanIntervalMins: interval}, store)
+			engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: money.Int(100), ScanIntervalMins: interval}, store)
 			if err := engine.RunSession(context.Background(), nil); err == nil {
 				t.Fatal("RunSession accepted a non-positive interval")
 			}
@@ -47,7 +48,7 @@ func TestEnsembleRejectsNonPositiveIntervalBeforeJournalOrProviderWork(t *testin
 func TestGetPerformanceDoesNotBindFreshCanonicalBudget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.save([]ShadowTrade{{ID: "closed", PlanName: "plan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 1}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: "closed", PlanName: "plan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(1)}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.GetPerformance("plan"); err != nil {
@@ -57,14 +58,14 @@ func TestGetPerformanceDoesNotBindFreshCanonicalBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.CapitalBudgetUSD != 0 {
+	if state.CapitalBudgetUSD != money.Int(0) {
 		t.Fatalf("GetPerformance bound budget %v, want zero", state.CapitalBudgetUSD)
 	}
-	if err := store.ReserveTrade(ShadowTrade{ID: "open", PlanName: "other", Symbol: "QQQ", Status: "OPEN", AmountUSD: 50}, 100); err != nil {
+	if err := store.ReserveTrade(ShadowTrade{ID: "open", PlanName: "other", Symbol: "QQQ", Status: "OPEN", AmountUSD: money.Int(50)}, money.Int(100)); err != nil {
 		t.Fatalf("normal reservation after performance read: %v", err)
 	}
 	state, err = store.LoadCapitalReservationState()
-	if err != nil || state.CapitalBudgetUSD != 100 {
+	if err != nil || state.CapitalBudgetUSD != money.Int(100) {
 		t.Fatalf("reservation did not bind normal budget: state=%+v err=%v", state, err)
 	}
 }
@@ -72,11 +73,11 @@ func TestGetPerformanceDoesNotBindFreshCanonicalBudget(t *testing.T) {
 func TestEnsembleRejectsInvalidSlippageBeforeSession(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	engine := newCapitalReservationTestEngine(t, NewStore(path, path+".cycles"), []string{"SPY"})
-	engine.cfg.Slippage.EquityPct = -0.01
+	engine.cfg.Slippage.EquityPct = money.MustParse("-0.01")
 	if err := engine.validateCapitalConfiguration(); err == nil {
 		t.Fatal("negative slippage accepted")
 	}
-	engine.cfg.Slippage.EquityPct = math.Inf(1)
+	engine.cfg.Slippage.EquityPct = money.Ratio(math.Inf(1))
 	if err := engine.validateCapitalConfiguration(); err == nil {
 		t.Fatal("infinite slippage accepted")
 	}
@@ -84,11 +85,11 @@ func TestEnsembleRejectsInvalidSlippageBeforeSession(t *testing.T) {
 
 func TestShadowPerformanceEvaluatorRejectsAllWinAndNonFiniteMetrics(t *testing.T) {
 	e := NewShadowPerformanceEvaluator(testPromotionGate())
-	allWins := []ShadowTrade{{Status: "CLOSED", PnLUSD: 1}, {Status: "CLOSED", PnLUSD: 1}, {Status: "CLOSED", PnLUSD: 1}}
+	allWins := []ShadowTrade{{Status: "CLOSED", PnLUSD: money.Int(1)}, {Status: "CLOSED", PnLUSD: money.Int(1)}, {Status: "CLOSED", PnLUSD: money.Int(1)}}
 	if signal, _ := e.EvaluatePlan(allWins); signal != HOLD {
 		t.Fatalf("all-win signal = %s, want HOLD", signal)
 	}
-	if signal, _ := e.EvaluatePlan([]ShadowTrade{{Status: "CLOSED", PnLUSD: math.Inf(1)}}); signal != HOLD {
+	if signal, _ := e.EvaluatePlan([]ShadowTrade{{Status: "CLOSED", PnLUSD: money.Ratio(math.Inf(1))}}); signal != HOLD {
 		t.Fatalf("non-finite signal = %s, want HOLD", signal)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 	"gelt/pkg/notify"
 	"gelt/pkg/plans"
@@ -34,10 +35,10 @@ func TestPromotionEngine_AlertOnly(t *testing.T) {
 
 	// Create qualifying trades
 	trades := []ShadowTrade{
-		{ID: "1", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
-		{ID: "2", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: -50},
-		{ID: "3", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
-		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
+		{ID: "1", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "2", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(-50)},
+		{ID: "3", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
 	}
 	b, _ := json.Marshal(trades)
 	if err := os.WriteFile(journalPath, b, 0600); err != nil {
@@ -56,8 +57,8 @@ func TestPromotionEngine_AlertOnly(t *testing.T) {
 
 	monitor := risk.NewIntradayDrawdownMonitor(registry, -1.5, "CashPlan")
 	evaluator := &PromotionEvaluator{
-		InitialBalance:   10000.0,
-		CapitalBudgetUSD: 10000.0,
+		InitialBalance:   money.Int(10000),
+		CapitalBudgetUSD: money.Int(10000),
 		Gate: config.PromotionGate{
 			MinTrades:           3,
 			PromoteWinRate:      65.0,
@@ -96,17 +97,17 @@ func TestPromotionEngineSuppressesPromotionWhenCapitalStateLatches(t *testing.T)
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
 	if err := store.save([]ShadowTrade{
-		{ID: "1", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: 150},
-		{ID: "2", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: 150},
-		{ID: "3", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: 150},
-		{ID: "invalid-open", PlanName: "RangeBoundDefensivePlan", Status: "OPEN", AmountUSD: 0},
+		{ID: "1", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "2", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "3", PlanName: "RangeBoundDefensivePlan", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "invalid-open", PlanName: "RangeBoundDefensivePlan", Status: "OPEN", AmountUSD: money.Int(0)},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	registry := plans.NewPlanRegistry()
 	plan, _ := plans.DefaultPlanSuite().Get("RangeBoundDefensivePlan")
 	registry.Register(plan)
-	evaluator := &PromotionEvaluator{InitialBalance: 10000, CapitalBudgetUSD: 10000, Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 65, PromoteProfitFactor: 1.5, PromoteMaxVaR: 5}}
+	evaluator := &PromotionEvaluator{InitialBalance: money.Int(10000), CapitalBudgetUSD: money.Int(10000), Gate: config.PromotionGate{MinTrades: 3, PromoteWinRate: 65, PromoteProfitFactor: 1.5, PromoteMaxVaR: 5}}
 	engine := NewPromotionEngine(&config.PromotionConfig{PromoAlertOnly: true}, evaluator, registry, risk.NewIntradayDrawdownMonitor(registry, -1.5, "CashPlan"), store)
 	loc, _ := time.LoadLocation("America/New_York")
 	engine.EvaluateAndPromoteAt(time.Date(2023, 10, 10, 10, 0, 0, 0, loc))
@@ -128,10 +129,10 @@ func TestPromotionEngine_AutoPromoIsSuppressedWithoutDurableActivation(t *testin
 	store := NewStore(journalPath, journalPath+"_cycles.json")
 
 	trades := []ShadowTrade{
-		{ID: "1", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
-		{ID: "2", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
-		{ID: "3", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
-		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: 150},
+		{ID: "1", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "2", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "3", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
+		{ID: "4", PlanName: "RangeBoundDefensivePlan", Symbol: "SPY", Status: "CLOSED", PnLUSD: money.Int(150)},
 	}
 	b, _ := json.Marshal(trades)
 	if err := os.WriteFile(journalPath, b, 0600); err != nil {
@@ -157,8 +158,8 @@ func TestPromotionEngine_AutoPromoIsSuppressedWithoutDurableActivation(t *testin
 	monitor := risk.NewIntradayDrawdownMonitor(registry, -1.5, "IntradayAlphaPlan")
 
 	evaluator := &PromotionEvaluator{
-		InitialBalance:   10000.0,
-		CapitalBudgetUSD: 10000.0,
+		InitialBalance:   money.Int(10000),
+		CapitalBudgetUSD: money.Int(10000),
 		Gate: config.PromotionGate{
 			MinTrades:           3,
 			PromoteWinRate:      65.0,

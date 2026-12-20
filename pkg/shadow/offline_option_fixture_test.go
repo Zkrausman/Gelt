@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/options/offlinefixture"
 )
 
@@ -99,7 +100,7 @@ func syntheticOfflineFixtureRecord(id, symbol, asOf string, quantity float64) Sh
 	day, _ := time.Parse("2006-01-02", asOf) // validated by the caller
 	return ShadowTrade{
 		ID: id, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: symbol,
-		AssetClass: "option", Quantity: quantity, Status: "CLOSED",
+		AssetClass: "option", Quantity: money.Ratio(quantity), Status: "CLOSED",
 		SignalTime: day, EntryTime: day, ExitTime: day,
 	}
 }
@@ -126,7 +127,7 @@ func TestOfflineOptionFixtureValidationAndJournal(t *testing.T) {
 					day := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
 					want := ShadowTrade{
 						ID: tc.name, PlanName: "SYNTHETIC-FIXTURE-ONLY",
-						Symbol: f.symbol, AssetClass: "option", Quantity: 1,
+						Symbol: f.symbol, AssetClass: "option", Quantity: money.Int(1),
 						Status: "CLOSED", SignalTime: day, EntryTime: day, ExitTime: day,
 					}
 					if !reflect.DeepEqual(record, want) {

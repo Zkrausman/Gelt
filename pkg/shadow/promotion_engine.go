@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 	"gelt/pkg/notify"
 	"gelt/pkg/plans"
@@ -98,19 +99,19 @@ func (pe *PromotionEngine) EvaluateAndPromoteAt(evalTime time.Time) {
 func (pe *PromotionEngine) calculateMetrics(planName string, allTrades []ShadowTrade) notify.PromotionMetrics {
 	var totalTrades int
 	var winCount int
-	var grossProfit float64
-	var grossLoss float64
+	var grossProfit money.Decimal
+	var grossLoss money.Decimal
 	var planTrades []ShadowTrade
 
 	for _, t := range allTrades {
 		if t.PlanName == planName && t.Status == "CLOSED" {
 			planTrades = append(planTrades, t)
 			totalTrades++
-			if t.PnLUSD > 0 {
+			if t.PnLUSD.Sign() > 0 {
 				winCount++
-				grossProfit += t.PnLUSD
-			} else if t.PnLUSD < 0 {
-				grossLoss += math.Abs(t.PnLUSD)
+				grossProfit = grossProfit.Add(t.PnLUSD)
+			} else if t.PnLUSD.Sign() < 0 {
+				grossLoss = grossLoss.Add(t.PnLUSD.Abs())
 			}
 		}
 	}
@@ -121,9 +122,9 @@ func (pe *PromotionEngine) calculateMetrics(planName string, allTrades []ShadowT
 	}
 
 	var profitFactor float64
-	if grossLoss > 0 {
-		profitFactor = grossProfit / grossLoss
-	} else if grossProfit > 0 {
+	if grossLoss.Sign() > 0 {
+		profitFactor = grossProfit.Quo(grossLoss).Float64()
+	} else if grossProfit.Sign() > 0 {
 		profitFactor = math.Inf(1)
 	}
 
@@ -131,8 +132,8 @@ func (pe *PromotionEngine) calculateMetrics(planName string, allTrades []ShadowT
 	if err != nil {
 		return notify.PromotionMetrics{StrategyName: planName}
 	}
-	simResult := RunSimulation(planTrades, 1000, initialBalance)
-	varPct := (math.Abs(simResult.ValueAtRisk) / initialBalance) * 100.0
+	simResult := RunSimulation(simulationTrades(planTrades), 1000, initialBalance.Float64())
+	varPct := (math.Abs(simResult.ValueAtRisk) / initialBalance.Float64()) * 100.0
 	if !isFinitePromotionValue(winRate) || !isFinitePromotionValue(profitFactor) || !isFinitePromotionValue(varPct) {
 		return notify.PromotionMetrics{StrategyName: planName}
 	}

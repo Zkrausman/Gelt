@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 	"gelt/pkg/options/offlinefixture"
 )
@@ -132,8 +133,8 @@ func TestOfflineM10SnapshotGroupJournalReplay(t *testing.T) {
 		}
 		day := time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)
 		want := []ShadowTrade{
-			{ID: "m10-" + m10Call, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: m10Call, AssetClass: "option", Quantity: 1, Status: "CLOSED", SignalTime: day, EntryTime: day, ExitTime: day},
-			{ID: "m10-" + m10Put, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: m10Put, AssetClass: "option", Quantity: 1, Status: "CLOSED", SignalTime: day, EntryTime: day, ExitTime: day},
+			{ID: "m10-" + m10Call, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: m10Call, AssetClass: "option", Quantity: money.Int(1), Status: "CLOSED", SignalTime: day, EntryTime: day, ExitTime: day},
+			{ID: "m10-" + m10Put, PlanName: "SYNTHETIC-FIXTURE-ONLY", Symbol: m10Put, AssetClass: "option", Quantity: money.Int(1), Status: "CLOSED", SignalTime: day, EntryTime: day, ExitTime: day},
 		}
 		reopened, err := NewStore(path, path+".cycles").Load()
 		if err != nil || !reflect.DeepEqual(reopened, want) {

@@ -321,3 +321,15 @@ func TestMarketSellFloorAfterPreflightFill(t *testing.T) {
 		t.Fatal("stale sell reservation")
 	}
 }
+
+func TestExactOwnerFloorAfterBTCFee(t *testing.T) {
+	if ownerBTC != "0.000207247" {
+		t.Fatal("changed owner floor")
+	}
+	if _, err := marketPayload("CASH", "0.000000134", "0.000207381", "fixture"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := marketPayload("CASH", "0.000000135", "0.000207381", "fixture"); err == nil {
+		t.Fatal("sale would consume reserved BTC")
+	}
+}

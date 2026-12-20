@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gelt/pkg/config"
 	"io"
 	"net/http"
 	"net/url"
@@ -18,6 +17,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"gelt/internal/money"
+	"gelt/pkg/config"
 )
 
 // MCPConfig holds Robinhood MCP server connection details.
@@ -110,9 +112,9 @@ type OrderResult struct {
 // LiveQuote holds real-time price data for a symbol retrieved from the Robinhood MCP.
 type LiveQuote struct {
 	Symbol    string
-	LastPrice float64
-	AskPrice  float64
-	BidPrice  float64
+	LastPrice money.Decimal
+	AskPrice  money.Decimal
+	BidPrice  money.Decimal
 }
 
 // FetchLiveQuote calls the Robinhood MCP `get_quote` tool to retrieve the current price for a symbol.
@@ -169,7 +171,7 @@ func FetchLiveQuote(cfg *MCPConfig, symbol string) (*LiveQuote, error) {
 	}
 
 	// Decode result — Robinhood MCP may return a content array or a direct object.
-	var resultMap map[string]interface{}
+	var resultMap map[string]json.RawMessage
 	// Try unwrapping content[0].text first (SSE-style MCP response).
 	var contentWrapper struct {
 		Content []struct {
@@ -188,36 +190,23 @@ func FetchLiveQuote(cfg *MCPConfig, symbol string) (*LiveQuote, error) {
 	}
 
 	quote := &LiveQuote{Symbol: symbol}
-	parsePrice := func(key string) float64 {
-		if v, ok := resultMap[key]; ok {
-			switch t := v.(type) {
-			case float64:
-				return t
-			case string:
-				var f float64
-				fmt.Sscanf(t, "%f", &f)
-				return f
+	for _, field := range []struct {
+		key  string
+		dest *money.Decimal
+	}{
+		{"last_trade_price", &quote.LastPrice}, {"last_extended_hours_trade_price", &quote.LastPrice}, {"price", &quote.LastPrice}, {"ask_price", &quote.AskPrice}, {"bid_price", &quote.BidPrice},
+	} {
+		if raw, ok := resultMap[field.key]; ok && field.dest.IsZero() && string(raw) != "null" {
+			if json.Unmarshal(raw, field.dest) != nil {
+				return nil, fmt.Errorf("invalid quote price")
 			}
 		}
-		return 0
 	}
-
-	// Robinhood MCP uses ask_price / bid_price / last_trade_price field names.
-	quote.LastPrice = parsePrice("last_trade_price")
-	if quote.LastPrice == 0 {
-		quote.LastPrice = parsePrice("last_extended_hours_trade_price")
-	}
-	if quote.LastPrice == 0 {
-		quote.LastPrice = parsePrice("price")
-	}
-	quote.AskPrice = parsePrice("ask_price")
-	quote.BidPrice = parsePrice("bid_price")
-
-	if quote.LastPrice == 0 && quote.AskPrice > 0 {
+	if quote.LastPrice.IsZero() && quote.AskPrice.Sign() > 0 {
 		quote.LastPrice = quote.AskPrice
 	}
 
-	if quote.LastPrice == 0 {
+	if quote.LastPrice.IsZero() {
 		return nil, fmt.Errorf("no valid price in MCP quote response for %s", symbol)
 	}
 

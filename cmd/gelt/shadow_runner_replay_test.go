@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 )
 
@@ -32,8 +33,8 @@ func TestShadowRunnerSyntheticMultiSessionReplay(t *testing.T) {
 		equity, maxDailyLoss, highWater float64) (int, shadowRunnerReceipt, string) {
 		t.Helper()
 		state := validShadowRunnerState(at)
-		state.EquityUSD, state.HighWaterEquityUSD = equity, highWater
-		state.Limits.MaxDailyLossUSD = maxDailyLoss
+		state.EquityUSD, state.HighWaterEquityUSD = money.Ratio(equity), money.Ratio(highWater)
+		state.Limits.MaxDailyLossUSD = money.Ratio(maxDailyLoss)
 		args := paperRunnerCommandFixture(t, at, state, home)
 		args[2] = "--as-of=" + asOf
 		for i, arg := range args {

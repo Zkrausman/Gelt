@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"gelt/pkg/config"
-	"gelt/pkg/data"
-	"gelt/pkg/strategies"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,6 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
+	"gelt/pkg/config"
+	"gelt/pkg/data"
+	"gelt/pkg/strategies"
 )
 
 func TestEnsembleSignal_LastPrice(t *testing.T) {
@@ -23,14 +25,14 @@ func TestEnsembleSignal_LastPrice(t *testing.T) {
 
 	cfg := EnsembleConfig{
 		StrategyNames:   []string{"TrendConfluence"}, // Will fallback to synthetic data if no MCP
-		TotalCapitalUSD: 1000,
+		TotalCapitalUSD: money.Int(1000),
 		WatchSymbols:    []string{"SPY"},
 	}
 
 	engine := NewEnsembleEngine(cfg, store)
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -42,7 +44,7 @@ func TestEnsembleSignal_LastPrice(t *testing.T) {
 	}
 	setTestProviderBars(engine)
 
-	sigs, _ := engine.scanSymbol(context.Background(), "SPY", []float64{1000})
+	sigs, _ := engine.scanSymbol(context.Background(), "SPY", []money.Decimal{money.Int(1000)})
 
 	if len(sigs) == 0 {
 		t.Fatalf("expected at least one signal")
@@ -50,7 +52,7 @@ func TestEnsembleSignal_LastPrice(t *testing.T) {
 
 	// Because MCP Config is nil, it falls back to synthetic data.
 	// The SPY synthetic price is ~505.83.
-	if sigs[0].LastPrice == 0 {
+	if sigs[0].LastPrice == money.Int(0) {
 		t.Errorf("expected LastPrice to be populated, got 0")
 	}
 }
@@ -61,7 +63,7 @@ func TestEnsembleEngine_StopLossExit(t *testing.T) {
 
 	cfg := EnsembleConfig{
 		StrategyNames:    []string{"TrendConfluence"},
-		TotalCapitalUSD:  1000,
+		TotalCapitalUSD:  money.Int(1000),
 		WatchSymbols:     []string{"SPY"},
 		ScanIntervalMins: 1,
 		DurationMode:     "session",
@@ -70,7 +72,7 @@ func TestEnsembleEngine_StopLossExit(t *testing.T) {
 	engine := NewEnsembleEngine(cfg, store)
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -88,12 +90,12 @@ func TestEnsembleEngine_StopLossExit(t *testing.T) {
 		PlanName:    "TrendConfluence",
 		Symbol:      "SPY",
 		Side:        "buy",
-		EntryPrice:  500.0,
-		PeakPrice:   500.0,
-		Quantity:    1.0,
-		AmountUSD:   500.0,
-		StopLossPct: 1.0, // Stop loss at 495.0
-		TargetPct:   5.0, // Target profit at 525.0
+		EntryPrice:  money.Int(500),
+		PeakPrice:   money.Int(500),
+		Quantity:    money.Int(1),
+		AmountUSD:   money.Int(500),
+		StopLossPct: money.Int(1), // Stop loss at 495.0
+		TargetPct:   money.Int(5), // Target profit at 525.0
 		Status:      "OPEN",
 	})
 
@@ -102,12 +104,12 @@ func TestEnsembleEngine_StopLossExit(t *testing.T) {
 		PlanName:    "TrendConfluence",
 		Symbol:      "SPY",
 		Side:        "buy",
-		EntryPrice:  500.0,
-		PeakPrice:   600.0,
-		Quantity:    1.0,
-		AmountUSD:   500.0,
-		StopLossPct: 1.0,
-		TargetPct:   5.0,
+		EntryPrice:  money.Int(500),
+		PeakPrice:   money.Int(600),
+		Quantity:    money.Int(1),
+		AmountUSD:   money.Int(500),
+		StopLossPct: money.Int(1),
+		TargetPct:   money.Int(5),
 		Status:      "OPEN",
 	}})
 
@@ -128,7 +130,7 @@ func TestEnsembleEngine_StopLossExit(t *testing.T) {
 			if tr.Status != "CLOSED" {
 				t.Errorf("Expected trade to be CLOSED, got %s", tr.Status)
 			}
-			if tr.ExitPrice == 0 {
+			if tr.ExitPrice == money.Int(0) {
 				t.Errorf("Expected ExitPrice to be set")
 			}
 		}
@@ -144,19 +146,19 @@ func TestEnsembleEngine_SellSignalExit(t *testing.T) {
 		PlanName:    "TrendConfluence",
 		Symbol:      "SPY",
 		Side:        "buy",
-		EntryPrice:  500.0,
-		PeakPrice:   505.0,
-		Quantity:    1.0,
-		AmountUSD:   500.0,
-		StopLossPct: 10.0, // wide stop
-		TargetPct:   10.0, // wide target
+		EntryPrice:  money.Int(500),
+		PeakPrice:   money.Int(505),
+		Quantity:    money.Int(1),
+		AmountUSD:   money.Int(500),
+		StopLossPct: money.Int(10), // wide stop
+		TargetPct:   money.Int(10), // wide target
 		Status:      "OPEN",
 	})
 
 	engine := NewEnsembleEngine(EnsembleConfig{VerboseLog: true}, store)
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -172,7 +174,7 @@ func TestEnsembleEngine_SellSignalExit(t *testing.T) {
 		StrategyName: "TrendConfluence",
 		Symbol:       "SPY",
 		Signal:       "SELL",
-		LastPrice:    510.0,
+		LastPrice:    money.Int(510),
 	}
 
 	now := time.Now()
@@ -184,9 +186,9 @@ func TestEnsembleEngine_SellSignalExit(t *testing.T) {
 				tr.Status = "CLOSED"
 				tr.ExitPrice = sig.LastPrice
 				tr.ExitTime = now
-				tr.PnLUSD = (sig.LastPrice - tr.EntryPrice) * tr.Quantity
-				if tr.EntryPrice > 0 {
-					tr.PnLPct = ((sig.LastPrice - tr.EntryPrice) / tr.EntryPrice) * 100.0
+				tr.PnLUSD = sig.LastPrice.Sub(tr.EntryPrice).Mul(tr.Quantity)
+				if tr.EntryPrice.Sign() > 0 {
+					tr.PnLPct = sig.LastPrice.Sub(tr.EntryPrice).Quo(tr.EntryPrice).Float64() * 100.0
 				}
 				toUpdate = append(toUpdate, tr)
 			}
@@ -203,10 +205,10 @@ func TestEnsembleEngine_SellSignalExit(t *testing.T) {
 	if trades[0].Status != "CLOSED" {
 		t.Errorf("Expected trade to be CLOSED, got %s", trades[0].Status)
 	}
-	if trades[0].ExitPrice != 510.0 {
+	if trades[0].ExitPrice != money.Int(510) {
 		t.Errorf("Expected ExitPrice 510.0, got %f", trades[0].ExitPrice)
 	}
-	if trades[0].PnLUSD != 10.0 {
+	if trades[0].PnLUSD != money.Int(10) {
 		t.Errorf("Expected PnLUSD 10.0, got %f", trades[0].PnLUSD)
 	}
 }
@@ -270,9 +272,9 @@ func TestEnsembleEngine_IntradaySweep(t *testing.T) {
 		PlanName:     "TrendConfluence",
 		Symbol:       "SPY",
 		Side:         "buy",
-		EntryPrice:   500.0,
-		Quantity:     1.0,
-		AmountUSD:    500.0,
+		EntryPrice:   money.Int(500),
+		Quantity:     money.Int(1),
+		AmountUSD:    money.Int(500),
 		Status:       "OPEN",
 		IntradayOnly: true,
 	})
@@ -282,17 +284,17 @@ func TestEnsembleEngine_IntradaySweep(t *testing.T) {
 		PlanName:     "TrendConfluence",
 		Symbol:       "QQQ",
 		Side:         "buy",
-		EntryPrice:   400.0,
-		Quantity:     1.0,
-		AmountUSD:    400.0,
+		EntryPrice:   money.Int(400),
+		Quantity:     money.Int(1),
+		AmountUSD:    money.Int(400),
 		Status:       "OPEN",
 		IntradayOnly: false,
 	})
 
-	engine := NewEnsembleEngine(EnsembleConfig{VerboseLog: true, TotalCapitalUSD: 1000, ScanIntervalMins: 1}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{VerboseLog: true, TotalCapitalUSD: money.Int(1000), ScanIntervalMins: 1}, store)
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -345,19 +347,19 @@ func TestEnsembleEngineSlippage(t *testing.T) {
 	store := NewStore(filepath.Join(tempDir, "journal.json"), filepath.Join(tempDir, "cycles.json"))
 	cfg := EnsembleConfig{
 		StrategyNames:    []string{"TestStrategy"},
-		TotalCapitalUSD:  1000.00,
+		TotalCapitalUSD:  money.Int(1000),
 		WatchSymbols:     []string{"BTC", "SPY"},
 		ScanIntervalMins: 15,
 		DurationMode:     "session",
 		Slippage: config.SlippageConfig{
-			CryptoPct: 0.0015,
-			EquityPct: 0.0003,
+			CryptoPct: money.MustParse("0.0015"),
+			EquityPct: money.MustParse("0.0003"),
 		},
 	}
 	engine := NewEnsembleEngine(cfg, store)
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -369,12 +371,12 @@ func TestEnsembleEngineSlippage(t *testing.T) {
 	}
 
 	cryptoSlippage := engine.getSlippagePct("CRYPTO")
-	if cryptoSlippage != 0.0015 {
+	if cryptoSlippage != money.MustParse("0.0015") {
 		t.Errorf("expected 0.0015 crypto slippage, got %v", cryptoSlippage)
 	}
 
 	equitySlippage := engine.getSlippagePct("EQUITY")
-	if equitySlippage != 0.0003 {
+	if equitySlippage != money.MustParse("0.0003") {
 		t.Errorf("expected 0.0003 equity slippage, got %v", equitySlippage)
 	}
 }
@@ -421,8 +423,8 @@ func TestShadowSlippageDebitAndCreditAdverseSigns(t *testing.T) {
 			if tc.seedOpen {
 				if err := store.addTrade(ShadowTrade{
 					ID: "seed", PlanName: "SlippageInvariant", Symbol: "SPY", AssetClass: "OPTIONS",
-					Side: "buy", EntryPrice: 80, PeakPrice: marketPrice, Quantity: 1, AmountUSD: 80,
-					SlippagePct: slippagePct, Status: "OPEN",
+					Side: "buy", EntryPrice: money.Int(80), PeakPrice: money.Ratio(marketPrice), Quantity: money.Int(1), AmountUSD: money.Int(80),
+					SlippagePct: money.Ratio(slippagePct), Status: "OPEN",
 				}); err != nil {
 					t.Fatalf("seed open trade: %v", err)
 				}
@@ -431,14 +433,14 @@ func TestShadowSlippageDebitAndCreditAdverseSigns(t *testing.T) {
 			catalog := strategies.NewRegistry()
 			catalog.Register(slippageInvariantStrategy{signal: tc.signal})
 			engine := NewEnsembleEngine(EnsembleConfig{
-				StrategyNames: []string{"SlippageInvariant"}, TotalCapitalUSD: 100,
+				StrategyNames: []string{"SlippageInvariant"}, TotalCapitalUSD: money.Int(100),
 				WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "session",
-				Slippage: config.SlippageConfig{OptionsPct: slippagePct}, Catalog: catalog,
+				Slippage: config.SlippageConfig{OptionsPct: money.Ratio(slippagePct)}, Catalog: catalog,
 			}, store)
 			engine.timeFunc = func() time.Time { return now }
 			engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) {
 				return LiveIndicators{
-					LastPrice: marketPrice, EMA20: marketPrice, EMA50: marketPrice,
+					LastPrice: money.Ratio(marketPrice), EMA20: marketPrice, EMA50: marketPrice,
 					RSI14: 50, VWAP: marketPrice, ATR: 2, ProviderTime: now, Source: providerSource,
 				}, nil
 			}
@@ -460,24 +462,24 @@ func TestShadowSlippageDebitAndCreditAdverseSigns(t *testing.T) {
 				t.Fatalf("got %d trades, want one: %+v", len(trades), trades)
 			}
 			trade := trades[0]
-			if trade.Status != tc.wantStatus || trade.MarketPrice != marketPrice || math.Abs(trade.FillPrice-tc.wantFill) > 1e-9 {
+			if trade.Status != tc.wantStatus || trade.MarketPrice != money.Ratio(marketPrice) || trade.FillPrice != money.Ratio(tc.wantFill) {
 				t.Fatalf("trade status/market/fill = %s/%.2f/%.2f, want %s/%.2f/%.2f", trade.Status, trade.MarketPrice, trade.FillPrice, tc.wantStatus, marketPrice, tc.wantFill)
 			}
-			if trade.SlippagePct != slippagePct {
+			if trade.SlippagePct != money.Ratio(slippagePct) {
 				t.Fatalf("slippage pct = %g, want %g", trade.SlippagePct, slippagePct)
 			}
-			wantSlippageUSD := math.Abs(tc.wantFill-marketPrice) * trade.Quantity
-			if math.Abs(trade.SlippageUSD-wantSlippageUSD) > 1e-9 {
+			wantSlippageUSD := money.Ratio(tc.wantFill).Sub(money.Ratio(marketPrice)).Abs().Mul(trade.Quantity)
+			if trade.SlippageUSD != wantSlippageUSD {
 				t.Fatalf("slippage USD = %.12g, want %.12g", trade.SlippageUSD, wantSlippageUSD)
 			}
-			wantPnL := (tc.wantFill - trade.EntryPrice) * trade.Quantity
-			if math.Abs(trade.PnLUSD-wantPnL) > 1e-9 {
+			wantPnL := money.Ratio(tc.wantFill).Sub(trade.EntryPrice).Mul(trade.Quantity)
+			if trade.PnLUSD != wantPnL {
 				t.Fatalf("PnL USD = %.12g, want adjusted-fill PnL %.12g", trade.PnLUSD, wantPnL)
 			}
-			if tc.signal == strategies.SignalBuy && trade.FillPrice <= trade.MarketPrice {
+			if tc.signal == strategies.SignalBuy && trade.FillPrice.Cmp(trade.MarketPrice) <= 0 {
 				t.Fatalf("debit entry fill %.2f did not exceed market %.2f", trade.FillPrice, trade.MarketPrice)
 			}
-			if tc.signal == strategies.SignalSell && trade.FillPrice >= trade.MarketPrice {
+			if tc.signal == strategies.SignalSell && trade.FillPrice.Cmp(trade.MarketPrice) >= 0 {
 				t.Fatalf("credit exit fill %.2f did not reduce proceeds below market %.2f", trade.FillPrice, trade.MarketPrice)
 			}
 		})
@@ -509,7 +511,7 @@ func TestAIFailurePolicy_DisableStrategy(t *testing.T) {
 	engine := NewEnsembleEngine(cfg, NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json")))
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -521,7 +523,7 @@ func TestAIFailurePolicy_DisableStrategy(t *testing.T) {
 	}
 	setTestProviderBars(engine)
 
-	_, _ = engine.scanSymbol(context.Background(), "SPY", []float64{1000.0})
+	_, _ = engine.scanSymbol(context.Background(), "SPY", []money.Decimal{money.Int(1000)})
 
 	if !engine.disabled["MockFailingStrategy"] {
 		t.Errorf("Expected MockFailingStrategy to be disabled")
@@ -540,7 +542,7 @@ func TestAIFailurePolicy_AlertAndHold(t *testing.T) {
 	engine := NewEnsembleEngine(cfg, NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json")))
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -552,7 +554,7 @@ func TestAIFailurePolicy_AlertAndHold(t *testing.T) {
 	}
 	setTestProviderBars(engine)
 
-	sigs, _ := engine.scanSymbol(context.Background(), "SPY", []float64{1000.0})
+	sigs, _ := engine.scanSymbol(context.Background(), "SPY", []money.Decimal{money.Int(1000)})
 
 	if engine.disabled["MockFailingStrategy"] {
 		t.Errorf("Expected MockFailingStrategy to not be disabled")
@@ -579,7 +581,7 @@ func TestAIFailurePolicy_Exit(t *testing.T) {
 	engine := NewEnsembleEngine(cfg, NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json")))
 	engine.fetchIndicatorsOverride = func(symbol string) (LiveIndicators, error) {
 		return LiveIndicators{
-			LastPrice:    100.0,
+			LastPrice:    money.Int(100),
 			EMA20:        100.0,
 			EMA50:        100.0,
 			RSI14:        50.0,
@@ -591,7 +593,7 @@ func TestAIFailurePolicy_Exit(t *testing.T) {
 	}
 	setTestProviderBars(engine)
 
-	_, err := engine.scanSymbol(context.Background(), "SPY", []float64{1000.0})
+	_, err := engine.scanSymbol(context.Background(), "SPY", []money.Decimal{money.Int(1000)})
 
 	if err == nil {
 		t.Errorf("Expected engine.scanSymbol to return an error for 'exit' policy, got nil")
@@ -609,7 +611,7 @@ func TestEnsemble_FailClosedZeroTelemetry_NoOverride(t *testing.T) {
 	engine := NewEnsembleEngine(cfg, store)
 	// Deliberately do not set engine.fetchIndicatorsOverride to test the fail-closed logic
 
-	_, err := engine.scanSymbol(context.Background(), "SPY", []float64{100.0})
+	_, err := engine.scanSymbol(context.Background(), "SPY", []money.Decimal{money.Int(100)})
 	if err == nil {
 		t.Fatalf("expected error when live market data is unavailable, got nil")
 	}
@@ -632,7 +634,7 @@ func TestEnsemble_FailClosedZeroTelemetry_Malformed(t *testing.T) {
 		return LiveIndicators{}, fmt.Errorf("market data unavailable: required indicators missing")
 	}
 
-	_, err := engine.scanSymbol(context.Background(), "SPY", []float64{100.0})
+	_, err := engine.scanSymbol(context.Background(), "SPY", []money.Decimal{money.Int(100)})
 	if err == nil {
 		t.Fatalf("expected error when live market data is unavailable due to missing indicators, got nil")
 	}
@@ -645,7 +647,7 @@ func TestEnsemble_FailClosedZeroTelemetry_Malformed(t *testing.T) {
 
 func freshTestIndicators(now time.Time) LiveIndicators {
 	return LiveIndicators{
-		LastPrice: 100, EMA20: 100, EMA50: 100, RSI14: 50, VWAP: 100, ATR: 2,
+		LastPrice: money.Int(100), EMA20: 100, EMA50: 100, RSI14: 50, VWAP: 100, ATR: 2,
 		ProviderTime: now.Add(-time.Minute), Source: providerSource,
 	}
 }
@@ -687,7 +689,7 @@ func TestEnsemble_FailClosedInvalidMarketDataHasNoSideEffects(t *testing.T) {
 		{"no quote", func(e *EnsembleEngine) {
 			e.fetchIndicatorsOverride = func(string) (LiveIndicators, error) {
 				ind := freshTestIndicators(now)
-				ind.LastPrice = 0
+				ind.LastPrice = money.Int(0)
 				return ind, nil
 			}
 		}},
@@ -747,9 +749,9 @@ func TestEnsemble_FailClosedInvalidMarketDataHasNoSideEffects(t *testing.T) {
 			store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
 			catalog := strategies.NewRegistry()
 			catalog.Register(provenanceCountingStrategy{evaluations: &evaluations})
-			engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: 100, WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
+			engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: money.Int(100), WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
 			engine.timeFunc = func() time.Time { return now }
-			if err := store.addTrade(ShadowTrade{ID: "existing", PlanName: "existing", Symbol: "SPY", Status: "OPEN", EntryPrice: 100, PeakPrice: 100, Quantity: 1}); err != nil {
+			if err := store.addTrade(ShadowTrade{ID: "existing", PlanName: "existing", Symbol: "SPY", Status: "OPEN", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1)}); err != nil {
 				t.Fatalf("seed isolated store: %v", err)
 			}
 			tc.set(engine)
@@ -762,7 +764,7 @@ func TestEnsemble_FailClosedInvalidMarketDataHasNoSideEffects(t *testing.T) {
 			}
 			trades, _ := store.Load()
 			cycles, _ := store.LoadCycleResults()
-			if len(trades) != 1 || trades[0].Status != "OPEN" || trades[0].MarketPrice != 0 || len(cycles) != 0 || callbacks != 0 {
+			if len(trades) != 1 || trades[0].Status != "OPEN" || trades[0].MarketPrice != money.Int(0) || len(cycles) != 0 || callbacks != 0 {
 				t.Fatalf("invalid data advanced trade or telemetry state: trades=%+v cycles=%d callbacks=%d", trades, len(cycles), callbacks)
 			}
 		})
@@ -772,11 +774,11 @@ func TestEnsemble_FailClosedInvalidMarketDataHasNoSideEffects(t *testing.T) {
 func TestEnsemble_ConditionalConflictSuppressesExitAlertAndCallback(t *testing.T) {
 	now := time.Date(2026, time.August, 12, 19, 51, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	trade := ShadowTrade{ID: "intraday", PlanName: "intraday", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
+	trade := ShadowTrade{ID: "intraday", PlanName: "intraday", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
 	if err := store.addTrade(trade); err != nil {
 		t.Fatal(err)
 	}
-	engine := NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, DurationMode: "24h", TotalCapitalUSD: 100}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, DurationMode: "24h", TotalCapitalUSD: money.Int(100)}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -800,15 +802,15 @@ func TestEnsemble_PersistedOpenDeploymentAndPreCloseAlert(t *testing.T) {
 	// 2026-08-12 19:51 UTC is 15:51 ET during daylight saving time.
 	now := time.Date(2026, time.August, 12, 19, 51, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	intraday := ShadowTrade{ID: "intraday", PlanName: "intraday", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
-	carry := ShadowTrade{ID: "carry", PlanName: "carry", Symbol: "QQQ", AssetClass: "EQUITY", Side: "buy", EntryPrice: 50, PeakPrice: 50, Quantity: 2, AmountUSD: 100, Status: "OPEN"}
+	intraday := ShadowTrade{ID: "intraday", PlanName: "intraday", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
+	carry := ShadowTrade{ID: "carry", PlanName: "carry", Symbol: "QQQ", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(50), PeakPrice: money.Int(50), Quantity: money.Int(2), AmountUSD: money.Int(100), Status: "OPEN"}
 	if err := store.addTrade(intraday); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.addTrade(carry); err != nil {
 		t.Fatal(err)
 	}
-	engine := NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, DurationMode: "24h", VerboseLog: true, TotalCapitalUSD: 200}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, DurationMode: "24h", VerboseLog: true, TotalCapitalUSD: money.Int(200)}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -826,7 +828,7 @@ func TestEnsemble_PersistedOpenDeploymentAndPreCloseAlert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.TotalDeployed != 100 || trades[0].Status != "CLOSED" || trades[1].Status != "OPEN" {
+	if result.TotalDeployed != money.Int(100) || trades[0].Status != "CLOSED" || trades[1].Status != "OPEN" {
 		t.Fatalf("cycle does not reflect final persisted state: result=%+v trades=%+v", result, trades)
 	}
 	if len(alerts) != 1 || alerts[0] != "PRE_CLOSE_EXIT" || verboseClaims != 1 {
@@ -838,11 +840,11 @@ func TestEnsemble_EndOfDayExitAlertAfterPersistence(t *testing.T) {
 	// 2026-08-12 20:00 UTC is 16:00 ET during daylight saving time.
 	now := time.Date(2026, time.August, 12, 20, 0, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	trade := ShadowTrade{ID: "intraday", PlanName: "intraday", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
+	trade := ShadowTrade{ID: "intraday", PlanName: "intraday", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
 	if err := store.addTrade(trade); err != nil {
 		t.Fatal(err)
 	}
-	engine := NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, DurationMode: "session", TotalCapitalUSD: 100}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, DurationMode: "session", TotalCapitalUSD: money.Int(100)}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -856,7 +858,7 @@ func TestEnsemble_EndOfDayExitAlertAfterPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.TotalDeployed != 0 || len(trades) != 1 || trades[0].Status != "CLOSED" {
+	if result.TotalDeployed != money.Int(0) || len(trades) != 1 || trades[0].Status != "CLOSED" {
 		t.Fatalf("end-of-day result does not reflect persisted closure: result=%+v trades=%+v", result, trades)
 	}
 	if len(alerts) != 1 || alerts[0] != "END_OF_DAY_EXIT" {
@@ -866,7 +868,7 @@ func TestEnsemble_EndOfDayExitAlertAfterPersistence(t *testing.T) {
 
 func TestEnsemble_ETLocationFailureHasNoSideEffects(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: 100, WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "session"}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: money.Int(100), WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "session"}, store)
 	engine.loadLocation = func(string) (*time.Location, error) { return nil, errors.New("missing ET zone") }
 	fetches, alerts := 0, 0
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { fetches++; return LiveIndicators{}, nil }
@@ -888,15 +890,15 @@ func TestEnsemble_PreCloseKeepsCryptoOpenByAssetClass(t *testing.T) {
 	// 2026-08-12 19:51 UTC is 15:51 ET during daylight saving time.
 	now := time.Date(2026, time.August, 12, 19, 51, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	crypto := ShadowTrade{ID: "crypto", PlanName: "equity-named-plan", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
-	equity := ShadowTrade{ID: "equity", PlanName: "crypto-named-plan", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
+	crypto := ShadowTrade{ID: "crypto", PlanName: "equity-named-plan", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
+	equity := ShadowTrade{ID: "equity", PlanName: "crypto-named-plan", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
 	if err := store.addTrade(crypto); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.addTrade(equity); err != nil {
 		t.Fatal(err)
 	}
-	engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: 200, WatchSymbols: []string{}, ScanIntervalMins: 1, DurationMode: "24h"}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: money.Int(200), WatchSymbols: []string{}, ScanIntervalMins: 1, DurationMode: "24h"}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -918,15 +920,15 @@ func TestEnsemble_EndOfDayKeepsCryptoOpenByAssetClass(t *testing.T) {
 	// 2026-08-12 20:00 UTC is 16:00 ET during daylight saving time.
 	now := time.Date(2026, time.August, 12, 20, 0, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	crypto := ShadowTrade{ID: "crypto", PlanName: "equity-named-plan", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
-	equity := ShadowTrade{ID: "equity", PlanName: "crypto-named-plan", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN", IntradayOnly: true}
+	crypto := ShadowTrade{ID: "crypto", PlanName: "equity-named-plan", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
+	equity := ShadowTrade{ID: "equity", PlanName: "crypto-named-plan", Symbol: "SPY", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN", IntradayOnly: true}
 	if err := store.addTrade(crypto); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.addTrade(equity); err != nil {
 		t.Fatal(err)
 	}
-	engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: 200, WatchSymbols: []string{}, ScanIntervalMins: 1, DurationMode: "session"}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{TotalCapitalUSD: money.Int(200), WatchSymbols: []string{}, ScanIntervalMins: 1, DurationMode: "session"}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -949,14 +951,14 @@ func TestEnsemble_PostCloseCryptoBlocksNonCryptoEntry(t *testing.T) {
 	// 2026-08-12 20:00 UTC is 16:00 ET during daylight saving time.
 	now := time.Date(2026, time.August, 12, 20, 0, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN"}
+	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN"}
 	if err := store.addTrade(crypto); err != nil {
 		t.Fatal(err)
 	}
 	catalog := strategies.NewRegistry()
 	var evaluations int32
 	catalog.Register(provenanceCountingStrategy{evaluations: &evaluations})
-	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: 300, WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: money.Int(300), WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -982,8 +984,8 @@ func TestEnsemble_PostCloseDuplicateNonCryptoUsesSessionClosedRationale(t *testi
 	// 2026-08-12 20:00 UTC is 16:00 ET during daylight saving time.
 	now := time.Date(2026, time.August, 12, 20, 0, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN"}
-	duplicate := ShadowTrade{ID: "duplicate", PlanName: "ProvenanceCounting", Symbol: "QQQ", AssetClass: "EQUITY", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN"}
+	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN"}
+	duplicate := ShadowTrade{ID: "duplicate", PlanName: "ProvenanceCounting", Symbol: "QQQ", AssetClass: "EQUITY", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN"}
 	if err := store.addTrade(crypto); err != nil {
 		t.Fatal(err)
 	}
@@ -993,7 +995,7 @@ func TestEnsemble_PostCloseDuplicateNonCryptoUsesSessionClosedRationale(t *testi
 	catalog := strategies.NewRegistry()
 	var evaluations int32
 	catalog.Register(provenanceCountingStrategy{evaluations: &evaluations})
-	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: 300, WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: money.Int(300), WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -1012,14 +1014,14 @@ func TestEnsemble_OvernightCryptoBlocksNonCryptoEntry(t *testing.T) {
 	// 2026-08-13 04:00 UTC is midnight ET during daylight saving time.
 	now := time.Date(2026, time.August, 13, 4, 0, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN"}
+	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN"}
 	if err := store.addTrade(crypto); err != nil {
 		t.Fatal(err)
 	}
 	catalog := strategies.NewRegistry()
 	var evaluations int32
 	catalog.Register(provenanceCountingStrategy{evaluations: &evaluations})
-	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: 300, WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: money.Int(300), WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -1045,14 +1047,14 @@ func TestEnsemble_WeekendCryptoBlocksNonCryptoEntry(t *testing.T) {
 	// 2026-08-15 14:00 UTC is 10:00 ET on Saturday.
 	now := time.Date(2026, time.August, 15, 14, 0, 0, 0, time.UTC)
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: 100, PeakPrice: 100, Quantity: 1, AmountUSD: 100, Status: "OPEN"}
+	crypto := ShadowTrade{ID: "crypto", PlanName: "crypto", Symbol: "BTC", AssetClass: "CRYPTO", Side: "buy", EntryPrice: money.Int(100), PeakPrice: money.Int(100), Quantity: money.Int(1), AmountUSD: money.Int(100), Status: "OPEN"}
 	if err := store.addTrade(crypto); err != nil {
 		t.Fatal(err)
 	}
 	catalog := strategies.NewRegistry()
 	var evaluations int32
 	catalog.Register(provenanceCountingStrategy{evaluations: &evaluations})
-	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: 300, WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: money.Int(300), WatchSymbols: []string{"QQQ"}, ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }
@@ -1080,7 +1082,7 @@ func TestEnsemble_FreshProviderProvenanceEvaluatesAndIsObservable(t *testing.T) 
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
 	catalog := strategies.NewRegistry()
 	catalog.Register(provenanceCountingStrategy{evaluations: &evaluations})
-	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: 100, WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "24h", Catalog: catalog}, store)
+	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{"ProvenanceCounting"}, TotalCapitalUSD: money.Int(100), WatchSymbols: []string{"SPY"}, ScanIntervalMins: 1, DurationMode: "24h", Catalog: catalog}, store)
 	engine.timeFunc = func() time.Time { return now }
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
 	engine.fetchProviderBarsOverride = func(string) ([]ProviderBar, error) { return validTestBars(now), nil }

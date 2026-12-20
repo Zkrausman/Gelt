@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 	"gelt/pkg/shadow"
 )
@@ -79,7 +80,7 @@ func (p *paperOrderLifecycleTestDouble) CancelJournaled(context.Context, string)
 
 func TestPaperOrderCLILifecycleCommandsUseExistingJournal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "order.json")
-	request := broker.PaperOrderRequest{ClientOrderID: "lifecycle-id", Quantity: 1, LimitPrice: 1,
+	request := broker.PaperOrderRequest{ClientOrderID: "lifecycle-id", Quantity: 1, LimitPrice: money.Int(1),
 		Legs: []broker.PaperOrderLeg{{Symbol: "DEMO270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
 	intent := broker.PaperOrderReceipt{Source: "ALPACA-PAPER-OBSERVATION", State: "REQUEST_RECORDED", RequestedQuantity: 1, Request: &request}
 	if err := broker.SavePaperOrderReceipt(path, intent); err != nil {
@@ -142,7 +143,7 @@ func TestPaperOrderCLILifecycleCommandsUseExistingJournal(t *testing.T) {
 
 func TestPaperOrderCLICancelFailsWhileOrderRemainsOpen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "order.json")
-	request := broker.PaperOrderRequest{ClientOrderID: "cancel-pending-id", Quantity: 1, LimitPrice: 1,
+	request := broker.PaperOrderRequest{ClientOrderID: "cancel-pending-id", Quantity: 1, LimitPrice: money.Int(1),
 		Legs: []broker.PaperOrderLeg{{Symbol: "DEMO270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
 	intent := broker.PaperOrderReceipt{Source: "ALPACA-PAPER-OBSERVATION", State: "REQUEST_RECORDED", RequestedQuantity: 1, Request: &request}
 	if err := broker.SavePaperOrderReceipt(path, intent); err != nil {

@@ -9,23 +9,25 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
 )
 
 func reservationTrade(id, plan string, amount float64) ShadowTrade {
-	return ShadowTrade{ID: id, PlanName: plan, Symbol: "TEST", Status: "OPEN", AmountUSD: amount}
+	return ShadowTrade{ID: id, PlanName: plan, Symbol: "TEST", Status: "OPEN", AmountUSD: money.Ratio(amount)}
 }
 
 func TestStoreReserveTradeEnforcesAggregateBudget(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
 
-	if err := store.ReserveTrade(reservationTrade("a-1", "strategy-a", 60), 100); err != nil {
+	if err := store.ReserveTrade(reservationTrade("a-1", "strategy-a", 60), money.Int(100)); err != nil {
 		t.Fatalf("reserve first strategy allocation: %v", err)
 	}
-	if err := store.ReserveTrade(reservationTrade("b-1", "strategy-b", 50), 100); !errors.Is(err, ErrInsufficientShadowCapital) {
+	if err := store.ReserveTrade(reservationTrade("b-1", "strategy-b", 50), money.Int(100)); !errors.Is(err, ErrInsufficientShadowCapital) {
 		t.Fatalf("aggregate reservation error = %v, want ErrInsufficientShadowCapital", err)
 	}
-	if err := store.ReserveTrade(reservationTrade("b-1", "strategy-b", 40), 100); err != nil {
+	if err := store.ReserveTrade(reservationTrade("b-1", "strategy-b", 40), money.Int(100)); err != nil {
 		t.Fatalf("reserve remaining aggregate capital: %v", err)
 	}
 
@@ -33,7 +35,7 @@ func TestStoreReserveTradeEnforcesAggregateBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := totalPersistedOpenDeployment(trades); got != 100 {
+	if got := totalPersistedOpenDeployment(trades); got != money.Int(100) {
 		t.Fatalf("reserved open deployment = $%.2f, want $100.00", got)
 	}
 }
@@ -55,7 +57,7 @@ func TestStoreReserveTradeFailsClosedOnPostRenameDirectorySyncFailure(t *testing
 	store.replace = func(target string, data []byte) error {
 		return durableReplaceFileWithOps(target, data, 0600, 0700, replaceFile, func(string) error { return errors.New("sync failed") })
 	}
-	if err := store.ReserveTrade(reservationTrade("new", "plan", 10), 100); err == nil {
+	if err := store.ReserveTrade(reservationTrade("new", "plan", 10), money.Int(100)); err == nil {
 		t.Fatal("reservation succeeded despite post-rename directory sync failure")
 	}
 }
@@ -66,7 +68,7 @@ func TestRebaselineCompletionIntentSurvivesCleanStateSyncFailure(t *testing.T) {
 	if err := store.addTrade(reservationTrade("invalid", "strategy", 0)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveTrade(reservationTrade("new", "other", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.ReserveTrade(reservationTrade("new", "other", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatal(err)
 	}
 	writes := 0
@@ -81,7 +83,7 @@ func TestRebaselineCompletionIntentSurvivesCleanStateSyncFailure(t *testing.T) {
 		t.Fatal("rebaseline unexpectedly succeeded after final-state durability failure")
 	}
 	restarted := NewStore(path, path+".cycles")
-	if err := restarted.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowRebaselinePending) {
+	if err := restarted.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowRebaselinePending) {
 		t.Fatalf("restart verification error = %v, want pending halt", err)
 	}
 }
@@ -92,7 +94,7 @@ func TestRebaselineCrashAfterCleanStateBeforeIntentRemovalRemainsHalted(t *testi
 	if err := store.addTrade(reservationTrade("invalid", "strategy", 0)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveTrade(reservationTrade("new", "other", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.ReserveTrade(reservationTrade("new", "other", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatal(err)
 	}
 	// Simulate a process crash after the completed state replacement succeeds but
@@ -116,7 +118,7 @@ func TestRebaselineCrashAfterCleanStateBeforeIntentRemovalRemainsHalted(t *testi
 		t.Fatal(err)
 	}
 	restarted := NewStore(path, path+".cycles")
-	if err := restarted.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowRebaselinePending) {
+	if err := restarted.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowRebaselinePending) {
 		t.Fatalf("crash-window verification error = %v, want pending halt", err)
 	}
 }
@@ -128,7 +130,7 @@ func TestStoreReserveTradeRejectsInvalidPersistedOpenReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := store.ReserveTrade(reservationTrade("new", "strategy-b", 20), 100)
+	err := store.ReserveTrade(reservationTrade("new", "strategy-b", 20), money.Int(100))
 	if !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatalf("reservation error = %v, want ErrShadowCapitalDegraded", err)
 	}
@@ -154,7 +156,7 @@ func TestStoreReserveTradeLatchesOverBudgetStateAcrossRestart(t *testing.T) {
 	if err := store.addTrade(reservationTrade("legacy-over-budget", "strategy", 101)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatalf("reservation error = %v, want ErrShadowCapitalDegraded", err)
 	}
 
@@ -166,7 +168,7 @@ func TestStoreReserveTradeLatchesOverBudgetStateAcrossRestart(t *testing.T) {
 	if !state.Degraded || state.Reason != "open_deployment_exceeds_budget" {
 		t.Fatalf("over-budget journal did not retain degradation state: %+v", state)
 	}
-	if err := restarted.ReserveTrade(reservationTrade("later", "strategy", 1), 1000); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := restarted.ReserveTrade(reservationTrade("later", "strategy", 1), money.Int(1000)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatalf("restarted reservation error = %v, want latched ErrShadowCapitalDegraded", err)
 	}
 }
@@ -177,7 +179,7 @@ func TestStoreRebaselineCapitalReservationArchivesJournalBeforeClearingLatch(t *
 	if err := store.addTrade(reservationTrade("legacy-invalid", "strategy", 0)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatal(err)
 	}
 	if err := store.RebaselineCapitalReservation(); err != nil {
@@ -206,7 +208,7 @@ func TestStoreRebaselineFailureAfterPendingLeavesMutationHalt(t *testing.T) {
 	if err := store.addTrade(reservationTrade("legacy-invalid", "strategy", 0)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -227,7 +229,7 @@ func TestStoreRebaselineFailureAfterPendingLeavesMutationHalt(t *testing.T) {
 	if !state.Degraded || !state.RebaselinePending || state.RebaselineArchive == "" {
 		t.Fatalf("state = %+v, want pending degraded archive provenance", state)
 	}
-	if err := store.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatalf("verification after pending failure = %v, want degraded halt", err)
 	}
 	trades, err := store.Load()
@@ -243,7 +245,7 @@ func TestStoreRebaselineRefusesMissingOrEmptyJournal(t *testing.T) {
 		if err := store.addTrade(reservationTrade("legacy-invalid", "strategy", 0)); err != nil {
 			t.Fatal(err)
 		}
-		if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+		if err := store.ReserveTrade(reservationTrade("new", "strategy", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 			t.Fatal(err)
 		}
 		if empty {
@@ -272,7 +274,7 @@ func TestStoreVerifyCapitalReservationLatchesUnicodeEqualFoldDuplicates(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err := store.VerifyCapitalReservation(100)
+	err := store.VerifyCapitalReservation(money.Int(100))
 	if !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("verification error = %v, want Unicode identity degradation", err)
 	}
@@ -281,13 +283,13 @@ func TestStoreVerifyCapitalReservationLatchesUnicodeEqualFoldDuplicates(t *testi
 func TestStoreReserveTradeRejectsDuplicateIDAndOpenPlanSymbol(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}, 100); err != nil {
+	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: "other", Symbol: "QQQ", Status: "OPEN", AmountUSD: 10}, 100); !errors.Is(err, ErrInvalidShadowReservation) {
+	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: "other", Symbol: "QQQ", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100)); !errors.Is(err, ErrInvalidShadowReservation) {
 		t.Fatalf("duplicate ID error = %v", err)
 	}
-	if err := store.ReserveTrade(ShadowTrade{ID: "two", PlanName: "PLAN", Symbol: "spy", Status: "OPEN", AmountUSD: 10}, 100); !errors.Is(err, ErrInvalidShadowReservation) {
+	if err := store.ReserveTrade(ShadowTrade{ID: "two", PlanName: "PLAN", Symbol: "spy", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100)); !errors.Is(err, ErrInvalidShadowReservation) {
 		t.Fatalf("duplicate plan/symbol error = %v", err)
 	}
 }
@@ -295,15 +297,15 @@ func TestStoreReserveTradeRejectsDuplicateIDAndOpenPlanSymbol(t *testing.T) {
 func TestStoreReserveTradeRejectsSurroundingWhitespaceAndNormalizedDuplicate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}, 100); err != nil {
+	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100)); err != nil {
 		t.Fatal(err)
 	}
 	for _, trade := range []ShadowTrade{
-		{ID: " two", PlanName: "other", Symbol: "QQQ", Status: "OPEN", AmountUSD: 10},
-		{ID: "two", PlanName: "plan ", Symbol: "SPY", Status: "OPEN", AmountUSD: 10},
-		{ID: "two", PlanName: "plan", Symbol: "spy", Status: "OPEN", AmountUSD: 10},
+		{ID: " two", PlanName: "other", Symbol: "QQQ", Status: "OPEN", AmountUSD: money.Int(10)},
+		{ID: "two", PlanName: "plan ", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)},
+		{ID: "two", PlanName: "plan", Symbol: "spy", Status: "OPEN", AmountUSD: money.Int(10)},
 	} {
-		if err := store.ReserveTrade(trade, 100); !errors.Is(err, ErrInvalidShadowReservation) {
+		if err := store.ReserveTrade(trade, money.Int(100)); !errors.Is(err, ErrInvalidShadowReservation) {
 			t.Fatalf("ReserveTrade(%+v) error = %v, want invalid reservation", trade, err)
 		}
 	}
@@ -319,10 +321,10 @@ func TestStoreReserveTradeRejectsSurroundingWhitespaceAndNormalizedDuplicate(t *
 func TestStoreReserveTradeLatchesNormalizedLegacyWhitespaceDuplicate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.save([]ShadowTrade{{ID: "one", PlanName: "plan ", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: "one", PlanName: "plan ", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}}); err != nil {
 		t.Fatal(err)
 	}
-	err := store.ReserveTrade(ShadowTrade{ID: "two", PlanName: "plan", Symbol: "spy", Status: "OPEN", AmountUSD: 10}, 100)
+	err := store.ReserveTrade(ShadowTrade{ID: "two", PlanName: "plan", Symbol: "spy", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100))
 	if !errors.Is(err, ErrShadowCapitalDegraded) || !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("ReserveTrade error = %v, want identity degradation", err)
 	}
@@ -338,14 +340,14 @@ func TestStoreReserveTradeLatchesNormalizedLegacyWhitespaceDuplicate(t *testing.
 func TestStoreIdentityDegradationSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.save([]ShadowTrade{{ID: " ", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: " ", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowIdentityDegraded) {
+	if err := store.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("initial verification error = %v, want identity degradation", err)
 	}
 	restarted := NewStore(path, path+".cycles")
-	if err := restarted.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowIdentityDegraded) {
+	if err := restarted.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("restarted verification error = %v, want identity degradation", err)
 	}
 }
@@ -353,10 +355,10 @@ func TestStoreIdentityDegradationSurvivesRestart(t *testing.T) {
 func TestStoreVerifyCapitalReservationLatchesNoncanonicalLegacyIdentity(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.save([]ShadowTrade{{ID: "one", PlanName: "plan ", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: "one", PlanName: "plan ", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}}); err != nil {
 		t.Fatal(err)
 	}
-	err := store.VerifyCapitalReservation(100)
+	err := store.VerifyCapitalReservation(money.Int(100))
 	if !errors.Is(err, ErrShadowCapitalDegraded) || !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("verification error = %v, want identity degradation", err)
 	}
@@ -375,7 +377,7 @@ func TestStoreVerifyCapitalReservationUsesAdmissionUnicodeEquivalence(t *testing
 		trades []ShadowTrade
 	}{
 		{"duplicate-id", []ShadowTrade{{ID: "ſ", PlanName: "a", Symbol: "SPY", Status: "CLOSED"}, {ID: "s", PlanName: "b", Symbol: "QQQ", Status: "CLOSED"}}},
-		{"duplicate-open-pair", []ShadowTrade{{ID: "one", PlanName: "ſ", Symbol: "SPY", Status: "OPEN", AmountUSD: 1}, {ID: "two", PlanName: "s", Symbol: "spy", Status: "OPEN", AmountUSD: 1}}},
+		{"duplicate-open-pair", []ShadowTrade{{ID: "one", PlanName: "ſ", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(1)}, {ID: "two", PlanName: "s", Symbol: "spy", Status: "OPEN", AmountUSD: money.Int(1)}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -384,7 +386,7 @@ func TestStoreVerifyCapitalReservationUsesAdmissionUnicodeEquivalence(t *testing
 			if err := store.save(tc.trades); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowIdentityDegraded) {
+			if err := store.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowIdentityDegraded) {
 				t.Fatalf("verification error = %v, want Unicode-equivalent identity degradation", err)
 			}
 		})
@@ -394,17 +396,17 @@ func TestStoreVerifyCapitalReservationUsesAdmissionUnicodeEquivalence(t *testing
 func TestStoreIdentityCorruptionOverridesExistingNonIdentityLatch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
-	if err := store.save([]ShadowTrade{{ID: "valid", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 0}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: "valid", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(0)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowCapitalDegraded) {
+	if err := store.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 		t.Fatal(err)
 	}
-	if err := store.save([]ShadowTrade{{ID: " ", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 0}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: " ", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(0)}}); err != nil {
 		t.Fatal(err)
 	}
 	restarted := NewStore(path, path+".cycles")
-	if err := restarted.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowIdentityDegraded) {
+	if err := restarted.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("restarted verification error = %v, want identity degradation", err)
 	}
 }
@@ -413,13 +415,13 @@ func TestStoreReserveTradeRejectsNonNFCIdentityAndLatchesLegacyIdentity(t *testi
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
 	decomposed := "cafe\u0301"
-	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: decomposed, Symbol: "SPY", Status: "OPEN", AmountUSD: 10}, 100); !errors.Is(err, ErrInvalidShadowReservation) {
+	if err := store.ReserveTrade(ShadowTrade{ID: "one", PlanName: decomposed, Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100)); !errors.Is(err, ErrInvalidShadowReservation) {
 		t.Fatalf("non-NFC entry error = %v, want invalid reservation", err)
 	}
-	if err := store.save([]ShadowTrade{{ID: "one", PlanName: decomposed, Symbol: "SPY", Status: "OPEN", AmountUSD: 10}}); err != nil {
+	if err := store.save([]ShadowTrade{{ID: "one", PlanName: decomposed, Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowIdentityDegraded) {
+	if err := store.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("legacy non-NFC verification error = %v, want identity degradation", err)
 	}
 }
@@ -435,7 +437,7 @@ func TestStoreReserveTradeSerializesConcurrentDuplicatePlanSymbol(t *testing.T) 
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			outcomes <- NewStore(path, path+".cycles").ReserveTrade(ShadowTrade{ID: fmt.Sprintf("trade-%d", i), PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}, 100)
+			outcomes <- NewStore(path, path+".cycles").ReserveTrade(ShadowTrade{ID: fmt.Sprintf("trade-%d", i), PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}, money.Int(100))
 		}(i)
 	}
 	close(start)
@@ -463,8 +465,8 @@ func TestStoreVerifyCapitalReservationLatchesLegacyIdentityViolations(t *testing
 	}{
 		{"blank-id", "blank_or_noncanonical_trade_id", []ShadowTrade{{ID: " ", PlanName: "a", Symbol: "SPY", Status: "CLOSED"}}},
 		{"duplicate-id", "duplicate_trade_id", []ShadowTrade{{ID: "one", PlanName: "a", Symbol: "SPY", Status: "CLOSED"}, {ID: "one", PlanName: "b", Symbol: "QQQ", Status: "CLOSED"}}},
-		{"blank-open-identity", "blank_or_noncanonical_open_identity", []ShadowTrade{{ID: "one", PlanName: " ", Symbol: "SPY", Status: "OPEN", AmountUSD: 1}}},
-		{"duplicate-open-pair", "duplicate_open_plan_symbol", []ShadowTrade{{ID: "one", PlanName: "a", Symbol: "SPY", Status: "OPEN", AmountUSD: 1}, {ID: "two", PlanName: "A", Symbol: "spy", Status: "OPEN", AmountUSD: 1}}},
+		{"blank-open-identity", "blank_or_noncanonical_open_identity", []ShadowTrade{{ID: "one", PlanName: " ", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(1)}}},
+		{"duplicate-open-pair", "duplicate_open_plan_symbol", []ShadowTrade{{ID: "one", PlanName: "a", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(1)}, {ID: "two", PlanName: "A", Symbol: "spy", Status: "OPEN", AmountUSD: money.Int(1)}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -473,7 +475,7 @@ func TestStoreVerifyCapitalReservationLatchesLegacyIdentityViolations(t *testing
 			if err := store.save(tc.trades); err != nil {
 				t.Fatal(err)
 			}
-			if err := store.ReserveTrade(reservationTrade("new", "new", 1), 100); !errors.Is(err, ErrShadowCapitalDegraded) {
+			if err := store.ReserveTrade(reservationTrade("new", "new", 1), money.Int(100)); !errors.Is(err, ErrShadowCapitalDegraded) {
 				t.Fatalf("ReserveTrade error = %v, want degraded", err)
 			}
 			state, err := store.LoadCapitalReservationState()
@@ -498,11 +500,11 @@ func TestStoreReserveTradeRejectsBlankIdentity(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "journal.json")
 	store := NewStore(path, path+".cycles")
 	for _, trade := range []ShadowTrade{
-		{ID: " ", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: 1},
-		{ID: "id", PlanName: " ", Symbol: "SPY", Status: "OPEN", AmountUSD: 1},
-		{ID: "id", PlanName: "plan", Symbol: " ", Status: "OPEN", AmountUSD: 1},
+		{ID: " ", PlanName: "plan", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(1)},
+		{ID: "id", PlanName: " ", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(1)},
+		{ID: "id", PlanName: "plan", Symbol: " ", Status: "OPEN", AmountUSD: money.Int(1)},
 	} {
-		if err := store.ReserveTrade(trade, 100); !errors.Is(err, ErrInvalidShadowReservation) {
+		if err := store.ReserveTrade(trade, money.Int(100)); !errors.Is(err, ErrInvalidShadowReservation) {
 			t.Fatalf("ReserveTrade(%+v) error = %v", trade, err)
 		}
 	}
@@ -522,7 +524,7 @@ func TestStoreReserveTradeSerializesConcurrentCapacityChecks(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			outcomes <- NewStore(path, path+".cycles").ReserveTrade(reservationTrade(fmt.Sprintf("trade-%d", i), fmt.Sprintf("strategy-%d", i), amount), 100)
+			outcomes <- NewStore(path, path+".cycles").ReserveTrade(reservationTrade(fmt.Sprintf("trade-%d", i), fmt.Sprintf("strategy-%d", i), amount), money.Int(100))
 		}(i)
 	}
 	close(start)
@@ -546,7 +548,7 @@ func TestStoreReserveTradeSerializesConcurrentCapacityChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(trades) != succeeded || totalPersistedOpenDeployment(trades) != 100 {
+	if len(trades) != succeeded || totalPersistedOpenDeployment(trades) != money.Int(100) {
 		t.Fatalf("concurrent reservations over-allocated or lost state: trades=%+v", trades)
 	}
 }

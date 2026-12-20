@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
 )
 
 func TestDaemon_Initialization(t *testing.T) {
@@ -240,7 +242,7 @@ func TestDaemon_PublishCycleFailsClosedOnTelemetryOrStatusError(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
 	daemon := NewDaemon(NewEnsembleEngine(DefaultEnsembleConfig(nil), store))
 	statusFile := filepath.Join(t.TempDir(), "status.json")
-	res := EnsembleResult{CycleNumber: 1, EvalTime: time.Now().UTC(), TotalDeployed: 25}
+	res := EnsembleResult{CycleNumber: 1, EvalTime: time.Now().UTC(), TotalDeployed: money.Int(25)}
 
 	originalStatus := []byte(`{"status":"STOPPED"}`)
 	if err := os.WriteFile(statusFile, originalStatus, 0644); err != nil {
@@ -347,10 +349,10 @@ func TestDaemonTelemetryIncludesCapitalReservationDegradation(t *testing.T) {
 
 func TestDaemon_StoppedStatusUsesPersistedDeployment(t *testing.T) {
 	store := NewStore(filepath.Join(t.TempDir(), "journal.json"), filepath.Join(t.TempDir(), "cycles.json"))
-	if err := store.addTrade(ShadowTrade{ID: "open", PlanName: "status-test", Symbol: "SPY", AmountUSD: 42, Status: "OPEN"}); err != nil {
+	if err := store.addTrade(ShadowTrade{ID: "open", PlanName: "status-test", Symbol: "SPY", AmountUSD: money.Int(42), Status: "OPEN"}); err != nil {
 		t.Fatal(err)
 	}
-	daemon := NewDaemon(NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, TotalCapitalUSD: 100}, store))
+	daemon := NewDaemon(NewEnsembleEngine(EnsembleConfig{ScanIntervalMins: 1, TotalCapitalUSD: money.Int(100)}, store))
 	tmpHome := t.TempDir()
 	t.Setenv("HOME", tmpHome)
 	t.Setenv("USERPROFILE", tmpHome)
@@ -367,7 +369,7 @@ func TestDaemon_StoppedStatusUsesPersistedDeployment(t *testing.T) {
 	if err := json.Unmarshal(data, &status); err != nil {
 		t.Fatal(err)
 	}
-	if status.Status != "STOPPED" || status.TotalDeployed != 42 {
+	if status.Status != "STOPPED" || status.TotalDeployed != money.Int(42) {
 		t.Fatalf("stopped status does not reflect persisted deployment: %+v", status)
 	}
 }

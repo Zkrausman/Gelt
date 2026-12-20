@@ -281,8 +281,8 @@ func (b *AntigravityAgentBridge) queryGeminiDecision(symbol, prompt string) (flo
 
 func getNotional() float64 {
 	appCfg, err := config.LoadAppConfig()
-	if err == nil && appCfg.TotalCapitalUSD > 0 {
-		return appCfg.TotalCapitalUSD
+	if err == nil && appCfg.TotalCapitalUSD.Sign() > 0 {
+		return appCfg.TotalCapitalUSD.Float64()
 	}
 	return 50.0
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/shadow"
 )
 
@@ -32,11 +33,11 @@ func writeShadowRunnerInputs(t *testing.T, dir string, chain, definitions []byte
 func validShadowRunnerState(at time.Time) shadowRunnerRiskStateInput {
 	return shadowRunnerRiskStateInput{
 		ObservedAt: at.Add(-20 * time.Second), Healthy: true,
-		EquityUSD: 10_000, DayStartEquityUSD: 10_000, HighWaterEquityUSD: 10_000,
-		OpenOptionOrders: 0, ExistingPositionRiskUSD: 0, LockedOut: false,
+		EquityUSD: money.Int(10_000), DayStartEquityUSD: money.Int(10_000), HighWaterEquityUSD: money.Int(10_000),
+		OpenOptionOrders: 0, ExistingPositionRiskUSD: money.Int(0), LockedOut: false,
 		Limits: shadowRunnerLimitsInput{
-			MaxOpenOrders: 10, MaxDailyLossUSD: 200, MaxDrawdownPercent: 10,
-			MaxPositionRiskUSD: 10_000, MaxQuoteAgeSeconds: 15 * 60, MaxStateAgeSeconds: 5 * 60,
+			MaxOpenOrders: 10, MaxDailyLossUSD: money.Int(200), MaxDrawdownPercent: money.Int(10),
+			MaxPositionRiskUSD: money.Int(10_000), MaxQuoteAgeSeconds: 15 * 60, MaxStateAgeSeconds: 5 * 60,
 		},
 	}
 }
@@ -100,7 +101,7 @@ func TestShadowRunnerDefaultDryRunEvaluatesAndJournalsWithoutSubmission(t *testi
 		t.Fatalf("retry duplicated observation: entries=%+v err=%v", entries, err)
 	}
 	changedState := validShadowRunnerState(now)
-	changedState.EquityUSD--
+	changedState.EquityUSD = changedState.EquityUSD.Sub(money.Int(1))
 	changedArgs := writeShadowRunnerInputs(t, t.TempDir(), scanSpreadChainFixture(t, "", ""), definitions, changedState)
 	out.Reset()
 	if code := runShadowRunnerAt(changedArgs, &out, &diagnostic, func() time.Time { return now.Add(time.Minute) }); code != 0 {
@@ -130,7 +131,7 @@ func TestShadowRunnerObservationIdentityIncludesCandidateGateResults(t *testing.
 		t.Fatal(err)
 	}
 	state := validShadowRunnerState(now)
-	state.ExistingPositionRiskUSD = 9_999
+	state.ExistingPositionRiskUSD = money.Int(9_999)
 	state.Limits.MaxQuoteAgeSeconds = 120
 	args := writeShadowRunnerInputs(t, t.TempDir(), scanSpreadChainFixture(t, "", ""), definitions, state)
 	var out, diagnostic bytes.Buffer
@@ -183,14 +184,14 @@ func TestShadowRunnerFailsClosedForRiskAndQuoteGates(t *testing.T) {
 		wantReason   string
 	}{
 		{"lockout", func(s *shadowRunnerRiskStateInput) { s.LockedOut = true }, false, baseNow, "limit_exceeded", "halted", "halted", "lockout_halted"},
-		{"daily loss breaker", func(s *shadowRunnerRiskStateInput) { s.EquityUSD = 9700 }, false, baseNow, "limit_exceeded", "halted", "clear", "daily_loss_breaker_tripped"},
+		{"daily loss breaker", func(s *shadowRunnerRiskStateInput) { s.EquityUSD = money.Int(9700) }, false, baseNow, "limit_exceeded", "halted", "clear", "daily_loss_breaker_tripped"},
 		{"drawdown breaker", func(s *shadowRunnerRiskStateInput) {
-			s.EquityUSD = 8900
-			s.DayStartEquityUSD = 10000
-			s.Limits.MaxDailyLossUSD = 2000
+			s.EquityUSD = money.Int(8900)
+			s.DayStartEquityUSD = money.Int(10000)
+			s.Limits.MaxDailyLossUSD = money.Int(2000)
 		}, false, baseNow, "limit_exceeded", "halted", "clear", "drawdown_breaker_tripped"},
 		{"open order cap", func(s *shadowRunnerRiskStateInput) { s.OpenOptionOrders = s.Limits.MaxOpenOrders }, false, baseNow, "limit_exceeded", "clear", "clear", "max_open_orders_reached"},
-		{"position cap", func(s *shadowRunnerRiskStateInput) { s.ExistingPositionRiskUSD = 9900 }, false, baseNow, "limit_exceeded", "clear", "clear", "position_risk_cap_exceeded"},
+		{"position cap", func(s *shadowRunnerRiskStateInput) { s.ExistingPositionRiskUSD = money.Int(9900) }, false, baseNow, "limit_exceeded", "clear", "clear", "position_risk_cap_exceeded"},
 		{"stale risk state", func(s *shadowRunnerRiskStateInput) { s.ObservedAt = baseNow.Add(-10 * time.Minute) }, false, baseNow, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
 		{"unhealthy risk state", func(s *shadowRunnerRiskStateInput) { s.Healthy = false }, false, baseNow, "unavailable", "unavailable", "unavailable", "risk_state_unavailable_or_stale"},
 		{"stale quote snapshot", func(_ *shadowRunnerRiskStateInput) {}, false, baseNow.Add(20 * time.Minute), "limit_exceeded", "clear", "clear", "chain_snapshot_stale_or_future"},

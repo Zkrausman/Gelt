@@ -78,6 +78,7 @@ type scanSpreadChainBasis struct {
 }
 
 type scanSpreadResult struct {
+	runnerRisk       runnerPayoff              // computed only for execution from the supplied raw chain
 	ID               string                    `json:"id"`
 	Kind             pricing.StructureKind     `json:"kind"`
 	Status           string                    `json:"status"`

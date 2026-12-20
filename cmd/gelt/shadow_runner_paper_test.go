@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 	"gelt/pkg/shadow"
 )
@@ -199,7 +200,7 @@ func runnerRequestReceipt(request broker.PaperOrderRequest) broker.PaperOrderRec
 }
 
 func runnerObservationReceipt(request broker.PaperOrderRequest, status string, filled int64) broker.PaperOrderReceipt {
-	var average *float64
+	var average *money.Decimal
 	if filled > 0 {
 		value := request.LimitPrice
 		average = &value
@@ -224,7 +225,7 @@ func runnerObservationReceipt(request broker.PaperOrderRequest, status string, f
 }
 
 func runnerOpenOrderReceipt(status string, filled int64) broker.PaperOrderReceipt {
-	request := broker.PaperOrderRequest{ClientOrderID: "existing-paper-order", Quantity: 1, LimitPrice: 1,
+	request := broker.PaperOrderRequest{ClientOrderID: "existing-paper-order", Quantity: 1, LimitPrice: money.Int(1),
 		Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
 	receipt := runnerObservationReceipt(request, status, filled)
 	receipt.Request = nil
@@ -401,7 +402,7 @@ func TestShadowRunnerPaperLifecycleFillPartialRejectionAndAmbiguousTimeout(t *te
 			home := filepath.Join(t.TempDir(), "home")
 			state := validShadowRunnerState(now)
 			if test.name == "daily loss breaker" {
-				state.EquityUSD = 9700
+				state.EquityUSD = money.Int(9700)
 			}
 			args := paperRunnerCommandFixture(t, now, state, home)
 			if test.name == "partial fill" {
@@ -448,7 +449,7 @@ func TestShadowRunnerPaperBreakerAndLockoutBlockSubmission(t *testing.T) {
 			home := filepath.Join(t.TempDir(), "home")
 			state := validShadowRunnerState(now)
 			if test.name == "daily loss breaker" {
-				state.EquityUSD = 9700
+				state.EquityUSD = money.Int(9700)
 			}
 			args := paperRunnerCommandFixture(t, now, state, home)
 			store := runnerControlStore(t, home, now, func(control *shadow.PaperRunnerControlState) {
@@ -507,8 +508,8 @@ func TestShadowRunnerPaperPretradeQuoteOrderAndPositionCaps(t *testing.T) {
 				client.open[i] = runnerOpenOrderReceipt("new", 0)
 			}
 		}, false},
-		{"existing position cap", baseNow, func(state *shadowRunnerRiskStateInput) { state.ExistingPositionRiskUSD = 9999 }, nil, false},
-		{"risk snapshot equity mismatch", baseNow, func(state *shadowRunnerRiskStateInput) { state.EquityUSD = 9900 }, nil, false},
+		{"existing position cap", baseNow, func(state *shadowRunnerRiskStateInput) { state.ExistingPositionRiskUSD = money.Int(9999) }, nil, false},
+		{"risk snapshot equity mismatch", baseNow, func(state *shadowRunnerRiskStateInput) { state.EquityUSD = money.Int(9900) }, nil, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			home := filepath.Join(t.TempDir(), "home")
@@ -585,7 +586,7 @@ func TestShadowRunnerPaperKillSwitchDrainsFullOpenOrderPage(t *testing.T) {
 	client := &runnerPagePaperClient{runnerFakePaperClient: newRunnerFakePaperClient(), canceled: make(map[string]bool)}
 	client.page = make([]broker.PaperOrderReceipt, 0, 50)
 	for i := range 50 {
-		request := broker.PaperOrderRequest{ClientOrderID: fmt.Sprintf("existing-page-%02d", i), Quantity: 1, LimitPrice: 1,
+		request := broker.PaperOrderRequest{ClientOrderID: fmt.Sprintf("existing-page-%02d", i), Quantity: 1, LimitPrice: money.Int(1),
 			Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
 		observation := runnerObservationReceipt(request, "new", 0).Observation
 		observation.OrderID = fmt.Sprintf("aaaaaaaa-bbbb-4ccc-8ddd-%012x", i+1)
@@ -605,14 +606,14 @@ func TestShadowRunnerPaperBreakerDrainsFullOpenOrderPage(t *testing.T) {
 	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
 	home := filepath.Join(t.TempDir(), "home")
 	state := validShadowRunnerState(now)
-	state.EquityUSD = 9700
+	state.EquityUSD = money.Int(9700)
 	args := paperRunnerCommandFixture(t, now, state, home)
 	store := runnerControlStore(t, home, now, nil)
 	client := &runnerPagePaperClient{runnerFakePaperClient: newRunnerFakePaperClient(), canceled: make(map[string]bool)}
 	client.account.Equity = "9700"
 	client.page = make([]broker.PaperOrderReceipt, 0, 50)
 	for i := range 50 {
-		request := broker.PaperOrderRequest{ClientOrderID: fmt.Sprintf("breaker-page-%02d", i), Quantity: 1, LimitPrice: 1,
+		request := broker.PaperOrderRequest{ClientOrderID: fmt.Sprintf("breaker-page-%02d", i), Quantity: 1, LimitPrice: money.Int(1),
 			Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
 		observation := runnerObservationReceipt(request, "new", 0).Observation
 		observation.OrderID = fmt.Sprintf("bbbbbbbb-cccc-4ddd-8eee-%012x", i+1)
@@ -640,7 +641,7 @@ func TestCancelOpenPaperOrdersAttemptsRemainingPageAfterErrors(t *testing.T) {
 	}
 	open := make([]broker.PaperOrderReceipt, 0, 3)
 	for i, clientOrderID := range []string{"cancel-fails", "status-fails", "succeeds"} {
-		request := broker.PaperOrderRequest{ClientOrderID: clientOrderID, Quantity: 1, LimitPrice: 1,
+		request := broker.PaperOrderRequest{ClientOrderID: clientOrderID, Quantity: 1, LimitPrice: money.Int(1),
 			Legs: []broker.PaperOrderLeg{{Symbol: "MOCK270115C00100000", Side: "buy", Ratio: 1, PositionIntent: "buy_to_open"}}}
 		observation := runnerObservationReceipt(request, "new", 0).Observation
 		observation.OrderID = fmt.Sprintf("cccccccc-dddd-4eee-8fff-%012x", i+1)
@@ -663,7 +664,7 @@ func TestShadowRunnerPaperReadsBrokerPositionsBeforeApplyingPositionCap(t *testi
 	now := time.Date(2026, 12, 7, 15, 0, 30, 0, time.UTC)
 	home := filepath.Join(t.TempDir(), "home")
 	state := validShadowRunnerState(now)
-	state.ExistingPositionRiskUSD = 0 // The caller snapshot understates the account.
+	state.ExistingPositionRiskUSD = money.Int(0) // The caller snapshot understates the account.
 	args := paperRunnerCommandFixture(t, now, state, home)
 	runnerControlStore(t, home, now, nil)
 	client := newRunnerFakePaperClient()
@@ -679,7 +680,7 @@ func TestShadowRunnerPaperBlocksAdditionalOrderWithUnpricedOpenOrderExposure(t *
 	home := filepath.Join(t.TempDir(), "home")
 	state := validShadowRunnerState(now)
 	state.Limits.MaxOpenOrders = 10
-	state.ExistingPositionRiskUSD = 0
+	state.ExistingPositionRiskUSD = money.Int(0)
 	args := paperRunnerCommandFixture(t, now, state, home)
 	runnerControlStore(t, home, now, nil)
 	client := newRunnerFakePaperClient()
@@ -911,14 +912,14 @@ func TestShadowRunnerPaperConcurrentInvocationsSubmitOnce(t *testing.T) {
 
 func TestBuildPaperOrderRiskScalesByQuantityAndLimitSlippage(t *testing.T) {
 	result := scanSpreadResult{
-		ID: "sample", Status: "analyzed", Legs: []scanSpreadLegResult{
+		ID: "sample", Status: "analyzed", runnerRisk: runnerPayoff{loss: money.Int(400), netPremium: money.Int(100)}, Legs: []scanSpreadLegResult{
 			{Symbol: "MOCK270115C00100000", Quantity: 1, Multiplier: 100, Midpoint: float64Pointer(2)},
 			{Symbol: "MOCK270115C00105000", Quantity: -1, Multiplier: 100, Midpoint: float64Pointer(1)},
 		},
 		ExpirationPayoff: &scanSpreadPayoff{MaxLossPnl: scanSpreadPayoffLimit{Value: -400}},
 	}
-	_, riskUSD, err := buildPaperOrderRequest(result, 2, 1.50, []byte(`{"sample":true}`))
-	if err != nil || riskUSD != 900 {
+	_, riskUSD, err := buildPaperOrderRequest(result, 2, money.MustParse("1.50"), []byte(`{"sample":true}`))
+	if err != nil || riskUSD != money.Int(900) {
 		t.Fatalf("risk was not scaled with limit slippage: risk=%v err=%v", riskUSD, err)
 	}
 }
@@ -932,4 +933,15 @@ func mustJSON(t *testing.T, value any) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestRunnerUsesRawQuoteDigits(t *testing.T) {
+	raw := []byte(`{"snapshots":{"MOCK270115C00100000":{"latestQuote":{"bp":0.9,"ap":1.10000000000000000002}}}}`)
+	results := []scanSpreadResult{{Status: "analyzed", ExpirationPayoff: &scanSpreadPayoff{}, Legs: []scanSpreadLegResult{{Symbol: "MOCK270115C00100000", Quantity: 1, Multiplier: 100}}}}
+	if err := attachRunnerPayoffs(raw, results); err != nil {
+		t.Fatal(err)
+	}
+	if results[0].runnerRisk.loss.String() != "100.000000000000000001" {
+		t.Fatal(results[0].runnerRisk.loss)
+	}
 }

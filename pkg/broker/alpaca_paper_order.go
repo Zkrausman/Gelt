@@ -6,14 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 )
 
@@ -55,7 +56,7 @@ type PaperOrderLeg struct {
 type PaperOrderRequest struct {
 	ClientOrderID string          `json:"client_order_id"`
 	Quantity      int64           `json:"quantity"`
-	LimitPrice    float64         `json:"limit_price"`
+	LimitPrice    money.Decimal   `json:"limit_price"`
 	Legs          []PaperOrderLeg `json:"legs"`
 }
 
@@ -66,12 +67,10 @@ func validOrderSideIntent(side, intent string) bool {
 // ValidatePaperOrderRequest performs no I/O and is used by dry-run and submit.
 func ValidatePaperOrderRequest(r PaperOrderRequest) error {
 	if !paperClientOrderID.MatchString(r.ClientOrderID) || r.Quantity <= 0 || r.Quantity > maxPaperOrderQty ||
-		len(r.Legs) < 1 || len(r.Legs) > 4 || math.IsNaN(r.LimitPrice) || math.IsInf(r.LimitPrice, 0) ||
-		math.Abs(r.LimitPrice) > maxPaperOrderPrice || r.LimitPrice == 0 ||
-		r.LimitPrice != math.Round(r.LimitPrice*100)/100 {
+		len(r.Legs) < 1 || len(r.Legs) > 4 || !validLimitPrice(r.LimitPrice) {
 		return ErrPaperOrderConfig
 	}
-	if len(r.Legs) == 1 && (r.LimitPrice < 0 || r.Legs[0].Ratio != 1) {
+	if len(r.Legs) == 1 && (r.LimitPrice.Sign() < 0 || r.Legs[0].Ratio != 1) {
 		return ErrPaperOrderConfig
 	}
 	seen := map[string]bool{}
@@ -120,7 +119,7 @@ func paperOrderPayload(r PaperOrderRequest) ([]byte, error) {
 	if err := ValidatePaperOrderRequest(r); err != nil {
 		return nil, err
 	}
-	w := paperWireRequest{ClientOrderID: r.ClientOrderID, Quantity: strconv.FormatInt(r.Quantity, 10), LimitPrice: strconv.FormatFloat(r.LimitPrice, 'f', 2, 64), Type: "limit", TimeInForce: "day"}
+	w := paperWireRequest{ClientOrderID: r.ClientOrderID, Quantity: strconv.FormatInt(r.Quantity, 10), LimitPrice: r.LimitPrice.Fixed(2), Type: "limit", TimeInForce: "day"}
 	if len(r.Legs) == 1 {
 		w.OrderClass = "simple"
 		w.Symbol, w.Side, w.Intent = r.Legs[0].Symbol, r.Legs[0].Side, r.Legs[0].PositionIntent
@@ -141,8 +140,8 @@ type PaperOrderObservation struct {
 	Status             string          `json:"status"`
 	Quantity           int64           `json:"quantity"`
 	FilledQuantity     int64           `json:"filled_quantity"`
-	LimitPrice         float64         `json:"limit_price"`
-	FilledAveragePrice *float64        `json:"filled_average_price,omitempty"`
+	LimitPrice         money.Decimal   `json:"limit_price"`
+	FilledAveragePrice *money.Decimal  `json:"filled_average_price,omitempty"`
 	Legs               []PaperOrderLeg `json:"legs"`
 }
 
@@ -415,13 +414,23 @@ func orderInteger(m map[string]json.RawMessage, name string) (int64, bool) {
 	v, err := strconv.ParseInt(s, 10, 64)
 	return v, err == nil
 }
-func orderPrice(m map[string]json.RawMessage, name string) (float64, bool) {
-	s := orderString(m, name)
-	if len(s) > 24 || !paperMoney.MatchString(s) {
-		return 0, false
+func validLimitPrice(p money.Decimal) bool {
+	if !p.Valid() || p.IsZero() || p.Abs().Cmp(money.Int(maxPaperOrderPrice)) > 0 {
+		return false
 	}
-	v, err := strconv.ParseFloat(s, 64)
-	return v, err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && math.Abs(v) <= maxPaperOrderPrice
+	cents, err := money.Parse(p.Fixed(2))
+	return err == nil && cents == p
+}
+func orderPrice(m map[string]json.RawMessage, name string) (money.Decimal, bool) {
+	s := string(m[name])
+	if strings.HasPrefix(s, "\"") {
+		s = orderString(m, name)
+	}
+	if len(s) > 24 || !paperMoney.MatchString(s) {
+		return money.Decimal{}, false
+	}
+	v, err := money.Parse(s)
+	return v, err == nil && v.Abs().Cmp(money.Int(maxPaperOrderPrice)) <= 0
 }
 
 func decodeOrderLeg(m map[string]json.RawMessage, ratio int64) PaperOrderLeg {
@@ -509,13 +518,13 @@ func validPaperObservation(o PaperOrderObservation) bool {
 	}
 	if o.FilledAveragePrice != nil {
 		p := *o.FilledAveragePrice
-		if math.IsNaN(p) || math.IsInf(p, 0) || math.Abs(p) > maxPaperOrderPrice {
+		if !p.Valid() || p.Abs().Cmp(money.Int(maxPaperOrderPrice)) > 0 {
 			return false
 		}
-		if len(o.Legs) > 1 && p > o.LimitPrice {
+		if len(o.Legs) > 1 && p.Cmp(o.LimitPrice) > 0 {
 			return false
 		}
-		if len(o.Legs) == 1 && (p <= 0 || (o.Legs[0].Side == "buy" && p > o.LimitPrice) || (o.Legs[0].Side == "sell" && p < o.LimitPrice)) {
+		if len(o.Legs) == 1 && (p.Sign() <= 0 || (o.Legs[0].Side == "buy" && p.Cmp(o.LimitPrice) > 0) || (o.Legs[0].Side == "sell" && p.Cmp(o.LimitPrice) < 0)) {
 			return false
 		}
 	}

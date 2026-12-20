@@ -4,10 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"path/filepath"
 	"strings"
 
+	"gelt/internal/money"
 	"gelt/pkg/shadow"
 )
 
@@ -71,19 +71,19 @@ func runShadowMetrics(args []string, stdout, stderr io.Writer) int {
 		observationSummary.RiskUnavailableCount, observationSummary.CircuitBreakerClearCount,
 		observationSummary.CircuitBreakerHaltedCount, observationSummary.CircuitBreakerUnavailableCount)
 	known := 0
-	var sum float64
+	var sum money.Decimal
 	for _, entry := range entries {
 		value := "N/A"
 		if entry.RecordedSlippageUSD != nil {
 			known++
-			sum += *entry.RecordedSlippageUSD
-			value = fmt.Sprintf("%g", *entry.RecordedSlippageUSD)
+			sum = sum.Add(*entry.RecordedSlippageUSD)
+			value = entry.RecordedSlippageUSD.String()
 		}
 		fmt.Fprintf(&out, "  id=%q status=%s recorded_simulated_slippage_usd=%s\n", entry.ID, entry.Status, value)
 	}
 	total := "N/A"
-	if known > 0 && known == len(entries) && !math.IsInf(sum, 0) && !math.IsNaN(sum) {
-		total = fmt.Sprintf("%g", sum)
+	if known > 0 && known == len(entries) && sum.Valid() {
+		total = sum.String()
 	}
 	fmt.Fprintf(&out, "Recorded simulated slippage row sum (USD): %s (%d/%d supported)\n", total, known, len(entries))
 	fmt.Fprintln(&out, "Observed marked-equity drawdown: N/A (no compatible marked equity and cashflow series in journal)")

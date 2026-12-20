@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
+	"strings"
+
+	"gelt/internal/money"
 )
 
 const RecordedReplayMaxEntries = 4096
@@ -26,12 +28,33 @@ var recordedStatusJournalFields = map[string]struct{}{
 }
 
 // RecordedStatusEntry preserves field presence for journal P&L and slippage,
-// which ShadowTrade float64 fields cannot distinguish from absent or null.
+// which ShadowTrade money.Decimal fields cannot distinguish from absent or null.
 // An OPEN zero may be an unmarked entry, so it is conservatively unknown.
 type RecordedStatusEntry struct {
 	ShadowTrade
-	RecordedPnLUSD      *float64 `json:"pnl_usd"`
-	RecordedSlippageUSD *float64 `json:"slippage_usd"`
+	RecordedPnLUSD      *money.Decimal `json:"pnl_usd"`
+	RecordedSlippageUSD *money.Decimal `json:"slippage_usd"`
+}
+
+// Only historical fill details may be null. Decode through pointers so
+// missing observations stay unknown without relaxing mandatory risk inputs.
+func (e *RecordedStatusEntry) UnmarshalJSON(data []byte) error {
+	type recorded RecordedStatusEntry
+	var row recorded
+	wire := struct {
+		*recorded
+		Entry  *money.Decimal `json:"entry_price"`
+		Peak   *money.Decimal `json:"peak_price"`
+		Exit   *money.Decimal `json:"exit_price"`
+		Market *money.Decimal `json:"market_price"`
+		Fill   *money.Decimal `json:"fill_price"`
+		Qty    *money.Decimal `json:"quantity"`
+	}{&row, &row.EntryPrice, &row.PeakPrice, &row.ExitPrice, &row.MarketPrice, &row.FillPrice, &row.Quantity}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*e = RecordedStatusEntry(row)
+	return nil
 }
 
 // LoadRecordedStatus uses the same atomic journal JSON replay reader as Load
@@ -84,6 +107,7 @@ func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
 		return nil, fmt.Errorf("parse shadow store: %w", err)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
 	start, err := decoder.Token()
 	if err != nil || start != json.Delim('[') {
 		return nil, fmt.Errorf("parse shadow store: journal must be a JSON array")
@@ -116,8 +140,9 @@ func replayRecordedStatusForReport(data []byte) ([]RecordedStatusEntry, error) {
 // behavior from turning ambiguous journal objects into apparently valid rows.
 func rejectDuplicateJournalJSONKeys(data []byte) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	var consume func() error
-	consume = func() error {
+	decoder.UseNumber()
+	var consume func(int) error
+	consume = func(depth int) error {
 		token, err := decoder.Token()
 		if err != nil {
 			return err
@@ -138,14 +163,19 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 				if !ok {
 					return fmt.Errorf("invalid JSON object key")
 				}
-				if _, allowed := recordedStatusJournalFields[key]; !allowed {
-					return fmt.Errorf("noncanonical shadow journal field")
+				if _, allowed := recordedStatusJournalFields[key]; depth == 1 && !allowed {
+					// Ignore extensions, but never let case aliases shadow known fields.
+					for field := range recordedStatusJournalFields {
+						if strings.EqualFold(key, field) {
+							return fmt.Errorf("noncanonical shadow journal field")
+						}
+					}
 				}
 				if _, exists := seen[key]; exists {
 					return fmt.Errorf("duplicate JSON object key")
 				}
 				seen[key] = struct{}{}
-				if err := consume(); err != nil {
+				if err := consume(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -155,7 +185,7 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 			}
 		case '[':
 			for decoder.More() {
-				if err := consume(); err != nil {
+				if err := consume(depth + 1); err != nil {
 					return err
 				}
 			}
@@ -168,7 +198,7 @@ func rejectDuplicateJournalJSONKeys(data []byte) error {
 		}
 		return nil
 	}
-	if err := consume(); err != nil {
+	if err := consume(0); err != nil {
 		return err
 	}
 	if _, err := decoder.Token(); err != io.EOF {
@@ -216,27 +246,30 @@ func validateRecordedStatus(entries []RecordedStatusEntry) ([]RecordedStatusEntr
 				e.RecordedSlippageUSD = nil
 			}
 		}
-		if e.RecordedPnLUSD != nil && *e.RecordedPnLUSD == 0 && (e.Status == "OPEN" || e.ExitPrice <= 0) {
+		if e.RecordedPnLUSD != nil {
+			e.PnLUSD = *e.RecordedPnLUSD
+		}
+		if e.RecordedPnLUSD != nil && e.RecordedPnLUSD.IsZero() && (e.Status == "OPEN" || e.ExitPrice.Sign() <= 0) {
 			e.RecordedPnLUSD = nil
 		}
 	}
 	return entries, nil
 }
 
-func finiteNonnegative(value float64) bool {
-	return value >= 0 && !math.IsInf(value, 0) && !math.IsNaN(value)
+func finiteNonnegative(value money.Decimal) bool {
+	return value.Valid() && value.Sign() >= 0
 }
 
 func hasRecordedSimulatedFill(e RecordedStatusEntry) bool {
-	for _, value := range []float64{e.Quantity, e.EntryPrice, e.MarketPrice, e.FillPrice} {
-		if !finiteNonnegative(value) || value == 0 {
+	for _, value := range []money.Decimal{e.Quantity, e.EntryPrice, e.MarketPrice, e.FillPrice} {
+		if !finiteNonnegative(value) || value.IsZero() {
 			return false
 		}
 	}
 	if e.EntryTime.IsZero() {
 		return false
 	}
-	if e.Status == "CLOSED" && (!finiteNonnegative(e.ExitPrice) || e.ExitPrice == 0 || e.ExitTime.IsZero() || e.ExitTime.Before(e.EntryTime)) {
+	if e.Status == "CLOSED" && (!finiteNonnegative(e.ExitPrice) || e.ExitPrice.Sign() == 0 || e.ExitTime.IsZero() || e.ExitTime.Before(e.EntryTime)) {
 		return false
 	}
 	return true

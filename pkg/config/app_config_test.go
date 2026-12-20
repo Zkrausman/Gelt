@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 func TestAppConfigLoadAndSave(t *testing.T) {
@@ -43,13 +45,13 @@ func TestAppConfigLoadAndSave(t *testing.T) {
 	}
 
 	// Test Save edit
-	loaded.TotalCapitalUSD = 500.00
+	loaded.TotalCapitalUSD = money.Int(500)
 	if err := SaveAppConfig(loaded); err != nil {
 		t.Fatalf("failed to save config edit: %v", err)
 	}
 
 	reloaded, _ := LoadAppConfig()
-	if reloaded.TotalCapitalUSD != 500.00 {
+	if reloaded.TotalCapitalUSD != money.Int(500) {
 		t.Errorf("expected 500.00 capital, got %.2f", reloaded.TotalCapitalUSD)
 	}
 }

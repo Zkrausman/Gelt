@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/data"
 	"gelt/pkg/strategies"
 )
@@ -29,7 +30,7 @@ func newCapitalReservationTestEngine(t *testing.T, store *Store, symbols []strin
 	catalog.Register(capitalReservationBuyStrategy{})
 	engine := NewEnsembleEngine(EnsembleConfig{
 		StrategyNames:    []string{"CapitalReservationBuy"},
-		TotalCapitalUSD:  100,
+		TotalCapitalUSD:  money.Int(100),
 		WatchSymbols:     symbols,
 		ScanIntervalMins: 1,
 		DurationMode:     "24h",
@@ -67,7 +68,7 @@ func TestEnsembleReservesCapitalBeforeAdditionalShadowEntries(t *testing.T) {
 			holds++
 		}
 	}
-	if buys != 1 || holds != 1 || len(trades) != 1 || result.TotalDeployed != 100 || alerts != 1 {
+	if buys != 1 || holds != 1 || len(trades) != 1 || result.TotalDeployed != money.Int(100) || alerts != 1 {
 		t.Fatalf("capacity denial did not prevent a second entry: signals=%+v trades=%+v deployed=%.2f alerts=%d", result.Signals, trades, result.TotalDeployed, alerts)
 	}
 	if result.CapitalReservationDegraded {
@@ -78,11 +79,11 @@ func TestEnsembleReservesCapitalBeforeAdditionalShadowEntries(t *testing.T) {
 func TestEnsembleHaltsWithoutMutationAfterRestartedIdentityDegradation(t *testing.T) {
 	path := t.TempDir() + "/journal.json"
 	store := NewStore(path, path+".cycles")
-	legacy := ShadowTrade{ID: " ", PlanName: "legacy", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}
+	legacy := ShadowTrade{ID: " ", PlanName: "legacy", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}
 	if err := store.save([]ShadowTrade{legacy}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.VerifyCapitalReservation(100); !errors.Is(err, ErrShadowIdentityDegraded) {
+	if err := store.VerifyCapitalReservation(money.Int(100)); !errors.Is(err, ErrShadowIdentityDegraded) {
 		t.Fatalf("initial verification error = %v, want identity degradation", err)
 	}
 
@@ -105,12 +106,12 @@ func TestEnsembleHaltsWithoutMutationAfterRestartedIdentityDegradation(t *testin
 func TestEnsembleFailsClosedBeforeJournalWorkForInvalidBudget(t *testing.T) {
 	path := t.TempDir() + "/journal.json"
 	store := NewStore(path, path+".cycles")
-	legacy := ShadowTrade{ID: " ", PlanName: "legacy", Symbol: "SPY", Status: "OPEN", AmountUSD: 10}
+	legacy := ShadowTrade{ID: " ", PlanName: "legacy", Symbol: "SPY", Status: "OPEN", AmountUSD: money.Int(10)}
 	if err := store.save([]ShadowTrade{legacy}); err != nil {
 		t.Fatal(err)
 	}
 	engine := newCapitalReservationTestEngine(t, store, []string{"SPY"})
-	engine.cfg.TotalCapitalUSD = 0
+	engine.cfg.TotalCapitalUSD = money.Int(0)
 	fetches, alerts := 0, 0
 	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { fetches++; return LiveIndicators{}, nil }
 	engine.sendTradeAlert = func(string, string, string, string, float64, float64, float64, float64) { alerts++ }

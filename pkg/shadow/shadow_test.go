@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
 )
 
 func TestShadowStore(t *testing.T) {
@@ -31,11 +33,11 @@ func TestShadowStore(t *testing.T) {
 		PlanName:   "RangeBoundDefensivePlan",
 		Symbol:     "SPY",
 		Side:       "buy",
-		EntryPrice: 450.0,
-		ExitPrice:  452.25,
-		Quantity:   0.022,
-		AmountUSD:  10.0,
-		PnLUSD:     0.05,
+		EntryPrice: money.Int(450),
+		ExitPrice:  money.MustParse("452.25"),
+		Quantity:   money.MustParse("0.022"),
+		AmountUSD:  money.Int(10),
+		PnLUSD:     money.MustParse("0.05"),
 		PnLPct:     0.5,
 		Status:     "CLOSED",
 		EntryTime:  time.Now().Add(-50 * time.Minute),
@@ -69,7 +71,7 @@ func TestShadowStore(t *testing.T) {
 	if perf[0].ProfitFactor != 0 {
 		t.Errorf("expected undefined all-win ProfitFactor to be suppressed as 0, got %.2f", perf[0].ProfitFactor)
 	}
-	if perf[0].AvgWin != 0.05 {
+	if perf[0].AvgWin != money.MustParse("0.05") {
 		t.Errorf("expected AvgWin 0.05, got %.2f", perf[0].AvgWin)
 	}
 
@@ -79,11 +81,11 @@ func TestShadowStore(t *testing.T) {
 		PlanName:   "RangeBoundDefensivePlan",
 		Symbol:     "QQQ",
 		Side:       "buy",
-		EntryPrice: 380.0,
-		ExitPrice:  375.0,
-		Quantity:   0.02,
-		AmountUSD:  7.60,
-		PnLUSD:     -0.10,
+		EntryPrice: money.Int(380),
+		ExitPrice:  money.Int(375),
+		Quantity:   money.MustParse("0.02"),
+		AmountUSD:  money.MustParse("7.60"),
+		PnLUSD:     money.MustParse("-0.10"),
 		PnLPct:     -1.3,
 		Status:     "CLOSED",
 		EntryTime:  time.Now().Add(-30 * time.Minute),
@@ -94,11 +96,11 @@ func TestShadowStore(t *testing.T) {
 		PlanName:   "RangeBoundDefensivePlan",
 		Symbol:     "AAPL",
 		Side:       "buy",
-		EntryPrice: 180.0,
-		ExitPrice:  185.0,
-		Quantity:   0.03,
-		AmountUSD:  5.40,
-		PnLUSD:     0.15,
+		EntryPrice: money.Int(180),
+		ExitPrice:  money.Int(185),
+		Quantity:   money.MustParse("0.03"),
+		AmountUSD:  money.MustParse("5.40"),
+		PnLUSD:     money.MustParse("0.15"),
 		PnLPct:     2.7,
 		Status:     "CLOSED",
 		EntryTime:  time.Now().Add(-10 * time.Minute),
@@ -130,16 +132,16 @@ func TestShadowStore(t *testing.T) {
 		t.Errorf("expected ProfitFactor 2.0, got %.2f", p.ProfitFactor)
 	}
 	// Avg win: 0.20 / 2 = 0.10
-	if p.AvgWin != 0.10 {
+	if p.AvgWin != money.MustParse("0.10") {
 		t.Errorf("expected AvgWin 0.10, got %.2f", p.AvgWin)
 	}
 	// Avg loss: 0.10 / 1 = 0.10
-	if p.AvgLoss != 0.10 {
+	if p.AvgLoss != money.MustParse("0.10") {
 		t.Errorf("expected AvgLoss 0.10, got %.2f", p.AvgLoss)
 	}
 	// Equity sequence: trade1 PnL +0.05 (cum=0.05, peak=0.05, dd=0), trade2 PnL -0.10 (cum=-0.05, peak=0.05, dd=0.10), trade3 PnL +0.15 (cum=0.10, peak=0.10, dd=0)
 	// Max drawdown = 0.10
-	if p.MaxDrawdown != 0.10 {
+	if p.MaxDrawdown != money.MustParse("0.10") {
 		t.Errorf("expected MaxDrawdown 0.10, got %.2f", p.MaxDrawdown)
 	}
 }
@@ -148,8 +150,8 @@ func TestUpdateTrades(t *testing.T) {
 	tmpFile := filepath.Join(t.TempDir(), "shadow_update_test.json")
 	store := NewStore(tmpFile, tmpFile+"_cycles.json")
 
-	trade1 := ShadowTrade{ID: "t1", PnLUSD: 0, Status: "OPEN"}
-	trade2 := ShadowTrade{ID: "t2", PnLUSD: 10, Status: "CLOSED"}
+	trade1 := ShadowTrade{ID: "t1", PnLUSD: money.Int(0), Status: "OPEN"}
+	trade2 := ShadowTrade{ID: "t2", PnLUSD: money.Int(10), Status: "CLOSED"}
 
 	err := store.addTrade(trade1)
 	if err != nil {
@@ -159,7 +161,7 @@ func TestUpdateTrades(t *testing.T) {
 
 	// Update t1
 	updatedTrade := trade1
-	updatedTrade.PnLUSD = 50.0
+	updatedTrade.PnLUSD = money.Int(50)
 
 	err = store.updateTrades([]ShadowTrade{updatedTrade})
 	if err != nil {
@@ -171,7 +173,7 @@ func TestUpdateTrades(t *testing.T) {
 		t.Fatalf("expected 2 trades, got %d", len(loaded))
 	}
 
-	if loaded[0].ID == "t1" && loaded[0].PnLUSD != 50.0 {
+	if loaded[0].ID == "t1" && loaded[0].PnLUSD != money.Int(50) {
 		t.Errorf("expected PnLUSD 50.0 for t1, got %v", loaded[0].PnLUSD)
 	}
 }
@@ -217,13 +219,13 @@ func TestSaveCycleResultGuarded(t *testing.T) {
 	res := EnsembleResult{
 		CycleNumber:   1,
 		EvalTime:      time.Now(),
-		TotalDeployed: 1000.0,
+		TotalDeployed: money.Int(1000),
 		Signals: []EnsembleSignal{
 			{Symbol: "BTC", Signal: "BUY", Score: 85.0},
 		},
 	}
 
-	if err := store.SaveCycleResultGuarded(1000, res); err != nil {
+	if err := store.SaveCycleResultGuarded(money.Int(1000), res); err != nil {
 		t.Fatalf("SaveCycleResultGuarded failed: %v", err)
 	}
 
@@ -249,14 +251,14 @@ func TestShadowTradeNewFields(t *testing.T) {
 		Symbol:       "BTC",
 		AssetClass:   "CRYPTO",
 		Side:         "buy",
-		EntryPrice:   65097.5,
-		PeakPrice:    65097.5,
-		MarketPrice:  65000.0,
-		FillPrice:    65097.5,
-		Quantity:     0.015,
-		AmountUSD:    976.46,
-		SlippagePct:  0.0015,
-		SlippageUSD:  1.46,
+		EntryPrice:   money.MustParse("65097.5"),
+		PeakPrice:    money.MustParse("65097.5"),
+		MarketPrice:  money.Int(65000),
+		FillPrice:    money.MustParse("65097.5"),
+		Quantity:     money.MustParse("0.015"),
+		AmountUSD:    money.MustParse("976.46"),
+		SlippagePct:  money.MustParse("0.0015"),
+		SlippageUSD:  money.MustParse("1.46"),
 		Status:       "OPEN",
 		IntradayOnly: false,
 		SignalTime:   time.Now().Add(-10 * time.Minute),
@@ -267,11 +269,11 @@ func TestShadowTradeNewFields(t *testing.T) {
 		t.Errorf("expected CRYPTO asset class, got %s", trade.AssetClass)
 	}
 
-	if trade.SlippagePct != 0.0015 {
+	if trade.SlippagePct != money.MustParse("0.0015") {
 		t.Errorf("expected 0.0015 slippage pct, got %v", trade.SlippagePct)
 	}
 
-	if trade.MarketPrice != 65000.0 {
+	if trade.MarketPrice != money.Int(65000) {
 		t.Errorf("expected 65000 market price, got %v", trade.MarketPrice)
 	}
 }
