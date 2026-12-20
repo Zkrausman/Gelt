@@ -89,8 +89,11 @@ async function fetchShadow() {
                 if (elWr && plan.win_rate !== undefined) elWr.textContent = plan.win_rate.toFixed(1) + '%';
 
                 const elPnl = document.getElementById('shadow-pnl');
-                if (elPnl && plan.total_pnl_usd !== undefined) {
-                    elPnl.textContent = plan.total_pnl_usd >= 0 ? '+$' + plan.total_pnl_usd.toFixed(2) : '-$' + Math.abs(plan.total_pnl_usd).toFixed(2);
+                if (elPnl) {
+                    const pnl = plan.total_pnl_usd;
+                    elPnl.textContent = Number.isFinite(pnl)
+                        ? (pnl >= 0 ? '+$' : '-$') + Math.abs(pnl).toFixed(2)
+                        : '--';
                 }
         }
     } catch (e) { console.error('Error fetching shadow:', e); }
