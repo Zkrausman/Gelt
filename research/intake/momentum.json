@@ -1,9 +1,9 @@
 {
   "packet": {
     "strategy_id": "btc.research.momentum",
-    "revision": 1,
+    "revision": 2,
     "source_url": "https://news.yale.edu/2018/08/06/assessing-cryptocurrency-yale-economist-aleh-tsyvinski",
-    "pinpoint": "Aleh Tsyvinski, Yale News interview (2018-08-06), momentum effect answer, Bitcoin gain strictly above 20% over the previous week. Hourly checks and exit on trigger loss are local choices.",
+    "pinpoint": "Liu and Tsyvinski, Risks and Returns of Cryptocurrency (2018), https://www.nber.org/papers/w24877 section 4.1, Tables 14-15, weekly momentum. Tsyvinski's Yale News interview (2018-08-06), momentum answer, supplies the strict previous-week gain above 20%. Hourly checks and exit on trigger loss are local choices.",
     "hypothesis": "After a trailing week gain above 20%, mean next-hour BTC/USD return is positive.",
     "invalidation": "Reject if mean next-hour simple return across qualifying completed hours in a frozen holdout is nonpositive.",
     "expires_at": "2030-01-01T00:00:00Z",

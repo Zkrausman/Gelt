@@ -1,10 +1,10 @@
 {
   "packet": {
-    "strategy_id": "btc.research.reversal",
+    "strategy_id": "btc.research.roc",
     "revision": 1,
-    "source_url": "https://www.mdpi.com/1911-8074/19/9/692",
-    "pinpoint": "Wu and Pinsky (2026), JRFM 19(9), 692, sections 3 and 4.1, Eq. (5), reversal long leg after a negative 12-hour same-session return. Local variant uses rolling hours and cash instead of shorts.",
-    "hypothesis": "After a negative trailing 12-hour return, mean next-hour BTC/USD return is positive.",
+    "source_url": "https://doi.org/10.1016/j.frl.2019.08.011",
+    "pinpoint": "Gerritsen et al., The profitability of technical trading rules in the Bitcoin market (2020), Appendix A.4, ROC = B_t - B_(t-9), and section 2.3, Strategy 2. Long only for positive ROC, otherwise out. Local hourly checks preserve the nine-day price lag.",
+    "hypothesis": "After a positive nine-day price change, mean next-hour BTC/USD return is positive.",
     "invalidation": "Reject if mean next-hour simple return across qualifying completed hours in a frozen holdout is nonpositive.",
     "expires_at": "2030-01-01T00:00:00Z",
     "rights": "synthetic-only",
@@ -16,7 +16,7 @@
     "session": "24x7",
     "feature": {
       "name": "close_return",
-      "lookback_bars": 12
+      "lookback_bars": 216
     },
     "entry": {
       "asset_class": "CRYPTO",
@@ -26,7 +26,7 @@
       "conditions": [
         {
           "feature_key": "close_return",
-          "operator": "<",
+          "operator": ">",
           "threshold": 0
         }
       ]
@@ -39,11 +39,11 @@
       "conditions": [
         {
           "feature_key": "close_return",
-          "operator": ">=",
+          "operator": "<=",
           "threshold": 0
         }
       ]
     }
   },
-  "source_note": "Research adaptation: rolling trailing 12 hours instead of prior matching day/night session. Recheck hourly and exit to cash on zero or positive returns. No short leg. Researcher choices include venue, clock, expiry and next-hour test. Synthetic only."
+  "source_note": "Ten daily observations include both endpoints, nine 24-hour intervals apart. For positive closes, close_return has the same sign as the paper's price difference. Hourly checks, cash without interest, venue, clock, expiry and next-hour test are researcher choices. Synthetic only."
 }

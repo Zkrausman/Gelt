@@ -38,8 +38,8 @@ func TestResearchIntake(t *testing.T) {
 		trigger float64
 		digest  string
 	}{
-		{"momentum", 168, 121, "a337d540fa36a182a94b762a107cf0d5d24e550703d0ca32a9f10f4989c07ab1"},
-		{"reversal", 12, 99, "4a0c0368e13956624a454b0e5a4bae2ad1f50571c8b3c2e89c8371a3db6cb6a6"},
+		{"momentum", 168, 121, "17f581cb41c8cdd3b5c2ab070d016794d8399bd0376e4bae658e4e70a63d4b1c"},
+		{"roc", 9 * 24, 101, "bfbc79d24683abc8e909294836afbcaed766860ecd4997d1880e2f9b33ec2863"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, err := os.ReadFile("../../research/intake/" + tc.name + ".json")
@@ -103,7 +103,7 @@ func TestResearchIntakeErrors(t *testing.T) {
 		{`"close_return"`, `"unregistered"`, "packet.feature.name: invalid"},
 		{`"threshold": 0.2`, `"threshold": 1e999`, "packet.entry.conditions[0].threshold: non-finite"},
 		{`"threshold": 0.2`, `"threshold": NaN`, "packet.entry.conditions[0].threshold: non-finite"},
-		{`"revision": 1`, `"revision": true`, "packet.revision: invalid"},
+		{`"revision": 2`, `"revision": true`, "packet.revision: invalid"},
 		{`"packet":`, `"Packet": {}, "packet":`, "packet: duplicate"},
 	} {
 		emitResearch(t, bytes.Replace(raw, []byte(tc.old), []byte(tc.newValue), 1), tc.diagnostic)
