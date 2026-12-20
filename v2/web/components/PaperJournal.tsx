@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import styles from './PaperJournal.module.css';
 import {
-  M18_CONTROL_MAX_BYTES, M31_DESK_MAX_BYTES, OptionsDeskError,
+  LIFECYCLE_MAX_BYTES, parseLifecycle, M18_CONTROL_MAX_BYTES, M31_DESK_MAX_BYTES, OptionsDeskError,
   parseM18PaperControl, parseM31ObservationJournal, readOptionsDeskFile,
   type M18PaperControlView, type M31Observation,
 } from '../lib/options-desk';
@@ -21,7 +21,7 @@ function LocalFile({ id, label, accept, maximum, onLoad, loaded, onClear }: {
     try { await onLoad(file); }
     catch (reason) {
       onClear();
-      setError(reason instanceof OptionsDeskError && reason.code === 'too_large' ? 'File exceeds the local size limit.' : 'File is not a valid M18 journal JSON document.');
+      setError(reason instanceof OptionsDeskError && reason.code === 'too_large' ? 'File exceeds the local size limit.' : 'File is not a valid journal JSON document.');
     }
   };
   return <div className={styles.fileControl}>
@@ -40,6 +40,7 @@ function StateValue({ label, value }: { label: string; value: string | boolean |
 }
 
 export default function PaperJournal() {
+  const [lifecycle, setLifecycle] = useState<ReturnType<typeof parseLifecycle> | null>(null);
   const [control, setControl] = useState<M18PaperControlView | null>(null);
   const [observations, setObservations] = useState<M31Observation[] | null>(null);
   return <main className={styles.page}>
@@ -92,6 +93,27 @@ export default function PaperJournal() {
           </li>)}
         </ol>}
       </> : <p className={styles.empty}>No observation journal loaded.</p>}
+    </section>
+    <section className={styles.panel} aria-labelledby="strategy-title">
+      <div className={styles.sectionHeading}><div><p className={styles.eyebrow}>SYNTHETIC · OFFLINE</p><h2 id="strategy-title">Strategy lifecycle</h2></div></div>
+      <p className={styles.intro}>Historical, unverified Gelt export. Current collection is unknown. Pause is unavailable in this viewer.</p>
+      <LocalFile id="strategy-file" label="Choose lifecycle export" accept="application/json,.json" maximum={LIFECYCLE_MAX_BYTES} loaded={lifecycle !== null}
+        onLoad={async file => setLifecycle(parseLifecycle(await readOptionsDeskFile(file, LIFECYCLE_MAX_BYTES)))} onClear={() => setLifecycle(null)} />
+      {lifecycle ? <>
+        <p className={styles.loadedNotice}>{lifecycle.stopped ? 'Global Stop recorded · all new intents blocked' : 'Global Stop not recorded in this snapshot'}</p>
+        <ol className={styles.observationList}>{lifecycle.rows.map(row => <li key={row.id}>
+          <div className={styles.observationTop}>{row.id} · revision {row.revision}<span>Generation {row.generation}</span></div>
+          <dl className={styles.observationStates}>
+            <StateValue label="Stage" value={row.stage} />
+            <StateValue label="Manual pause" value={row.manual} />
+            <StateValue label="Last transition" value={row.reason} />
+            <StateValue label="Last qualified sample" value={`${row.sample} · ${row.status}`} />
+            <StateValue label="Virtual" value={row.virtual} />
+            <StateValue label="Synthetic Paper" value={row.paper} />
+            <StateValue label="Hosted" value="Unknown" />
+          </dl>
+        </li>)}</ol>
+      </> : <p className={styles.empty}>No lifecycle export loaded.</p>}
     </section>
     <footer className={styles.footer}>Trading disabled · local files only · no execution controls</footer>
   </main>;

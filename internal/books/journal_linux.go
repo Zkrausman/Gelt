@@ -112,6 +112,10 @@ func (j Journal) save(s *State) error {
 	if err = os.Rename(f.Name(), filepath.Join(j.Dir, file)); err != nil {
 		return err
 	}
+	return j.syncDir()
+}
+
+func (j Journal) syncDir() error {
 	d, err := os.Open(j.Dir)
 	if err != nil {
 		return err
@@ -126,10 +130,12 @@ func (j Journal) Read() (State, error) {
 }
 
 func (j Journal) Stop() error { return j.update(func(s *State) error { s.Stopped = true; return nil }) }
+
+// Pause is only for static, pre-allocation fixtures.
 func (j Journal) Pause(strategy string, paused bool) error {
 	return j.update(func(s *State) error {
 		b := s.Books[strategy]
-		if b == nil {
+		if b == nil || b.Allocation != nil {
 			return ErrHold
 		}
 		b.Paused = paused

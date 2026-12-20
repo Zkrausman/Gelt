@@ -1,0 +1,1 @@
+{"schema":"gelt.synthetic.lifecycle.v1","global_stop":false,"strategies":[{"strategy_id":"btc.momentum","revision":2,"stage":"paper-allocated","generation":4,"manual_pause":true,"reason":"manual pause","last_qualified_sample":"2026-01-03T00:00:00Z","sample_status":"stale","virtual":{"net_micro_usd":198000,"drawdown_micro_usd":0},"synthetic_paper":null,"hosted":null}]}
