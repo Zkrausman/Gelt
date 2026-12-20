@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,40 @@ class Guard(unittest.TestCase):
         self.verify({"x_test.go": 'package demo\nimport "testing"\nfunc TestX(t *testing.T) { t.\nLog("reason") }'})
         self.verify({"x_test.go": 'package demo\nimport "testing"\nfunc TestX(t *testing.T) { t.\nSkipNow() }'}, "skip")
         self.verify({"go.mod": MOD + "require (\n example.org/new v1.0.0 // indirect\n)\n"}, "require")
+
+    def test_guide_references(self):
+        self.verify({"AGENTS.md": "[guide](docs/g.md#intro) `python3 scripts/check.py`",
+                     "docs/g.md": "# Intro", "scripts/check.py": "",
+                     "pkg/AGENTS.md": "[root](../AGENTS.md) `docs/g.md`"})
+        self.verify({"scripts/check.py": None}, "dead-path")
+        self.verify({"scripts/check.py": "", "docs/g.md": None}, "dead-path")
+        self.verify({"docs/g.md": "", "pkg/AGENTS.md": "`./missing.sh run`"}, "dead-path")
+        self.verify({"pkg/AGENTS.md": "typo fixed", "AGENTS.md": "x\n" * 150})
+        self.verify({"AGENTS.md": "x\n" * 151}, "guide-size")
+        self.verify({"AGENTS.md": "é" * 4097}, "guide-size")
+
+    def test_broker_freshness(self):
+        path = "pkg/broker/AGENTS.md"
+        today = datetime.now(timezone.utc).date()
+        self.verify({path: f"last_verified: {today - timedelta(days=90)}"})
+        self.commit({path: f"last_verified: {today - timedelta(days=91)}"})
+        self.verify({"note": "unrelated edit"}, "freshness")
+        self.verify({path: "last_verified: 2026-02-30"}, "freshness")
+        self.verify({path: "missing date"}, "freshness")
+        self.verify({path: None}, "freshness")
+
+    def test_broker_body(self):
+        path = "pkg/broker/client.go"
+        branch = "func call() error {\nif resp.StatusCode < 200 || resp.StatusCode >= 300 {\n"
+        end = "return statusError(resp.StatusCode)\n}\nreturn nil\n}"
+        self.verify({path: branch + "capture(resp.Body)\n" + end})
+        self.verify({path: branch + end}, "http-raw-error")
+        self.verify({path: branch + end + "\n// unrelated change"})
+        self.verify({path: branch + "return record(resp)\n}\nreturn nil\n}"})
+        self.verify({path: branch + "io.Copy(io.Discard, resp.Body)\n" + end}, "http-raw-error")
+        self.verify({path: "if resp.StatusCode == 200 { io.Copy(io.Discard, resp.Body) }"})
+        self.verify({path: "if r.StatusCode != http.StatusOK { return err }"}, "http-raw-error")
+        self.verify({path: "data, err := io.ReadAll(r.Body)\nif r.StatusCode != http.StatusOK { return save(data) }"})
 
     def test_scoped_marker(self):
         path = "a_test.go"

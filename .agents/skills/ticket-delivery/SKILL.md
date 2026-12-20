@@ -21,6 +21,7 @@ description: One-pass delivery for every Gelt ticket, including local changes, J
    findings, safety conflicts, scope drift or failed verification.
 5. Verify the final source and record base, head, tree, review outcome,
    checks and mergeability in the PR. Require exact-source hosted CI.
+   If a repo rule changed your implementation, include `Applied [rule-id]: file:symbol` in the PR body (omit if none).
    Recheck these identities and mergeability immediately before authorized
    merge. On drift, stop and report the changed evidence. Never carry a
    verdict to unrelated changes or automatically restart review.
