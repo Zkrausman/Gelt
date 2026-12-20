@@ -105,8 +105,15 @@ func main() {
 	packet, err := os.ReadFile("pkg/rules/testdata/btc-native.json")
 	allocate := len(os.Args) == 2 && os.Args[1] == "--allocation"
 	lifecycle := len(os.Args) == 2 && os.Args[1] == "--lifecycle"
+	if err == nil && len(os.Args) == 2 && os.Args[1] == "--smoke" {
+		if err := smoke(packet, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err != nil || len(os.Args) != 1 && !allocate && !lifecycle {
-		fmt.Fprintln(os.Stderr, "run gelt-books-fixture from checkout root [--allocation|--lifecycle]")
+		fmt.Fprintln(os.Stderr, "run gelt-books-fixture from checkout root [--allocation|--lifecycle|--smoke]")
 		os.Exit(2)
 	}
 	dir, err := os.MkdirTemp("", "synthetic-books-*")
