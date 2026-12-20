@@ -1,0 +1,49 @@
+{
+  "packet": {
+    "strategy_id": "btc.research.reversal",
+    "revision": 1,
+    "source_url": "https://www.mdpi.com/1911-8074/19/9/692",
+    "pinpoint": "Wu and Pinsky (2026), JRFM 19(9), 692, sections 3 and 4.1, Eq. (5), reversal long leg after a negative 12-hour same-session return. Local variant uses rolling hours and cash instead of shorts.",
+    "hypothesis": "After a negative trailing 12-hour return, mean next-hour BTC/USD return is positive.",
+    "invalidation": "Reject if mean next-hour simple return across qualifying completed hours in a frozen holdout is nonpositive.",
+    "expires_at": "2030-01-01T00:00:00Z",
+    "rights": "synthetic-only",
+    "completed_bar": true,
+    "known_at": "observed_at_or_before_decision",
+    "venue": "alpaca",
+    "symbol": "BTC/USD",
+    "cadence": "1h",
+    "session": "24x7",
+    "feature": {
+      "name": "close_return",
+      "lookback_bars": 12
+    },
+    "entry": {
+      "asset_class": "CRYPTO",
+      "intraday_only": false,
+      "signal": "BUY",
+      "logical_op": "AND",
+      "conditions": [
+        {
+          "feature_key": "close_return",
+          "operator": "<",
+          "threshold": 0
+        }
+      ]
+    },
+    "exit": {
+      "asset_class": "CRYPTO",
+      "intraday_only": false,
+      "signal": "SELL",
+      "logical_op": "OR",
+      "conditions": [
+        {
+          "feature_key": "close_return",
+          "operator": ">=",
+          "threshold": 0
+        }
+      ]
+    }
+  },
+  "source_note": "Research adaptation: rolling trailing 12 hours instead of prior matching day/night session. Recheck hourly and exit to cash on zero or positive returns. No short leg. Researcher choices include venue, clock, expiry and next-hour test. Synthetic only."
+}

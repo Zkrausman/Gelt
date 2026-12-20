@@ -1,0 +1,49 @@
+{
+  "packet": {
+    "strategy_id": "btc.research.momentum",
+    "revision": 1,
+    "source_url": "https://news.yale.edu/2018/08/06/assessing-cryptocurrency-yale-economist-aleh-tsyvinski",
+    "pinpoint": "Aleh Tsyvinski, Yale News interview (2018-08-06), momentum effect answer, Bitcoin gain strictly above 20% over the previous week. Hourly checks and exit on trigger loss are local choices.",
+    "hypothesis": "After a trailing week gain above 20%, mean next-hour BTC/USD return is positive.",
+    "invalidation": "Reject if mean next-hour simple return across qualifying completed hours in a frozen holdout is nonpositive.",
+    "expires_at": "2030-01-01T00:00:00Z",
+    "rights": "synthetic-only",
+    "completed_bar": true,
+    "known_at": "observed_at_or_before_decision",
+    "venue": "alpaca",
+    "symbol": "BTC/USD",
+    "cadence": "1h",
+    "session": "24x7",
+    "feature": {
+      "name": "close_return",
+      "lookback_bars": 168
+    },
+    "entry": {
+      "asset_class": "CRYPTO",
+      "intraday_only": false,
+      "signal": "BUY",
+      "logical_op": "AND",
+      "conditions": [
+        {
+          "feature_key": "close_return",
+          "operator": ">",
+          "threshold": 0.2
+        }
+      ]
+    },
+    "exit": {
+      "asset_class": "CRYPTO",
+      "intraday_only": false,
+      "signal": "SELL",
+      "logical_op": "OR",
+      "conditions": [
+        {
+          "feature_key": "close_return",
+          "operator": "<=",
+          "threshold": 0.2
+        }
+      ]
+    }
+  },
+  "source_note": "Research adaptation: one week = 168 hourly bars. Recheck hourly and exit when the trigger clears. Researcher choices include venue, clock, expiry and next-hour test. Synthetic only."
+}
