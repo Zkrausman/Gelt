@@ -106,7 +106,7 @@ func main() {
 	allocate := len(os.Args) == 2 && os.Args[1] == "--allocation"
 	lifecycle := len(os.Args) == 2 && os.Args[1] == "--lifecycle"
 	if err == nil && len(os.Args) == 2 && os.Args[1] == "--smoke" {
-		if err := smoke(packet, os.Stdout); err != nil {
+		if err := smoke(packet, os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

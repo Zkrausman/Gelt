@@ -14,10 +14,14 @@ import (
 
 func TestSmoke(t *testing.T) {
 	data := packet(t)
-	var first, second bytes.Buffer
-	check(t, smoke(data, &first))
+	var first, second, diagnostics bytes.Buffer
+	check(t, smoke(data, &first, &diagnostics))
 	extra := bytes.Replace(data, []byte(`"packet":`), []byte(`"telemetry":{"label":"optional"},"packet":`), 1)
-	check(t, smoke(extra, &second))
+	diagnostics.Reset()
+	check(t, smoke(extra, &second, &diagnostics))
+	if diagnostics.String() != "synthetic fixture: accepted plan metadata, tape comment and packet envelope annotations (count=1)\n" {
+		t.Fatal("expected one sanitized metadata diagnostic")
+	}
 	var r smokeReceipt
 	check(t, json.Unmarshal(first.Bytes(), &r))
 	raw, err := json.Marshal(r.Qualification)

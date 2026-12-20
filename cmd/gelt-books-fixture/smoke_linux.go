@@ -30,7 +30,7 @@ type smokeReceipt struct {
 	CapUSD, CommittedUSD, OwnerFloorBTC                   money.Decimal
 }
 
-func smoke(packet []byte, out io.Writer) error {
+func smoke(packet []byte, out, diagnostics io.Writer) error {
 	first, err := replay(packet)
 	if err != nil {
 		return err
@@ -41,6 +41,15 @@ func smoke(packet []byte, out io.Writer) error {
 	}
 	if !bytes.Equal(first, second) {
 		return fmt.Errorf("replay drift: %w", books.ErrHold)
+	}
+	// Report accepted annotations once, without echoing caller-controlled text.
+	var envelope map[string]json.RawMessage
+	if err = json.Unmarshal(packet, &envelope); err != nil {
+		return err
+	}
+	delete(envelope, "packet")
+	if _, err = fmt.Fprintf(diagnostics, "synthetic fixture: accepted plan metadata, tape comment and packet envelope annotations (count=%d)\n", len(envelope)); err != nil {
+		return err
 	}
 	_, err = out.Write(append(first, '\n'))
 	return err
