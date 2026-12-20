@@ -27,9 +27,9 @@ func (m Metrics) breach(p Policy) string {
 		return "drawdown"
 	case m.MaxSlipBP > p.MaxSlippageBP:
 		return "slippage"
-	case m.Trips >= p.MinTrips && m.Net*10000 < (p.ReferenceReturnBP-p.MaxDriftBP)*p.Capital:
+	case m.Trips >= p.MinTrips && m.ClosedNet*10000 < (p.ReferenceReturnBP-p.MaxDriftBP)*p.Capital:
 		return "drift"
-	case m.Trips >= p.MinTrips && m.Net*10000 < p.MinReturnBP*p.Capital:
+	case m.Trips >= p.MinTrips && m.ClosedNet*10000 < p.MinReturnBP*p.Capital:
 		return "after-cost return"
 	}
 	return ""

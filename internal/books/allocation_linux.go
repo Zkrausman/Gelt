@@ -87,7 +87,7 @@ func (a *Allocation) admit(at time.Time, side string) bool {
 		return true
 	}
 	last := a.QualifiedAt
-	if a.Paper.Trips > 0 {
+	if a.Paper.Trips >= a.Policy.MinTrips {
 		last = a.Paper.LastClosed
 	}
 	return !a.Paper.Incomplete && a.Reserved >= Ticket && !last.IsZero() && !at.Before(last) && at.Sub(last) <= a.Policy.MaxAge
