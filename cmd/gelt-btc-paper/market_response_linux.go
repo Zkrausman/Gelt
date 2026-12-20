@@ -38,6 +38,10 @@ func (m marketTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodPost || req.URL.String() != marketRoute || req.Host != req.URL.Host || req.Context().Err() != nil || m.grant() != nil {
 		return nil, errBeforePost
 	}
+	return m.record(req)
+}
+
+func (m marketTransport) record(req *http.Request) (*http.Response, error) {
 	o := m.out
 	o.Phase = "no_response"
 	res, err := m.api.rt.RoundTrip(req)
@@ -51,7 +55,7 @@ func (m marketTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if id := res.Header.Get("X-Request-ID"); requestToken.MatchString(id) && m.safe(id) {
 		o.RequestID = id
 	}
-	if err != nil || res.Body == nil || res.StatusCode == http.StatusOK {
+	if err != nil || res.Body == nil || res.StatusCode == http.StatusOK || res.StatusCode == http.StatusNoContent {
 		return res, err
 	}
 	o.Phase = "http_error"

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"gelt/internal/brk150/sampling"
 	"gelt/pkg/broker"
 	"golang.org/x/sys/unix"
 )
@@ -153,11 +154,7 @@ func (s *session) start(issued instant) bool {
 		return false
 	}
 	s.begin, s.previous, s.heartbeat = t, t, t.boot
-	slot := t.wall.Truncate(period)
-	next := slot.Add(lag)
-	if t.wall.Sub(slot) > 90*time.Second {
-		next = next.Add(period)
-	}
+	next := sampling.First(t.wall)
 	s.v = view{State: "running", Now: t.wall, Start: t.wall, End: t.wall.Add(day), Next: next}
 	return true
 }
@@ -186,7 +183,7 @@ func (s *session) poll() {
 
 	t := s.updateLocked()
 	s.heartbeat = t.boot
-	if s.v.State != "running" || s.v.Busy || s.v.Next.IsZero() || t.wall.Before(s.v.Next) {
+	if s.v.State != "running" || !sampling.Due(t.wall, s.v.Next, s.v.Busy) {
 		s.mu.Unlock()
 		return
 	}
@@ -246,25 +243,8 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 		guard := broker.CryptoShadowGuard{Now: func() time.Time { return checkedNow().wall }, Check: gate}
 		w, err := s.read(ctx, guard, symbol)
 		now := checkedNow()
-		switch {
-		case timedOut(now) || errors.Is(err, context.DeadlineExceeded):
-			return "timeout"
-		case now.wall.Sub(slot) > ageLimit:
-			return "late"
-		case err != nil || !sent:
-			return "unavailable"
-		case len(w.Bars) == 0:
-			return "missing"
-		case len(w.Bars) != 1 || len(w.Receipts) != 1 || w.Pair != symbol || !w.ValidTiming() ||
-			w.Started.Before(previous) || w.Started.Before(slot.Add(lag)) || w.AsOf.After(now.wall):
-			return "invalid"
-		}
-		bar := w.Bars[0]
-		if bar.Page != 1 || !bar.ValidOHLCV() || bar.Start.After(slot.Add(-period)) {
-			return "invalid"
-		}
-		if bar.Start.Before(slot.Add(-period)) {
-			return "stale"
+		if reason := sampling.Validate(w, err, sent, timedOut(now), now.wall, previous, slot, symbol); reason != "" {
+			return reason
 		}
 		previous = w.AsOf
 		*out = price{w.Bars[0].Close.String(), w.Receipts[0]}

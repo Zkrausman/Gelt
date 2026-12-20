@@ -107,3 +107,7 @@ func (j Journal) save(l ledger) error {
 func client(account, slot string) string {
 	return fmt.Sprintf("btc-%.20x", sha256.Sum256([]byte("BRK150\x00"+account+"\x00"+slot)))
 }
+
+// ClientID lets the paper adapter persist the same intent before reserving.
+// Knowing the ID never grants submission authority.
+func (j Journal) ClientID(slot string) string { return client(j.Account, slot) }
