@@ -96,6 +96,13 @@ class Guard(unittest.TestCase):
         self.verify({path: "if r.StatusCode != http.StatusOK { return err }"}, "http-raw-error")
         self.verify({path: "data, err := io.ReadAll(r.Body)\nif r.StatusCode != http.StatusOK { return save(data) }"})
 
+    def test_paper_body(self):
+        path = "cmd/gelt-btc-paper/new.go"
+        branch = "if resp.StatusCode >= 300 { return err }"
+        self.verify({path: branch}, "http-raw-error")
+        self.verify({path: branch + "\n// unrelated change"})
+        self.verify({path: "data, err := io.ReadAll(resp.Body)\n" + branch})
+
     def test_scoped_marker(self):
         path = "a_test.go"
         marker = json.dumps(["delete", path, self.git("rev-parse", "HEAD:"+path), "0"*40, ""])
