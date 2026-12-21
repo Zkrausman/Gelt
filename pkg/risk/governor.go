@@ -161,13 +161,17 @@ func (g *Governor) evaluate(now time.Time, s GovernorSnapshot, q *SpotProposal) 
 	defer g.mu.Unlock()
 	p := g.policy
 	e, reason := p.inspect(now, s)
-	if reason != "" {
-		return deny(reason)
-	}
 	if s.Bar < g.lastBar || s.AsOf.Before(g.lastTime) || (s.Bar > g.lastBar && s.AsOf.Equal(g.lastTime)) {
 		return deny("OUT_OF_ORDER_SNAPSHOT")
 	}
-	g.lastBar, g.lastTime = s.Bar, s.AsOf
+	// A newer observation supersedes old inventory even when its balances
+	// fail validation. Never advance the watermark on a future timestamp.
+	if !s.AsOf.IsZero() && !s.AsOf.After(now) {
+		g.lastBar, g.lastTime = s.Bar, s.AsOf
+	}
+	if reason != "" {
+		return deny(reason)
+	}
 	var loss []string
 	if exceedsLoss(s.DayOpenEquity, s.Equity, p.MaxDailyLossBPS) {
 		loss = append(loss, "DAILY_LOSS")

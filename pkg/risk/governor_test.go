@@ -170,3 +170,18 @@ func TestGovernorInvalidInputs(t *testing.T) {
 		checkGovernor(t, g.PreTrade(s.AsOf, s, q), Block, d("0"), "INVALID_PROPOSAL")
 	}
 }
+
+func TestGovernorRejectsOlderInventoryAfterFloorViolation(t *testing.T) {
+	p, prior := governorFixture()
+	g := testGovernor(t, p)
+	d := money.MustParse
+	checkGovernor(t, g.PostClose(prior.AsOf, prior), Allow, d("0"), "")
+	_, latest := governorFixture()
+	latest.Bar++
+	latest.AsOf = prior.AsOf.Add(time.Minute)
+	latest.Positions["BTC/USD"] = SpotMark{d("0.0002"), d("3")}
+	latest.Cash = d("0.8994")
+	checkGovernor(t, g.PostClose(latest.AsOf, latest), Block, d("0"), "OWNER_BTC_FLOOR_PROTECTED")
+	sale := SpotProposal{"BTC/USD", "SELL", d("0.05")}
+	checkGovernor(t, g.PreTrade(latest.AsOf, prior, sale), Block, d("0"), "OUT_OF_ORDER_SNAPSHOT")
+}
