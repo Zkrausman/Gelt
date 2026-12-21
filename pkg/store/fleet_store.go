@@ -154,6 +154,18 @@ func (s *FleetStore) ApplyBarStep(ctx context.Context, step BarStep) error {
 				return ErrConflict
 			}
 		}
+		bookRow := []any{v.StrategyID, v.Mode, v.Cash, v.Qty, v.Basis, v.RealizedPnL, v.Fees, v.Equity, v.PeakEquity, v.Drawdown, ts, v.Freshness}
+		if err = books.normalizeRow(bookRow); err != nil {
+			return err
+		}
+		if step.Initial != nil {
+			if _, err = money.Parse(step.Initial.String()); err != nil {
+				return err
+			}
+			if v.Cash.Add(v.Basis) != step.Initial.Add(v.RealizedPnL) {
+				return errors.New("fleet conservation failure")
+			}
+		}
 		var last sql.NullString
 		err = tx.QueryRowContext(ctx, "SELECT last_bar_ts FROM virtual_books WHERE strategy_id=?", v.StrategyID).Scan(&last)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -176,21 +188,14 @@ func (s *FleetStore) ApplyBarStep(ctx context.Context, step BarStep) error {
 				return err
 			}
 		}
-		err = books.insert(ctx, tx, v.StrategyID, v.Mode, v.Cash, v.Qty, v.Basis, v.RealizedPnL, v.Fees, v.Equity, v.PeakEquity, v.Drawdown, ts, v.Freshness)
+		err = books.insertNormalized(ctx, tx, bookRow)
 		if err != nil {
 			return err
 		}
 		if replay {
 			return ErrConflict
 		}
-		if step.Initial != nil {
-			if _, err = money.Parse(step.Initial.String()); err != nil {
-				return err
-			}
-			if v.Cash.Add(v.Basis) != step.Initial.Add(v.RealizedPnL) {
-				return errors.New("fleet conservation failure")
-			}
-		}
+
 		return nil
 	})
 }
@@ -281,9 +286,7 @@ func (t fleetTable) normalize(col string, val any) (any, error) {
 	return s, nil
 }
 
-// Only the fixed table descriptors above supply SQL identifiers. Compare
-// every field on key collision, including nullable fields, without REPLACE.
-func (t fleetTable) insert(ctx context.Context, tx *sql.Tx, args ...any) error {
+func (t fleetTable) normalizeRow(args []any) error {
 	cols := strings.Split(t.columns, ",")
 	for i, col := range cols {
 		value, err := t.normalize(col, args[i])
@@ -292,6 +295,20 @@ func (t fleetTable) insert(ctx context.Context, tx *sql.Tx, args ...any) error {
 		}
 		args[i] = value
 	}
+	return nil
+}
+
+func (t fleetTable) insert(ctx context.Context, tx *sql.Tx, args ...any) error {
+	if err := t.normalizeRow(args); err != nil {
+		return err
+	}
+	return t.insertNormalized(ctx, tx, args)
+}
+
+// Only the fixed table descriptors above supply SQL identifiers. Compare
+// every field on key collision, including nullable fields, without REPLACE.
+func (t fleetTable) insertNormalized(ctx context.Context, tx *sql.Tx, args []any) error {
+	cols := strings.Split(t.columns, ",")
 	query := "INSERT INTO " + t.name + "(" + t.columns + ") VALUES(" + strings.Repeat("?,", len(cols)-1) + "?) ON CONFLICT DO NOTHING" //nolint:gosec // Only compile-time fleetTable identifiers, all data bound.
 	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {

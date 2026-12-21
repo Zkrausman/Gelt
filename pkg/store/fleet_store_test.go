@@ -147,6 +147,26 @@ func TestFleetAtomicReplay(t *testing.T) {
 	if err := s.ApplyBarStep(ctx, a); !errors.Is(err, ErrDuplicate) {
 		t.Fatal(err)
 	}
+	before = snapshot(t, s)
+	bad = a
+	bad.Book.Basis = bad.Book.Basis.Add(money.Int(1))
+	if err := s.ApplyBarStep(ctx, bad); err == nil || !strings.Contains(err.Error(), "conservation") {
+		t.Errorf("historical replay skipped conservation: %v", err)
+	}
+	bad = a
+	bad.Book.Fees = money.Int(50).Quo(money.Int(3))
+	if err := s.ApplyBarStep(ctx, bad); err == nil || errors.Is(err, ErrDuplicate) {
+		t.Errorf("historical replay skipped decimal validation: %v", err)
+	}
+	bad = next
+	wrongInitial := next.Initial.Add(money.Int(1))
+	bad.Initial = &wrongInitial
+	if err := s.ApplyBarStep(ctx, bad); err == nil || !strings.Contains(err.Error(), "conservation") {
+		t.Errorf("latest replay skipped conservation: %v", err)
+	}
+	if snapshot(t, s) != before {
+		t.Fatal("invalid replay changed ledger")
+	}
 	got, err := s.Book(ctx, "one")
 	mustFleet(t, err)
 	if got != next.Book {
