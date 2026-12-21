@@ -40,7 +40,8 @@ class LakeTest(unittest.TestCase):
             req.return_value = 200, None, json.dumps({"bars": {"BTC/USD": rows},
                                                      "next_page_token": None}).encode()
             self.assertEqual(cli.main(), int(expected != "PASS"), out.getvalue())
-            self.assertEqual(json.loads(out.getvalue())["status"], expected)
+            self.report = json.loads(out.getvalue())
+            self.assertEqual(self.report["status"], expected)
             return req
 
     def test_incremental_and_offline_export(self):
@@ -66,8 +67,15 @@ class LakeTest(unittest.TestCase):
         self.assertEqual(len(report["series"]["BTC/USD:1Day"]["gaps"]), 3)
         self.command("export-manifest", "GAP")
         before = self.command("status", "GAP")
-        self.ingest(6, [dict(self.rows[-1], h=1)], "ERROR")
+        self.ingest(6, [dict(self.rows[-1], h=1)], "INVALID")
+        self.assertEqual(self.report["series"]["BTC/USD:1Day"]["errors"], ["invalid_ohlc"])
         self.assertEqual(self.command("status", "GAP"), before)
+
+    def test_duplicate_report_before_publication(self):
+        self.ingest(6, [self.rows[0]] * 2, "INVALID")
+        self.assertFalse(self.report["published"])
+        self.assertEqual(self.report["series"]["BTC/USD:1Day"]["errors"], ["duplicate"])
+        self.command("audit", "EMPTY")
 
     def test_quality(self):
         a, b, c = self.rows[:3]

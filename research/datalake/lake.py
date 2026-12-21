@@ -175,8 +175,8 @@ def sync(root, entries, symbol, frame, start, now):
             raise ValueError("unexpected overlap")
         rows.append(dict(t=stamp(t), **{k: raw[k] for k in "ohlcv"}))
     health = inspect(rows, frame, start, end, now)
-    if not rows or health["errors"]:
-        raise ValueError("empty or invalid response " + str(health["errors"]))
+    if health["errors"] or not rows:
+        return health
     entries[key] = store(root, rows, symbol=symbol, timeframe=frame, feed="us",
                          source=alpaca.SOURCE, start=stamp(start), end=stamp(end),
                          fetched_at=stamp(datetime.now(UTC)))

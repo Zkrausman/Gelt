@@ -27,7 +27,10 @@ def run(args, root):
             start = lake.parse(args.start) if args.start else None
             for symbol in args.symbol or lake.SYMBOLS:
                 for frame in args.timeframe or lake.STEPS:
-                    lake.sync(root, entries, symbol, frame, start, now)
+                    rejected = lake.sync(root, entries, symbol, frame, start, now)
+                    if rejected:
+                        return dict(status=rejected["status"], published=False,
+                                    series={symbol + ":" + frame: rejected})
         lake.publish(root, entries)
         reports = lake.audit(root, entries, datetime.now(lake.UTC))
     if not entries:
