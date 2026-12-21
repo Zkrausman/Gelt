@@ -102,6 +102,13 @@ func run(j books.Journal, packet []byte) (books.State, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] != "--smoke" && os.Args[1] != "--lifecycle" && os.Args[1] != "--allocation" {
+		if err := manifestCLI(os.Args[1:], os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	packet, err := os.ReadFile("pkg/rules/testdata/btc-native.json")
 	allocate := len(os.Args) == 2 && os.Args[1] == "--allocation"
 	lifecycle := len(os.Args) == 2 && os.Args[1] == "--lifecycle"
