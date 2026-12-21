@@ -1,6 +1,7 @@
 package shadowfleet
 
 import (
+	"errors"
 	"math/big"
 	"os"
 	"time"
@@ -8,7 +9,26 @@ import (
 
 // Cobalt's synthetic viewer labels Qty exclusively in BTC. Native units for
 // every leg (including ETH) remain available in the Fleet extension.
-func export(dir *os.Root, src source, states []State) error {
+func export(dir *os.Root, src source, states []State, end time.Time) error {
+	for _, state := range states {
+		if state.Mode != src.Mode {
+			return errors.New("mixed fleet modes")
+		}
+	}
+	switch src.Mode {
+	case "live-forward":
+		return atomic(dir, "fleet.forward.json", map[string]any{
+			"Schema": "gelt.shadowfleet.forward.v1", "mode": src.Mode, "expected_bar_ts": end,
+			"Source": src, "Fleet": states,
+		})
+	case "replay":
+		return exportReplay(dir, src, states)
+	default:
+		return errors.New("unknown fleet mode")
+	}
+}
+
+func exportReplay(dir *os.Root, src source, states []State) error {
 	var rows, books, gaps []map[string]any
 	for _, s := range states {
 		reason := s.Freshness

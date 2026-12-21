@@ -281,6 +281,21 @@ func TestForwardWarmupAndIndependentCatchup(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
+	if _, e := dir.Stat("fleet.export.json"); !os.IsNotExist(e) {
+		t.Fatal("forward mode published a synthetic export")
+	}
+	raw, err := dir.ReadFile("fleet.forward.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pretty bytes.Buffer
+	if err = json.Indent(&pretty, raw, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	pretty.WriteByte('\n')
+	if !bytes.Equal(pretty.Bytes(), read(t, "testdata/forward-gap.json")) {
+		t.Fatal("forward fixture drift")
+	}
 	m.failETH = false
 	states, err = poll(t.Context(), dir, m, books, src, data.end)
 	if err != nil {

@@ -64,11 +64,23 @@ mismatch halts that ID. ID.json and fleet.export.json are replaceable
 snapshots written via synced temp files, rename and directory sync.
 Keep fleet.source.json and ledgers together. The state directory is trusted.
 
-Point GELT_REPLAY_FILE at fleet.export.json. The synthetic Cobalt projection
-shows mode, freshness, USD millionths and BTC billionths. Paper, reservations
+For offline replay only, point GELT_REPLAY_FILE at fleet.export.json.
+Cobalt accepts gelt.synthetic.replay.v1 with gelt.synthetic.lifecycle.v1,
+a global_stop boolean, explicit Gaps and Transitions, and a one-to-one
+join of Books[].Proof.Strategy to Lifecycle.Strategies[].strategy_id.
+Stage and Reason display text. The reader does not interpret mode or Fleet.
+The projection shows freshness, USD millionths and BTC billionths. Paper, reservations
 and unsupported quantities stay unavailable. The Fleet extension and CLI
 summary retain full native leg balances as exact rational strings. Current
 means through the requested closed bar at collection, never a heartbeat.
+
+Forward mode writes only fleet.forward.json as its consumer export.
+FLEET-538 can use internal/shadowfleet/testdata/forward-gap.json, a
+mocked gelt.shadowfleet.forward.v1 example with current BTC and gapped
+ETH and AB. Compare expected_bar_ts with each state’s bar_ts (UTC day
+starts). Source.Enrolled holds the first eligible open per ID. All
+balances are virtual. No synthetic lifecycle or replay envelope is emitted.
+The existing replay reader rejects this fixture with HTTP 422.
 
 ## Evidence
 

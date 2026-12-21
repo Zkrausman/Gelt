@@ -236,7 +236,7 @@ func poll(ctx context.Context, dir *os.Root, input feed, books []*book, src sour
 		}
 		states = append(states, b.State)
 	}
-	if err := export(dir, src, states); err != nil {
+	if err := export(dir, src, states, end); err != nil {
 		return states, err
 	}
 	if healthy == 0 {
