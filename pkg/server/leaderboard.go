@@ -217,6 +217,12 @@ func axisPosition(v, lo, hi *big.Rat, size int64) int64 {
 	return new(big.Int).Quo(scaled.Num(), scaled.Denom()).Int64()
 }
 
+// Subtracting time.Time values as durations saturates after about 292 years.
+// Keep the full RFC3339 date range and subsecond precision on the same axis.
+func benchmarkSeconds(t time.Time) *big.Rat {
+	return new(big.Rat).Add(big.NewRat(t.Unix(), 1), big.NewRat(int64(t.Nanosecond()), 1e9))
+}
+
 func plotBenchmark(points []benchmarkPoint) benchmarkChart {
 	first, last := points[0], points[len(points)-1]
 	low, high := first.Equity, first.Equity
@@ -236,9 +242,9 @@ func plotBenchmark(points []benchmarkPoint) benchmarkChart {
 		}
 	}
 	var equity, dd strings.Builder
-	span := last.instant.Sub(first.instant)
+	start, end := benchmarkSeconds(first.instant), benchmarkSeconds(last.instant)
 	for _, p := range points {
-		x := axisPosition(big.NewRat(int64(p.instant.Sub(first.instant)), 1), new(big.Rat), big.NewRat(int64(span), 1), 600)
+		x := axisPosition(benchmarkSeconds(p.instant), start, end, 600)
 		fmt.Fprintf(&equity, "%d,%d ", x, 82-axisPosition(p.Equity.value, low.value, high.value, 76))
 		fmt.Fprintf(&dd, "%d,%d ", x, 144-axisPosition(p.Drawdown.value, floor.value, peak.value, 48))
 	}

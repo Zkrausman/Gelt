@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,5 +114,23 @@ func TestLeaderboardFileStates(t *testing.T) {
 	page := render(large, 200)
 	if !strings.Contains(page, `points="0,82 600,6 "`) || !strings.Contains(page, `points="0,120 600,120 "`) || !strings.Contains(page, "No replay available") {
 		t.Fatal("exact or flat chart scaling")
+	}
+}
+
+func TestBenchmarkElapsedTimeAcrossCenturies(t *testing.T) {
+	var points []benchmarkPoint
+	for _, at := range []string{"1800-01-01T00:00:00Z", "2000-01-01T00:00:00Z", "2150-01-01T00:00:00Z", "2200-01-01T00:00:00Z"} {
+		instant, ok := benchmarkTime(at)
+		if !ok {
+			t.Fatal(at)
+		}
+		var p benchmarkPoint
+		p.instant = instant
+		p.Equity.value = big.NewRat(1, 1)
+		p.Drawdown.value = new(big.Rat)
+		points = append(points, p)
+	}
+	if got := plotBenchmark(points).Equity; got != "0,44 299,44 525,44 600,44 " {
+		t.Fatalf("elapsed positions: %s", got)
 	}
 }
