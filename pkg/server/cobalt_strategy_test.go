@@ -126,3 +126,73 @@ func TestCobaltDiagnosticBounds(t *testing.T) {
 		t.Fatal("missing forward mode")
 	}
 }
+
+func TestCobaltDiagnosticPrecision(t *testing.T) {
+	const path = "/strategies/btc-breakout"
+	const tiny = "0.0000000000000000001"
+	const price = "100.123456789012345678901"
+	const fee = "0.0000000000000000002"
+	const loss = "-0.0000000000000000003"
+	const neighbor = "-0.0000000000000000004"
+	files := cobaltDrillFixture(t)
+	raw, _ := readReport(files.Diagnostics, diagnosticLimit)
+	diag := strings.NewReplacer(`"0.0124"`, `"`+tiny+`"`, `"86230.50"`, `"`+price+`"`, `"2.85"`, `"2/10000000000000000000"`, `"-120"`, `"-3/10000000000000000000"`, `"-1.4"`, `"`+neighbor+`"`).Replace(string(raw))
+	files.Diagnostics = terminalFixture(t, diag)
+	h := NewCobaltConsole(files)
+	check := func(name, body string) {
+		t.Helper()
+		for _, v := range []string{tiny, price, fee, loss} {
+			if !strings.Contains(body, v) {
+				t.Fatalf("%s lost %s", name, v)
+			}
+		}
+		if name != "fills.csv" && !strings.Contains(body, neighbor) {
+			t.Fatalf("%s lost neighbor", name)
+		}
+		if strings.Contains(body, "/10000000000000000000") {
+			t.Fatal("raw fraction")
+		}
+	}
+	check("page", opsRequest(t, h, "GET", path, 200))
+	bundle := opsRequest(t, h, "GET", path+"/diagnostics.zip", 200)
+	z, err := zip.NewReader(bytes.NewReader([]byte(bundle)), int64(len(bundle)))
+	if err != nil || len(z.File) != 2 {
+		t.Fatal(err)
+	}
+	for _, file := range z.File {
+		r, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(io.LimitReader(r, diagnosticLimit+1))
+		_ = r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(file.Name, string(data))
+	}
+	files.Diagnostics = terminalFixture(t, strings.ReplaceAll(diag, tiny, "0."+strings.Repeat("0", 126)+"1"))
+	if !strings.Contains(opsRequest(t, NewCobaltConsole(files), "GET", path, 200), "Fill history unavailable") {
+		t.Fatal("overlong decimal accepted")
+	}
+}
+
+func TestCompactDiagnostic(t *testing.T) {
+	for in, want := range map[string]string{"0": "0", "100": "100", "-100.000": "-100", "0.000100": "0.0001"} {
+		if got := compactDiagnostic(in); got != want {
+			t.Fatalf("%q produced %q", in, got)
+		}
+	}
+}
+
+func TestDiagnosticNumerator(t *testing.T) {
+	for _, value := range []string{"010/3", "-010/3", "00/1"} {
+		if _, err := diagnosticNumber(value); err == nil {
+			t.Fatalf("accepted ambiguous %q", value)
+		}
+	}
+	v, err := diagnosticNumber("10/3")
+	if err != nil || v.String() != "3.333333333333333333" {
+		t.Fatal(v, err)
+	}
+}

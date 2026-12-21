@@ -63,6 +63,30 @@ type drill struct {
 	Trades      int
 }
 
+// diagnosticNumber preserves terminating journal values beyond the fixed
+// display scale. Reject values that cannot round-trip through WireDecimal.
+func diagnosticNumber(s string) (money.WireDecimal, error) {
+	// Rat.SetString treats a leading zero in an integer numerator as octal.
+	// Require a canonical base-ten numerator before parsing or binning.
+	n, _, ratio := strings.Cut(s, "/")
+	n = strings.TrimPrefix(n, "-")
+	if ratio && len(n) > 1 && n[0] == '0' {
+		return money.WireDecimal{}, errors.New("ambiguous diagnostic ratio")
+	}
+	v, err := fleetNumber(s, 18)
+	if err != nil {
+		return v, err
+	}
+	r, ok := new(big.Rat).SetString(s)
+	if !ok {
+		return money.WireDecimal{}, errors.New("invalid diagnostic number")
+	}
+	if places, finite := r.FloatPrec(); finite && places > 18 {
+		return money.ParseWireDecimal(r.FloatString(places))
+	}
+	return money.ParseWireDecimal(v.String())
+}
+
 func (d *drill) load(path string) bool {
 	raw, _ := readReport(path, diagnosticLimit)
 	var src diagnosticSource
@@ -88,15 +112,15 @@ func (d *drill) load(path string) bool {
 			if f.At.IsZero() || f.At.After(r.At) || len(f.Symbol) > 32 || !slices.ContainsFunc(d.Card.Legs, func(l legView) bool { return l.Symbol == f.Symbol }) || (f.Side != "buy" && f.Side != "sell") {
 				return false
 			}
-			q, e1 := fleetNumber(f.Qty, 18)
-			p, e2 := fleetNumber(f.Price, 18)
-			fee, e3 := fleetNumber(f.Fee, 18)
+			q, e1 := diagnosticNumber(f.Qty)
+			p, e2 := diagnosticNumber(f.Price)
+			fee, e3 := diagnosticNumber(f.Fee)
 			if e1 != nil || e2 != nil || e3 != nil {
 				return false
 			}
 			row := blotterEntry{f.At.UTC(), f.Symbol, f.Side, q, p, fee, nil}
 			if f.PnL != nil {
-				v, err := fleetNumber(*f.PnL, 18)
+				v, err := diagnosticNumber(*f.PnL)
 				if err != nil {
 					return false
 				}
@@ -128,7 +152,7 @@ func (d *drill) load(path string) bool {
 				return false
 			}
 			idx := (*n.Y+1)*3 + *n.X + 1
-			val, err := fleetNumber(n.Return, 18)
+			val, err := diagnosticNumber(n.Return)
 			if err != nil || d.Grid[idx].Return != nil {
 				return false
 			}
@@ -256,12 +280,19 @@ func (d drill) download(w http.ResponseWriter) {
 
 // Compact removes only insignificant display zeros without converting to float.
 func (f blotterEntry) Compact(v money.WireDecimal) string {
-	return strings.TrimSuffix(strings.TrimRight(v.String(), "0"), ".")
+	return compactDiagnostic(v.String())
+}
+
+func compactDiagnostic(s string) string {
+	if !strings.Contains(s, ".") {
+		return s
+	}
+	return strings.TrimSuffix(strings.TrimRight(s, "0"), ".")
 }
 func (p plateauCell) Label() string {
 	if p.Return == nil {
 		return "—"
 	}
-	return strings.TrimSuffix(strings.TrimRight(p.Return.String(), "0"), ".") + "%"
+	return compactDiagnostic(p.Return.String()) + "%"
 }
 func (d drill) HasFills() bool { return d.Fills != nil }
