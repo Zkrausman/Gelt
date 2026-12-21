@@ -215,20 +215,34 @@ def complete_replay(observed, output):
 
 def public_refusal(row):
     # Accept only source-level decisions. No packet, observed market claim or replay.
-    for key in ("source_id", "title", "source_url", "pinpoint", "version_date", "pdf_sha256"):
+    for key in ("source_id", "title", "source_url", "pinpoint", "version_date"):
         if not isinstance(row[key], str) or not row[key].strip() or len(row[key]) > 4096:
             return False
+    digest = row["pdf_sha256"]
+    if row["prompt_version"] == "public-doi-v1":
+        # A DOI identifies a work. The pinpoint must identify the edition read.
+        if not (re.fullmatch(r"doi:10[.][0-9]{4,9}/[a-z0-9]+(?:[.-][a-z0-9]+)*", row["source_id"])
+                and row["source_url"] == "https://doi.org/" + row["source_id"][4:]
+                and row["subject"] == "journal-article"):
+            return False
+        if digest is None and row["source_form"] != "public-text":
+            return False
+        if digest is not None and row["source_form"] != "pdf":
+            return False
+    elif not (re.fullmatch(r"arXiv:[0-9]{4}[.][0-9]{5}v[1-9][0-9]*", row["source_id"])
+              and row["source_url"] == "https://arxiv.org/abs/" + row["source_id"][6:]
+              and row["subject"] in ("q-fin.TR", "q-fin.ST", "q-fin.PM", "q-fin.PR", "q-fin.CP")
+              and digest is not None):
+        return False
+    if digest is not None and not (isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest)):
+        return False
     gaps = row["missing_primitives"]
     check = row["claim_check_result"]
     expected = check.get("expected") if isinstance(check, dict) else None
     return (row["dataset"] == "public-paper-paraphrase" and row["attempt"] == 1
             and row["final_status"] == REFUSAL and row["score"] is None
             and row["replay"] == "NOT_PROVED" and row["training_eligibility"] == "UNVERIFIED"
-            and re.fullmatch(r"arXiv:[0-9]{4}\.[0-9]{5}v[1-9][0-9]*", row["source_id"])
-            and row["source_url"] == "https://arxiv.org/abs/" + row["source_id"][6:]
             and date.fromisoformat(row["version_date"]).isoformat() == row["version_date"]
-            and re.fullmatch("[0-9a-f]{64}", row["pdf_sha256"])
-            and row["subject"] in ("q-fin.TR", "q-fin.ST", "q-fin.PM", "q-fin.PR", "q-fin.CP")
             and isinstance(gaps, list) and gaps
             and all(isinstance(g, str) and re.fullmatch("[a-z][a-z_]*", g) for g in gaps)
             and len(set(gaps)) == len(gaps)
@@ -240,8 +254,10 @@ def trace_line(row):
     keys = {"source_id", "paper_excerpt", "prompt_version", "attempt", "compiler_or_verifier_error",
             "final_status", "final_output_or_not_representable", "claim_check_result",
             "cost_usd", "dataset", "rank"}
-    public = isinstance(row, dict) and row.get("prompt_version") == "public-sweep-v1"
+    public = isinstance(row, dict) and row.get("prompt_version") in ("public-sweep-v1", "public-doi-v1")
     if public:
+        if row["prompt_version"] == "public-doi-v1":
+            keys.add("source_form")
         keys.update({"title", "source_url", "version_date", "subject", "pinpoint", "pdf_sha256",
                      "missing_primitives", "score", "replay", "training_eligibility"})
     if not isinstance(row, dict) or row.keys() != keys:
