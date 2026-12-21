@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import random
+import re
 from statistics import fmean, stdev
 import subprocess
 import sys
@@ -100,6 +101,21 @@ class Monitor(unittest.TestCase):
             data["forward"][2]["bar_ts"] = data["forward"][2+offset]["bar_ts"]
             with self.assertRaises(ValueError):
                 evaluate(data)
+
+    def test_lifecycle_consumer_binding(self):
+        source = Path("internal/lifecycle/input.go").read_text(encoding="utf-8")
+        struct = source.split("type evidence struct {", 1)[1].split("}", 1)[0]
+        tags = dict(re.findall(r'^\s*(\w+)\s+\S+\s+`json:"([^,"]+)', struct, re.M))
+        for invalid in ("live_allocated", chr(0xd800), chr(0xdc00)):
+            with self.assertRaises(ValueError):
+                evaluate(dict(fixture([0]*5), strategy_id=invalid))
+        for mode in ("replay", "live-forward"):
+            data = dict(fixture([0]*5), strategy_id="synthetic-Δ", mode=mode)
+            row, = json.loads(lake.encode(evaluate(data)))["lifecycle_evidence"]
+            binding = dict(ID=data["strategy_id"], Mode=mode, Config=data["rule_digest"],
+                           Bar=data["forward"][-1]["bar_ts"])
+            self.assertEqual(set(row), {tags[k] for k in (*binding, "Realized", "Modeled")})
+            self.assertEqual({k: row[tags[k]] for k in binding}, binding)
 
     def test_cli_and_lifecycle(self):
         data = fixture([.001, -.001]*10)

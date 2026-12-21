@@ -72,13 +72,15 @@ Extract the `lifecycle_evidence` array as the extra JSON input to
 `internal/lifecycle.parseInputs`. Its sole row binds the strategy, mode,
 rule digest and last bar to an independently supplied matching fleet state.
 Realized five-day and modeled full-history slippage means are decimal
-strings. The outer verdict is a separate research document. No trades,
+strings. Strategy IDs must encode as UTF-8 without replacement and cannot
+equal `live_allocated`, which the lifecycle decoder reserves in all values.
+The outer verdict is a separate research document. No trades,
 qualification, allocation or stage are inferred. Absent lifecycle fields
 remain missing, and the monitor cannot authorize any action.
 
 ## Offline evidence
 
-Five focused tests cover invalid chronology and data, confidence limits,
+Six focused tests cover invalid chronology and data, confidence limits,
 atomic CLI repetition, lifecycle shape and planted changes. After 30 quiet
 days, a loss ramp of 4 bp more each day first warned on day 62 and reached
 DECAY_ALERT on day 65. A ±4% daily shift triggered STRUCTURAL_BREAK within
@@ -88,5 +90,8 @@ With 256 stationary bootstrap paths of 365 days (seed 108, mean block 10,
 paired returns and costs sampled from one synthetic Gaussian/uniform
 reference seeded 835), 3 paths had any warning and none had a severe
 verdict. Tests cap these pathwise rates at 5% and 1% respectively. These
-controls describe one synthetic null. No live data, Go integration,
+controls describe one synthetic null. A Python contract check reads the
+`evidence` struct tags from `internal/lifecycle/input.go` and checks the
+serialized keys and identity binding in both modes. It also checks rejection
+of reserved and unpaired-surrogate IDs. No live data, Go integration,
 promotion or production false-alarm rate was verified.

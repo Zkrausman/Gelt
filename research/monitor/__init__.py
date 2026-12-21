@@ -99,10 +99,14 @@ def evaluate(data):
             "strategy_id", "mode", "rule_digest", "backtest", "forward"}:
         raise ValueError("invalid monitor fields")
     if (not isinstance(data["strategy_id"], str) or not data["strategy_id"].strip()
+            # lifecycle.checkValue reserves this literal in any JSON value.
+            or data["strategy_id"] == "live_allocated"
             or data["mode"] not in ("replay", "live-forward")
             or not isinstance(data["rule_digest"], str)
             or not re.fullmatch("[0-9a-f]{64}", data["rule_digest"])):
         raise ValueError("invalid lifecycle identity")
+    # Go's JSON decoder would replace an unpaired surrogate, changing the ID.
+    data["strategy_id"].encode("utf-8")
     back, model = _series(data["backtest"], MIN_HISTORY)
     live, costs = _series(data["forward"], SLIP_DAYS)
     if data["backtest"][-1]["bar_ts"] >= data["forward"][0]["bar_ts"]:
