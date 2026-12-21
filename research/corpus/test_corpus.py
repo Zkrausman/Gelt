@@ -76,6 +76,19 @@ class CorpusTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             fingerprints(dict(packet, fast=20.1))
 
+    def test_rediscovery_enriches_doi_without_reset(self):
+        key = discover(self.db, "https://example.org/a", "A")
+        advance(self.db, key, "screened")
+        for doi in ("10.1234/x", None, "10.1234/y"):
+            self.assertEqual(discover(self.db, "https://example.org/a", "A", doi=doi), key)
+        other = discover(self.db, "https://example.org/b", "B", doi="10.1234/x")
+        dedupe(self.db)
+        row = self.db.execute("SELECT doi, stage FROM papers WHERE paper_id=?", (key,)).fetchone()
+        self.assertEqual(tuple(row), ("10.1234/x", "screened"))
+        self.assertEqual(self.db.execute("SELECT duplicate_of FROM papers WHERE paper_id=?",
+                                         (other,)).fetchone()[0], key)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM stage_events").fetchone()[0], 3)
+
     def test_transitive(self):
         first = discover(self.db, "https://example.org/1", "A", doi="doi:10.1/X")
         discover(self.db, "https://example.org/2", "B", content_sha256="f"*64)
@@ -109,6 +122,21 @@ class CorpusTest(unittest.TestCase):
         advance(self.db, key, "compiled", trace_line=line)
         row = self.db.execute("SELECT trace_sha256, claim_check, structural_fp FROM papers").fetchone()
         self.assertEqual(tuple(row), (digest(line), "UNVERIFIABLE", fingerprints(output)[0]))
+
+    def test_trace_identity_mismatch_leaves_stage_unchanged(self):
+        line = Path("research/intake/paper-daily.jsonl").read_bytes().splitlines(keepends=True)[0]
+        output = json.loads(line)["final_output_or_not_representable"]
+        for url, sha in (("https://example.org/b", None), (output["source_url"], "0"*64)):
+            key = discover(self.db, url, "Other", content_sha256=sha)
+            advance(self.db, key, "screened")
+            advance(self.db, key, "extracted")
+            with self.assertRaisesRegex(ValueError, "trace source mismatch"):
+                advance(self.db, key, "compiled", trace_line=line)
+            row = self.db.execute("""SELECT stage, trace_sha256, claim_check, structural_fp
+                                     FROM papers WHERE paper_id=?""", (key,)).fetchone()
+            self.assertEqual(tuple(row), ("extracted", None, None, None))
+            self.assertEqual(self.db.execute("SELECT count(*) FROM stage_events WHERE paper_id=?",
+                                             (key,)).fetchone()[0], 3)
 
     def test_hourly_intake_and_error(self):
         packets = [json.loads(Path(f"research/intake/{name}.json").read_bytes())

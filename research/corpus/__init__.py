@@ -121,6 +121,11 @@ def open_db(path):
     return db
 
 
+def canonical_url(url):
+    aid = arxiv_id(url)
+    return "https://arxiv.org/abs/" + aid if aid else url.split("#")[0]
+
+
 def discover(db, url, title, *, doi=None, content_sha256=None, published_utc=None):
     url, title = url.strip(), title.strip()
     if not title or not urlsplit(url).hostname or urlsplit(url).scheme not in ("http", "https"):
@@ -132,7 +137,7 @@ def discover(db, url, title, *, doi=None, content_sha256=None, published_utc=Non
     if content_sha256 is not None and not re.fullmatch("[0-9a-f]{64}", content_sha256):
         raise ValueError("invalid content digest")
     aid = arxiv_id(url)
-    canonical = "https://arxiv.org/abs/" + aid if aid else url.split("#")[0]
+    canonical = canonical_url(url)
     doi = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi.org/)", "", (doi or "").strip().lower())
     key = digest(encode([url, content_sha256]))
     at = now()
@@ -140,7 +145,9 @@ def discover(db, url, title, *, doi=None, content_sha256=None, published_utc=Non
         db.execute("""INSERT INTO papers
             (paper_id, canonical_url, doi, arxiv_id, title, content_sha256,
              published_utc, stage, discovered_utc, updated_utc)
-            VALUES(?,?,?,?,?,?,?,'discovered',?,?) ON CONFLICT(paper_id) DO NOTHING""",
+            VALUES(?,?,?,?,?,?,?,'discovered',?,?) ON CONFLICT(paper_id) DO UPDATE
+            SET doi=excluded.doi, updated_utc=excluded.updated_utc
+            WHERE papers.doi IS NULL AND excluded.doi IS NOT NULL""",
                    (key, canonical, doi or None, aid, title, content_sha256, published_utc, at, at))
     return key
 
@@ -161,6 +168,18 @@ def advance(db, key, stage, *, blockers=(), packet=None, trace_line=None):
             error = upstream if upstream in ("compiler_error", "verification_error",
                                              "extractor_error") else "upstream_error"
         linked = (row.get("final_output_or_not_representable") or {})
+        source = db.execute("SELECT canonical_url, content_sha256 FROM papers WHERE paper_id=?",
+                            (key,)).fetchone()
+        if source is None:
+            raise KeyError(key)
+        for metadata in (row, linked, linked.get("packet") if isinstance(linked, dict) else None):
+            if not isinstance(metadata, dict):
+                continue
+            url, sha = metadata.get("source_url"), metadata.get("pdf_sha256")
+            if url is not None and (not isinstance(url, str) or canonical_url(url.strip()) != source[0]):
+                raise ValueError("trace source mismatch: URL")
+            if sha is not None and source[1] is not None and sha != source[1]:
+                raise ValueError("trace source mismatch: content")
         if isinstance(linked, dict) and "packet" in linked:
             if packet is not None and packet.get("packet", packet) != linked["packet"]:
                 raise ValueError("trace packet mismatch")

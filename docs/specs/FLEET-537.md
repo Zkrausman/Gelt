@@ -42,7 +42,7 @@ documents, repositories, prompts or model endpoints are fetched.
 ## Registry
 
 WAL and SQLite user_version 1. Repeating the same source URL and content
-digest is idempotent. Distinct source identities retain separate records.
+digest fills a missing DOI without replacing a known DOI or resetting the stage. Distinct source identities retain separate records.
 Discovery runs dedupe automatically. Rerun dedupe after supplying packets.
 Exact URL, DOI, arXiv ID, content hash or strategy matches form connected
 components rooted at the earliest inserted paper. An arXiv revision,
@@ -54,7 +54,9 @@ Rejection or non-representability can end any nonterminal stage.
 SQLite records each transition atomically and rejects audit edits.
 Blockers use only the eleven Batch 1/2 tags. Pass the exact JSONL record
 bytes including its original terminator as `trace_line` to store its
-SHA-256, upstream claim disposition and sanitized error class. Callers
+SHA-256, upstream claim disposition and sanitized error class. A supplied
+source URL must match the canonical URL and a supplied PDF hash must
+match any known content digest before the transition. Callers
 supply the upstream association and remain responsible for verification.
 
 `fingerprints(packet)` accepts intake long-only hourly features, daily
@@ -91,7 +93,8 @@ Each top_blockers element is an object such as
 ## Evidence
 
 `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s research/corpus`
-passed nine tests including CLI subprocesses, restart, audit, exact and
+passed eleven tests including DOI enrichment, rejection of mismatched
+trace URLs and content hashes, CLI subprocesses, restart, audit, exact and
 family identity, upstream fixture linkage, mocked pacing, exhaustion and
 fail-fast HTTP handling. No live sweep, paid calls, Go checks, deployment
 or service changes.
