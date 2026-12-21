@@ -1,0 +1,1652 @@
+{
+  "N_trials": 19,
+  "counts": {
+    "v3": {
+      "NOT_REPRESENTABLE": 23,
+      "TRANSFER": 3
+    },
+    "v4": {
+      "NOT_REPRESENTABLE": 19,
+      "TRANSFER": 7
+    }
+  },
+  "daily_sr_hurdle": 0.0476709063,
+  "dataset_sha256": "190c1b127bf8ab61eb9437ae9cb4515d4d41ac1906b619df8eb0121c92540e86",
+  "folds": [
+    {
+      "End": "2023-09-20",
+      "Fit": "2021-01-01",
+      "FitEnd": "2022-01-01",
+      "Test": "2022-09-20",
+      "Warm": "2022-01-09"
+    },
+    {
+      "End": "2024-09-19",
+      "Fit": "2022-01-01",
+      "FitEnd": "2023-01-01",
+      "Test": "2023-09-20",
+      "Warm": "2023-01-09"
+    },
+    {
+      "End": "2025-09-19",
+      "Fit": "2023-01-01",
+      "FitEnd": "2024-01-01",
+      "Test": "2024-09-19",
+      "Warm": "2024-01-09"
+    },
+    {
+      "End": "2026-09-19",
+      "Fit": "2024-01-01",
+      "FitEnd": "2024-12-31",
+      "Test": "2025-09-19",
+      "Warm": "2025-01-08"
+    },
+    {
+      "End": "2026-12-21",
+      "Fit": "2024-12-31",
+      "FitEnd": "2025-12-31",
+      "Test": "2026-09-19",
+      "Warm": "2026-01-08"
+    }
+  ],
+  "ledgers": {
+    "public-sweep-batch2.jsonl": "c2c40384f9c31aa013a2a355febd7ffad4071f27d054564518dc09c16efe8c2a",
+    "public-sweep.jsonl": "11c817584f7ce9bad581e390b3e66301cb76957ac868f9d212fae20cb27c63b2"
+  },
+  "paid_llm_usd": 0,
+  "papers": [
+    {
+      "arms": [
+        "EMA6/95"
+      ],
+      "batch": 1,
+      "line": 1,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "6400cf3e62a30317a369b2b553556853b584c0f8f1182ce89ed51e81726da84d",
+      "reason": "Venue transfer, author search unknown",
+      "source_id": "arXiv:2511.00665v1",
+      "title": "Technical Analysis Meets Machine Learning: Bitcoin Evidence",
+      "v3": "TRANSFER",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 2,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "6ff996e1c1f8d9d63920d93ddc958390d07c6283881ab783af13e8644c3fc9e0",
+      "reason": "signed_position, position_branch, same_close_execution",
+      "source_id": "arXiv:1506.01513v2",
+      "title": "Social signals and algorithmic trading of Bitcoin",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 3,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "409fbf6b7c10ec0ff3ddbe40a1dc965e99ce4fe450ffa3f33bad03ab9cf5558f",
+      "reason": "walk_forward_selection, bitstamp_bars",
+      "source_id": "arXiv:2009.12155v1",
+      "title": "A Decade of Evidence of Trend Following Investing in Cryptocurrencies",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 4,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "dba72afa6306d2cf992ea212d47da6227f22955f0c5930db493b356178020161",
+      "reason": "signed_position, walk_forward_selection, intraday_resampling",
+      "source_id": "arXiv:2602.10785v1",
+      "title": "A novel approach to trading strategy parameter optimization using double out-of-sample data and walk-forward techniques",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [
+        "SMA7/21"
+      ],
+      "batch": 1,
+      "line": 5,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "d86e9c684091ca360408bec29e008d41de0b7bb2d162c17f9350bc43d9f42a2c",
+      "reason": "Venue transfer, baseline only. Forecast excluded",
+      "source_id": "arXiv:2206.00648v2",
+      "title": "PreBit -- A multimodal model with Twitter FinBERT embeddings for extreme price movement prediction of Bitcoin",
+      "v3": "TRANSFER",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 6,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "3c9a5cc3b6082c42f20a9c0ef522e631fa150f9ad08d1db707e15ba1d6915c09",
+      "reason": "signed_position, perpetual_funding, nonlinear_blend, four_hour_clock",
+      "source_id": "arXiv:2512.22476v3",
+      "title": "AutoQuant: An Auditable Expert-System Framework for Execution-Constrained Auto-Tuning in Cryptocurrency Perpetual Futures",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 7,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "731f75a11909ce76c3cd02b7b7b02c271ef1880f75d26efd8b0f7d7ed634e0ed",
+      "reason": "model_forecast, asof_onchain_join, position_stops, rolling_refit",
+      "source_id": "arXiv:1911.11819v2",
+      "title": "Cryptocurrency Price Prediction and Trading Strategies Using Support Vector Machines",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 8,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "50385a1f9d6f2490d747f7d7ed17064fba3928e418406d2e9d64430b44909e75",
+      "reason": "signed_candle, logistic_kernel, quarter_hour_clock",
+      "source_id": "arXiv:2608.21888v1",
+      "title": "Short-horizon mean reversion in cryptocurrency markets: a matched cross-market measurement",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 9,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "5ab7b697a7ad0787246fc7cb7da93cf13ba1a03ce12cce8498682ac4bb14cf46",
+      "reason": "signed_position, joint_weights, spread_z, ou_fit, quote_fill",
+      "source_id": "arXiv:2109.10662v1",
+      "title": "Evaluation of Dynamic Cointegration-Based Pairs Trading Strategy in the Cryptocurrency Market",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 10,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "85f3b83979abc2392a045adb46f2b4bf07cccb00072998a3c138cd8fc0cd1e3f",
+      "reason": "joint_weights, volatility_scaling, signed_position, spread_z, asof_feature_join, adf_gate, hysteresis",
+      "source_id": "arXiv:2307.13832v1",
+      "title": "Multi-Factor Inception: What to Do with All of These Features?",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 11,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "efed453c8d74b012134ceed3ea6b6df55c2aee1eb3ffa34f2d3276813057db14",
+      "reason": "signed_position, joint_weights, peer_graph, cross_section_rank",
+      "source_id": "arXiv:2108.11921v1",
+      "title": "A Time-Varying Network for Cryptocurrencies",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 12,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "abbcb1607605e95a708f493b1545958fa0c14a5db43890c03b89d974e32efb8b",
+      "reason": "signed_position, joint_weights, open_to_close",
+      "source_id": "arXiv:1903.06033v2",
+      "title": "Altcoin-Bitcoin Arbitrage",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 13,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "fcf829a5723f4e1f8e2bab242bdd1f2564a4ba7e7ca2d3fe3c54671ef0612c84",
+      "reason": "signed_position, joint_weights, cross_section_rank, weekly_clock",
+      "source_id": "arXiv:2601.07664v3",
+      "title": "Crypto Pricing with Hidden Factors",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 14,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "79f9383b5e011f1e826e8acd397857052c432e37ade01f834857ce77b31ef313",
+      "reason": "joint_weights, risk_optimizer, covariance, turnover_penalty, weekly_clock",
+      "source_id": "arXiv:2501.12841v3",
+      "title": "Optimal vs. Naive Diversification in the Cryptocurrencies Market: The Role of Time-Varying Moments and Transaction Costs",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 15,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "174838a47fd184ab0da9de92bd19ee3cc3a9e0ffddf9709b6c5236d4df0772db",
+      "reason": "joint_weights, risk_optimizer, covariance, liquidity_constraint, weekly_clock, monthly_clock",
+      "source_id": "arXiv:2009.04461v2",
+      "title": "Investing with Cryptocurrencies -- evaluating their potential for portfolio allocation strategies",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 16,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "215717f80f64ae59438bb290e92d68d06a98b93c7421de078c53cdd97a54ce3b",
+      "reason": "joint_weights, risk_optimizer, joint_tail_scenarios, turnover_penalty",
+      "source_id": "arXiv:2010.08900v1",
+      "title": "Cryptocurrency portfolio optimization with multivariate normal tempered stable processes and Foster-Hart risk",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 1,
+      "line": 17,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "216a9eb83a451f779aba227832c54cb8c437f425c0405a1e7320f6aebe493a19",
+      "reason": "grid_crossing, inventory_sizing, grid_reset, minute_clock",
+      "source_id": "arXiv:2506.11921v1",
+      "title": "Dynamic Grid Trading Strategy: From Zero Expectation to Market Outperformance",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [
+        "RSI14 stop35"
+      ],
+      "batch": 2,
+      "line": 1,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "94399d8d9c422a7f6c917643a91352b7b1b5015097030d28ea23f453cd170490",
+      "reason": "Bitstamp next open unavailable, Alpaca D\u22122 substitute",
+      "source_id": "arXiv:2607.26188v1",
+      "title": "Bitcoin Runs on a Clock: Why Every Price Indicator Dies and the Halving Clock Doesn\u2019t",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [
+        "SMA 1/50",
+        "SMA 1/150",
+        "SMA 5/150",
+        "SMA 1/200",
+        "SMA 2/200"
+      ],
+      "batch": 2,
+      "line": 2,
+      "native": "NOT_PROVED",
+      "pdf_sha256": null,
+      "reason": "No dated yield, conflicting exit prose and unresolved fill",
+      "source_id": "doi:10.1016/j.frl.2019.08.011",
+      "title": "The profitability of technical trading rules in the Bitcoin market",
+      "v3": "TRANSFER",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [
+        "ETH log 20",
+        "ETH log 50",
+        "ETH log 100",
+        "ETH log 150",
+        "ETH log 200"
+      ],
+      "batch": 2,
+      "line": 3,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "8a1783f51898b59a3293707f760f7ebcf859ed232738e07809c94b814f11e83a",
+      "reason": "Unverified venue, initialization and fill",
+      "source_id": "doi:10.1016/j.frl.2019.101396",
+      "title": "Technical trading rules in the cryptocurrency market",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [],
+      "batch": 2,
+      "line": 4,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "b3da7f6b5902b0c85a77ec26c9ad909496dcf0547a6aaa9951702c6b4e6b7487",
+      "reason": "XMR tape unavailable",
+      "source_id": "doi:10.1016/j.frl.2020.101495",
+      "title": "Profitability of technical trading rules among cryptocurrencies with privacy function",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [
+        "BTC log 7",
+        "BTC log 14",
+        "BTC log 28",
+        "BTC log 70",
+        "BTC log 140"
+      ],
+      "batch": 2,
+      "line": 5,
+      "native": "NOT_PROVED",
+      "pdf_sha256": null,
+      "reason": "No dated yield or executable timing, seven-day calendar assumed",
+      "source_id": "doi:10.1111/fima.12310",
+      "title": "Learning and Predictability via Technical Analysis: Evidence from Bitcoin and Stocks with Hard-to-Value Fundamentals",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [],
+      "batch": 2,
+      "line": 6,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "65d19149fc9d46d52af73a831638f82460953139141c5c61f764ccab26ea3b8f",
+      "reason": "No frozen pair, band, delay, holding period or T-bill tape",
+      "source_id": "doi:10.1016/j.iref.2024.05.003",
+      "title": "Are simple technical trading rules profitable in bitcoin markets?",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [
+        "Blend 8"
+      ],
+      "batch": 2,
+      "line": 7,
+      "native": "NOT_PROVED",
+      "pdf_sha256": "bd83ea79e4cc341dd0d765a62ff0f8b54577e5ff0fa65a9187340c84123064d8",
+      "reason": "Binary long mapping and prior high/low channels assumed",
+      "source_id": "doi:10.61996/economy.v4i1.133",
+      "title": "Robust Edge or Backtest Illusion? Out-of-Sample Evidence on Trend-Following Strategies for Bitcoin",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "TRANSFER"
+    },
+    {
+      "arms": [],
+      "batch": 2,
+      "line": 8,
+      "native": "NOT_PROVED",
+      "pdf_sha256": null,
+      "reason": "No historical cash proxy or matched 10 bp exposure cost",
+      "source_id": "doi:10.3390/analytics5040051",
+      "title": "When Predictive Ranking Is Not Enough: Warning Governance and Economic Value in Bitcoin Tail-Risk Analytics",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    },
+    {
+      "arms": [],
+      "batch": 2,
+      "line": 9,
+      "native": "NOT_PROVED",
+      "pdf_sha256": null,
+      "reason": "No verified exit or fill",
+      "source_id": "doi:10.3390/s23031664",
+      "title": "Effectiveness of the Relative Strength Index Signals in Timing the Cryptocurrency Market",
+      "v3": "NOT_REPRESENTABLE",
+      "v4": "NOT_REPRESENTABLE"
+    }
+  ],
+  "results": {
+    "BTC log 14": {
+      "N_trials": 19,
+      "annual_turnover": "51.223507726980",
+      "bonferroni_p": 0.9627890337,
+      "correlations": {
+        "50/50": 0.5935992474,
+        "BTC SMA20/100": 0.5926120037,
+        "ETH BRK150": 0.2046592409
+      },
+      "daily_sharpe": 0.0408498899,
+      "days": 1553,
+      "dsr": 0.3922076464,
+      "fold_net": [
+        "0.059306531600",
+        "0.833586161000",
+        "0.374755973200",
+        "-0.076812040800",
+        "-0.050078985100"
+      ],
+      "marginal_vol_reduction": -0.0016133481,
+      "net_by_slip_bp": {
+        "10": "1.099849111269",
+        "15": "0.882998257028",
+        "5": "1.341672819575"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 14
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "ANNUAL_TURNOVER_GT_24",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.147805158165"
+        },
+        "bull": {
+          "days": 484,
+          "net": "0.427627952334"
+        },
+        "chop": {
+          "days": 795,
+          "net": "0.924740882973"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "BTC log 140": {
+      "N_trials": 19,
+      "annual_turnover": "12.688391822279",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8672781334,
+        "BTC SMA20/100": 0.9004949078,
+        "ETH BRK150": 0.1930242704
+      },
+      "daily_sharpe": 0.0312719499,
+      "days": 1553,
+      "dsr": 0.2568330161,
+      "fold_net": [
+        "0.051883120900",
+        "0.705967117500",
+        "0.569159179700",
+        "-0.202637693500",
+        "-0.161340658800"
+      ],
+      "marginal_vol_reduction": -0.0119888957,
+      "net_by_slip_bp": {
+        "10": "0.832822774076",
+        "15": "0.783998552387",
+        "5": "0.882983151581"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 140
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.013056945077"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.499550524288"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.236704997258"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "BTC log 28": {
+      "N_trials": 19,
+      "annual_turnover": "34.775592401803",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.6525987851,
+        "BTC SMA20/100": 0.6588713188,
+        "ETH BRK150": 0.2024993202
+      },
+      "daily_sharpe": 0.0291641879,
+      "days": 1553,
+      "dsr": 0.2316500275,
+      "fold_net": [
+        "-0.121235215000",
+        "0.571568601700",
+        "0.439761341200",
+        "-0.123375732000",
+        "-0.002524787100"
+      ],
+      "marginal_vol_reduction": -0.0040014644,
+      "net_by_slip_bp": {
+        "10": "0.614634663513",
+        "15": "0.499465398360",
+        "5": "0.738649733361"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 28
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "ANNUAL_TURNOVER_GT_24",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.217764069471"
+        },
+        "bull": {
+          "days": 484,
+          "net": "0.710889442801"
+        },
+        "chop": {
+          "days": 795,
+          "net": "0.299129340324"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "BTC log 7": {
+      "N_trials": 19,
+      "annual_turnover": "81.769636188023",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.5380420493,
+        "BTC SMA20/100": 0.5303400731,
+        "ETH BRK150": 0.2063216613
+      },
+      "daily_sharpe": -0.0005688573,
+      "days": 1553,
+      "dsr": 0.0287182242,
+      "fold_net": [
+        "-0.084715196600",
+        "0.477978417600",
+        "-0.078272079100",
+        "-0.283097453800",
+        "-0.112862543900"
+      ],
+      "marginal_vol_reduction": 7.12213e-05,
+      "net_by_slip_bp": {
+        "10": "-0.333637101197",
+        "15": "-0.440057428284",
+        "5": "-0.206990981622"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 7
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "ANNUAL_TURNOVER_GT_24",
+        "NONPOSITIVE_NET_5BP",
+        "NONPOSITIVE_NET_10BP",
+        "NONPOSITIVE_NET_15BP"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.314009622409"
+        },
+        "bull": {
+          "days": 484,
+          "net": "0.258307414606"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.081300781990"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "BTC log 70": {
+      "N_trials": 19,
+      "annual_turnover": "15.508034449453",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.7751831825,
+        "BTC SMA20/100": 0.7960493571,
+        "ETH BRK150": 0.1995105033
+      },
+      "daily_sharpe": 0.0351416509,
+      "days": 1553,
+      "dsr": 0.3097447928,
+      "fold_net": [
+        "-0.147870813800",
+        "0.621535815900",
+        "0.823747999600",
+        "-0.116575770400",
+        "-0.071508955200"
+      ],
+      "marginal_vol_reduction": -0.0082577769,
+      "net_by_slip_bp": {
+        "10": "0.999917687450",
+        "15": "0.934997392674",
+        "5": "1.067016010470"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 70
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "0.000000000000"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.169755564812"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.047350750475"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "Blend 8": {
+      "N_trials": 19,
+      "annual_turnover": "11.809101891897",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8651803006,
+        "BTC SMA20/100": 0.8932874204,
+        "ETH BRK150": 0.2079377619
+      },
+      "daily_sharpe": 0.0384874603,
+      "days": 1553,
+      "dsr": 0.3569186648,
+      "fold_net": [
+        "0.040404314588",
+        "0.758481034209",
+        "0.553915832071",
+        "-0.151860237021",
+        "-0.114385219678"
+      ],
+      "marginal_vol_reduction": -0.0077743737,
+      "net_by_slip_bp": {
+        "10": "1.082564029679",
+        "15": "1.030983688656",
+        "5": "1.135401804083"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma",
+            "m": 50,
+            "n": 1
+          },
+          {
+            "kind": "sma",
+            "m": 100,
+            "n": 1
+          },
+          {
+            "kind": "sma",
+            "m": 200,
+            "n": 1
+          },
+          {
+            "kind": "momentum",
+            "m": 0,
+            "n": 63
+          },
+          {
+            "kind": "momentum",
+            "m": 0,
+            "n": 126
+          },
+          {
+            "kind": "momentum",
+            "m": 0,
+            "n": 252
+          },
+          {
+            "kind": "channel",
+            "m": 10,
+            "n": 20
+          },
+          {
+            "kind": "channel",
+            "m": 20,
+            "n": 55
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.030763965733"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.334131736050"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.056102817401"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "EMA6/95": {
+      "N_trials": 19,
+      "annual_turnover": "8.458927881520",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8827894917,
+        "BTC SMA20/100": 0.9157226368,
+        "ETH BRK150": 0.199160715
+      },
+      "daily_sharpe": 0.0362640558,
+      "days": 1553,
+      "dsr": 0.324455234,
+      "fold_net": [
+        "-0.030949798100",
+        "0.661373635300",
+        "0.561969555200",
+        "-0.132917773400",
+        "-0.020445387000"
+      ],
+      "marginal_vol_reduction": -0.0114277357,
+      "net_by_slip_bp": {
+        "10": "1.097769622566",
+        "15": "1.060347484495",
+        "5": "1.135871366650"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "ema_cross",
+            "m": 95,
+            "n": 6
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": "MIXED",
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.009866041173"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.274098342093"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.051424515697"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "ETH log 100": {
+      "N_trials": 19,
+      "annual_turnover": "15.508034449453",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.6152811913,
+        "BTC SMA20/100": 0.5981873559,
+        "ETH BRK150": 0.2612808164
+      },
+      "daily_sharpe": 0.0142184488,
+      "days": 1553,
+      "dsr": 0.0933955434,
+      "fold_net": [
+        "-0.200940923600",
+        "0.138663279000",
+        "0.785090583700",
+        "-0.195884491500",
+        "-0.152668336900"
+      ],
+      "marginal_vol_reduction": -0.0104026891,
+      "net_by_slip_bp": {
+        "10": "0.070716785092",
+        "15": "0.035959722173",
+        "5": "0.106639931100"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 100
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "ETH/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 448,
+          "net": "-0.024391912100"
+        },
+        "bull": {
+          "days": 516,
+          "net": "0.645928771968"
+        },
+        "chop": {
+          "days": 589,
+          "net": "-0.310840245184"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "ETH log 150": {
+      "N_trials": 19,
+      "annual_turnover": "5.639285254346",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.632157079,
+        "BTC SMA20/100": 0.6193471917,
+        "ETH BRK150": 0.2539124284
+      },
+      "daily_sharpe": 0.0212815082,
+      "days": 1553,
+      "dsr": 0.1485500074,
+      "fold_net": [
+        "-0.177641598400",
+        "0.558062552900",
+        "0.720954230200",
+        "-0.206720094700",
+        "-0.189155912500"
+      ],
+      "marginal_vol_reduction": -0.011930894,
+      "net_by_slip_bp": {
+        "10": "0.401417752764",
+        "15": "0.384701212471",
+        "5": "0.418336081216"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 150
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "ETH/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 448,
+          "net": "0.035348996336"
+        },
+        "bull": {
+          "days": 516,
+          "net": "0.724677651936"
+        },
+        "chop": {
+          "days": 589,
+          "net": "-0.205700208809"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "ETH log 20": {
+      "N_trials": 19,
+      "annual_turnover": "39.005056342563",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.4621789605,
+        "BTC SMA20/100": 0.4309112073,
+        "ETH BRK150": 0.2526194338
+      },
+      "daily_sharpe": -0.0064335634,
+      "days": 1553,
+      "dsr": 0.0168212194,
+      "fold_net": [
+        "-0.247284881600",
+        "0.103091646000",
+        "0.109469359300",
+        "-0.386378423500",
+        "-0.089798375500"
+      ],
+      "marginal_vol_reduction": -0.0057036253,
+      "net_by_slip_bp": {
+        "10": "-0.526468022113",
+        "15": "-0.564184357600",
+        "5": "-0.485487683324"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 20
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "ETH/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "ANNUAL_TURNOVER_GT_24",
+        "NONPOSITIVE_NET_5BP",
+        "NONPOSITIVE_NET_10BP",
+        "NONPOSITIVE_NET_15BP",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 448,
+          "net": "-0.155548752620"
+        },
+        "bull": {
+          "days": 516,
+          "net": "-0.201265072948"
+        },
+        "chop": {
+          "days": 589,
+          "net": "-0.237186240118"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "ETH log 200": {
+      "N_trials": 19,
+      "annual_turnover": "8.928868319382",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.6517154185,
+        "BTC SMA20/100": 0.6379724263,
+        "ETH BRK150": 0.2634097905
+      },
+      "daily_sharpe": 0.0200841189,
+      "days": 1553,
+      "dsr": 0.1368080207,
+      "fold_net": [
+        "0.117968278700",
+        "0.602400497200",
+        "0.258433570200",
+        "-0.249146872000",
+        "-0.192540751100"
+      ],
+      "marginal_vol_reduction": -0.0114475086,
+      "net_by_slip_bp": {
+        "10": "0.341080522837",
+        "15": "0.315840492144",
+        "5": "0.366804673002"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 200
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "ETH/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 448,
+          "net": "-0.058039762268"
+        },
+        "bull": {
+          "days": 516,
+          "net": "0.266364862929"
+        },
+        "chop": {
+          "days": 589,
+          "net": "0.145816395832"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "ETH log 50": {
+      "N_trials": 19,
+      "annual_turnover": "17.857736638764",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.5553463925,
+        "BTC SMA20/100": 0.5327328078,
+        "ETH BRK150": 0.2578017654
+      },
+      "daily_sharpe": 0.018067138,
+      "days": 1553,
+      "dsr": 0.1200342524,
+      "fold_net": [
+        "-0.189388413000",
+        "0.103044138400",
+        "0.857493321200",
+        "-0.191606816600",
+        "-0.054597027400"
+      ],
+      "marginal_vol_reduction": -0.0085530958,
+      "net_by_slip_bp": {
+        "10": "0.221994821968",
+        "15": "0.176430156702",
+        "5": "0.269324216149"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "log_ma_spread",
+            "m": 0,
+            "n": 50
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "ETH/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 448,
+          "net": "0.027192211038"
+        },
+        "bull": {
+          "days": 516,
+          "net": "0.177494062202"
+        },
+        "chop": {
+          "days": 589,
+          "net": "0.049450894948"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "RSI14 stop35": {
+      "N_trials": 19,
+      "annual_turnover": "5.639285254346",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.076097358,
+        "BTC SMA20/100": 0.084607486,
+        "ETH BRK150": -0.0001757148
+      },
+      "daily_sharpe": 0.0037520249,
+      "days": 1553,
+      "dsr": 0.0422339468,
+      "fold_net": [
+        "0.272463761000",
+        "0.180817612000",
+        "0.104732020900",
+        "-0.099038440800",
+        "-0.381335295900"
+      ],
+      "marginal_vol_reduction": 0.0150793937,
+      "net_by_slip_bp": {
+        "10": "-0.085812562321",
+        "15": "-0.096717258038",
+        "5": "-0.074776216284"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "rsi14",
+            "m": 55,
+            "n": 30
+          }
+        ],
+        "stop_bp": 3500,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NONPOSITIVE_NET_5BP",
+        "NONPOSITIVE_NET_10BP",
+        "NONPOSITIVE_NET_15BP"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.360718707026"
+        },
+        "bull": {
+          "days": 484,
+          "net": "0.215459752515"
+        },
+        "chop": {
+          "days": 795,
+          "net": "0.190732505550"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "SMA 1/150": {
+      "N_trials": 19,
+      "annual_turnover": "11.278570508693",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8732094761,
+        "BTC SMA20/100": 0.9066838819,
+        "ETH BRK150": 0.1942512155
+      },
+      "daily_sharpe": 0.0387095439,
+      "days": 1553,
+      "dsr": 0.3599972645,
+      "fold_net": [
+        "0.197592877900",
+        "0.849273164600",
+        "0.512954976300",
+        "-0.174982404300",
+        "-0.161340658800"
+      ],
+      "marginal_vol_reduction": -0.0119082366,
+      "net_by_slip_bp": {
+        "10": "1.263403573642",
+        "15": "1.209728482417",
+        "5": "1.318382425715"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma",
+            "m": 150,
+            "n": 1
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.013056944997"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.621734144113"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.104007590370"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "SMA 1/200": {
+      "N_trials": 19,
+      "annual_turnover": "8.928868319382",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8400478428,
+        "BTC SMA20/100": 0.8722485706,
+        "ETH BRK150": 0.1868816216
+      },
+      "daily_sharpe": 0.0321434395,
+      "days": 1553,
+      "dsr": 0.2682077166,
+      "fold_net": [
+        "0.166894489100",
+        "0.733544191000",
+        "0.294941423100",
+        "-0.110177964100",
+        "-0.161340658800"
+      ],
+      "marginal_vol_reduction": -0.012187061,
+      "net_by_slip_bp": {
+        "10": "0.918022817999",
+        "15": "0.881924392192",
+        "5": "0.954813702134"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma",
+            "m": 200,
+            "n": 1
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.090032611148"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.527333681515"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.150003845633"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "SMA 1/50": {
+      "N_trials": 19,
+      "annual_turnover": "21.617260141661",
+      "bonferroni_p": 0.732632459,
+      "correlations": {
+        "50/50": 0.7224064894,
+        "BTC SMA20/100": 0.737304651,
+        "ETH BRK150": 0.1998338525
+      },
+      "daily_sharpe": 0.0444589575,
+      "days": 1553,
+      "dsr": 0.4491914448,
+      "fold_net": [
+        "0.030963216200",
+        "0.686367611200",
+        "0.721899656700",
+        "-0.107227340900",
+        "-0.003536219900"
+      ],
+      "marginal_vol_reduction": -0.0065507338,
+      "net_by_slip_bp": {
+        "10": "1.543478683607",
+        "15": "1.429128693557",
+        "5": "1.663211523344"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma",
+            "m": 50,
+            "n": 1
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.145950153680"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.566626764159"
+        },
+        "chop": {
+          "days": 795,
+          "net": "0.214953688189"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "SMA 2/200": {
+      "N_trials": 19,
+      "annual_turnover": "7.519047005795",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8476426306,
+        "BTC SMA20/100": 0.8801157012,
+        "ETH BRK150": 0.1886286338
+      },
+      "daily_sharpe": 0.0309898803,
+      "days": 1553,
+      "dsr": 0.2533809497,
+      "fold_net": [
+        "0.242711332100",
+        "0.665722929000",
+        "0.312777338700",
+        "-0.173638197100",
+        "-0.161340658800"
+      ],
+      "marginal_vol_reduction": -0.0121313845,
+      "net_by_slip_bp": {
+        "10": "0.853408726776",
+        "15": "0.823990160966",
+        "5": "0.883301780250"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma",
+            "m": 200,
+            "n": 2
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.044093613644"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.529163419117"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.221017570239"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "SMA 5/150": {
+      "N_trials": 19,
+      "annual_turnover": "6.109225692209",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.8896433088,
+        "BTC SMA20/100": 0.9241132365,
+        "ETH BRK150": 0.1967891761
+      },
+      "daily_sharpe": 0.0343989205,
+      "days": 1553,
+      "dsr": 0.2982122183,
+      "fold_net": [
+        "0.115585047700",
+        "0.848896020600",
+        "0.511028994300",
+        "-0.169876274700",
+        "-0.211851178200"
+      ],
+      "marginal_vol_reduction": -0.0119764118,
+      "net_by_slip_bp": {
+        "10": "1.012765542575",
+        "15": "0.986768915037",
+        "5": "1.039102360279"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma",
+            "m": 150,
+            "n": 5
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": null,
+      "reasons": [
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.013056945033"
+        },
+        "bull": {
+          "days": 484,
+          "net": "1.503294595648"
+        },
+        "chop": {
+          "days": 795,
+          "net": "-0.174656053531"
+        }
+      },
+      "verdict": "REJECT"
+    },
+    "SMA7/21": {
+      "N_trials": 19,
+      "annual_turnover": "20.677379265937",
+      "bonferroni_p": 1.0,
+      "correlations": {
+        "50/50": 0.6313179891,
+        "BTC SMA20/100": 0.6445345564,
+        "ETH BRK150": 0.174034516
+      },
+      "daily_sharpe": 0.0263442763,
+      "days": 1553,
+      "dsr": 0.1994881708,
+      "fold_net": [
+        "-0.257006723700",
+        "0.859425914900",
+        "0.540520645400",
+        "-0.213400919500",
+        "-0.039398208800"
+      ],
+      "marginal_vol_reduction": -0.0032090541,
+      "net_by_slip_bp": {
+        "10": "0.538931003008",
+        "15": "0.472685981866",
+        "5": "0.608155767133"
+      },
+      "packet": {
+        "cash": "zero",
+        "position": "LONG",
+        "schema": "crypto-rules/v4",
+        "signals": [
+          {
+            "kind": "sma_cross",
+            "m": 21,
+            "n": 7
+          }
+        ],
+        "stop_bp": 0,
+        "symbol": "BTC/USD",
+        "timeframe": "1d",
+        "venue": "alpaca"
+      },
+      "prior_robustness": "FRAGILE_SPIKE",
+      "reasons": [
+        "FRAGILE_SPIKE_FLEET_527",
+        "DSR_UNDEFINED_OR_LT_0.95",
+        "BONFERRONI_UNDEFINED_OR_GT_0.05",
+        "NO_VOL_REDUCTION"
+      ],
+      "regimes": {
+        "bear": {
+          "days": 274,
+          "net": "-0.138812512707"
+        },
+        "bull": {
+          "days": 484,
+          "net": "0.770443770785"
+        },
+        "chop": {
+          "days": 795,
+          "net": "0.054746913821"
+        }
+      },
+      "verdict": "REJECT"
+    }
+  },
+  "robustness_sha256": "92da814327a8b9b201f3b3446b5f5bb066fb9063d9ff5a30f209f768d19a02d9",
+  "schema": "offline-corpus/v4",
+  "walk": {
+    "Days": 2180,
+    "Embargo": 7,
+    "Fit": 365,
+    "Test": 365,
+    "Warm": 254
+  }
+}
