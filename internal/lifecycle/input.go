@@ -41,9 +41,13 @@ type policy struct {
 }
 
 type export struct {
-	Schema   string
-	Mode     string `json:"mode"`
-	Source   struct{ Mode, SHA256 string }
+	Schema string
+	Mode   string `json:"mode"`
+	Source struct {
+		Mode, SHA256 string
+		Start        time.Time
+		Enrolled     map[string]time.Time
+	}
 	Expected time.Time `json:"expected_bar_ts"`
 	Fleet    []shadowfleet.State
 }
@@ -164,10 +168,23 @@ func parseInputs(raw, extra []byte) (export, map[string]evidence, error) {
 	if (!replay && !forward) || (f.Mode != "" && f.Mode != mode) || f.Fleet == nil {
 		return f, nil, errors.New("invalid fleet source or mode")
 	}
+	if forward {
+		if f.Source.Start.IsZero() || f.Source.Start != f.Source.Start.UTC().Truncate(24*time.Hour) || f.Source.Enrolled == nil {
+			return f, nil, errors.New("missing or invalid forward source")
+		}
+		for _, first := range f.Source.Enrolled {
+			if first.IsZero() || first != first.UTC().Truncate(24*time.Hour) || first.Before(f.Source.Start.AddDate(0, 0, 2)) {
+				return f, nil, errors.New("invalid forward enrollment")
+			}
+		}
+	}
 	states := map[string]shadowfleet.State{}
 	for _, s := range f.Fleet {
 		if s.Mode != mode || s.ID == "" || states[s.ID].ID != "" || !digestPattern.MatchString(s.Config) || s.Bars < 0 || s.Last.Nanosecond() != 0 {
 			return f, nil, errors.New("invalid or duplicate fleet state")
+		}
+		if forward && (s.TradeFrom.IsZero() || !s.TradeFrom.Equal(f.Source.Enrolled[s.ID])) {
+			return f, nil, errors.New("forward enrollment does not match trade_from")
 		}
 		states[s.ID] = s
 	}

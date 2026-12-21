@@ -28,6 +28,12 @@ The example policy is a fixture. Keep every field except optional
 cooldown_bars. Use a separate directory for each policy file, replay tape
 or mode. Supply fleet.forward.json for offline analysis of a forward export.
 Schema, Source.Mode, forward mode, each state and any evidence must agree.
+Forward SHA256 is empty in the producer. Pin Source.Start and all prior
+Source.Enrolled dates, matching each active trade_from. New enrollments
+can extend the map. Missing or changed boundaries, including old forward
+checkpoints without these pins, require a separate directory. Two forward
+sources with identical producer boundaries and config are indistinguishable.
+Replay retains its tape digest binding.
 Use the full fleet for each tick. Regressions, missing prior IDs, conflicting
 config revisions, repeated keys and ambiguous inputs fail the run.
 
@@ -98,6 +104,8 @@ an immutable receipt. A complete synced suffix can be recovered. A torn line
 or damaged prefix stops processing. Keep the journal and binding together.
 snapshot.json is replaceable and includes up to 20 recent receipts.
 Local Router alerts in alerts.jsonl are best effort after journal sync.
+The checkpoint tracks feed health independently of receipt keys. A stalled
+bar entering a gap emits one FeedGap until recovery, even across restarts.
 An interruption can lose an alert. No remote destination is configured.
 
 Focused standard and race tests cover exact limits, simultaneous stale freeze

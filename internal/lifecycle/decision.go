@@ -69,9 +69,6 @@ func (r Receipt) events() []notify.Event {
 	send := func(kind notify.EventType, severity notify.AlertSeverity, reason string) {
 		out = append(out, notify.Event{Type: kind, Severity: severity, StrategyID: r.ID, Message: "offline " + r.To + " " + reason})
 	}
-	if r.Metrics["stale"] == "1" {
-		send(notify.FeedGap, notify.SeverityWarning, "feed gap")
-	}
 	if r.From != r.To {
 		switch r.To {
 		case demoted:

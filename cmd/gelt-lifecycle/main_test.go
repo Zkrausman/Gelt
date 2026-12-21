@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -24,4 +26,108 @@ func TestReplayExport(t *testing.T) {
 			t.Fatal(n, err)
 		}
 	}
+}
+
+// Use the producer's mocked forward file, narrowed to a healthy book.
+func TestForwardContinuityAndGapEdges(t *testing.T) {
+	raw, err := os.ReadFile("../../internal/shadowfleet/testdata/forward-gap.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Schema   string
+		Mode     string `json:"mode"`
+		Expected string `json:"expected_bar_ts"`
+		Source   struct {
+			Mode, SHA256, Start string
+			Enrolled            map[string]string
+		}
+		Fleet []map[string]any
+	}
+	if err = json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	f.Fleet = f.Fleet[1:2]
+	s := f.Fleet[0]
+	id := s["strategy_id"].(string)
+	enrolled := s["trade_from"].(string)
+	f.Source.Enrolled = map[string]string{id: enrolled}
+	input := filepath.Join(t.TempDir(), "fleet.forward.json")
+	dir := t.TempDir()
+	check := func(want, alerts int) {
+		t.Helper()
+		data, err := json.Marshal(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(input, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		n, err := run([]string{"-fleet", input, "-policy", "policy.example.json", "-as-of", f.Expected, "-state", dir})
+		if want < 0 {
+			if err == nil {
+				t.Error("accepted changed or unproven forward identity")
+			}
+		} else if err != nil || n != want {
+			t.Fatalf("got %d, want %d: %v", n, want, err)
+		}
+		audit, err := os.ReadFile(filepath.Join(dir, "alerts.jsonl")) // #nosec G304 -- temporary test directory
+		if err != nil || bytes.Count(audit, []byte(`"event_type":"feed_gap"`)) != alerts {
+			t.Errorf("want %d gap alerts, got %s %v", alerts, audit, err)
+		}
+	}
+	check(1, 0)
+	check(0, 0)
+	s["Freshness"] = "gap"
+	f.Expected = "2024-06-02T00:00:00Z"
+	check(0, 1)
+	check(0, 1)
+	s["bar_ts"] = f.Expected
+	check(1, 1)
+	s["Freshness"] = "current"
+	check(0, 1)
+	s["Freshness"] = "gap"
+	check(0, 2)
+	s["Freshness"] = "current"
+	f.Expected = "2024-06-03T00:00:00Z"
+	s["bar_ts"] = f.Expected
+	start := f.Source.Start
+	f.Source.Start = "2024-05-29T00:00:00Z"
+	check(-1, 2)
+	f.Source.Start = ""
+	check(-1, 2)
+	f.Source.Start = start
+	delete(f.Source.Enrolled, id)
+	check(-1, 2)
+	f.Source.Enrolled[id] = "2024-06-02T00:00:00Z"
+	s["trade_from"] = f.Source.Enrolled[id]
+	check(-1, 2)
+	f.Source.Enrolled[id] = enrolled
+	check(-1, 2)
+	s["trade_from"] = enrolled
+	check(1, 2)
+	check(0, 2)
+	f.Source.Enrolled["later"] = "2024-06-05T00:00:00Z"
+	check(0, 2)
+	delete(f.Source.Enrolled, "later")
+	check(-1, 2)
+	f.Source.Enrolled["later"] = "2024-06-05T00:00:00Z"
+	path := filepath.Join(dir, "binding.json")
+	data, err := os.ReadFile(path) // #nosec G304 -- temporary test directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pin map[string]any
+	if err = json.Unmarshal(data, &pin); err != nil {
+		t.Fatal(err)
+	}
+	pin["Enrolled"] = map[string]string{}
+	data, err = json.Marshal(pin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	check(-1, 2)
 }

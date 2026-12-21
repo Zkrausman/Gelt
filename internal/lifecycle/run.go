@@ -32,6 +32,7 @@ type history struct {
 	rows   []Receipt
 	latest map[string]Receipt
 	keys   map[string]bool
+	events []notify.Event
 }
 
 func (r Receipt) safetyChange(prior Receipt) bool {
@@ -82,7 +83,7 @@ func restore(data []byte, mode string, p policy) (history, error) {
 	return h, nil
 }
 
-func (h *history) evaluate(f export, rows map[string]evidence, p policy, now time.Time, resets map[string]string) (Snapshot, error) {
+func (h *history) evaluate(f export, rows map[string]evidence, p policy, now time.Time, pin *checkpoint) (Snapshot, error) {
 	snap := Snapshot{Schema: "gelt.lifecycle.snapshot.v1", Generated: now, Mode: f.Source.Mode, Policy: p.Schema, Locked: true, Stages: map[string]string{}}
 	for _, s := range f.Fleet {
 		prior := h.latest[s.ID]
@@ -102,7 +103,7 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		if same && e.Target == prior.To {
 			e.Target = ""
 		}
-		if prior.Key != "" && resets[s.ID] == prior.Key {
+		if prior.Key != "" && pin.CooldownResets[s.ID] == prior.Key {
 			prior.Metrics = maps.Clone(prior.Metrics)
 			delete(prior.Metrics, "clean_bars")
 		}
@@ -110,20 +111,32 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		if err != nil {
 			return snap, err
 		}
+		// A stalled bar may change health without a new receipt. Recover
+		// the last known state from the receipt for older replay checkpoints.
+		stale := r.Metrics["stale"] == "1"
+		wasStale, known := pin.Gaps[s.ID]
+		if !known {
+			wasStale = prior.Metrics["stale"] == "1"
+		}
+		if stale && !wasStale {
+			h.events = append(h.events, notify.Event{Type: notify.FeedGap, Severity: notify.SeverityWarning, StrategyID: s.ID, Message: "offline feed gap"})
+		}
+		pin.Gaps[s.ID] = stale
 		// A different destination creates a different key. Suppress same-bar
 		// ladder climbing as well, but never suppress a new safety demotion.
 		if same && !r.safetyChange(prior) {
 			// A dirty re-observation cannot append a second demoted receipt
 			// with the same key. Revoke its credit in the durable checkpoint.
 			if prior.To == demoted && prior.Metrics["clean_bars"] != "" && r.Metrics["clean_bars"] == "" {
-				resets[s.ID] = prior.Key
+				pin.CooldownResets[s.ID] = prior.Key
 			}
 			continue
 		}
-		delete(resets, s.ID)
+		delete(pin.CooldownResets, s.ID)
 		if h.keys[r.Key] {
 			return snap, errors.New("ambiguous idempotency key")
 		}
+		h.events = append(h.events, r.events()...)
 		r.Seq = len(h.rows) + 1
 		h.rows = append(h.rows, r)
 		h.latest[r.ID] = r
@@ -169,6 +182,8 @@ type checkpoint struct {
 	Size           int
 	Hash           string
 	CooldownResets map[string]string
+	Enrolled       map[string]time.Time
+	Gaps           map[string]bool
 }
 
 func verify(dir, binding string, data []byte, missing bool, pin *checkpoint) error {
@@ -215,6 +230,9 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 		return 0, err
 	}
 	binding := fmt.Sprintf("%s:%s:%x", f.Source.Mode, f.Source.SHA256, sha256.Sum256(policyJSON))
+	if f.Source.Mode == "live-forward" {
+		binding += ":" + f.Source.Start.Format(time.RFC3339)
+	}
 	var pin checkpoint
 	if err = verify(dir, binding, data, missing, &pin); err != nil {
 		return 0, err
@@ -223,8 +241,33 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	if err != nil {
 		return 0, err
 	}
+	// Pin each enrollment before appending receipts, including new IDs.
+	expanded := false
+	if f.Source.Mode == "live-forward" {
+		if !missing && pin.Enrolled == nil {
+			return 0, errors.New("missing forward enrollment pin")
+		}
+		for id := range h.latest {
+			if pin.Enrolled[id].IsZero() {
+				return 0, errors.New("missing prior strategy enrollment")
+			}
+		}
+		for id, first := range pin.Enrolled {
+			if !first.Equal(f.Source.Enrolled[id]) {
+				return 0, errors.New("forward enrollment changed or missing")
+			}
+		}
+		expanded = len(f.Source.Enrolled) > len(pin.Enrolled)
+		pin.Enrolled = f.Source.Enrolled
+	}
+	if pin.Gaps == nil {
+		pin.Gaps = map[string]bool{}
+	}
+	before := pin
+	before.Gaps = maps.Clone(pin.Gaps)
+	before.CooldownResets = maps.Clone(pin.CooldownResets)
 	count := len(h.rows)
-	snap, err := h.evaluate(f, rows, p, at.UTC(), pin.CooldownResets)
+	snap, err := h.evaluate(f, rows, p, at.UTC(), &pin)
 	if err != nil {
 		return 0, err
 	}
@@ -233,8 +276,8 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 		return 0, err
 	}
 	defer router.Close()
-	if missing {
-		if err = replace(dir, "binding.json", pin); err != nil {
+	if missing || expanded {
+		if err = replace(dir, "binding.json", before); err != nil {
 			return 0, err
 		}
 		if err = lock.Sync(); err != nil {
@@ -263,11 +306,9 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	if err = replace(dir, "binding.json", pin); err != nil {
 		return 0, err
 	}
-	for _, r := range h.rows[count:] {
-		for _, event := range r.events() {
-			if !router.Publish(event) {
-				return 0, errors.New("local alert queue full")
-			}
+	for _, event := range h.events {
+		if !router.Publish(event) {
+			return 0, errors.New("local alert queue full")
 		}
 	}
 	if err = replace(dir, "snapshot.json", snap); err != nil {
