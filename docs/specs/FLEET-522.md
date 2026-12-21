@@ -50,3 +50,10 @@ go test ./pkg/strategies ./pkg/backtest ./pkg/rules
 ```
 
 Existing TestResearchIntake exercises both hourly packets. No v1 changes.
+
+The independent review reproduced a false LONG when SMA20 and SMA100
+both equaled 40000.16. TestDailyExactSMATie now requires CASH. Within
+float64 roundoff the SMA predicate compares exact decimal cross-products.
+Observe uses shortest round-trip decimals. Replay uses ObservePrice to
+retain supplied precision, including distinct prices rounding to one float
+(TestDailyDecimalOrder).

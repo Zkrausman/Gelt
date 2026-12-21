@@ -68,8 +68,7 @@ func ReplayDaily(rule strategies.DailyRule, bars []DailyPrice, first, slipBP int
 		if err != nil {
 			return nil, zero, err
 		}
-		value, _ := eligible.Float64()
-		d, err := state.Observe(strategies.DailyBar{End: end, KnownAt: end.Add(time.Minute), Close: value}, b.Day)
+		d, err := state.ObservePrice(end, end.Add(time.Minute), b.Day, eligible)
 		if err != nil {
 			return nil, zero, err
 		}

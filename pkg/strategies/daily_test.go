@@ -2,6 +2,7 @@ package strategies
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,52 @@ func TestDailyReject(t *testing.T) {
 		raw := strings.Replace(dailyCross("sma", 7, 21), tc.from, tc.to, 1)
 		if _, err := CompileDaily([]byte(raw)); err == nil || !strings.HasPrefix(err.Error(), tc.code) {
 			t.Errorf("%s: %v", tc.to, err)
+		}
+	}
+}
+
+func TestDailyExactSMATie(t *testing.T) {
+	packet := strings.NewReplacer("crosses_above", "above", "crosses_below", "at_or_below").Replace(dailyCross("sma", 20, 100))
+	rule, err := CompileDaily([]byte(packet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := rule.NewState()
+	var d DailyDecision
+	for i := 0; i < 101; i++ {
+		price := 40000.16
+		switch {
+		case i >= 1 && i <= 54:
+			price = 40000.09
+		case i >= 55 && i <= 75:
+			price = 40000.34
+		}
+		end := time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC)
+		d, err = state.Observe(DailyBar{end, end, price}, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if d != (DailyDecision{Ready: true, Exit: true}) {
+		t.Fatalf("exact tie must select CASH: %+v", d)
+	}
+}
+
+func TestDailyDecimalOrder(t *testing.T) {
+	rule, err := CompileDaily([]byte(dailyCross("sma", 1, 2)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := rule.NewState()
+	for i, x := range []string{"1", "1", "1.00000000000000000001", "1"} {
+		end := time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC)
+		price, ok := new(big.Rat).SetString(x)
+		if !ok {
+			t.Fatal(x)
+		}
+		d, err := state.ObservePrice(end, end, end, price)
+		if err != nil || d.Enter != (i == 2) || d.Exit != (i == 3) {
+			t.Fatalf("bar %d: %+v %v", i, d, err)
 		}
 	}
 }

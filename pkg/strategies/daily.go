@@ -2,10 +2,14 @@ package strategies
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
+	"math/big"
+	"slices"
+	"strconv"
 	"time"
 )
 
@@ -92,6 +96,8 @@ type DailyState struct {
 	rule              DailyRule
 	end, lastDecision time.Time
 	closes            []float64
+	prices            []string
+	order             int
 	count             int
 	fast, slow        float64
 	long              bool
@@ -107,6 +113,39 @@ func midnight(t time.Time) bool {
 // Observe consumes one consecutive completed bar. Failed observations do
 // not change state. Both predicates use the previous and current MA pair.
 func (s *DailyState) Observe(b DailyBar, decision time.Time) (DailyDecision, error) {
+	return s.observe(b, decision, strconv.FormatFloat(b.Close, 'g', -1, 64))
+}
+
+// ObservePrice preserves the original decimal for resolving SMA comparisons
+// within floating point roundoff. The indicators still use float64.
+func (s *DailyState) ObservePrice(end, knownAt, decision time.Time, price *big.Rat) (DailyDecision, error) {
+	if price == nil {
+		return DailyDecision{}, fmt.Errorf("INVALID_DAILY_BAR")
+	}
+	value, _ := price.Float64()
+	return s.observe(DailyBar{end, knownAt, value}, decision, price.RatString())
+}
+
+// Compare cross-products only when the float64 ordering is uncertain.
+// The offset sums have at most n additions of magnitude <= maxClose.
+func (s *DailyState) smaOrder() int {
+	n := s.rule.slow
+	peak := slices.Max(s.closes)
+	if math.Abs(s.fast-s.slow) > peak*(8*float64(n)*0x1p-52) {
+		return cmp.Compare(s.fast, s.slow)
+	}
+	fast, total := new(big.Rat), new(big.Rat)
+	for i, p := range s.prices {
+		v, _ := new(big.Rat).SetString(p)
+		total.Add(total, v)
+		if i >= n-s.rule.fast {
+			fast.Add(fast, v)
+		}
+	}
+	return fast.Mul(fast, big.NewRat(int64(n), 1)).Cmp(total.Mul(total, big.NewRat(int64(s.rule.fast), 1)))
+}
+
+func (s *DailyState) observe(b DailyBar, decision time.Time, price string) (DailyDecision, error) {
 	r := s.rule
 	if r.schema == "" || !midnight(b.End) || !midnight(decision) || decision.Before(s.lastDecision) || (!s.end.IsZero() && !b.End.Equal(s.end.UTC().AddDate(0, 0, 1))) ||
 		b.KnownAt.IsZero() || b.KnownAt.Before(b.End) || b.KnownAt.After(decision) || !(b.Close > 0) || b.Close > math.MaxFloat64/10000 {
@@ -115,8 +154,10 @@ func (s *DailyState) Observe(b DailyBar, decision time.Time) (DailyDecision, err
 	s.end, s.lastDecision = b.End, decision
 	s.count++
 	s.closes = append(s.closes, b.Close)
+	s.prices = append(s.prices, price)
 	if len(s.closes) > r.slow {
 		s.closes = s.closes[1:]
+		s.prices = s.prices[1:]
 	}
 	average := func(n int, prior float64) float64 {
 		if s.count < n {
@@ -134,15 +175,19 @@ func (s *DailyState) Observe(b DailyBar, decision time.Time) (DailyDecision, err
 		}
 		return window[0] + sum/float64(n)
 	}
-	prevFast, prevSlow := s.fast, s.slow
+	previous := s.order
 	s.fast, s.slow = average(r.fast, s.fast), average(r.slow, s.slow)
+	s.order = cmp.Compare(s.fast, s.slow)
+	if r.kind == "sma" && s.count >= r.slow {
+		s.order = s.smaOrder()
+	}
 	if s.count < r.warmup {
 		return DailyDecision{}, nil
 	}
-	d := DailyDecision{Ready: true, Enter: s.fast > s.slow, Exit: s.fast <= s.slow}
+	d := DailyDecision{Ready: true, Enter: s.order > 0, Exit: s.order <= 0}
 	if r.entry == "crosses_above" {
-		d.Enter = d.Enter && prevFast <= prevSlow
-		d.Exit = s.fast < s.slow && prevFast >= prevSlow
+		d.Enter = d.Enter && previous <= 0
+		d.Exit = s.order < 0 && previous >= 0
 	}
 	if d.Enter {
 		s.long = true
