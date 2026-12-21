@@ -54,9 +54,15 @@ func TestManifestEntryPoint(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tape.jsonl")
 	check(t, os.WriteFile(path, fixtureTape(), 0600))
+	root, err := os.OpenRoot(dir)
+	check(t, err)
+	tape, err := root.Open("tape.jsonl")
+	check(t, err)
+	t.Cleanup(func() { check(t, tape.Close()); check(t, root.Close()) })
 	dest := filepath.Join(dir, "receipt")
 	runCLI := func(restart int, writeFile bool) []byte {
-		cmd := exec.Command("/proc/self/exe", "-test.run=^TestManifestEntryPoint$", "--", "--manifest", manifestPath, "--tape", path)
+		cmd := exec.Command("/proc/self/exe", "-test.run=^TestManifestEntryPoint$", "--", "--manifest", manifestPath, "--tape", "/proc/self/fd/3")
+		cmd.ExtraFiles = []*os.File{tape}
 		if restart >= 0 {
 			cmd.Args = append(cmd.Args, "--restart-at", fmt.Sprint(restart))
 		}
@@ -88,10 +94,7 @@ func TestManifestEntryPoint(t *testing.T) {
 	if len(runCLI(-1, true)) != 0 {
 		t.Fatal("unexpected stdout")
 	}
-	root, err := os.OpenRoot(dir)
-	check(t, err)
 	actual, err := root.ReadFile("receipt")
-	check(t, root.Close())
 	check(t, err)
 	if !bytes.Equal(raw, actual) {
 		t.Fatal("file output drift")
