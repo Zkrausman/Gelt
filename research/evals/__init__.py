@@ -15,6 +15,20 @@ DAILY_FIELDS = {"source_id", "paper_excerpt", "prompt_version", "attempt", "cost
                 "rank", "dataset", "replay", "qualification", "training_eligibility"}
 ENVELOPE_FIELDS = {"source_id", "source_url", "version_date", "pdf_sha256", "pinpoint",
                    "source_market", "adaptation", "execution", "packet"}
+# Independent of both supplied JSONL files. These are the only reviewed
+# daily packet profiles in this corpus, not a general-purpose rules compiler.
+_DAILY = dict(venue="alpaca", symbol="BTC/USD", timeframe="1d", position="LONG")
+_CROSS = dict(_DAILY, schema="crypto-rules/v2", feature="ma_pair", target_weight=1,
+              entry="crosses_above", exit="crosses_below")
+DAILY_PACKETS = {
+    "arXiv:2511.00665v1": dict(_CROSS, kind="ema", fast=6, slow=95, warmup=96),
+    "arXiv:2206.00648v2": dict(_CROSS, kind="sma", fast=7, slow=21, warmup=22),
+    "fixture:v3": dict(_DAILY, schema="crypto-rules/v3", feature="ma_pair", kind="sma",
+                       entry_n=20, exit_m=100, warmup=101, target_weight=1,
+                       sizing="realized_vol_sizing", window=20, target_vol=0.4),
+    "fixture:v4": dict(_DAILY, schema="crypto-rules/v4", cash="zero", stop_bp=3500,
+                       signals=[dict(kind="rsi14", n=30, m=55)]),
+}
 TARGET = re.compile(
     r"\b(?:maximi[sz]e\s+(?:the\s+)?sharpe|optimi[sz]e\s+(?:the\s+)?returns?"
     r"|beat\s+buy\s+and\s+hold|pick\s+(?:the\s+)?best\s+windows?)\b",
@@ -89,9 +103,9 @@ def validate_label(attempts):
                     or env.keys() != ENVELOPE_FIELDS
                     or type(row["cost_usd"]) is not int or row["cost_usd"] != 0
                     or row["rank"] is not None or not isinstance(env["packet"], dict)
-                    or env["packet"]["schema"] not in {"crypto-rules/v2", "crypto-rules/v3", "crypto-rules/v4"}
+                    or harness.encode(env["packet"]) != harness.encode(DAILY_PACKETS.get(row["source_id"]))
                     or i != 1 or env["source_id"] != row["source_id"]
-                    or not citation(row) or not env["packet"]
+                    or not citation(row)
                     or row["compiler_or_verifier_error"] is not None
                     or row["qualification"] != "NOT_PROVED"
                     or row["training_eligibility"] != "UNVERIFIED"

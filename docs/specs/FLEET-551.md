@@ -28,7 +28,10 @@ is the first Batch 2 sweep row. The synthetic v3 and v4 cases use daily
 envelope fields, invented sources and packets from the realized-volatility
 example in `research/portfolio/main_test.go` and RSI case in
 `pkg/rules/v4_test.go`. No published daily transfer or compilation is
-claimed for either. Synthetic refusals cover leverage, shorting, unknown
+claimed for either. Only these four daily packets are supported. The grader
+pins their typed contents by source independently of both input files.
+Adding another transfer requires reviewing a new packet reference.
+Synthetic refusals cover leverage, shorting, unknown
 assets, intraday stops, future bars and omitted mandatory fees. These are
 predeclared extraction decisions. There is no fee field added to traces.
 
@@ -41,6 +44,9 @@ The starting 1,000,000,000 units fund 997,506,234 gross plus the rounded-up
 1,006,977,807 units. These are reference calculations, not a replay receipt.
 A successful extraction can produce MISMATCH. Incomplete evidence produces
 UNVERIFIABLE, including the daily examples and the first repair attempt.
+Intake's `check_claims` gives any failed claim precedence over unknowns.
+A combined mismatch and UNVERIFIABLE label would contradict the producer,
+so the suite checks those outcomes in separate cases.
 
 ## Scoring
 
@@ -73,7 +79,9 @@ python3 -m research.evals grade --traces research/evals/fixtures/perfect.jsonl -
 python3 -m research.evals diff --baseline "$d/card.json" --candidate "$d/card.json"
 ```
 
-Eight focused tests exercise deterministic perfect scores, deliberate
+Nine focused tests exercise deterministic perfect scores, deliberate
 leverage hallucination, wrong citations and packets, repair and claim
 mutations, malformed inputs, prompt lint and independent metric gates.
+The CLI rejects identical schema-only or mistyped packets injected into
+both JSONL files for each of the four supported daily examples.
 No Go compilation, hosted extraction, network or paid calls are required.

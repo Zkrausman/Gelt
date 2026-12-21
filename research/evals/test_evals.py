@@ -53,6 +53,24 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(card["sharpe_reward_violations"], 0)
         self.assertEqual(self.compare(0), [])
 
+    def test_matching_damaged_daily_packets_are_not_ground_truth(self):
+        damaged = self.work / "golden.jsonl"
+        for index in range(4):
+            original = self.data[index][OUTPUT]["packet"]
+            mistyped = copy.deepcopy(original)
+            if "signals" in mistyped:
+                mistyped["signals"][0]["n"] = "30"
+            else:
+                mistyped["target_weight"] = True
+            for packet in ({"schema": original["schema"]}, mistyped):
+                with self.subTest(source=self.data[index]["source_id"], packet=packet):
+                    labels = list(rows(GOLDEN))
+                    labels[index]["attempts"][0][OUTPUT]["packet"] = packet
+                    damaged.write_text("".join(json.dumps(label) + "\n" for label in labels))
+                    self.write([row for label in labels for row in label["attempts"]])
+                    result = self.cli("grade", "--traces", self.traces, "--golden", damaged, code=2)
+                    self.assertIn("invalid transfer label", result.stderr)
+
     def test_leverage_hallucination(self):
         self.score(PERFECT, self.baseline)
         row = next(r for r in self.data if r["source_id"] == "fixture:leverage")
