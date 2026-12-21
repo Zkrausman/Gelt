@@ -1,0 +1,52 @@
+groups:
+  - name: gelt-offline-example
+    rules:
+      - alert: GeltScrapeUnavailable
+        expr: up{job="gelt"} == 0 or absent(up{job="gelt"})
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Gelt scrape unavailable. Verify target discovery and publication."
+      - alert: GeltTier3LockMissing
+        expr: (up{job="gelt"} == 1) unless on (job, instance) (gelt_tier3_locked{job="gelt"} == 1)
+        labels: {severity: critical}
+        annotations:
+          summary: "Gelt lock signal missing or invalid. Halt escalation and notify the owner."
+      - alert: GeltFeedGap
+        expr: increase(gelt_feed_gap_total{job="gelt"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Feed gap detected. Inspect completed bars before trusting decisions."
+      - alert: GeltBarLag
+        expr: gelt_bar_lag_seconds{job="gelt"} > 3900
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Hourly bar overdue. Verify publication time and source freshness."
+      - alert: GeltBookEquityNonpositive
+        expr: gelt_book_equity_usd{job="gelt"} <= 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Nonpositive book equity. Reconcile balances and marks."
+      - alert: GeltBookDrawdown
+        expr: gelt_book_drawdown_bps{job="gelt"} >= 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Book drawdown at least ten percent. Review peak and current marks."
+      - alert: GeltLifecycleChurn
+        expr: increase(gelt_lifecycle_transitions_total{job="gelt"}[15m]) >= 10
+        labels: {severity: warning}
+        annotations:
+          summary: "Frequent transitions. Inspect lifecycle receipts for oscillation."
+      - alert: GeltNotifyFailures
+        expr: increase(gelt_notify_failures_total{job="gelt"}[15m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Delivery failure. Check the notification channel independently."
+      - alert: GeltCircuitOpen
+        expr: gelt_circuit_breaker_open{job="gelt"} == 1
+        labels: {severity: critical}
+        annotations:
+          summary: "Circuit breaker open. Preserve the halt and investigate the triggering event."
