@@ -1,0 +1,124 @@
+{
+  "schema_version": "gelt-benchmark-leaderboard/v1",
+  "metadata": "invented fixture",
+  "rows": [
+    {
+      "strategy_id": "trend",
+      "symbol": "BTC/USD",
+      "dataset_sha256": "abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01",
+      "fee_tier": "base",
+      "oos_start": "2026-01-01T00:00:00Z",
+      "oos_end": "2026-01-07T00:00:00Z",
+      "status": "SCORED",
+      "outcome": "beat",
+      "net_return": "0.08",
+      "annualized_vol": "1/5",
+      "sharpe": "50/3",
+      "max_drawdown": "-1/12",
+      "turnover": "4",
+      "win_rate": "0.5",
+      "regimes": [
+        {
+          "regime": "chop",
+          "net_return": null,
+          "sample_count": 0
+        },
+        {
+          "regime": "bear",
+          "net_return": "-0.02",
+          "sample_count": 1
+        },
+        {
+          "regime": "bull",
+          "net_return": "0.1",
+          "sample_count": 2
+        }
+      ],
+      "curve": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "equity": "100",
+          "drawdown": "0"
+        },
+        {
+          "at": "2026-01-02T00:00:00Z",
+          "equity": "104",
+          "drawdown": "0"
+        },
+        {
+          "at": "2026-01-03T00:00:00Z",
+          "equity": "103",
+          "drawdown": "-1/104"
+        },
+        {
+          "at": "2026-01-04T00:00:00Z",
+          "equity": "108",
+          "drawdown": "0"
+        },
+        {
+          "at": "2026-01-05T00:00:00Z",
+          "equity": "99",
+          "drawdown": "-1/12"
+        },
+        {
+          "at": "2026-01-06T00:00:00Z",
+          "equity": "105",
+          "drawdown": "-1/36"
+        },
+        {
+          "at": "2026-01-07T00:00:00Z",
+          "equity": "108",
+          "drawdown": "0"
+        }
+      ]
+    },
+    {
+      "strategy_id": "short history",
+      "symbol": "BTC/USD",
+      "dataset_sha256": "abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01",
+      "fee_tier": "base",
+      "oos_start": "2026-01-01T00:00:00Z",
+      "oos_end": "2026-01-07T00:00:00Z",
+      "status": "NOT_PROVED",
+      "outcome": "not_proved",
+      "net_return": null,
+      "annualized_vol": null,
+      "sharpe": null,
+      "max_drawdown": null,
+      "turnover": null,
+      "win_rate": null,
+      "evidence_note": "Too few samples <script>"
+    },
+    {
+      "strategy_id": "range",
+      "symbol": "BTC/USD",
+      "dataset_sha256": "abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01abcdef01",
+      "fee_tier": "base",
+      "oos_start": "2026-01-01T00:00:00Z",
+      "oos_end": "2026-01-07T00:00:00Z",
+      "status": "SCORED",
+      "outcome": "lose",
+      "net_return": "-0.01",
+      "annualized_vol": "1/5",
+      "sharpe": null,
+      "max_drawdown": "-1/12",
+      "turnover": "0",
+      "win_rate": "0.5",
+      "curve": [
+        {
+          "at": "2026-01-01T00:00:00Z",
+          "equity": "50/3",
+          "drawdown": "0"
+        },
+        {
+          "at": "2026-01-07T00:00:00Z",
+          "equity": "16.5",
+          "drawdown": "-0.01"
+        }
+      ]
+    }
+  ],
+  "data_gaps": [
+    "Invented fixture \u00b7 one missing hourly bar"
+  ]
+}

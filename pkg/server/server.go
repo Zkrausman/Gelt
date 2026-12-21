@@ -64,7 +64,7 @@ func NewTelemetryServer(address string, activeEngine *plans.PlanRegistry, featur
 	return s
 }
 func (s *TelemetryServer) setupRoutes() {
-	s.mux.HandleFunc("/replay", replayViewer(os.Getenv("GELT_REPLAY_FILE")))
+	s.mux.HandleFunc("/replay", replayViewer(os.Getenv("GELT_REPLAY_FILE"), os.Getenv("GELT_LEADERBOARD_FILE")))
 	s.mux.HandleFunc("/api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("/api/v1/regime", s.handleRegime)
 	s.mux.HandleFunc("/api/v1/risk", s.handleRisk)
