@@ -1,0 +1,25 @@
+{
+  "source_id": "arXiv:2511.00665v1",
+  "source_url": "https://arxiv.org/abs/2511.00665v1",
+  "version_date": "2025-11-01",
+  "pdf_sha256": "6400cf3e62a30317a369b2b553556853b584c0f8f1182ce89ed51e81726da84d",
+  "pinpoint": "§§3.1, 3.6, Fig. 6 discussion pp. 14–15",
+  "source_market": "Binance",
+  "adaptation": "long_only_cash",
+  "execution": "Alpaca BTC/USD open D using through D-2",
+  "packet": {
+    "schema": "crypto-rules/v2",
+    "venue": "alpaca",
+    "symbol": "BTC/USD",
+    "timeframe": "1d",
+    "feature": "ma_pair",
+    "kind": "ema",
+    "fast": 6,
+    "slow": 95,
+    "warmup": 96,
+    "entry": "crosses_above",
+    "exit": "crosses_below",
+    "position": "LONG",
+    "target_weight": 1
+  }
+}

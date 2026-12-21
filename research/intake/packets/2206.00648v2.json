@@ -1,0 +1,25 @@
+{
+  "source_id": "arXiv:2206.00648v2",
+  "source_url": "https://arxiv.org/abs/2206.00648v2",
+  "version_date": "2023-10-21",
+  "pdf_sha256": "d86e9c684091ca360408bec29e008d41de0b7bb2d162c17f9350bc43d9f42a2c",
+  "pinpoint": "§§3.2, 5.3, Trading strategy and Baselines",
+  "source_market": "CryptoCompare",
+  "adaptation": "long_only_cash",
+  "execution": "Alpaca BTC/USD open D using through D-2",
+  "packet": {
+    "schema": "crypto-rules/v2",
+    "venue": "alpaca",
+    "symbol": "BTC/USD",
+    "timeframe": "1d",
+    "feature": "ma_pair",
+    "kind": "sma",
+    "fast": 7,
+    "slow": 21,
+    "warmup": 22,
+    "entry": "crosses_above",
+    "exit": "crosses_below",
+    "position": "LONG",
+    "target_weight": 1
+  }
+}

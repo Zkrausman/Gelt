@@ -1,10 +1,65 @@
 # Which crypto papers can Gelt express?
 
+## Daily follow-up after #338
+
+**2 of 17 papers have a representable daily BTC signal.** The other 15
+remain outside this profile. Neither transfer reproduces the original
+market and execution. Zero native qualifications, zero ranks, $0 spend.
+The original hourly ledger below remains unchanged.
+
+| Version and primary evidence | Frozen signal | What changes or stays excluded |
+|---|---|---|
+| [2511.00665v1](https://arxiv.org/pdf/2511.00665v1) §§3.1, 3.6 and Fig. 6 | Binance daily EMA 6 crosses above 95 to buy and below to close the long | Transfer to Alpaca BTC/USD with #338 EMA seeding. The authors optimized the pair on historical data. No local search. |
+| [2206.00648v2](https://arxiv.org/pdf/2206.00648v2) §§3.2 and 5.3 | CryptoCompare aggregate daily SMA 7 crosses above 21 to buy and below to sell | Baseline only. The separate forecast arm buys at the same close and exits at the next close. It remains NOT_REPRESENTABLE. |
+| [2009.12155v1](https://arxiv.org/pdf/2009.12155v1) §2 and Fig. 3 | Bitstamp hourly with prior-period selection of the next window pair | NOT_REPRESENTABLE. A fixed daily SMA changes both the clock and selection rule. |
+
+Both packets declare `adaptation: "long_only_cash"`. No short was inferred.
+A cross out of equality counts. Equality itself holds the target. Execution
+uses D open through D−2 close, 25 bp taker per side and 5 or 10 bp adverse
+slippage. The [protocol](../specs/FLEET-523.md) resets each book annually
+and replays 152 prior days for indicator state. The 2,180 daily bars per
+asset include 2021 warm-up and 1,815 scored days. These retrospective
+folds overlap prior research and cannot establish prospective performance.
+
+### BTC/USD after fees
+
+Both transfers beat annual-reset holding and trailed the #337 SMA level
+rule. EMA also beat the daily BRK150 proxy. Neither beat holding in 2023
+or 2024. Stress turned the 2026 SMA 7/21 gain into a loss. The ETH/USD
+[controls](real-btc-eth-benchmark.md) were reproduced separately. No ETH
+transfer was compiled.
+
+Combined percentages through Dec 20, 2026. Stress doubles slippage.
+Drawdown and lagged regime returns use baseline costs. Bull, bear and
+chop contain 501, 419 and 895 days respectively.
+
+| Daily rule | Net | Stress net | Max drawdown | Bull | Bear | Chop |
+|---|---:|---:|---:|---:|---:|---:|
+| Hold per year | −2.49 | −2.98 | 66.99 | 130.58 | −36.60 | −33.30 |
+| BRK150 proxy | 23.67 | 17.28 | 20.25 | 37.61 | 0.00 | −10.13 |
+| SMA20/100 level | 94.26 | 91.75 | 40.90 | 136.98 | 12.55 | −27.17 |
+| EMA 6/95 cross | 49.65 | 47.13 | 29.13 | 79.20 | 0.00 | −16.49 |
+| SMA 7/21 cross | 12.40 | 7.13 | 53.64 | 54.68 | −22.84 | −5.82 |
+
+| Net % | 2022 | 2023 | 2024 | 2025 | 2026 partial |
+|---|---:|---:|---:|---:|---:|
+| EMA 6/95 | −11.79 | 39.66 | 16.50 | 4.34 | −0.07 |
+| EMA 6/95 stress | −11.88 | 38.96 | 16.03 | 4.03 | −0.47 |
+| SMA 7/21 | −46.75 | 47.83 | 78.73 | −20.21 | 0.14 |
+| SMA 7/21 stress | −47.28 | 46.36 | 77.13 | −21.09 | −0.66 |
+
+The [two daily traces](../../research/intake/paper-daily.jsonl) verify
+structural fields only. Both full claim checks are UNVERIFIABLE.
+The hourly batch rejected both envelopes as invalid_packet before
+FLEET-499. The daily comparison grants no qualification.
+
+## Original #336 hourly sweep
+
 **17 independent papers reviewed · 0 representable · 17 NOT_REPRESENTABLE · 17 real-source traces · $0 paid model cost.**
 No faithful packets, compiled research candidates, causal replays, verified performance claims,
 scores or ranks. Native evidence is **NOT_PROVED**. No authorized pinned tape and plan were supplied.
 
-## Four most common missing primitives
+### Four most common missing primitives
 
 Each count is the number of distinct papers whose examined rules need the primitive.
 A paper can appear in several rows, but multiple arms and versions count once per row.
@@ -24,7 +79,7 @@ changes together leave spread estimation, universe selection or timing unresolve
 The next three primitives tie at three studies each (cross events, weekly scheduling,
 risk optimization). Counts describe coverage of this sample, not strategy merit.
 
-## Source ledger
+### Source ledger
 
 Every row is **NOT_REPRESENTABLE**. Links pin the reviewed version. Dates are
 arXiv version dates. The [JSONL](../../research/intake/public-sweep.jsonl) adds
@@ -50,7 +105,7 @@ titles, PDF hashes, section references, rule paraphrases and machine-readable ga
 | 16 | [2010.08900v1](https://arxiv.org/abs/2010.08900v1) | 2020-10-18 | Joint tail scenarios feed a daily Foster–Hart optimizer with a turnover cost variant. |
 | 17 | [2506.11921v1](https://arxiv.org/abs/2506.11921v1) | 2025-06-13 | Minute grid resets depend on rung crossings, retained inventory and partial sizing. |
 
-## Evidence boundaries
+### Evidence boundaries
 
 Herbert's six public research lanes supplied leads. All 17 PDFs returned HTTP 200
 on paced, sequential reads. The core includes papers listed or cross-listed in
