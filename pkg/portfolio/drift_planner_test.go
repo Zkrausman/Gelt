@@ -93,22 +93,45 @@ func TestDriftExactConservationAndOrdering(t *testing.T) {
 
 func TestDriftBTCGuard(t *testing.T) {
 	d := money.MustParse
-	p := portfolio.DriftPolicy{ProtectBTC: true}
-	for _, s := range []string{"BTC", "btc/usd", "BTC-USD", "BTCUSD", " BTC_USD ", "XBT/USD"} {
+	for _, symbol := range []string{"BTC", "btc/usd", "BTC-USD", "BTCUSD", " BTC_USD ", "XBT", "XBT/USD", "XBT-USD", "XBTUSD", "XBT_USD"} {
 		for _, qty := range []string{"0.000207246", "0.000207247", "0.000307246", "0.000307247"} {
-			a := driftAsset(s, qty, "100000", "0")
-			plan, err := portfolio.PlanDrift(money.Int(1), []portfolio.DriftAsset{a}, p)
+			a := driftAsset(symbol, qty, "100000", "0")
+			plan, err := portfolio.PlanDrift(money.Int(0), []portfolio.DriftAsset{a}, portfolio.DriftPolicy{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if qty == "0.000307247" {
-				if len(plan.Trades) != 1 || plan.Trades[0].Reason != portfolio.DriftBTCFloor || a.Quantity.Sub(plan.Trades[0].Quantity) != d("0.000207247") {
+				if len(plan.Trades) != 1 || plan.Trades[0].Reason != portfolio.DriftBTCFloor || a.Quantity.Sub(plan.Trades[0].Quantity) != d("0.000207247") || plan.CashAfter != money.Int(10) {
 					t.Fatal(plan)
 				}
-			} else if len(plan.Trades) != 0 || len(plan.Skipped) != 1 {
-				t.Fatal(plan)
+				continue
+			}
+			want := portfolio.DriftBTCFloor
+			if qty == "0.000307246" {
+				want = portfolio.DriftBelowMinimum
+			}
+			if len(plan.Trades) != 0 || len(plan.Skipped) != 1 || plan.Skipped[0].Reason != want || !plan.CashAfter.IsZero() {
+				t.Fatalf("%s %s: %+v", symbol, qty, plan)
 			}
 		}
+	}
+}
+
+func TestDriftClippedBTCCosts(t *testing.T) {
+	d := money.MustParse
+	a := driftAsset("BTC/USD", "0.000407247", "100000", "0")
+	p := portfolio.DriftPolicy{FeeRate: d("0.0025"), SlippageRate: d("0.001")}
+	plan, err := portfolio.PlanDrift(money.Int(0), []portfolio.DriftAsset{a}, p)
+	if err != nil || len(plan.Trades) != 1 {
+		t.Fatal(plan, err)
+	}
+	trade := plan.Trades[0]
+	held := a.Quantity.Sub(trade.Quantity)
+	if trade.Side != "sell" || trade.Reason != portfolio.DriftBTCFloor || held != d("0.000207247") ||
+		trade.Notional != money.Int(20) || trade.Fee != d("0.05") || trade.Slippage != d("0.02") ||
+		plan.CashAfter != d("19.93") || plan.Fees != trade.Fee || plan.Slippage != trade.Slippage ||
+		held.Mul(a.Price).Add(plan.CashAfter).Add(plan.Fees).Add(plan.Slippage) != plan.Equity {
+		t.Fatal(plan)
 	}
 }
 

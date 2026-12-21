@@ -22,7 +22,6 @@ type DriftAsset struct {
 // rates charged in cash. MinNotional is in USD.
 type DriftPolicy struct {
 	Band, MinCashReserve, MinNotional, FeeRate, SlippageRate money.Decimal
-	ProtectBTC                                               bool
 }
 
 type DriftReason string
@@ -130,7 +129,7 @@ func PlanDrift(cash money.Decimal, assets []DriftAsset, p DriftPolicy) (DriftPla
 				plan.Skipped = append(plan.Skipped, d)
 				continue
 			}
-			if side == "sell" && p.ProtectBTC && a.Symbol == "BTC/USD" {
+			if side == "sell" && a.Symbol == "BTC/USD" {
 				available := a.Quantity.Sub(money.MustParse("0.000207247")).Mul(a.Price)
 				if available.Cmp(size) < 0 {
 					size, d.Reason = available, DriftBTCFloor
@@ -210,7 +209,6 @@ func (p DriftPolicy) MarshalJSON() ([]byte, error) {
 		"min_notional":     p.MinNotional,
 		"fee_rate":         p.FeeRate,
 		"slippage_rate":    p.SlippageRate,
-		"protect_btc":      p.ProtectBTC,
 	})
 }
 
