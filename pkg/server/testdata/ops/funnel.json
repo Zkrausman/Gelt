@@ -1,0 +1,1 @@
+{"schema": "gelt.research.funnel.v1", "stage_counts": {"discovered": 3, "screened": 0, "extracted": 0, "compiled": 0, "qualified": 1, "rejected": 0, "not_representable": 4}, "total_count": 8, "duplicate_count": 0, "top_blockers": [{"tag": "daily_clock", "count": 4}, {"tag": "ma_pair", "count": 4}], "paid_llm_cost_usd": "0"}

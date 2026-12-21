@@ -1,0 +1,183 @@
+package server
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// CobaltFiles contains only operator-selected paths, captured at startup.
+type CobaltFiles struct {
+	Fleet, Lifecycle, Funnel, Audit, Observer, Benchmark string
+}
+
+type console struct {
+	files   CobaltFiles
+	slots   chan struct{}
+	mu      sync.Mutex
+	checked time.Time
+	hash    string
+}
+
+// NewCobaltConsole deliberately has a separate mux from the telemetry server.
+// No account, control, theme, static file or authentication routes are mounted.
+func NewCobaltConsole(paths CobaltFiles) http.Handler {
+	return &console{files: paths, slots: make(chan struct{}, 16)}
+}
+
+func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "Only GET is supported.", http.StatusMethodNotAllowed)
+		return
+	}
+	switch r.URL.Path {
+	case "/":
+		nonce := rand.Text()
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_ = cobaltPage.ExecuteTemplate(w, "ops", nonce)
+	case "/api/state":
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(c.files.state())
+	case "/events":
+		c.events(w, r)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// A fixed suffix keeps large, append-only audit logs independent of the
+// snapshot size limit. Discard a possible partial first record.
+func auditTail(path string) []byte {
+	const limit = 256 << 10
+	info, err := os.Stat(path) // #nosec G703 -- startup flag only
+	if err != nil || !info.Mode().IsRegular() {
+		return nil
+	}
+	f, err := os.Open(path) // #nosec G304 G703 -- startup flag only
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	start := max(0, info.Size()-limit)
+	raw, err := io.ReadAll(io.NewSectionReader(f, start, limit))
+	if err != nil {
+		return nil
+	}
+	if start > 0 {
+		_, raw, _ = bytes.Cut(raw, []byte("\n"))
+		if bytes.Count(raw, []byte("\n")) < 25 {
+			return nil
+		}
+	}
+	return raw
+}
+
+func (c *console) fingerprint() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.checked) < time.Second {
+		return c.hash
+	}
+	p := c.files
+	h := sha256.New()
+	for i, path := range []string{p.Fleet, p.Lifecycle, p.Funnel, p.Observer, p.Benchmark, p.Audit} {
+		if path == "" {
+			continue
+		}
+		info, err := os.Stat(path) // #nosec G703 -- startup flag only
+		if err != nil {
+			continue
+		}
+		var raw []byte
+		if i == 5 {
+			raw = auditTail(path)
+		} else {
+			raw, _ = readReport(path, leaderboardLimit)
+		}
+		_, _ = fmt.Fprintf(h, "%d:%d:%d:%x;", i, info.ModTime().UnixNano(), info.Size(), sha256.Sum256(raw))
+	}
+	c.hash = hex.EncodeToString(h.Sum(nil))
+	c.checked = time.Now()
+	return c.hash
+}
+
+func (c *console) events(w http.ResponseWriter, r *http.Request) {
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	default:
+		http.Error(w, "Stream limit reached.", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	ctl := http.NewResponseController(w)
+	last := ""
+	for {
+		hash := c.fingerprint()
+		if last != hash {
+			_ = ctl.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			if _, err := fmt.Fprintf(w, "event: state_updated\ndata: %s\n\n", hash); err != nil || ctl.Flush() != nil {
+				return
+			}
+			_ = ctl.SetWriteDeadline(time.Time{})
+			last = hash
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+type consoleState struct {
+	Fleet        []fleetCard
+	Lifecycle    *allocationView
+	Funnel       *funnelView
+	Alerts       []alertView
+	Observer     *observerSnapshot
+	History      []historyView
+	Correlations [][]string
+}
+
+func snapshot[T any](path string, decode func([]byte) *T) *T {
+	raw, _ := readReport(path, leaderboardLimit)
+	if len(raw) == 0 || !utf8.Valid(raw) {
+		return nil
+	}
+	return decode(raw)
+}
+
+func (p CobaltFiles) state() consoleState {
+	var s consoleState
+	if rows := snapshot(p.Fleet, decodeFleet); rows != nil {
+		s.Fleet = *rows
+	}
+	s.Lifecycle = snapshot(p.Lifecycle, decodeAllocation)
+	s.Funnel = snapshot(p.Funnel, decodeFunnel)
+	s.Alerts = decodeAlerts(auditTail(p.Audit))
+	s.Observer = snapshot(p.Observer, func(raw []byte) *observerSnapshot {
+		var o observerSnapshot
+		if !decodeObserver(raw, &o) {
+			return nil
+		}
+		return &o
+	})
+	if b, _ := readLeaderboard(p.Benchmark); b != nil {
+		s.History, s.Correlations = historical(b)
+	}
+	return s
+}
