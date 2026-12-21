@@ -61,6 +61,9 @@ func canonicalDriftSymbol(s string) string {
 		"XBT", "XBTUSD", "XBT/USD", "XBT-USD", "XBT_USD":
 		return "BTC/USD"
 	}
+	if strings.HasSuffix(s, "USD") && !strings.HasSuffix(s, "/USD") {
+		return ""
+	}
 	if !driftSymbol.MatchString(s) || strings.HasPrefix(s, "BTC") || strings.HasPrefix(s, "XBT") {
 		return ""
 	}

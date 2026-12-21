@@ -157,3 +157,23 @@ func TestDriftWire(t *testing.T) {
 		t.Fatal(string(raw), err)
 	}
 }
+
+func TestDriftUSDPairMinimum(t *testing.T) {
+	planBuy := func(symbol string, cash int64) (portfolio.DriftPlan, error) {
+		a := driftAsset(symbol, "0", "1", "1")
+		return portfolio.PlanDrift(money.Int(cash), []portfolio.DriftAsset{a}, portfolio.DriftPolicy{})
+	}
+	for _, symbol := range []string{"ETHUSD", " ethusd "} {
+		if plan, err := planBuy(symbol, 5); err == nil || len(plan.Trades) != 0 {
+			t.Fatalf("ambiguous pair %q accepted: %+v, %v", symbol, plan, err)
+		}
+	}
+	plan, err := planBuy("ETH/USD", 5)
+	if err != nil || len(plan.Trades) != 0 || len(plan.Skipped) != 1 || plan.Skipped[0].Reason != portfolio.DriftBelowMinimum {
+		t.Fatalf("below minimum: %+v, %v", plan, err)
+	}
+	plan, err = planBuy("ETH/USD", 10)
+	if err != nil || len(plan.Trades) != 1 || plan.Trades[0].Notional != money.Int(10) || plan.Trades[0].Side != "buy" {
+		t.Fatalf("at minimum: %+v, %v", plan, err)
+	}
+}
