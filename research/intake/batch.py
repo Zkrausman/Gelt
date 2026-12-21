@@ -135,7 +135,8 @@ def qualify(directory, row, packet, selection, tape, pin):
             or receipt["DatasetSHA256"] not in ("", pin)):
         raise ValueError
     row.update(status=status, reason=receipt["Reason"], plan_sha256=plan_pin,
-               dataset_sha256=receipt["DatasetSHA256"] or None, source=plan.get("source"),
+               dataset_sha256=receipt["DatasetSHA256"] or None, plan_source=plan.get("source"),
+               source=receipt["Source"] or None,
                frozen_at=plan.get("frozenat"), scored_bars=receipt["ScoredBars"])
     if receipt["ScoredBars"]:
         if receipt["DatasetSHA256"] != pin:
@@ -182,7 +183,10 @@ def run(args, directory):
 
 
 def summarize(rows, authorized, fixture):
-    if any(row.get("source") == "invented-fixture" for row in rows):
+    # FLEET-499 sets Source only after matching the pinned tape to the plan.
+    # An unverified plan_source is never evidence about the shared dataset.
+    if any(row.get("source") == "invented-fixture" and row.get("dataset_sha256")
+           for row in rows):
         fixture, authorized = True, False
     for row in rows:
         row["rank"] = None

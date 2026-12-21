@@ -72,7 +72,29 @@ class Batch(unittest.TestCase):
             self.assertEqual(score["dataset_sha256"], PIN)
             self.assertEqual(execute("wrong", PACKET, "--plan", PLAN, PLAN_PIN,
                                      "--authorized-tape", TAPE, "0"*64)[0]["reason"], "changed_dataset")
-            self.assertEqual(execute("none", PACKET)[0]["reason"], "missing_tape")
+            # Invented native-format inputs exercise ranking only. The original
+            # plan now mismatches the tape, while a second selection can score.
+            alternate = root / "alternate"
+            candidate = json.loads(PACKET.read_bytes())
+            candidate["packet"]["strategy_id"] = "btc.alternate"
+            alternate.write_text(json.dumps(candidate))
+            unscored = execute("none", PACKET, alternate)
+            self.assertEqual(unscored[0]["reason"], "missing_tape")
+            tape = root / "local-tape"
+            tape.write_bytes(TAPE.read_bytes().replace(b"invented-fixture", b"local-test"))
+            plan = root / "local-plan"
+            selection = json.loads(PLAN.read_bytes())
+            selection.update(Source="local-test", ConfigSHA256=unscored[1]["compiler"]["sha256"])
+            plan.write_text(json.dumps(selection))
+            passed, rejected = execute("mixed", PACKET, alternate, "--plan", PLAN, PLAN_PIN,
+                                       "--plan", plan, batch.digest(plan.read_bytes()),
+                                       "--authorized-tape", tape, batch.digest(tape.read_bytes()))
+            self.assertEqual((passed["strategy_id"], passed["status"], passed["rank"]),
+                             ("btc.alternate", "PASS", 1))
+            self.assertEqual((rejected["status"], rejected["reason"], rejected["rank"]),
+                             ("NOT_PROVED", "invalid_native_tape", None))
+            self.assertIsNone(rejected["source"])
+            self.assertEqual(rejected["plan_source"], "invented-fixture")
             self.assertEqual(execute("wrong-plan", PACKET, "--plan", PLAN, "0"*64,
                                      "--fixture-tape", TAPE, PIN)[0]["reason"], "invalid_or_changed_plan")
 
