@@ -1,0 +1,23 @@
+{
+  "schema": "gelt.wire_contracts.v1",
+  "wire_decimals": [
+    {"input": "50/3", "scale": 2, "expected": "16.67"},
+    {"input": "-50/3", "scale": 2, "expected": "-16.67"},
+    {"input": "0", "scale": 2, "expected": "0.00"},
+    {"input": "0.000207247", "scale": 9, "expected": "0.000207247"},
+    {"input": "100000000", "scale": 2, "expected": "100000000.00"}
+  ],
+  "symbols": ["BTC/USD", "ETH/USD"],
+  "redaction": [
+    {"input": "ts=1766348000", "redact": false},
+    {"input": "qty_sat=100000000", "redact": false},
+    {"input": "commit=2ff7958", "redact": false},
+    {"input": "BTC/USD fill 16.67", "redact": false},
+    {"input": "Bearer sk_test_1234567890abcdef", "redact": true},
+    {"input": "https://discord.example/api/webhooks/123/abc", "redact": true},
+    {"input": "account_id=acct_demo", "redact": true},
+    {"input": "api_key=deadbeef00000000", "redact": true},
+    {"input": "00000000-0000-0000-0000-000000000000", "redact": true},
+    {"input": "0123456789abcdef0123456789abcdef", "redact": true}
+  ]
+}

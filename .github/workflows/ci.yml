@@ -83,3 +83,25 @@ jobs:
 
       - name: Vet Go packages
         run: go vet ./...
+
+  research-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.14'
+      - name: Run Python research unit tests
+        run: |
+          python3 -m unittest discover -s research/datalake
+          python3 -m unittest discover -s research/intake
+          python3 -m unittest discover -s research/stats
+      - name: Verify paper2agent offline suite
+        working-directory: research/paper2agent
+        run: |
+          python -m pip install uv==0.12.19
+          uv sync --frozen --no-install-project
+          .venv/bin/python -m pytest -q

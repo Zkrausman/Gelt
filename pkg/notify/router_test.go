@@ -81,6 +81,29 @@ func TestRouterAppendAndRedact(t *testing.T) {
 	}
 }
 
+func TestRedactGoldenContracts(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "testdata", "wire_contracts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx struct {
+		Redaction []struct {
+			Input  string `json:"input"`
+			Redact bool   `json:"redact"`
+		} `json:"redaction"`
+	}
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range fx.Redaction {
+		got := Redact(tc.Input)
+		isRedacted := got == "[redacted]"
+		if isRedacted != tc.Redact {
+			t.Fatalf("Redact(%q) = %q, want redacted=%v", tc.Input, got, tc.Redact)
+		}
+	}
+}
+
 type fakeTransport func(*http.Request) (*http.Response, error)
 
 func (f fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

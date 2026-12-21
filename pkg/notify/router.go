@@ -39,7 +39,7 @@ type record struct {
 	Counts    map[EventType]int `json:"counts,omitempty"`
 }
 
-var sensitive = regexp.MustCompile(`(?i)bearer|//|%2f%2f|[a-f0-9]{32}|account|acct|token|secret|password|api[-_ ]?key|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|[0-9]{8,}`)
+var sensitive = regexp.MustCompile(`(?i)authorization|bearer|//|%2f%2f|[a-f0-9]{32}|account|acct|token|secret|password|api[-_ ]?key|sk-[a-z0-9_-]{16,}|akia[0-9a-z]{16}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}`)
 
 // Redact discards the whole field when it may contain credentials or account data.
 // Use public strategy identifiers and operational text only.
