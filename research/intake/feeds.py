@@ -1,10 +1,12 @@
 """Explicit public RSS metadata only. Links in a response are never fetched."""
 import datetime
 import email.utils
+import fcntl
 import hashlib
 import http.client
 import math
 import multiprocessing
+from pathlib import Path
 import random
 import re
 import sys
@@ -124,8 +126,40 @@ def excerpt(body):
     return next((p.decode() for p in phrases if p in body.lower()), "[redacted]")
 
 
+def pacing_file():
+    directory = Path.home() / ".cache" / "gelt-research"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return directory / "arxiv.next"
+
+
 def collect(names):
-    ready = 0
+    if not names:
+        return
+    # One shared host across feeds and CLI invocations. Fail closed on contention
+    # or inaccessible state so other work never waits on an unbounded lock.
+    try:
+        with pacing_file().open("a+", encoding="ascii") as state:
+            fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            state.seek(0)
+            next_epoch = float(state.read(64) or 0)
+            ready = time.monotonic() + max(0, next_epoch - time.time())
+            rows = list(collect_locked(names, state, ready))
+    except (OSError, ValueError):
+        print("arXiv pacing_unavailable", file=sys.stderr)
+        rows = [dict(feed=FEEDS[name], status="NOT_PROVED", reason="pacing_unavailable")
+                for name in dict.fromkeys(names)]
+    yield from rows
+
+
+def defer(state, seconds):
+    state.seek(0)
+    state.truncate()
+    state.write(str(time.time() + seconds))
+    state.flush()
+    return time.monotonic() + seconds
+
+
+def collect_locked(names, state, ready):
     for name in dict.fromkeys(names):
         url = FEEDS[name]
         deadline = time.monotonic() + BUDGET
@@ -137,6 +171,8 @@ def collect(names):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
+            # A killed parent may leave the reader holding the inherited lock.
+            defer(state, READ_SECONDS + 3)
             status, header, body = None, "", b""
             try:
                 status, header, body = bounded_read(url, min(READ_SECONDS, remaining))
@@ -145,7 +181,11 @@ def collect(names):
                 reason = "timeout"
             except OSError:
                 reason = "transport_error"
-            ready = time.monotonic() + 3
+            delay = 3
+            if status in (429, 503):
+                retry = retry_seconds(header)
+                delay = max(delay, retry if math.isfinite(retry) else BUDGET)
+            ready = defer(state, delay)
             if status == 200:
                 if len(body) > LIMIT:
                     reason = "oversized_feed"
@@ -160,10 +200,7 @@ def collect(names):
             print(name, reason, status, excerpt(body), file=sys.stderr)
             if status not in (None, 429, 500, 502, 503, 504):
                 break
-            delay = 3 * 2**attempt + random.uniform(0, 1)
-            if status in (429, 503):
-                delay = max(delay, retry_seconds(header))
-            ready = time.monotonic() + delay
+            ready = max(ready, time.monotonic() + 3 * 2**attempt + random.uniform(0, 1))
         if reason:
             print(name, "source_stopped", reason, file=sys.stderr)
             yield dict(feed=url, status="NOT_PROVED", reason=reason)

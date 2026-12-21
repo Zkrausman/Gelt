@@ -92,6 +92,30 @@ RSS = b"""<rss><channel><copyright>local</copyright><item><title>Title</title>
 
 
 class Feeds(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.state = Path(work.name) / "next"
+        guard = patch.object(feeds, "pacing_file", return_value=self.state)
+        guard.start()
+        self.addCleanup(guard.stop)
+
+    def test_shared_pacing(self):
+        now, starts = [100], []
+
+        def request(*args):
+            starts.append(now[0])
+            nested = list(feeds.collect(["q-fin.ST"]))
+            self.assertEqual(nested[0]["reason"], "pacing_unavailable")
+            return 200, "", RSS
+
+        with patch.object(feeds, "time") as clock, patch.object(feeds, "bounded_read", request):
+            clock.monotonic.side_effect = clock.time.side_effect = lambda: now[0]
+            clock.sleep.side_effect = lambda seconds: now.__setitem__(0, now[0] + seconds)
+            for _ in range(2):
+                self.assertEqual(list(feeds.collect(["q-fin.TR"]))[0]["status"], "LEAD")
+        self.assertEqual(starts, [100, 103])
+
     def test_loopback(self):
         replies = iter([(429, b"Too many requests secret=private"), (503, b"private"),
                         (200, RSS), (200, b"broken")])
@@ -124,7 +148,7 @@ class Feeds(unittest.TestCase):
             with (patch.object(http.client, "HTTPSConnection", lambda host, timeout:
                                http.client.HTTPConnection(*server.server_address, timeout=timeout)),
                   patch.object(feeds, "time") as clock, contextlib.redirect_stderr(log)):
-                clock.monotonic.side_effect = lambda: now[0]
+                clock.monotonic.side_effect = clock.time.side_effect = lambda: now[0]
                 clock.sleep.side_effect = sleep
                 rows = list(feeds.collect(feeds.FEEDS))
             server.shutdown()
@@ -143,10 +167,12 @@ class Feeds(unittest.TestCase):
     def test_limits(self):
         with patch.object(feeds, "bounded_read", return_value=(429, "3600", b"")) as request:
             self.assertEqual(list(feeds.collect(["q-fin.TR"]))[0]["status"], "NOT_PROVED")
+            self.assertEqual(list(feeds.collect(["q-fin.ST"]))[0]["reason"], "retry_budget")
             request.assert_called_once()
         for status, body, reason in [(200, b"x" * (feeds.LIMIT+1), "oversized_feed"),
                                      (200, b"<!DOCTYPE rss>" + RSS, "invalid_feed"),
                                      (302, RSS, "http_error")]:
+            self.state.write_text("0")
             with patch.object(feeds, "bounded_read", return_value=(status, "", body)) as request:
                 self.assertEqual(list(feeds.collect(["q-fin.ST"]))[0]["reason"], reason)
                 request.assert_called_once()

@@ -45,7 +45,9 @@ PASS remains NOT_PROVED with no rank. Never use this tape as native evidence.
   Partial scores on NOT_PROVED carry no rank. No profitability claim,
   promotion, execution or spending authority follows.
 - Only explicit `--feed q-fin.TR` or `--feed q-fin.ST` enables public arXiv
-  RSS metadata. Run one batch at a time. `feeds.py` uses one connection at
+  RSS metadata. `feeds.py` locks `~/.cache/gelt-research/arxiv.next` and
+  records the next allowed request time across invocations for the same
+  user. A busy lock skips the feed safely. It uses one connection at
   a time with at least three seconds between reads, 12 seconds per request,
   three attempts within 36 seconds per feed, and at most 500 items in 1 MiB.
   Retry-After applies across both feeds on the same host. A delay outside
