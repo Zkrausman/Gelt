@@ -10,7 +10,7 @@ A finite decimal cannot preserve that value exactly. Rounding the journal to
 16.67 would change the result of multiplying back by three to 50.01.
 
 The suite checks canonical decimal text and unquoted numeric JSON for
-terminating values, exact recovery of recurring values from quoted fractions,
+terminating values, exact recovery of recurring values without requiring a slash,
 and separate decimal display via `Fixed(2)` (16.67 here). The blanket
 slash-free String and JSON criterion remains unmet. Keep rounding at the
 display boundary. No production or journal format changes were made.

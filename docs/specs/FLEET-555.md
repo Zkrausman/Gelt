@@ -33,6 +33,14 @@ a service, replay runner, broker or account.
   Decimal arithmetic and make no claim about production execution.
 - `docs/reports/fuzz-findings.md` and this spec record scope and evidence.
 
+## Limits
+
+DynamicStrategyDefinition unmarshalling is excluded from this run.
+The compiler targets do not establish coverage of that decoder.
+Zero is tested as a numerator and an input to the other operations.
+Decimal.Quo delegates to big.Rat.Quo, whose documented domain excludes
+zero divisors. No panic recovery masks failures on valid inputs.
+
 ## Reproduction
 
 Run from the checkout root with Go 1.26.12 and two workers.
@@ -46,7 +54,7 @@ do
 done
 ```
 
-The uncached package run passed locally in 3.984 seconds (6.324 seconds
+The uncached package run passed locally in 6.148 seconds (7.958 seconds
 wall time). All six five-second campaigns passed locally. Existing
 `go test -count=1 ./pkg/server -run '^TestCobalt'` also passed.
 These bounded runs cannot establish general panic freedom or CI timing.
