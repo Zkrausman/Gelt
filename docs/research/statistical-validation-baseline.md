@@ -26,7 +26,17 @@ Holding the same coin is the control. The two families are tested separately.
 The single SMA comparison is descriptive after seeing the leaderboard.
 No adjustment covers the broader search across assets, parameter variants
 or earlier experiments. This history was reused and has no prospective
-holdout. No trade-level inference is possible from daily marks alone.
+holdout. Daily marks alone cannot establish trade counts.
+
+For the SPA and Reality Check sample gate, count executed trades as
+defined by [the benchmark](../../pkg/backtest/benchmark519/benchmark.py)
+in `trade()`. Each buy or sale contributes at most one pretrade NAV
+to cumulative turnover. Its integer part therefore certifies at least
+17 executions per BTC candidate and 25 per ETH candidate, including
+at least 25 for each SMA. Hold is the fixed control, outside the search.
+These bounds cannot establish 15 completed round trips or independent
+bets. In particular, the SMA's 25.9935 turns represent only 13 full
+entry/exit cycles. Do not interpret daily p-values as trade-level evidence.
 
 ### BTC/USD
 
@@ -124,10 +134,13 @@ PINS
 ```
 
 Use `bootstrap.bootstrap(x)`, `tail.tail(x)`, `pbo.pbo(rows, S=8)`
-and `spa.spa(rows, benchmark="cash")` in the corresponding
+and `spa.spa(rows, benchmark="cash", n_trades=counts)` in the corresponding
 `research.stats` modules. Pass a same-date hold vector instead of
 `"cash"` for buy and hold. Numeric arrays require aligned, finite,
 daily simple returns in chronological order. Each row is one day.
+Pass one integer execution count per candidate or a certified lower
+bound for the least active candidate. Missing evidence or a count below
+15 suppresses both p-values for the entire family.
 The private reader verifies calendar continuity and family membership.
 
 Daily calls require 160 days, CSCV also requires two columns and 20 days

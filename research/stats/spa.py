@@ -7,10 +7,12 @@ from . import FLAT, SHORT, columns, limitation, validate
 from .bootstrap import samples
 
 
-def spa(matrix, benchmark="cash", *, seed=552, mean_block_len=10, n_boot=2000):
+def spa(matrix, benchmark="cash", *, n_trades=None, seed=552, mean_block_len=10, n_boot=2000):
     """Hansen consistent SPA and White unstudentized Reality Check p-values.
 
     Supply hold as an aligned vector. Resample dates jointly across columns.
+    n_trades is a lower bound on the minimum executed trade count across
+    candidates, or one count per column. Unknown counts suppress inference.
     """
     series = columns(matrix)
     n = len(matrix)
@@ -29,6 +31,11 @@ def spa(matrix, benchmark="cash", *, seed=552, mean_block_len=10, n_boot=2000):
         if limitation(x) or max(d) - min(d) <= resolution:
             return FLAT
         diffs.append(d)
+    if type(n_trades) not in (int, list, tuple):
+        return SHORT
+    counts = [n_trades] * len(series) if type(n_trades) is int else n_trades
+    if len(counts) != len(series) or any(type(c) is not int or c < 15 for c in counts):
+        return SHORT
     means = [math.fsum(d) / n for d in diffs]
     draws = []
     for indices in samples(n, seed=seed, mean_block_len=mean_block_len, n_boot=n_boot):

@@ -26,7 +26,9 @@ the scope. No new dependencies, broker paths, orders, service or promotion.
 
 Run `python3 -m unittest discover -s research/stats`. The frozen noise
 vector yielded PBO 33/70 and SPA 1160/2001. The planted case yielded
-0/70 and 1/2001. These are deterministic checks of two cases and do
+0/70 and 1/2001. For the execution gate each synthetic observation
+is a separate one-day trade. Historical execution bounds come from
+the turnover in FLEET-519. These deterministic checks of two cases do
 not estimate test size or power. Tests also cover calendar alignment,
 joint resampling, sample limits, undefined ratios and repeat JSON.
 

@@ -46,6 +46,7 @@ def baseline(board, companion):
     report = {}
     for symbol in ("BTC/USD", "ETH/USD"):
         data = {}
+        counts = {}
         for i, row in enumerate(board["rows"]):
             if (row["symbol"] != symbol or row["fee_tier"] != "taker25-slip5"
                     or row["status"] != "SCORED" or row["oos_start"] != calendar[0]
@@ -55,11 +56,17 @@ def baseline(board, companion):
             if name in data or row["strategy_id"] != "daily." + name:
                 raise ValueError("invalid strategy")
             data[name] = returns(curves[i], calendar)
+            # #519 trade() exchanges at most 1 NAV per execution. Truncate
+            # the published turnover to certify a conservative lower bound.
+            turns = row.get("turnover") or "0"
+            counts[name] = int(turns.partition(".")[0])
         if set(data) != set(RULES):
             raise ValueError("incomplete family")
         matrix = list(zip(*(data[name] for name in RULES[1:])))
-        report[symbol] = dict(pbo=pbo(matrix), family=spa(matrix, data["hold"]),
-                              sma=spa(list(zip(data["sma"])), data["hold"]),
+        minimum = min(counts[k] for k in RULES[1:])
+        report[symbol] = dict(pbo=pbo(matrix),
+                              family=spa(matrix, data["hold"], n_trades=minimum),
+                              sma=spa(list(zip(data["sma"])), data["hold"], n_trades=counts["sma"]),
                               intervals={k: bootstrap(data[k]) for k in RULES})
     return report
 

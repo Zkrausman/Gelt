@@ -15,11 +15,11 @@ class Validation(unittest.TestCase):
         rng = random.Random(552)
         matrix = [[rng.gauss(0, .005) for _ in range(12)] for _ in range(800)]
         self.assertGreaterEqual(pbo(matrix), .35)
-        self.assertGreater(spa(matrix)["spa"], .10)
+        self.assertGreater(spa(matrix, n_trades=800)["spa"], .10)
         for row in matrix:
             row[0] += .002
         self.assertLessEqual(pbo(matrix), .10)
-        self.assertLess(spa(matrix)["spa"], .05)
+        self.assertLess(spa(matrix, n_trades=800)["spa"], .05)
 
     def test_stationary(self):
         self.assertEqual(list(samples(8, seed=1, mean_block_len=3, n_boot=2)),
@@ -46,13 +46,21 @@ class Validation(unittest.TestCase):
     def test_control_and_shared_draws(self):
         x = [.02, -.01]*80
         matrix = list(zip(x))
-        result = spa(matrix, n_boot=80)
-        self.assertEqual(result, spa(list(zip(x, x)), n_boot=80))
+        result = spa(matrix, n_trades=160, n_boot=80)
+        self.assertEqual(result, spa(list(zip(x, x)), n_trades=[160, 160], n_boot=80))
         self.assertEqual(spa(matrix, x), "ZERO_VARIANCE")
         self.assertEqual(spa(matrix, [v - .001 for v in x]), "ZERO_VARIANCE")
-        self.assertEqual(spa(matrix, [.03]*160, n_boot=80), dict(spa=1., reality_check=1.))
+        self.assertEqual(spa(matrix, [.03]*160, n_trades=160, n_boot=80), dict(spa=1., reality_check=1.))
         with self.assertRaises(ValueError):
             spa(matrix, x[:-1])
+
+    def test_trade_evidence(self):
+        matrix = [[v] for v in [.01, .02]*80]
+        self.assertEqual(spa(matrix), "INSUFFICIENT_SAMPLES")
+        self.assertEqual(spa(matrix, n_trades=1), "INSUFFICIENT_SAMPLES")
+        self.assertEqual(spa(matrix, n_trades=True), "INSUFFICIENT_SAMPLES")
+        self.assertEqual(spa([r*2 for r in matrix], n_trades=[20, 14]), "INSUFFICIENT_SAMPLES")
+        self.assertIn("spa", spa(matrix, n_trades=15, n_boot=30))
 
     def test_limitations(self):
         for n, status in [(159, "INSUFFICIENT_SAMPLES"), (160, "ZERO_VARIANCE")]:
@@ -95,6 +103,6 @@ class Validation(unittest.TestCase):
         def run():
             x = [.02, -.01, 0]*60
             matrix = list(zip(x, reversed(x)))
-            return json.dumps([bootstrap(x, n_boot=50), spa(matrix, n_boot=50),
+            return json.dumps([bootstrap(x, n_boot=50), spa(matrix, n_trades=160, n_boot=50),
                                pbo(matrix), tail(x), trades(x, n_boot=50)], allow_nan=False)
         self.assertEqual(run(), run())
