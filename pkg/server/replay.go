@@ -150,20 +150,19 @@ func readReplay(path string) (*replayExport, int) {
 	if path == "" {
 		return nil, http.StatusOK
 	}
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) // #nosec G703 -- startup configuration only. No path comes from HTTP.
 	if os.IsNotExist(err) {
 		return nil, http.StatusOK
 	}
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, http.StatusInternalServerError
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G304 G703 -- same operator-configured regular file, bounded read below.
 	if err != nil {
 		return nil, http.StatusInternalServerError
 	}
-	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, replayLimit+1))
-	if err != nil {
+	if closeErr := f.Close(); err != nil || closeErr != nil {
 		return nil, http.StatusInternalServerError
 	}
 	if len(raw) > replayLimit {
