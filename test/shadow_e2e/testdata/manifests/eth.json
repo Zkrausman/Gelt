@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "strategy_id": "eth-short-window",
+  "fee_bps": 25,
+  "slippage_bps": 5,
+  "starting_cash": "10000",
+  "rules": [
+    {
+      "schema": "crypto-rules/v3",
+      "venue": "alpaca",
+      "symbol": "ETH/USD",
+      "timeframe": "1d",
+      "position": "LONG",
+      "target_weight": 1,
+      "feature": "donchian_channel",
+      "kind": "close",
+      "warmup": 3,
+      "sizing": "fixed",
+      "entry_n": 2
+    }
+  ]
+}

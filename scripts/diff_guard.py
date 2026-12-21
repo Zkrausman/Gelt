@@ -1,11 +1,15 @@
 """Check a committed Linux Git diff. Run from the repository root."""
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import io
 import json
+import os
 import posixpath
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import PurePosixPath
 
 
@@ -74,6 +78,65 @@ def dropped(source):
     return hits
 
 
+# Active Linux commands, including the two explicitly tagged tools. Listing
+# their dependencies never runs a command or imports test-only dependencies.
+ALLOWED_CMDS = (
+    "gelt-attended", "gelt-books-fixture", "gelt-btc-paper", "gelt-execsim",
+    "gelt-lifecycle", "gelt-openai-costs", "gelt-qualify", "gelt-shadow-fleet",
+)
+DEBT = "testdata/wiring_debt.txt"
+
+
+def wiring(base, head):
+    def exists(rev, path):
+        return bool(git("ls-tree", rev, path))
+
+    # The generic guard fixtures are independent miniature non-Gelt modules.
+    if not any(exists(rev, "cmd/gelt-shadow-fleet") or exists(rev, DEBT)
+               for rev in (base, head)):
+        return
+
+    def debt(rev):
+        lines = git("show", f"{rev}:{DEBT}").decode().splitlines()
+        return {s for line in lines if (s := line.partition("#")[0].strip())}
+
+    if not exists(head, DEBT):
+        yield "wiring-debt-missing", DEBT
+        return
+    allowed = debt(head)
+    if len(allowed) > 3:
+        yield "wiring-debt-cap", len(allowed)
+    if exists(base, DEBT):
+        for name in sorted(allowed - debt(base)):
+            yield "wiring-debt-increase", name
+
+    # PR checkout can be a merge ref. Inspect the committed candidate even
+    # with a dirty worktree, and ignore user workspace/tag overrides.
+    with tempfile.TemporaryDirectory() as root:
+        archive = git("archive", "--format=tar", head, "go.mod", "go.sum",
+                      "cmd", "internal", "pkg")
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
+            tree.extractall(root, filter="data")
+        def packages(*args):
+            return set(subprocess.check_output(
+                ["go", "list", "-mod=readonly", "-buildvcs=false",
+                 "-tags=gelt_btc_paper,gelt_openai_costs", *args],
+                env=dict(os.environ, GOWORK="off", GOFLAGS=""), cwd=root,
+                text=True).splitlines())
+
+        roots = ["./cmd/" + name for name in ALLOWED_CMDS]
+        commands = packages("-f", "{{.Name}} {{.ImportPath}}", *roots)
+        expected = {"main gelt/cmd/" + name for name in ALLOWED_CMDS}
+        if commands != expected:
+            yield "wiring-entrypoints", sorted(commands ^ expected)
+        all_packages = packages("./internal/...", "./pkg/...")
+        unreachable = all_packages - packages("-deps", *roots)
+        for name in sorted(unreachable - allowed):
+            yield "wiring-unreachable", name
+        for name in sorted(allowed - unreachable):
+            yield "wiring-stale-debt", name
+
+
 def check(base, head):
     def read(rev, path):
         return git("show", f"{rev}:{path}")
@@ -81,6 +144,7 @@ def check(base, head):
     markers = ".github/diff-approvals"
     approvals = read(base, markers).splitlines() if git("ls-tree", base, markers) else []
     failures = [json.dumps(item) for item in guides(base, head)]
+    failures.extend(json.dumps(item) for item in wiring(base, head))
 
     def flag(rule, detail=""):
         marker = json.dumps([rule, path, old, new, detail])
