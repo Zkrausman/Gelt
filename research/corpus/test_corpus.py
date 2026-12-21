@@ -1,5 +1,7 @@
 import fcntl
 import json
+import os
+import time
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -186,6 +188,50 @@ class CorpusTest(unittest.TestCase):
         self.assertEqual(funnel(self.db)["total_count"], 2)
         self.assertIn("unreachable", str(logs.output))
         self.assertNotIn("secret", str(logs.output))
+
+    def test_deadline_reaps_stuck_connection_and_releases_lock(self):
+        state = self.root / "pace"
+        marker = self.root / "worker"
+
+        def stuck(*args, **kwargs):
+            marker.write_text(str(os.getpid()))
+            time.sleep(4)
+            raise TimeoutError
+
+        with (patch.object(sweep.feeds, "pacing_file", return_value=state),
+              patch.object(sweep.feeds, "BUDGET", 0.3),
+              patch.object(sweep.http.client, "HTTPSConnection") as connection,
+              self.assertLogs() as logs):
+            connection.return_value.request.side_effect = stuck
+            started = time.monotonic()
+            self.assertFalse(sweep.sweep(self.db, 1))
+            self.assertLess(time.monotonic() - started, 2)
+            pid = int(marker.read_text())
+            self.assertNotEqual(pid, os.getpid())
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+            with state.open() as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("timeout", str(logs.output))
+            self.assertGreater(float(state.read_text()), time.time())
+            state.write_text("0")  # simulate elapsed cooldown in this private fixture
+            connection.return_value.request.side_effect = None
+            response = connection.return_value.getresponse.return_value.__enter__.return_value
+            response.status = 200
+            response.getheader.return_value = ""
+            response.read.return_value = atom("abs/2511.00665")
+            self.assertTrue(sweep.sweep(self.db, 1))
+            self.assertEqual(funnel(self.db)["total_count"], 1)
+
+    def test_stalled_error_body_preserves_pacing_headers(self):
+        for status in (429, 503):
+            with (self.subTest(status=status),
+                  patch.object(sweep.http.client, "HTTPSConnection") as connection):
+                response = connection.return_value.getresponse.return_value.__enter__.return_value
+                response.status = status
+                response.getheader.return_value = "120"
+                response.read.side_effect = lambda _: time.sleep(4)
+                self.assertEqual(sweep.request(50, 10, 0.3), (status, "120", b""))
 
     def test_defer_and_fail_fast(self):
         state = self.root / "pace"

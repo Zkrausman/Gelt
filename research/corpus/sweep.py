@@ -1,9 +1,12 @@
 """Metadata only. One lock and persistent cooldown shared with intake RSS."""
 import fcntl
 import http.client
+import json
 import logging
 import math
+import multiprocessing
 import random
+import tempfile
 import time
 import xml.etree.ElementTree as ET
 from urllib.parse import urlencode
@@ -36,7 +39,7 @@ def ingest(db, body, limit):
     return len(entries)
 
 
-def request(start, size, timeout):
+def _read(start, size, timeout, output):
     query = urlencode(dict(search_query="cat:q-fin.TR OR cat:q-fin.ST",
                            start=start, max_results=size, sortBy="submittedDate",
                            sortOrder="descending"))
@@ -46,15 +49,42 @@ def request(start, size, timeout):
         with conn.getresponse() as response:
             status = response.status
             header = response.getheader("Retry-After", "").strip()
-            try:
-                body = response.read(feeds.LIMIT + 1 if status == 200 else 160)
-            except (OSError, http.client.HTTPException):
-                if status == 200:
-                    raise
-                body = b""
-            return status, header, body
+            # Publish pacing evidence before a potentially stalled body read.
+            output.write((json.dumps([status, header]) + "\n").encode())
+            output.write(response.read(feeds.LIMIT + 1 if status == 200 else 160))
+    except TimeoutError:
+        raise SystemExit(2) from None
+    except (OSError, http.client.HTTPException):
+        raise SystemExit(1) from None
     finally:
         conn.close()
+
+
+def request(start, size, timeout):
+    """Bound DNS, connection and body together. Intake's RSS reader drops query strings."""
+    deadline = time.monotonic() + timeout
+    with tempfile.TemporaryFile(buffering=0) as output:
+        worker = multiprocessing.get_context("fork").Process(
+            target=_read, args=(start, size, timeout, output))
+        worker.start()
+        try:
+            worker.join(max(0, deadline - time.monotonic()))
+            expired = worker.is_alive()
+        finally:
+            if worker.is_alive():
+                worker.kill()
+            worker.join()
+            code = worker.exitcode
+            worker.close()
+        output.seek(0)
+        line = output.readline()
+        if line.endswith(b"\n"):
+            status, header = json.loads(line)
+            if status != 200 or (not expired and code == 0):
+                return status, header, output.read()
+        if expired or code == 2:
+            raise TimeoutError
+        raise OSError
 
 
 def page(state, start, size):
@@ -68,12 +98,14 @@ def page(state, start, size):
         if time.monotonic() + wait >= deadline:
             break
         time.sleep(wait)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
+        if time.monotonic() >= deadline:
             break
         feeds.defer(state, feeds.READ_SECONDS + 3)
         status, header, body = None, "", b""
         try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError
             status, header, body = request(start, size, min(remaining, feeds.READ_SECONDS))
             reason = "http_error"
         except TimeoutError:

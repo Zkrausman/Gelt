@@ -33,7 +33,12 @@ A single nonblocking exclusive lock on intake's arXiv pacing file covers
 every page and retry. Each response reserves at least three seconds and
 honors longer Retry-After values across invocations. A page gets three
 attempts with exponential backoff and jitter for 429, 5xx and transport
-failures, 12-second socket timeout and a 36-second retry scheduling budget.
+failures, a 36-second page budget and a wall-clock limit per request of
+the lesser of 12 seconds and the remaining page budget. A Linux fork
+worker covers DNS, connect and read. The parent kills and reaps it on
+expiry before retrying or releasing the lock. The worker records status
+and Retry-After before reading the body. Unlike the RSS path, this
+request must include the API query string.
 Non-transient HTTP errors stop immediately. Exhausted pages log their
 offset, allow independent pages to proceed and produce a nonzero exit.
 Malformed individual records are skipped with a warning. No linked
@@ -93,8 +98,12 @@ Each top_blockers element is an object such as
 ## Evidence
 
 `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s research/corpus`
-passed eleven tests including DOI enrichment, rejection of mismatched
+passed thirteen tests including DOI enrichment, rejection of mismatched
 trace URLs and content hashes, CLI subprocesses, restart, audit, exact and
 family identity, upstream fixture linkage, mocked pacing, exhaustion and
-fail-fast HTTP handling. No live sweep, paid calls, Go checks, deployment
+fail-fast HTTP handling. A simulated four-second connection stall exceeded
+an injected 0.3-second budget before the fix. The regression now checks
+prompt timeout, child reaping, lock reacquisition and successful reuse.
+Stalled 429 and 503 bodies retain the 120-second fixture cooldown.
+No live sweep, paid calls, local Go checks, deployment
 or service changes.
