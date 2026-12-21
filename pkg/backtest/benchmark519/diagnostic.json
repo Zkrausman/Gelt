@@ -1,0 +1,26 @@
+{
+  "ConfigSHA256": "fe21189fff5651c26bcf3e87c3a6b173f53bfdfe3309cbead0f1f2b7fb5f2147",
+  "Source": "alpaca-us",
+  "Alias": "BTCUSD",
+  "Controls": "CASH+PASSIVE",
+  "FrozenAt": "2021-12-31T00:00:00Z",
+  "Folds": [
+    {
+      "Start": "2022-01-01T00:00:00Z",
+      "End": "2023-01-01T00:00:00Z"
+    }
+  ],
+  "InitialCash": "100",
+  "Costs": {
+    "FixedFee": "0",
+    "FeeBps": "25",
+    "BuyAdverseBps": "5",
+    "SellAdverseBps": "5"
+  },
+  "MinSamples": 24,
+  "MinNetReturnBps": 0,
+  "MaxDrawdownBps": 200,
+  "Metadata": {
+    "note": "Hypothetical dates for schema rejection only"
+  }
+}
