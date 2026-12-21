@@ -14,6 +14,23 @@ sys.path.insert(0, str(HERE.resolve()))
 import harness as h
 
 
+class PublicSweep(unittest.TestCase):
+    def test_refusals(self):
+        lines = (HERE / "public-sweep.jsonl").read_bytes().splitlines(keepends=True)
+        self.assertEqual(len(lines), 17)
+        for line in lines:
+            row = h.batch.decode(line)
+            self.assertEqual(h.trace_line(row), line)
+            self.assertEqual(row["final_status"], h.REFUSAL)
+        fabricated = h.check_claims(row["claim_check_result"]["expected"], {"bars": 2})
+        for key, value in (("claim_check_result", fabricated), ("dataset", "invented-fixture"),
+                           ("score", 0), ("rank", 1), ("cost_usd", True), ("attempt", 2),
+                           ("missing_primitives", []), ("replay", "PASS"), ("source_url", "x"),
+                           ("final_status", "SUCCESS"), ("training_eligibility", "VERIFIED")):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                h.trace_line({**row, key: value})
+
+
 class Harness(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
