@@ -38,3 +38,47 @@ costs. FRAGILE_SPIKE if either cost has ≤25% neighbor wins or ≤1/5
 offset wins (including broadly weak rules). MIXED otherwise. Report
 neighbor median, extremes and worst peak-to-close drawdown across the
 compounded path. No individual grid winner.
+
+## Files and reproduction
+
+Protocol commit `8a22075` predates the replay. From the checkout root
+use Python 3.11+, local Go 1.26 and cached modules. CACHE is the private
+directory containing #337's 0.json. OUT is a fresh private scratch
+directory. No acquisition or network is needed. Only aggregate reports
+belong in Git.
+
+```sh
+export GOFLAGS=-p=2 GOMAXPROCS=2
+python3 -IBS research/robustness/test_run.py
+for pass in first second; do
+  flock /tmp/zack-gelt-heavy-tests.lock python3 -IBS research/robustness/run.py "$CACHE" "$OUT/$pass" || exit 1
+done
+diff -qr "$OUT/first" "$OUT/second"
+diff -u docs/research/strategy-robustness-report.md "$OUT/first/strategy-robustness-report.md"
+diff -u docs/research/strategy-robustness-report.json "$OUT/first/strategy-robustness-report.json"
+```
+
+The runner reuses paper_daily.main in temporary storage, paper_daily.signals
+for crossover state and benchmark519.trade for every fill. The JSON gives
+percentages to two decimal places and paired differences in percentage
+points. The Markdown tables summarize the same rows. The test file uses
+invented bars for lag, strict comparisons, costs, resets, missing dates,
+thresholds, matched holds, reference rejection and repeatable output.
+
+## Evidence
+
+Five synthetic tests passed. Two full CLI runs agreed byte for byte,
+including the #340 reference pin and all 16 combined control/transfer
+checks per run. SHA-256 for docs/research/strategy-robustness-report outputs
+
+- JSON `92da814327a8b9b201f3b3446b5f5bb066fb9063d9ff5a30f209f768d19a02d9`
+- Markdown `ae6ea6afeb618ffc94faf93eda2fbac8caae9b1353f6f1ece4b48287b557a414`
+
+BTC SMA7/21 was a FRAGILE_SPIKE even though its center beat hold.
+Only one neighbor won at 5 bp and none at 10 bp. BTC EMA6/95 won
+on all dates but only five of eight neighbors won. BTC BRK150 showed
+the opposite sensitivity, losing on the two largest date shifts despite
+all four neighbors winning. Both were MIXED. SMA20/100 on both assets
+and the remaining ETH rows met ROBUST_PLATEAU relative to hold.
+Both hypothetical ETH crossover centers lost money at both costs on the
+original calendar. None of these labels establishes profitability.
