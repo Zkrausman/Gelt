@@ -85,12 +85,35 @@ func TestHeadlessDecision(t *testing.T) {
 }
 func TestDailyExactCutoff(t *testing.T) {
 	slot := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	d := dailyRun{target: slot}
+	digest := strings.Repeat("a", 64)
+	seed := &dailyEvidence{Decision: "SEED", End: slot.Add(-day), KnownAt: slot.Add(-period), Count: 150, Maximum: "100", Digest: digest}
 	for _, delta := range []time.Duration{-1, 0, 1} {
+		d := dailyRun{target: slot, seed: seed}
 		now := slot.Add(ageLimit + delta)
-		if d.accept(&dailyEvidence{KnownAt: now, Decision: "CASH"}, slot, now) != (delta < 0) {
+		e := &dailyEvidence{KnownAt: now, End: slot, Count: 1, Decision: "CASH", Close: "100", Maximum: "100", SeedDigest: digest}
+		if d.accept(e, slot, now) != (delta < 0) || d.accept(e, slot, now) {
 			t.Fatal(delta)
 		}
+	}
+}
+
+func TestInvalidDailyLink(t *testing.T) {
+	slot := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	digest := strings.Repeat("a", 64)
+	seed := &dailyEvidence{Decision: "SEED", End: slot.Add(-day), KnownAt: slot.Add(-period), Count: 150, Maximum: "100", Digest: digest}
+	d := dailyRun{target: slot, seed: seed}
+	e := &dailyEvidence{KnownAt: slot.Add(lag), End: slot, Count: 1, Decision: "CASH", Close: "100", Maximum: "100", SeedDigest: strings.Repeat("b", 64)}
+	if d.accept(e, slot, e.KnownAt) {
+		t.Fatal("wrong digest")
+	}
+	e.SeedDigest = digest
+	seed.Count = 149
+	if d.accept(e, slot, e.KnownAt) {
+		t.Fatal("short seed")
+	}
+	seed.Count = 150
+	if d.accept(e, slot.Add(period), slot.Add(period+lag)) {
+		t.Fatal("backfill")
 	}
 }
 

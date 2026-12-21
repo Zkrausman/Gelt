@@ -191,7 +191,7 @@ func run() error {
 		}
 		ctx, done := signal.NotifyContext(context.Background(), syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
 		defer done()
-		return headless(ctx, home, clock, headlessBars, broker.CryptoShadowGuard.ReadBTCDaily, slog.Default())
+		return headless(ctx, home, clock, headlessBars, broker.CryptoShadowGuard.ReadObserverDaily, slog.Default())
 	}
 	if !replacementArgs(os.Args[1:]) || !foreground() {
 		return errClosed

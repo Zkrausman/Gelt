@@ -160,7 +160,7 @@ func (s *session) start(issued instant) bool {
 }
 func (s *session) allowedLocked(t instant, slot time.Time) bool {
 	return s.v.State == "running" && t.wall.Before(s.v.End) && t.boot-s.begin.boot < day &&
-		!t.wall.Before(slot.Add(lag)) && t.wall.Sub(slot) <= ageLimit
+		!t.wall.Before(slot.Add(lag)) && (t.wall.Sub(slot) < ageLimit || (s.daily == nil && t.wall.Sub(slot) == ageLimit))
 }
 
 // Publish a new snapshot without modifying the last complete pair or its time.
@@ -201,7 +201,12 @@ func (s *session) poll() {
 		s.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), readLimit)
+	parent, limit := context.Background(), readLimit
+	if s.daily != nil {
+		parent = s.daily.ctx
+		limit = min(slot.Add(ageLimit).Sub(t.wall), s.v.End.Sub(t.wall), day-(t.boot-s.begin.boot))
+	}
+	ctx, cancel := context.WithTimeout(parent, limit)
 	s.cancel = cancel
 	s.v.Busy = true
 	s.v.Next = s.v.Next.Add(period)
@@ -225,7 +230,19 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 		return s.updateLocked()
 	}
 	timedOut := func(t instant) bool {
-		return ctx.Err() != nil || t.wall.Sub(started.wall) >= readLimit || t.boot-started.boot >= readLimit
+		return ctx.Err() != nil || (s.daily == nil && (t.wall.Sub(started.wall) >= readLimit || t.boot-started.boot >= readLimit))
+	}
+	if s.daily != nil {
+		var lanes sync.WaitGroup
+		// Each lane publishes independently. Keep Stop and the scheduler
+		// attached to the slot until both workers have drained.
+		defer func() {
+			lanes.Wait()
+			s.mu.Lock()
+			s.finishLocked()
+			s.mu.Unlock()
+		}()
+		lanes.Go(func() { s.collectDaily(ctx, slot, started.wall, checkedNow) })
 	}
 	read := func(symbol string, out *price) string {
 		sent := false
@@ -233,7 +250,7 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			t := s.updateLocked()
-			if sent || !s.allowedLocked(t, slot) || timedOut(t) {
+			if (sent && s.daily == nil) || !s.allowedLocked(t, slot) || timedOut(t) {
 				return errClosed
 			}
 			sent = true
@@ -241,7 +258,15 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 			return nil
 		}
 		guard := broker.CryptoShadowGuard{Now: func() time.Time { return checkedNow().wall }, Check: gate}
-		w, err := s.read(ctx, guard, symbol)
+		var w broker.CryptoWindow
+		var err error
+		if s.daily == nil {
+			w, err = s.read(ctx, guard, symbol)
+		} else {
+			w, err = observe(ctx, s.logger, symbol+" 5Min", false, guard, func(c context.Context, g broker.CryptoShadowGuard) (broker.CryptoWindow, error) {
+				return s.read(c, g, symbol)
+			})
+		}
 		now := checkedNow()
 		if reason := sampling.Validate(w, err, sent, timedOut(now), now.wall, previous, slot, symbol); reason != "" {
 			return reason
@@ -256,29 +281,12 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 		symbol = "ETH/USD"
 		reason = read(symbol, &p.ETH)
 	}
-	var evidence *dailyEvidence
-	if reason == "" && s.daily != nil {
-		guard := broker.CryptoShadowGuard{Now: func() time.Time { return checkedNow().wall }, Check: func() error {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			now := s.updateLocked()
-			if !s.allowedLocked(now, slot) || timedOut(now) || !now.wall.Before(slot.Add(ageLimit)) {
-				return errClosed
-			}
-			s.v.GETs++
-			return nil
-		}}
-		evidence, reason = s.daily.collect(ctx, guard, slot, previous)
-		if reason != "" {
-			symbol = "BTC/USD"
-		}
-	}
 	s.mu.Lock()
 	t := s.updateLocked()
-	s.v.Busy = false
-	s.cancel = nil
-	if s.v.State == "stopping" {
-		s.v.State = s.stopReason
+	if s.daily == nil {
+		s.finishLocked()
+	}
+	if s.v.State != "running" {
 		s.mu.Unlock()
 		return
 	}
@@ -290,12 +298,6 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 			reason = "late"
 		case t.wall.Before(previous) || (s.v.Latest != nil && !slot.After(s.v.Latest.Slot)):
 			reason = "invalid"
-		}
-	}
-	if reason == "" && evidence != nil {
-		if !s.daily.accept(evidence, slot, t.wall) {
-			reason = "daily cutoff"
-			symbol = "BTC/USD"
 		}
 	}
 	if reason != "" {
@@ -311,9 +313,14 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 	v := s.v
 	s.mu.Unlock()
 	if s.logger != nil {
-		if evidence != nil {
-			s.logger.Info("BRK150", "evidence", evidence, "orders_enabled", false, "model_enabled", false, "eth_observation_only", true)
-		}
 		s.logger.Info("pair accepted", "slot", slot, "btc_received", p.BTC.Received, "eth_received", p.ETH.Received, "pairs", v.Samples, "get_admissions", v.GETs)
+	}
+}
+
+func (s *session) finishLocked() {
+	s.v.Busy = false
+	s.cancel = nil
+	if s.v.State == "stopping" {
+		s.v.State = s.stopReason
 	}
 }

@@ -32,6 +32,7 @@ Respect narrower ticket authority and keep unrelated work intact.
 - Before coding a fix for an external API failure, capture the raw HTTP
   status and sanitized error body and check current vendor documentation.
   See [Alpaca crypto](https://docs.alpaca.markets/us/docs/crypto-trading-1).
+- API retries: idempotent reads use 10–15s timeouts and bounded exponential backoff with jitter (honor `Retry-After` on 429/503 within the deadline); log sanitized failure class/status and short body. Retry order POSTs only with the same `client_order_id` and safe reconciliation; fail fast on non-transient 4xx or safety violations, and log exhaustion without blocking unrelated lanes.
 
 ## Engineering invariants
 
