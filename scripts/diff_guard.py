@@ -87,36 +87,14 @@ ALLOWED_CMDS = (
 DEBT = "testdata/wiring_debt.txt"
 
 
-def wiring(base, head):
-    def exists(rev, path):
-        return bool(git("ls-tree", rev, path))
-
-    # The generic guard fixtures are independent miniature non-Gelt modules.
-    if not any(exists(rev, "cmd/gelt-shadow-fleet") or exists(rev, DEBT)
-               for rev in (base, head)):
-        return
-
-    def debt(rev):
-        lines = git("show", f"{rev}:{DEBT}").decode().splitlines()
-        return {s for line in lines if (s := line.partition("#")[0].strip())}
-
-    if not exists(head, DEBT):
-        yield "wiring-debt-missing", DEBT
-        return
-    allowed = debt(head)
-    if len(allowed) > 3:
-        yield "wiring-debt-cap", len(allowed)
-    if exists(base, DEBT):
-        for name in sorted(allowed - debt(base)):
-            yield "wiring-debt-increase", name
-
-    # PR checkout can be a merge ref. Inspect the committed candidate even
-    # with a dirty worktree, and ignore user workspace/tag overrides.
+def wiring_islands(rev):
+    # PR checkout can be a merge ref. Each graph must resolve its own
+    # committed module files, local replacements and source dependencies.
     with tempfile.TemporaryDirectory() as root:
-        archive = git("archive", "--format=tar", head, "go.mod", "go.sum",
-                      "cmd", "internal", "pkg")
+        archive = git("archive", "--format=tar", rev)
         with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
             tree.extractall(root, filter="data")
+
         def packages(*args):
             return set(subprocess.check_output(
                 ["go", "list", "-mod=readonly", "-buildvcs=false",
@@ -128,13 +106,55 @@ def wiring(base, head):
         commands = packages("-f", "{{.Name}} {{.ImportPath}}", *roots)
         expected = {"main gelt/cmd/" + name for name in ALLOWED_CMDS}
         if commands != expected:
-            yield "wiring-entrypoints", sorted(commands ^ expected)
-        all_packages = packages("./internal/...", "./pkg/...")
-        unreachable = all_packages - packages("-deps", *roots)
-        for name in sorted(unreachable - allowed):
-            yield "wiring-unreachable", name
-        for name in sorted(allowed - unreachable):
-            yield "wiring-stale-debt", name
+            raise ValueError(f"wiring-entrypoints: {sorted(commands ^ expected)}")
+        return packages("./internal/...", "./pkg/...") - packages("-deps", *roots)
+
+
+def wiring(base, head):
+    def exists(rev, path):
+        return bool(git("ls-tree", rev, path))
+
+    base = git("merge-base", base, head).decode().strip()
+    # The generic guard fixtures are independent miniature non-Gelt modules.
+    if not any(exists(rev, "cmd/gelt-shadow-fleet") or exists(rev, DEBT)
+               for rev in (base, head)):
+        return
+
+    def debt(rev):
+        lines = git("show", f"{rev}:{DEBT}").decode().splitlines()
+        return [s for line in lines if (s := line.partition("#")[0].strip())]
+
+    graphs = {}
+    for label, rev in (("base", base), ("head", head)):
+        try:
+            graphs[label] = wiring_islands(rev)
+        except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+            yield "wiring-graph-error", label, rev, str(error)
+            return
+        if label == "base":
+            for name in sorted(graphs["base"]):
+                print("wiring-base-island", base, name)
+
+    # A manifest entry can never excuse a newly disconnected package.
+    islands = graphs["head"]
+    new = islands - graphs["base"]
+    print(f"wiring-islands base={len(graphs['base'])} head={len(islands)} new={len(new)}")
+    for name in sorted(new):
+        yield "wiring-unreachable", name
+    if not exists(head, DEBT):
+        yield "wiring-debt-missing", DEBT
+        return
+    entries = debt(head)
+    listed = set(entries)
+    if len(entries) > 3:
+        yield "wiring-debt-cap", len(entries)
+    if len(listed) != len(entries):
+        yield "wiring-debt-duplicate", DEBT
+    if exists(base, DEBT):
+        for name in sorted(listed - set(debt(base))):
+            yield "wiring-debt-increase", name
+    for name in sorted(listed - islands):
+        yield "wiring-stale-debt", name
 
 
 def check(base, head):

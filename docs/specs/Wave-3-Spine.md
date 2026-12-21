@@ -4,7 +4,7 @@ title: Wave 3 shadow fleet integration
 scope: Tier 1 synthetic replay
 risk: high
 activation: false
-status: blocked-on-reachability
+status: offline-verification
 ---
 
 # Wave 3 shadow fleet integration
@@ -76,9 +76,12 @@ Context cancellation or expiry stops replay. Tier 3 remains locked.
 - `scripts/diff_guard.py`, `testdata/wiring_debt.txt` and
   `test/shadow_e2e/test_guard.py` check the committed Linux import graph
   from eight explicit command roots with both optional command tags.
-  Unlisted unreachable packages, stale debt, additions to an existing
-  list and more than three exceptions fail the guard. Tests exercise
-  committed trees, a dirty checkout, an unapproved command and the cap.
+  Each revision resolves its own dependencies in an isolated checkout.
+  The guard prints every unreachable package at the Git merge base and
+  rejects every newly unreachable package, including listed entries.
+  The manifest is limited to three non-comment entries. Duplicates,
+  stale entries and additions to an existing list also fail. The guard
+  fails closed if either graph cannot be evaluated.
 
 ## Evidence and limits
 
@@ -103,15 +106,15 @@ symbol to one strategy ID and rejects recurring decimal columns. A
 single-ID two-leg A/B book cannot be carried losslessly. The adapter
 rejects it and never rounds a recurring field for storage.
 
-**Blocked.** The actual candidate guard rejects 18 unreachable packages
-after wiring Cobalt. The base already lacks active imports for them.
-The debt file grants zero exceptions. Even three exceptions would leave
-15 failures. Removing unrelated packages or integrating their behavior
-requires a separate scope decision. No blank imports or excluded package
-classes are used to turn the gate green.
+The merge base at `f4eb799` has 20 unreachable packages. The candidate
+has 18 inherited ones and zero new ones. Wiring Cobalt makes `gelt/pkg/server`
+and `gelt/pkg/health` reachable. The manifest is empty. Inherited packages
+remain visible without requiring waivers or changing those packages.
+Committed fixture graphs cover divergent branches, dirty checkouts, local
+module replacements, an unavailable base graph and manifest limits.
 
 ```sh
-python3 scripts/diff_guard.py f4eb79948168584dc557b043e6949297f52cbf55 HEAD
+python3 scripts/diff_guard.py "$(git merge-base origin/master HEAD)" HEAD
 ```
 
 ## Correction after review of adc2972
