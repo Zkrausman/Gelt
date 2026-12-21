@@ -1,0 +1,107 @@
+// Command gelt-execsim transforms offline JSONL on stdin. It never opens a socket.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"gelt/internal/execsim"
+	"gelt/internal/money"
+)
+
+func number(raw json.RawMessage) (money.Decimal, error) {
+	var s string
+	if len(raw) > 0 && raw[0] == '"' {
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return money.Decimal{}, err
+		}
+	} else {
+		s = string(raw)
+	}
+	return execsim.Parse(s)
+}
+
+func simulate(line []byte) (execsim.Report, error) {
+	var in struct {
+		execsim.Decision
+		Qty   json.RawMessage `json:"qty"`
+		Ideal json.RawMessage `json:"ideal_bps"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.DisallowUnknownFields()
+	if !json.Valid(line) || dec.Decode(&in) != nil {
+		return execsim.Report{}, errors.New("invalid decision JSON")
+	}
+	d := in.Decision
+	var err error
+	if d.Qty, err = number(in.Qty); err != nil {
+		return execsim.Report{}, err
+	}
+	if d.Ideal, err = number(in.Ideal); err != nil {
+		return execsim.Report{}, err
+	}
+	return execsim.Simulate(d)
+}
+
+func mode(args []string) (string, error) {
+	switch len(args) {
+	case 1:
+		if args[0] == "simulate" {
+			return "", nil
+		}
+	case 2:
+		if args[0] == "quotes" && args[1] != "" {
+			return args[1], nil
+		}
+	}
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate")
+}
+
+func run(args []string, input io.Reader, out, diag io.Writer) error {
+	symbol, err := mode(args)
+	if err != nil {
+		return err
+	}
+	scan := bufio.NewScanner(input)
+	scan.Buffer(nil, 4<<20)
+	enc := json.NewEncoder(out)
+	var invalid, gaps, n int
+	for scan.Scan() {
+		n++
+		var result any
+		var err error
+		if symbol != "" {
+			result, err = execsim.Decode(scan.Bytes(), symbol)
+		} else {
+			result, err = simulate(scan.Bytes())
+		}
+		switch {
+		case errors.Is(err, execsim.ErrInvalidQuote):
+			invalid++
+			continue
+		case errors.Is(err, execsim.ErrGap):
+			gaps++
+			continue
+		case err != nil:
+			return fmt.Errorf("line %d: %w", n, err)
+		}
+		if err = enc.Encode(result); err != nil {
+			return err
+		}
+	}
+	if err := scan.Err(); err != nil {
+		return err
+	}
+	return json.NewEncoder(diag).Encode(map[string]int{"INVALID_QUOTE": invalid, "quote_gap": gaps, "records": n})
+}
+func main() {
+	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
