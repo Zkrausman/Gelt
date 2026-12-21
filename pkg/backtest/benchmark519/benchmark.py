@@ -130,22 +130,26 @@ def display(x):
     return format(x if isinstance(x, Decimal) else decimal(x), ".12f")
 
 
-def summarize(path):
+def summarize(path, start):
     equity = peak = F(1)
     drawdown = turnover = F(0)
+    curve = [dict(at=stamp(start), equity="10000", drawdown="0")]
     returns = []
     buckets = {r: [F(1), 0] for r in ("bull", "bear", "chop")}
-    for regime, r, traded in path:
+    for day, (regime, r, traded) in enumerate(path, 1):
         equity *= 1+r
         peak = max(peak, equity)
-        drawdown = max(drawdown, 1-equity/peak)
+        underwater = equity/peak - 1
+        drawdown = max(drawdown, -underwater)
+        curve.append(dict(at=stamp(start + day*DAY), equity=str(equity*10000),
+                          drawdown=str(underwater)))
         turnover += traded
         returns.append(decimal(r))
         buckets[regime][0] *= 1+r
         buckets[regime][1] += 1
     vol = (variance(returns)*365).sqrt()
     sharpe = display(sum(returns)*365/len(path)/vol) if vol else None
-    return equity, dict(net_return=display(equity-1), annualized_vol=display(vol),
+    return equity, dict(curve=curve, net_return=display(equity-1), annualized_vol=display(vol),
                         sharpe=sharpe, max_drawdown=display(drawdown), turnover=display(turnover),
                         win_rate=display(F(sum(r > 0 for r in returns), len(path))),
                         regimes=[dict(regime=k, net_return=display(v-1) if n else None,
@@ -162,7 +166,7 @@ def rows(symbol, bars, tier, slip):
         if panel:
             control = None
             for name, path in zip(RULES, panel):
-                equity, stats = summarize(path)
+                equity, stats = summarize(path, a)
                 if control is None:
                     control = equity
                 outcome = "beat" if equity > control else "lose" if equity < control else "tie"
@@ -175,6 +179,34 @@ def rows(symbol, bars, tier, slip):
                        evidence_note=note, **dict.fromkeys(METRICS))
 
 
+def viewer_number(value):
+    if len(value) > 512:
+        value = display(F(value))
+    if len(value) > 512:
+        raise ValueError("viewer number limit")
+    return value
+
+
+def export(out, board, gaps):
+    raw, rendered = [], []
+    for i, row in enumerate(board):
+        if "curve" in row:
+            points = row["curve"]
+            if len(points) > 65536:
+                raise ValueError("viewer curve limit")
+            raw.append(dict(row_index=i, curve=points))
+            row = dict(row, curve=[dict(at=p["at"], equity=viewer_number(p["equity"]),
+                                       drawdown=viewer_number(p["drawdown"])) for p in points])
+        rendered.append(row)
+    exact = encode(raw)
+    payload = encode(dict(schema_version="gelt-benchmark-leaderboard/v1", rows=rendered,
+                          data_gaps=gaps, exact_curves_sha256=digest(exact)))
+    if len(board) > 256 or len(gaps) > 1024 or len(payload) > 16 << 20:
+        raise ValueError("viewer leaderboard limit")
+    (out / "curves-exact.json").write_bytes(exact)
+    (out / "leaderboard.json").write_bytes(payload)
+
+
 def main(cache, out):
     gaps = []
     datasets = load(cache, gaps)
@@ -182,8 +214,7 @@ def main(cache, out):
     adapters(out, datasets)
     board = [row for s in SYMBOLS for bp in (5, 10)
              for row in rows(s, datasets[s], f"taker25-slip{bp}", F(bp, 10000))]
-    (out / "leaderboard.json").write_bytes(encode(dict(
-        schema_version="gelt-benchmark-leaderboard/v1", rows=board, data_gaps=gaps)))
+    export(out, board, gaps)
 
 
 if __name__ == "__main__":

@@ -122,7 +122,8 @@ Keep inputs and exports private for local offline research.
 |Evidence|SHA-256|
 |---|---|
 |Raw two-symbol response|190c1b127bf8ab61eb9437ae9cb4515d4d41ac1906b619df8eb0121c92540e86|
-|Leaderboard v1|14eaa1e51b64939d87e1f238395c28387b76ab486fd3435b018ae40fccf1f9ca|
+|Leaderboard v1 with daily curves|0077d176b169f706aa4d59bb0599e624f73569571921c554c45ee2c80a65fa68|
+|Exact curve companion|d5c9b2d22d93f73dbbbb6e54e183383bba4834743c6b2b1ad492e44b205f8f53|
 |BTC daily replay tape|11e65adee8ba0029359794ae03b00ea855ad2e5e83645b372a8ab4286e76b5a2|
 |FLEET-514 replay export|7427f2a61aa457edda34d7ded46e5ad3597af4182a18942acf78449f6330108e|
 

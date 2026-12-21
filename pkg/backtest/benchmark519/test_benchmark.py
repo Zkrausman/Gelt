@@ -15,6 +15,33 @@ def flat(day):
 
 
 class Research(unittest.TestCase):
+    def test_curve_includes_initial_peak_trough_and_recovery(self):
+        path = [("bull", F(1, 3), 0), ("bear", F(-1, 4), 0), ("chop", F(1, 2), 0)]
+        wealth, stats = b.summarize(path, b.FIRST)
+        curve = stats["curve"]
+        self.assertEqual([p["at"] for p in curve], [b.stamp(b.FIRST+i*DAY) for i in range(4)])
+        self.assertEqual([p["equity"] for p in curve], ["10000", "40000/3", "10000", "15000"])
+        self.assertEqual([p["drawdown"] for p in curve], ["0", "0", "-1/4", "0"])
+        self.assertEqual(F(curve[-1]["equity"]), 10000*wealth)
+        self.assertEqual(F(stats["max_drawdown"]), F(1, 4))
+
+    def test_viewer_bounds_keep_lossless_companion(self):
+        wide = str(F(10**550, 10**550+1))
+        point = dict(at=b.stamp(b.FIRST), equity=wide, drawdown="0")
+        board = [dict(status="NOT_PROVED"), dict(status="SCORED", curve=[point])]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            b.export(out, board, [])
+            data = json.loads((out/"leaderboard.json").read_bytes())
+            source = (out/"curves-exact.json").read_bytes()
+            self.assertEqual(data["exact_curves_sha256"], b.digest(source))
+            self.assertEqual(json.loads(source), [dict(row_index=1, curve=[point])])
+            self.assertEqual(point["equity"], wide)
+            self.assertNotIn("curve", data["rows"][0])
+            self.assertEqual(data["rows"][1]["curve"][0]["equity"], "1.000000000000")
+            with self.assertRaisesRegex(ValueError, "curve limit"):
+                b.export(out, [dict(curve=[point]*65537)], [])
+
     def test_invalid_timestamp_preserves_other_dates(self):
         gaps = []
         with patch.object(b, "LAST", b.FIRST+2*DAY):
@@ -64,7 +91,7 @@ class Research(unittest.TestCase):
         self.assertEqual(b.targets(history, False)[1][2], 0)
         history[-1] = history[0]
         self.assertEqual(b.targets(history, False)[1], (1, 0, 0, 0, 0, 0, 0))
-        _, stats = b.summarize([("bear", F(0), F(0))]*3)
+        _, stats = b.summarize([("bear", F(0), F(0))]*3, b.FIRST)
         self.assertIsNone(stats["sharpe"])
         self.assertIsNone(stats["regimes"][0]["net_return"])
         self.assertEqual(stats["regimes"][1]["sample_count"], 3)
@@ -94,6 +121,7 @@ class Research(unittest.TestCase):
             self.assertEqual(results[1]["outcome"], "beat")
             for row in results[7:10]:
                 self.assertEqual(row["status"], "NOT_PROVED")
+                self.assertNotIn("curve", row)
                 self.assertTrue(all(row[key] is None for key in b.METRICS))
             del bars[b.LAST]
             self.assertTrue(all(row["status"] == "NOT_PROVED" for row in run()))
