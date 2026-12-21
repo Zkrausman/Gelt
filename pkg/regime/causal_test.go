@@ -109,3 +109,32 @@ func TestUnreleasedCalmCannotIncreaseSize(t *testing.T) {
 		t.Fatalf("%+v %v", d, err)
 	}
 }
+
+func TestExactTrendBoundaries(t *testing.T) {
+	c := config()
+	c.MinPersistBars, c.BarsPerYear = 1, 1
+	for _, tc := range []struct {
+		name   string
+		enter  float64
+		prices []float64
+		want   regime.CausalRegime
+	}{
+		{"decimal bull", 10, []float64{100, 100, 100.1}, regime.Bull},
+		{"integer bull", 10, []float64{1000, 1000, 1001}, regime.Bull},
+		{"decimal bear", 1, []float64{100, 100, 99.99}, regime.Bear},
+		{"below bull entry", 10, []float64{100, 100, math.Nextafter(100.1, 100)}, regime.Chop},
+		{"above bear entry", 1, []float64{100, 100, math.Nextafter(99.99, 100)}, regime.Chop},
+		{"bull exit", 10, []float64{100, 100, 101, 100.05}, regime.Chop},
+		{"bear exit", 10, []float64{100, 100, 99, 99.95}, regime.Chop},
+		{"above bull exit", 10, []float64{100, 100, 101, math.Nextafter(100.05, 101)}, regime.Bull},
+		{"below bear exit", 10, []float64{100, 100, 99, math.Nextafter(99.95, 99)}, regime.Bear},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c.EnterTrendBPS, c.ExitTrendBPS = tc.enter, tc.enter/2
+			d, err := c.EvaluateCausal(history(tc.prices...), nil, decisionTime)
+			if err != nil || d.Regime != tc.want {
+				t.Fatalf("got %s, want %s, err %v", d.Regime, tc.want, err)
+			}
+		})
+	}
+}

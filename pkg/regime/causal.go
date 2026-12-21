@@ -3,6 +3,8 @@ package regime
 import (
 	"errors"
 	"math"
+	"math/big"
+	"strconv"
 	"time"
 
 	"gelt/internal/money"
@@ -108,14 +110,15 @@ func (c CausalConfig) classify(bars []CausalBar, cutoff time.Time) (CausalRegime
 	if len(closes) < c.RequiredBars {
 		return UnknownWarmup, nil
 	}
+	enter, exit := indicatorDecimal(c.EnterTrendBPS), indicatorDecimal(c.ExitTrendBPS)
 	current, pending, count := Chop, Chop, 0
 	for end := c.RequiredBars; end <= len(closes); end++ {
 		window := closes[end-c.RequiredBars : end]
-		trend := (window[len(window)-1]/window[0] - 1) * 10000
-		if !finiteIndicator(trend) {
+		first, last := window[0], window[len(window)-1]
+		if !finiteIndicator((last/first - 1) * 10000) {
 			return UnknownWarmup, errors.New("nonfinite trend")
 		}
-		next := c.candidate(current, trend)
+		next := trendCandidate(current, first, last, enter, exit)
 		if next != pending {
 			pending, count = next, 0
 		}
@@ -140,17 +143,26 @@ func (c CausalConfig) classify(bars []CausalBar, cutoff time.Time) (CausalRegime
 	return current, nil
 }
 
-func (c CausalConfig) candidate(current CausalRegime, trend float64) CausalRegime {
-	switch {
-	case trend >= c.EnterTrendBPS:
-		return Bull
-	case trend <= -c.EnterTrendBPS:
-		return Bear
-	case current == Bull && trend > c.ExitTrendBPS:
-		return Bull
-	case current == Bear && trend < -c.ExitTrendBPS:
-		return Bear
-	default:
-		return Chop
+// indicatorDecimal interprets each validated finite input as its shortest
+// round-tripping decimal. This preserves adjacent prices without a tolerance.
+func indicatorDecimal(v float64) *big.Rat {
+	r, _ := new(big.Rat).SetString(strconv.FormatFloat(v, 'g', -1, 64))
+	return r
+}
+
+func trendCandidate(current CausalRegime, first, last float64, enter, exit *big.Rat) CausalRegime {
+	// Cross-multiply by the positive starting close before comparing thresholds.
+	base := indicatorDecimal(first)
+	delta := new(big.Rat).Sub(indicatorDecimal(last), base)
+	direction := Bull
+	if delta.Sign() < 0 {
+		direction = Bear
 	}
+	magnitude := delta.Abs(delta)
+	magnitude.Mul(magnitude, big.NewRat(10000, 1))
+	if magnitude.Cmp(new(big.Rat).Mul(base, enter)) >= 0 ||
+		(current == direction && magnitude.Cmp(new(big.Rat).Mul(base, exit)) > 0) {
+		return direction
+	}
+	return Chop
 }
