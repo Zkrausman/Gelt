@@ -1,0 +1,22 @@
+{
+  "schema": "gelt.synthetic.replay.v1",
+  "symbol": "BTC/USD",
+  "cadence": "1h",
+  "tape_origin": "synthetic",
+  "strategies": [
+    {
+      "strategy_id": "BRK150",
+      "sha256": "2018d0b35beee361f4b7419eab3cbe7fc79b82b0631b014982980c6d5c5fd9d2"
+    },
+    {
+      "strategy_id": "btc.research.momentum",
+      "packet_path": "../../../research/intake/momentum.json",
+      "sha256": "17f581cb41c8cdd3b5c2ab070d016794d8399bd0376e4bae658e4e70a63d4b1c"
+    },
+    {
+      "strategy_id": "btc.research.roc",
+      "packet_path": "../../../research/intake/roc.json",
+      "sha256": "bfbc79d24683abc8e909294836afbcaed766860ecd4997d1880e2f9b33ec2863"
+    }
+  ]
+}
