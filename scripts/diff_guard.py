@@ -116,6 +116,10 @@ def check(base, head):
         if path.startswith(("pkg/broker/", "cmd/gelt-btc-paper/")) and name.endswith(".go") and not name.endswith("_test.go"):
             if dropped(read(head, path)) - dropped(read(base, path) if status == "M" else b""):
                 flag("http-raw-error")
+        if path.startswith(("pkg/server/", "pkg/notify/")) and name.endswith(".go") and not name.endswith("_test.go"):
+            for line in patch.partition(b"\n@@")[2].split(b"\n"):
+                if line.startswith(b"+") and re.search(rb"\bmoney\.Decimal\b", line):
+                    flag("wire-decimal")
         if name.endswith(".go") and added_skip(read(head, path), patch):
             flag("skip")
     return sorted(set(failures))

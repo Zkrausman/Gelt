@@ -23,9 +23,11 @@ import (
 	"time"
 
 	"gelt/pkg/broker"
-	observerstyle "gelt/v2/web/components"
 	"golang.org/x/sys/unix"
 )
+
+//go:embed Observer.module.css
+var observerStyleCSS string
 
 // One reviewed replacement only. Never derive a port or a marker from input.
 const attempt = "replacement-1"
@@ -116,7 +118,7 @@ func (c *controller) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, script)
 		case "/observer.css":
 			h.Set("Content-Type", "text/css")
-			_, _ = io.WriteString(w, observerstyle.CSS)
+			_, _ = io.WriteString(w, observerStyleCSS)
 		default:
 			reject()
 		}

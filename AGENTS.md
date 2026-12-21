@@ -51,7 +51,7 @@ Follow [.agents/skills/ticket-delivery/SKILL.md](.agents/skills/ticket-delivery/
 Update docs/specs/ with YAML frontmatter, scope, changed files and evidence.
 Review the full diff. Inspect output and exit codes. Fix and rerun failures.
 
-- Go 1.26.0 minimum, CI Go 1.26.12. Run `go test ./...` for standard tests.
+- Go 1.26.0 minimum, CI Go 1.26.12. Run `GOFLAGS=-buildvcs=false GOTMPDIR=$HOME/.cache/gotmp go test -p 2 ./...` for local worktrees (`-buildvcs=false` avoids linked-worktree VCS stamp errors; disk `GOTMPDIR` avoids `/tmp` tmpfs failures). Cap host concurrency at `<=3` Go + `1` Python/MC builders.
 - Delivery requires `golangci-lint run` (v2.15.0, new findings gate),
   `govulncheck ./...` (v1.10.0, default text mode), `go test -race ./...`,
   `go vet ./...` and `go build ./...`. Review and document pin changes.
