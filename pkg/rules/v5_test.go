@@ -107,6 +107,10 @@ func TestV5Clock(t *testing.T) {
 		t.Fatal(err)
 	}
 	bars, now := hourTapeV5()
+	bars[20].TS = bars[20].TS.In(time.FixedZone("UTC", 0))
+	if _, err = r.Replay(bars, 16, 5, nil, now); err != nil {
+		t.Fatal("fixed zero offset", err)
+	}
 	if _, err = r.Replay(bars, 16, 5, nil, now.Add(-1)); err == nil {
 		t.Fatal("unfinished")
 	}
@@ -117,6 +121,7 @@ func TestV5Clock(t *testing.T) {
 		t.Fatal("slip")
 	}
 	for _, modify := range []func(*HourV5){
+		func(b *HourV5) { b.TS = b.TS.In(time.FixedZone("UTC+1", 3600)) },
 		func(b *HourV5) { b.Known = b.Known.Add(1) },
 		func(b *HourV5) { b.Known = b.Known.Add(-1) },
 		func(b *HourV5) { b.TS = b.TS.Add(time.Hour) },

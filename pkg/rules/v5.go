@@ -95,7 +95,8 @@ func (p hourlyPacket) inSession(h int) bool {
 
 func validHour(b HourV5, symbol string, prev, now time.Time) bool {
 	end := b.TS.Add(time.Hour)
-	return b.Symbol == symbol && !b.TS.IsZero() && b.TS.Location() == time.UTC && b.TS.Equal(b.TS.Truncate(time.Hour)) &&
+	_, offset := b.TS.Zone()
+	return b.Symbol == symbol && !b.TS.IsZero() && offset == 0 && b.TS.Equal(b.TS.Truncate(time.Hour)) &&
 		(prev.IsZero() || b.TS.Equal(prev.Add(time.Hour))) && !end.After(now) && !b.Known.IsZero() && !b.Known.Before(end) && !b.Known.After(now) &&
 		b.Low != nil && b.Open != nil && b.Close != nil && b.High != nil && b.Low.Sign() > 0 && b.Low.Cmp(b.Open) <= 0 && b.Low.Cmp(b.Close) <= 0 && b.High.Cmp(b.Open) >= 0 && b.High.Cmp(b.Close) >= 0
 }
