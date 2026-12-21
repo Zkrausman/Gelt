@@ -1,0 +1,172 @@
+@font-face {
+  font-family: JetBrains;
+  src: url(jetbrains-mono.woff2) format("woff2");
+  font-weight: 100 800;
+  font-display: swap;
+}
+* { box-sizing: border-box }
+body {
+  --bg: #060d18;
+  --panel: #0e1a2c;
+  --border: #384e6c;
+  --muted: #b9cce9;
+  --accent: #80baff;
+  --secondary: #f8cb70;
+  --line: color-mix(in srgb, var(--border) 66%, transparent);
+  --tone: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  --rail: 130px;
+  margin: 0 0 0 var(--rail);
+  font: 13px/1.5 JetBrains, monospace;
+  color-scheme: dark;
+  background: var(--bg);
+  color: #f0f6f6;
+  overflow-wrap: anywhere;
+}
+header, .brand, .tools, .line, button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+header {
+  background: var(--panel);
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+strong { color: #6de6ba }
+.brand, nav {
+  position: fixed;
+  left: 0;
+  width: var(--rail);
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+  z-index: 2;
+}
+.brand {
+  top: 0;
+  justify-content: center;
+  height: 64px;
+  font-size: 19px;
+  font-weight: 750;
+}
+.brand svg { width: 23px }
+nav {
+  inset: 64px auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px;
+  overflow: auto;
+}
+nav a {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 100%;
+  border-radius: 9px;
+  padding: 13px 9px;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--muted);
+  text-decoration: none;
+}
+nav svg { width: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round }
+nav span { grid-column: 1/3 }
+nav small { display: none }
+kbd { border: 1px solid; border-radius: 4px; padding: 0 4px; font-size: 10px; opacity: .8 }
+nav a:hover, button:hover, summary:hover { background: var(--tone) }
+nav [aria-current] { background: var(--accent); color: #101521 }
+:focus-visible { outline: 2px solid var(--secondary); outline-offset: 2px }
+main { padding: 18px }
+h1, h2, h3, .brand {
+  text-transform: uppercase;
+  letter-spacing: .035em;
+  color: var(--accent);
+  margin: 0;
+}
+h1 { font-size: 25px }
+h2, h3 { font-size: 15px; margin: 12px 0 }
+h2:first-child { margin-top: 0 }
+h2::before { content: "◈"; background: var(--tone); padding: 4px 6px; border-radius: 6px; margin-right: 9px }
+p, small, label, time { font-size: 12px; color: var(--muted) }
+a, b, code, .mode { color: var(--accent) }
+.gold { color: var(--secondary) }
+.grid, .cards { display: grid; gap: 12px; margin-bottom: 12px }
+.grid { grid-template-columns: minmax(0, 2fr) minmax(290px, 1fr) }
+.cards { grid-template-columns: repeat(auto-fit,minmax(min(100%,310px),1fr)) }
+article, details {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  margin-bottom: 12px;
+}
+.grid article, .cards article { margin: 0 }
+.line, button { padding: 10px 0; border-bottom: 1px solid var(--line) }
+.line > :last-child { text-align: right }
+.headline { font-size: 32px; font-weight: 700; letter-spacing: -.04em }
+.headline small, code { background: var(--tone); border-radius: 9px; padding: 4px 8px; letter-spacing: normal }
+.plot { display: block; width: 100%; margin: 28px auto 12px; fill: none; stroke: var(--line) }
+polyline { stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke }
+polyline:last-child { stroke: var(--secondary) }
+.tools { flex-wrap: wrap; margin-bottom: 12px }
+label { min-width: 0; flex: 1 1 150px }
+label:has(#window) { flex-grow: 3 }
+input, select, button {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  min-height: 44px;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+input, select {
+  display: block;
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: #f0f6f6;
+  text-overflow: ellipsis;
+}
+button { text-align: left; flex-wrap: wrap; border-bottom: 1px solid var(--line) }
+button small, summary small { display: block; width: 100% }
+details { padding: 4px 14px }
+summary, main a { min-height: 44px; padding: 12px 0; cursor: pointer }
+main a { display: inline-block }
+@media (max-width: 850px) {
+  html { scroll-padding-bottom: calc(86px + env(safe-area-inset-bottom)) }
+  body { --rail: 0px; --dock: calc(68px + env(safe-area-inset-bottom)); --gutter: clamp(10px,3.6vw,20px) }
+  header { padding: calc(10px + env(safe-area-inset-top)) var(--gutter) 10px; font-size: 11px }
+  .brand { position: static; width: auto; height: auto; background: none; border: 0 }
+  .mode, kbd, nav span { display: none }
+  nav {
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    height: var(--dock);
+    display: grid;
+    grid-template-columns: repeat(6,minmax(0,1fr));
+    gap: 2px;
+    border: 0;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    box-shadow: 0 -5px 16px #02081555;
+    padding: 5px max(4px,env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left));
+  }
+  nav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 4px 0 }
+  nav small { display: block; color: inherit; font-size: 11px }
+  nav [aria-current] { color: var(--accent); background: var(--tone); box-shadow: inset 0 0 0 1px var(--border) }
+  main { padding: 16px var(--gutter) calc(var(--dock) + 22px) }
+  .grid { grid-template-columns: minmax(0,1fr) }
+  article { padding: 14px }
+  input, select { font-size: 16px }
+  label:has(#window) { order: 1; flex-basis: 100% }
+  #home label:has(#strategy) { flex-basis: 100% }
+  #home label:has(#asset) { order: -1 }
+  #home label:has(#tier) { order: -1 }
+  .headline small { display: inline-block }
+}

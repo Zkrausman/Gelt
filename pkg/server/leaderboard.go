@@ -61,7 +61,7 @@ type benchmarkRegime struct {
 
 // Bound allocation during decoding. Even a small file can contain millions
 // of nulls which would otherwise allocate a full struct per element.
-type benchmarkList[T benchmarkRow | benchmarkRegime | benchmarkPoint | string] []T
+type benchmarkList[T benchmarkRow | benchmarkRegime | benchmarkPoint | transferRow | verdictRow | string] []T
 
 func (list *benchmarkList[T]) UnmarshalJSON(raw []byte) error {
 	var item T

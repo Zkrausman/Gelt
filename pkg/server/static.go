@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 )
 
 //go:embed web/*
@@ -20,9 +21,16 @@ func getFileSystem() http.FileSystem {
 }
 
 func (s *TelemetryServer) serveStaticFiles() {
+	cobalt := cobaltViewer()
 	// Custom handler for root to handle theme switching
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+		root := r.URL.Path == "/" || r.URL.Path == "/index.html"
+		if (root || strings.HasPrefix(r.URL.Path, "/cobalt/")) && r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			http.Error(w, "Only GET is supported.", http.StatusMethodNotAllowed)
+			return
+		}
+		if !root {
 			// For all other files (like static/app.js), serve them normally
 			http.FileServer(getFileSystem()).ServeHTTP(w, r)
 			return
@@ -41,8 +49,8 @@ func (s *TelemetryServer) serveStaticFiles() {
 		case "cyberpunk":
 			fileToServe = "theme_cyberpunk.html"
 		default:
-			// Default to cyberpunk if no theme specified or invalid theme
-			fileToServe = "theme_cyberpunk.html"
+			cobalt(w, r)
+			return
 		}
 
 		content, err := webFS.ReadFile("web/" + fileToServe)

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gelt · Terminal Cobalt</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/cobalt/terminal.css">
+<script defer src="/cobalt/terminal.js"></script>
+</head>
+<body>
+<header>
+<div class="brand"><svg viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M1 10 17 1l14 8-6 3.5-8-4.6-10 5.6V19l10 5.6 8-4.6v-1H15v-6h16v10L17 31 1 22Z"/></svg>Gelt</div>
+<nav aria-label="Owner workspace">
+<a href="#home" aria-label="Performance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h7V3H3zM14 21h7V11h-7zM14 3h7v4h-7zM3 17h7v4H3z"/></svg>
+<kbd>1</kbd><span>Performance</span><small>Home</small></a>
+<a href="#rules" aria-label="Strategies"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 17l7-7 4 4 9-10m-7 0h7v7M3 21h18"/></svg>
+<kbd>2</kbd><span>Strategies</span><small>Rules</small></a>
+<a href="#books" aria-label="Shadow books"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7l9-5 9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/></svg>
+<kbd>3</kbd><span>Shadow books</span><small>Books</small></a>
+<a href="#papers" aria-label="Research"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4m-4 0v6L3 19q-1 2 2 2h14q3 0 2-2L14 9V3M7 14h10"/></svg>
+<kbd>4</kbd><span>Research</span><small>Papers</small></a>
+<a href="#safety" aria-label="Safety & health"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l9 4v6q0 6-9 10-9-4-9-10V6zM8 12l3 3 5-6"/></svg>
+<kbd>5</kbd><span>Safety & health</span><small>Safety</small></a>
+<a href="#files" aria-label="Sources"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h9m4 0h5M3 12h3m4 0h11M3 19h10m4 0h4M12 3h4v4h-4zM6 10h4v4H6zM13 17h4v4h-4z"/></svg>
+<kbd>6</kbd><span>Sources</span><small>Files</small></a>
+</nav>
+<span class="mode">● Terminal · Cobalt</span><strong>Paper only / Read-only</strong>
+</header>
+<main>
+<section id="home">
+<h1>Performance</h1>
+<p>Historical simulation · {{.Sources.Benchmark}}</p>
+{{if and .Board .Board.Rows}}
+<div class="tools">
+<label>Asset<select id="asset"></select></label>
+<label>Strategy<select id="strategy"></select></label>
+<label>Window · UTC<select id="window"></select></label>
+<label>Fee tier<select id="tier"></select></label>
+</div>
+<div id="inspection" aria-live="polite"></div>
+{{range $i,$r:=.Board.Rows}}
+<template data-asset="{{.Symbol}}" data-strategy="{{.Strategy}}" data-window="{{.Start}} → {{.End}}" data-tier="{{.Tier}}">
+<div class="grid">
+<article>
+<h2>Equity curve</h2>
+<div class="headline">{{.Net.Percent}} <small>{{.Outcome}} vs hold</small></div>
+Net return · {{.Status}}
+{{if .Chart.Equity}}{{with .Chart}}
+<svg class="plot" viewBox="0 0 600 150" role="img" aria-label="Equity above and drawdown below">
+<path d="M0 6H600 M0 44H600 M0 82H600 M0 96H600 M0 144H600"/>
+<polyline points="{{.Equity}}"/><polyline points="{{.Drawdown}}"/>
+</svg>
+<div class="line"><time>{{.Start}}</time><time>{{.End}}</time></div>
+<div class="line"><b>Equity</b>{{.Low}} – {{.High}}</div>
+<div class="line"><b class="gold">Drawdown</b>{{.Floor}} – {{.Peak}}</div>
+{{end}}{{else}}<p>Curve unavailable</p>{{end}}
+{{with .Note}}<p>{{.}}</p>{{end}}
+</article>
+<article><h2>Key metrics</h2>
+<div class="line">Sharpe ratio<b>{{.Sharpe.Number}}</b></div>
+<div class="line">Annual volatility<b>{{.Vol.Percent}}</b></div>
+<div class="line">Max drawdown<b>{{.Drawdown.Percent}}</b></div>
+<div class="line">Turnover<b>{{.Turnover.Number}}</b></div>
+<div class="line">Win rate<b>{{.Wins.Percent}}</b></div>
+<h2>Returns by regime</h2>
+{{range .Regimes}}<div class="line">{{.Regime}} · n={{.Count}}<b>{{.Net.Percent}}</b></div>{{else}}Unavailable{{end}}
+</article>
+</div>
+<article><h2>Slippage comparison · 25 bp taker</h2>
+{{with $.Costs.For .}}<div class="line"><b>5 bp · {{.Base.Percent}}</b><b class="gold">10 bp · {{.Stress.Percent}}</b></div>{{end}}
+</article>
+</template>
+{{end}}
+<article><h2>Benchmark rankings · export order</h2>
+{{range .Board.Gaps}}<p class="gold">{{.}}</p>{{end}}
+{{range $i,$r:=.Board.Rows}}
+<button data-row="{{$i}}"><b>{{if .Rank}}#{{.Rank}}{{else}}—{{end}} {{.Symbol}} · {{.Strategy}}</b>
+<span>{{.Net.Percent}}</span><small>{{.Tier}} · {{.Start}} → {{.End}} · {{.Status}}</small></button>
+{{end}}
+</article>
+{{else}}
+<article><h2>Benchmark unavailable</h2><p>Load a leaderboard export to inspect equity, drawdown and slippage.</p><a href="#files">View sources →</a></article>
+{{end}}
+</section>
+<section id="rules" hidden>
+<h1>Strategies</h1>
+<p>Robustness · {{.Sources.Robustness}}</p>
+{{with .Robust}}
+<div class="cards">{{range .Rows}}<article><h2>{{.Rule}}</h2>{{.Symbol}}<p class="gold">{{.Verdict}}</p></article>{{end}}</div>
+<p>Dataset SHA-256 · {{.SHA}}</p>
+{{else}}<article>No robustness verdicts available.</article>{{end}}
+<h2>Daily transfers</h2><p>Unranked · {{.Sources.Transfers}}</p>
+{{with .Transfers}}
+<p>Dataset SHA-256 · {{.SHA}}</p>
+{{range $i,$row:=.Rows}}<details><summary>{{.Symbol}} · {{.Strategy}} · {{.Tier}} · {{.Net.Percent}}</summary>
+<p>{{.Start}} → {{.End}}</p>{{.Qualification}} · {{.Outcome}} vs hold · Max drawdown {{.Drawdown.Percent}}
+{{with $.Transfers.Comparison $i}}<p>5 bp · {{.Base.Percent}} / 10 bp · {{.Stress.Percent}}</p>{{end}}</details>{{end}}
+{{else}}<article>No transfer results available.</article>{{end}}
+</section>
+<section id="books" hidden>
+<h1>Shadow books</h1>
+<p>Isolated synthetic replay · {{.Sources.Replay}}</p>
+{{with .Replay}}
+<p>USD in millionths · BTC in billionths · Fractions rounded to two places</p>
+<div class="cards">
+{{range .Lifecycle.Strategies}}
+<article><h2>{{.Strategy}}</h2>{{.Stage}} · {{.Reason}}
+{{with .Book}}
+<h3>Virtual</h3>{{template "balance" .Virtual}}
+<h3>Paper simulation</h3>{{template "balance" .Paper}}
+<div class="line">Reserved<b>{{.Reserved.Display}}</b></div>
+<div class="line">Committed<b>{{.Committed.Display}}</b></div>
+<details><summary>Config SHA-256</summary>{{or .Proof.ConfigSHA256 "Unavailable"}}</details>
+{{end}}</article>
+{{end}}
+</div>
+{{else}}<article>No replay books available.</article>{{end}}
+</section>
+<section id="papers" hidden>
+<h1>Research</h1>
+<p>Paper sweep · {{.Sources.Papers}}</p>
+{{with .Papers}}
+<article><h2>Missing primitives</h2>
+<div class="tools"><label>Search<input id="search" type="search" placeholder="Title or source ID"></label>
+<label>Primitive<select id="gap"><option value="">All papers</option>{{range $gap,$count:=.Counts}}<option value="{{$gap}}">{{$gap}} · {{$count}}</option>{{end}}</select></label></div>
+<output>{{len .Papers}} papers</output></article>
+{{range .Papers}}
+<details><summary>{{.Title}}<small>{{.ID}} · {{.Status}} · {{.Claim.Result}}</small></summary>
+<p>{{.Excerpt}}</p>{{range .Missing}}<code>{{.}}</code> {{end}}</details>
+{{end}}
+{{else}}<article>No paper ledger available.</article>{{end}}
+</section>
+<section id="safety" hidden>
+<h1>Safety &amp; health</h1>
+<p>Policy and saved snapshots only · Current operational state unavailable</p>
+<div class="cards">
+<article><h2>Policy limits</h2>
+<div class="line">Tier 3<b>Locked</b></div>
+<div class="line">Gross monthly cap<b>$100</b></div>
+<div class="line">Local cutoff<b>$90</b></div>
+<div class="line">Protected BTC<b>0.000207247</b></div>
+<p>Actual spend unavailable</p></article>
+<article><h2>Synthetic Stop</h2>{{.Sources.Replay}}
+{{with .Replay}}<p>Replay Global Stop · {{if .Stopped}}Active{{else}}Inactive{{end}}</p>
+{{range .Gaps}}<div class="line">{{.Event}}<b>{{.Count}}</b></div>{{end}}{{end}}</article>
+<article><h2>Observer</h2>{{.Sources.Observer}}
+{{with .Observer}}<p class="gold">Possibly stale · {{.Now.UTC}}</p>
+Recorded state · {{.State}}<div class="line">Samples<b>{{.Samples}}</b></div><div class="line">Gaps<b>{{.Gaps}}</b></div>{{end}}</article>
+</div>
+<article><h2>Live telemetry unavailable</h2>
+<div id="broker-status">Broker · Unavailable</div><div id="buying-power">Buying power · Unavailable</div>
+<div id="latency">Latency · Unavailable</div><div id="vix-level">VIX · Unavailable</div>
+<div id="regime-status">Regime · Unavailable</div><div id="daily-cap">Daily cap · Unavailable</div>
+<div id="shadow-pnl">Shadow P/L · Unavailable</div><div id="shadow-winrate">Shadow win rate · Unavailable</div></article>
+</section>
+<section id="files" hidden>
+<h1>Sources</h1><p>Offline files may be stale. Reload to read the configured exports again.</p>
+<article>{{range $name,$state:=.Sources}}<div class="line">{{$name}}<b>{{$state}}</b></div>{{end}}</article>
+<a href="/replay">Replay audit detail →</a>
+</section>
+</main>
+</body></html>
+{{define "balance"}}
+<div class="line">Cash<b>{{.Cash.Display}}</b></div>
+<div class="line">BTC quantity<b>{{.Qty.Display}}</b></div>
+<div class="line">Realized P/L<b>{{.Realized.Display}}</b></div>
+{{end}}
