@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "strategy_id": "btc-ema6-95",
+  "fee_bps": 25,
+  "slippage_bps": 5,
+  "starting_cash": "10000",
+  "rules": [
+    {
+      "schema": "crypto-rules/v2",
+      "venue": "alpaca",
+      "symbol": "BTC/USD",
+      "timeframe": "1d",
+      "position": "LONG",
+      "target_weight": 1,
+      "feature": "ma_pair",
+      "kind": "ema",
+      "warmup": 96,
+      "fast": 6,
+      "slow": 95,
+      "entry": "above",
+      "exit": "at_or_below"
+    }
+  ]
+}
