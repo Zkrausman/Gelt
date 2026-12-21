@@ -54,8 +54,15 @@ func TestManifestEntryPoint(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "tape.jsonl")
 	check(t, os.WriteFile(path, fixtureTape(), 0600))
-	runCLI := func(args ...string) []byte {
-		cmd := exec.Command("/proc/self/exe", append([]string{"-test.run=^TestManifestEntryPoint$", "--", "--manifest", manifestPath, "--tape", path}, args...)...)
+	dest := filepath.Join(dir, "receipt")
+	runCLI := func(restart int, writeFile bool) []byte {
+		cmd := exec.Command("/proc/self/exe", "-test.run=^TestManifestEntryPoint$", "--", "--manifest", manifestPath, "--tape", path)
+		if restart >= 0 {
+			cmd.Args = append(cmd.Args, "--restart-at", fmt.Sprint(restart))
+		}
+		if writeFile {
+			cmd.Args = append(cmd.Args, "--out", dest)
+		}
 		cmd.Env = append(os.Environ(), "GELT_TEST_REPLAY=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -63,7 +70,7 @@ func TestManifestEntryPoint(t *testing.T) {
 		}
 		return out
 	}
-	raw := runCLI()
+	raw := runCLI(-1, false)
 	var r replayResult
 	check(t, json.Unmarshal(raw, &r))
 	if len(r.Books) != 3 || r.Books[0].Decisions != 0 || r.Books[1].Decisions != 74 || r.Books[2].Decisions != 25 || !r.SyntheticContractOnly || r.Tier3 != "LOCKED" {
@@ -73,13 +80,12 @@ func TestManifestEntryPoint(t *testing.T) {
 	if roc.Committed != books.Ticket || roc.Reserved != books.Ticket || roc.Paper.Qty != 0 || roc.Paper.Realized >= 0 || roc.Paper.BTCFees == 0 || roc.Paper.Cash != roc.Paper.Initial+roc.Paper.Realized || r.Lifecycle.Rows[2].Stage != books.Paused || r.Lifecycle.Rows[2].Reason != "drift" {
 		t.Fatal(string(raw))
 	}
-	for _, args := range [][]string{nil, {"--restart-at", "216"}, {"--restart-at", "217"}, {"--restart-at", "218"}, {"--restart-at", "219"}, {"--restart-at", "241"}} {
-		if !bytes.Equal(raw, runCLI(args...)) {
-			t.Fatal("restart drift", args)
+	for _, index := range []int{-1, 216, 217, 218, 219, 241} {
+		if !bytes.Equal(raw, runCLI(index, false)) {
+			t.Fatal("restart drift", index)
 		}
 	}
-	dest := filepath.Join(dir, "receipt")
-	if len(runCLI("--out", dest)) != 0 {
+	if len(runCLI(-1, true)) != 0 {
 		t.Fatal("unexpected stdout")
 	}
 	root, err := os.OpenRoot(dir)
