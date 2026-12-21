@@ -2,6 +2,7 @@
 import argparse
 import copy
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -188,6 +189,28 @@ def attempts(lead, extractor: Extractor, directory, limit=2):
             break
 
 
+def complete_replay(observed, output):
+    # SUCCESS is specific to the one pinned FLEET-513 plan and its first decision.
+    packet = emit.validate(output)["packet"]
+    fixed = dict(asset=packet["symbol"], timeframe=packet["cadence"],
+                 lookback_bars=packet["feature"]["lookback_bars"],
+                 config_sha256="fe21189fff5651c26bcf3e87c3a6b173f53bfdfe3309cbead0f1f2b7fb5f2147",
+                 plan_sha256=PLAN_PIN, tape_sha256=batch.FIXTURE_PIN,
+                 decision_at="2026-01-02T01:00:00Z", bars=2)
+    units = {"gross_units", "starting_units", "loss_units", "peak_units"}
+    if observed.keys() != fixed.keys() | units | {"regime_sign", "direction", "close_return"}:
+        return False
+    if any(type(observed[k]) is not type(v) or observed[k] != v for k, v in fixed.items()):
+        return False
+    change = observed["close_return"]
+    return (type(change) is float and math.isfinite(change)
+            and type(observed["regime_sign"]) is int
+            and observed["regime_sign"] == (change > 0) - (change < 0)
+            and type(observed["direction"]) is int and abs(observed["direction"]) <= 1
+            and all(type(observed[k]) is int and observed[k] >= 0 for k in units)
+            and observed["starting_units"] > 0 and observed["peak_units"] > 0)
+
+
 def trace_line(row):
     keys = {"source_id", "paper_excerpt", "prompt_version", "attempt", "compiler_or_verifier_error",
             "final_status", "final_output_or_not_representable", "claim_check_result",
@@ -203,16 +226,14 @@ def trace_line(row):
             or not isinstance(check, dict) or not isinstance(check.get("expected"), dict)
             or not isinstance(check.get("observed"), dict)
             or (status != "SUCCESS" and check.get("result") == "MATCH")
+            or (status == "SUCCESS" and (error is not None or not complete_replay(check["observed"], output)))
             or check != check_claims(check["expected"], check["observed"])
             or status not in ("SUCCESS", "FAILED", "RETRY", REFUSAL)
             or (status == REFUSAL and (output != REFUSAL or error is not None))
-            or (status == "SUCCESS" and (error is not None or not check["observed"].get("bars")))
             or (status == "RETRY" and error not in REPAIRABLE)
             or (status in ("RETRY", "FAILED") and error not in ERRORS)):
         raise ValueError("invalid trace")
-    if status == "SUCCESS":
-        emit.validate(output)
-    elif status != REFUSAL and output is not None:
+    if status not in ("SUCCESS", REFUSAL) and output is not None:
         raise ValueError("unexpected output")
     return encode(row) + b"\n"
 

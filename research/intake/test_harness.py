@@ -52,6 +52,13 @@ class Harness(unittest.TestCase):
         for row in rows:
             self.assertIsNone(row["rank"])
             self.assertEqual(row["cost_usd"], 0)
+        incomplete = h.check_claims({}, {"bars": 2})
+        with self.assertRaises(ValueError):
+            h.trace_line({**rows[0], "claim_check_result": incomplete})
+        for key in observed:
+            partial = {k: v for k, v in observed.items() if k != key}
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                h.trace_line({**rows[0], "claim_check_result": h.check_claims({}, partial)})
         for change in ({"attempt": True}, {"cost_usd": 1}, {"rank": 1}, {"final_status": "PASS"},
                        {"claim_check_result": {}}, {"compiler_or_verifier_error": "raw message"}):
             with self.assertRaises(ValueError):
