@@ -54,6 +54,14 @@ class BudgetTests(unittest.TestCase):
         self.data["results"].pop()
         self.expect(2)
 
+    def test_production_rollup(self):
+        row = next(r for r in self.data["results"] if r["name"] == "BenchmarkHourlyRollup50")
+        row["units_per_iteration"] *= 24
+        self.expect(2)
+        row["units_per_iteration"] //= 24
+        row["units_per_second"] /= 4
+        self.expect(1)
+
     def test_mislabeled(self):
         self.data["full"] = True
         self.expect(2)

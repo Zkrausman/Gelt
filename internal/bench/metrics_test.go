@@ -86,8 +86,13 @@ func (s *samples) record(start time.Time) {
 
 func measure(b *testing.B, units int, unit, step string, workers int, run func([]samples)) {
 	b.Helper()
+	measureWarm(b, units, unit, step, workers, run, run)
+}
+
+func measureWarm(b *testing.B, units int, unit, step string, workers int, warmup, run func([]samples)) {
+	b.Helper()
 	traces := make([]samples, workers)
-	run(traces) // one untimed warmup, retaining only sample buffers
+	warmup(traces) // one untimed warmup, retaining only sample buffers
 	for i := range traces {
 		traces[i] = samples{times: traces[i].times[:0]}
 	}

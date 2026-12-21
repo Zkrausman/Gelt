@@ -29,7 +29,7 @@ Use a private disk-backed TMPDIR for the temporary journals. Keep the same files
   scratch=$(mktemp -d "$HOME/.cache/gotmp/fleet554.XXXXXXXX")
   trap 'rm -rf "$scratch"' EXIT
   for full in 0 1; do
-    flock /tmp/zack-gelt-heavy-tests.lock env TMPDIR="$scratch" GOTMPDIR="$HOME/.cache/gotmp" GOFLAGS=-buildvcs=false GOMAXPROCS=2 GELT_BENCH_FULL="$full" go test -p 2 -bench=. -benchmem ./internal/bench/...
+    flock /tmp/zack-gelt-heavy-tests.lock env TMPDIR="$scratch" GOTMPDIR="$HOME/.cache/gotmp" GOFLAGS=-buildvcs=false GOMAXPROCS=2 GELT_BENCH_FULL="$full" go test -p 2 -timeout=45m -bench=. -benchmem ./internal/bench/...
     python3 -B internal/bench/check_budget.py
   done
   python3 -B -m unittest discover -s internal/bench -p 'test_*.py'
@@ -43,7 +43,10 @@ Each benchmark runs one untimed warmup before Go's adaptive iteration loop. The 
 - The fill benchmark alternates buying and selling 0.01 units at 100.25, charges 25 bp and marks equity using `money.Decimal`. The compiler feeds the offline BTC research fixture to a fresh `rules.Registry.Compile`.
 - The isolated flush benchmark appends and syncs one JSONL account, syncs a new snapshot and renames it. It excludes directory sync. The daily replay exercises the production store.
 - Daily replay runs five concurrent `shadowfleet.Run` calls in replay mode with ten isolated BRK150 books per call. They share 165 generated BTC/USD days including breakout warmup and reversal. Each run checks every book reached the final bar with current freshness. Daily latency is one complete ten-book invocation. With one measured iteration, the five observations make upper percentiles coarse. Throughput includes state cleanup.
-- Production shadowfleet accepts midnight daily bars. The hourly benchmark uses 50 independent goroutines with `rules.Feature.AsOf` close-return lookbacks of 1 through 50 hours and benchmark-local exact account updates. It measures one feature and account update per latency step. This synthetic path omits production persistence. Each worker streams a repeating 100-hour price cycle with prehistory, retaining at most 51 bars and a bounded timing buffer. The default uses 168 hours per strategy. Full mode covers 2016-01-01 through 2025-12-31 UTC inclusive, 87,672 hours each and 4,383,600 strategy-bars per iteration. Only hourly duration changes.
+- Production shadowfleet accepts midnight daily bars. The hourly benchmark uses 50 independent goroutines with `rules.Feature.AsOf` close-return lookbacks of 1 through 50 hours and benchmark-local exact account updates. It measures one feature and account update per latency step. This synthetic path omits production persistence. Each worker streams a repeating 100-hour price cycle with prehistory, retaining at most 51 bars and a bounded timing buffer. The default uses 168 hours per strategy. Full mode covers 2016-01-01 through 2025-12-31 UTC inclusive, 87,672 hours each and 4,383,600 strategy-bars per iteration.
+- The production rollup uses the same hourly prices. Fixture setup groups the 24 unit-volume observations from 00:00 through 23:00 UTC into one daily OHLCV bar, omitting any incomplete day. Each day carries its midnight start. After a one-day untimed warmup, ten concurrent `shadowfleet.Run` invocations each process five isolated books, with production journal and snapshot writes. The scaled workload processes 7 days per book (350 daily strategy-bars). The full workload processes 3,653 days per book (182,650 daily strategy-bars). Rates count daily strategy-bars, and each latency observation covers a five-book invocation. The fixture conversion is outside timing. Allow a 45-minute test timeout for this disk-intensive run.
+
+`TestHourlyRollup` verifies daily OHLCV across the price-cycle wrap, omission of an incomplete day, acceptance of the completed daily tape and rejection of a non-midnight tape by production replay. Native hourly production replay remains unavailable. The two hourly-source benchmarks separately measure hourly strategy computation and production storage and replay at daily cadence.
 
 ## Budget
 
@@ -51,16 +54,17 @@ The checker reads `internal/bench/latest.json` by default or accepts a candidate
 
 ## Recorded evidence
 
-Linux amd64, Intel Core i7-4790K, Go 1.26.12, GOMAXPROCS=2. The scaled and full adaptive commands passed. Scaled hourly replay measured 398,780 bars/s. The full run completed 4,383,600 timed hourly strategy-bars in 12.003 s after warmup.
+Linux amd64, Intel Core i7-4790K, Go 1.26.12, GOMAXPROCS=2. Both adaptive runs completed six workloads. Scaled hourly computation measured 101,593 bars/s and scaled production replay of aggregated prices measured 464.7 daily bars/s. Full hourly computation processed 4,383,600 strategy-bars in 12.136 s. The production rollup processed 182,650 daily strategy-bars in 232.859 s after warmup.
 
 | Full run | Units/s | p50 / p95 / p99 (µs) | Heap bytes/unit | Allocs/unit | Sampled peak RSS (bytes) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Fill and equity | 48,562 | 11.676 / 21.835 / 31.999 | 4,807 | 224.0 | 16,633,856 |
-| Compile | 8,240 | 147.484 / 283.225 / 389.175 | 23,413 | 540.2 | 17,055,744 |
-| Flush | 69.17 | 12,733 / 24,386 / 37,083 | 2,252 | 20.9 | 13,434,880 |
-| Hourly bars | 365,210 | 4.002 / 7.404 / 15.772 | 1,461 | 72.2 | 36,110,336 |
-| Daily bars, latency per ten-book run | 382.86 | 21,530,833 / 21,542,113 / 21,542,113 | 10,454 | 358.0 | 25,620,480 |
+| Fill and equity | 38,008.84 | 15.547 / 23.330 / 34.980 | 4,808 | 224.0 | 16,494,592 |
+| Compile | 8,565.77 | 80.687 / 191.171 / 294.235 | 23,411 | 540.2 | 17,125,376 |
+| Flush | 77.22 | 12,688.001 / 14,009.995 / 16,735.743 | 2,115 | 20.4 | 13,176,832 |
+| Hourly strategy computations | 361,194.43 | 4.199 / 11.279 / 20.071 | 1,461 | 72.2 | 37,498,880 |
+| Daily bars, latency per ten-book run | 379.97 | 21,688,806.608 / 21,691,611.693 / 21,691,611.693 | 10,457 | 358.0 | 25,350,144 |
+| Hourly rollup daily bars, latency per five-book run | 784.38 | 232,748,999.820 / 232,841,364.033 / 232,841,364.033 | 9,575 | 352.0 | 49,676,288 |
 
-Full hourly live heap moved from 2,420,680 to 2,434,896 bytes. The sampled process peak was below the 16 GB target. The host reported 31,757,016 kB of RAM and this run did not impose a 16 GB limit. Cumulative allocations include reclaimed memory.
+Full hourly live heap moved from 2,423,760 to 2,434,256 bytes. The production rollup moved from 983,320 to 471,912 bytes. The largest sampled RSS was 49,676,288 bytes, below the 16 GB target. The host reported 31,757,016 kB of RAM and this run did not impose a 16 GB limit. Cumulative allocations include reclaimed memory.
 
-The focused Go fixture test and seven Python CLI tests passed. A separate full `-benchtime=1x` run measured 341,349 hourly bars/s and passed the checker against the adaptive full baseline. Its component timings each had only one sample.
+The focused Go fixture tests and eight Python CLI tests passed. The checker accepted both six-workload outputs against their newly recorded baselines. These initial self-comparisons verify the report format. The CLI tests exercise rejection of simulated slowdown, memory growth, missing or mismatched workloads, nonfinite rates and inflated rollup counts.

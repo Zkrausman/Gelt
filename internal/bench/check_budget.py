@@ -28,6 +28,7 @@ def read_summary(path):
     workloads = {
         "BenchmarkHourly50": ("bars", 50 * (87672 if full else 168)),
         "BenchmarkDaily50": ("bars", 50 * 165),
+        "BenchmarkHourlyRollup50": ("daily-bars", 50 * (3653 if full else 7)),
         "BenchmarkFillEquity": ("fills", 1),
         "BenchmarkCompile": ("manifests", 1),
         "BenchmarkFlush": ("flushes", 1),
@@ -91,7 +92,7 @@ def main():
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
-    print("All five workloads within relative throughput and memory budgets.")
+    print("All six workloads within relative throughput and memory budgets.")
     return 0
 
 
