@@ -1,5 +1,6 @@
 """Offline crossing, transfer and eligibility regressions."""
 import copy
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -28,8 +29,10 @@ class Transfers(unittest.TestCase):
     def test_daily(self):
         with tempfile.TemporaryDirectory() as tmp:
             binary = Path(tmp) / "daily"
-            subprocess.run(["go", "build", "-buildvcs=false", "-o", binary,
-                            "./research/intake/daily"], check=True)
+            subprocess.run(["go", "build", "-mod=readonly", "-buildvcs=false", "-o", binary,
+                            "./research/intake/daily"], check=True,
+                           env=dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", GOWORK="off",
+                                    GOTELEMETRY="off", GOFLAGS="-p=2", GOMAXPROCS="2"))
             for _, env in p.sources():
                 packet = env["packet"]
                 bars = [dict(Day=p.b.stamp(p.b.FIRST+i*p.b.DAY), Open="100.01",
