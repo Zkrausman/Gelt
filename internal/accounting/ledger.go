@@ -107,8 +107,9 @@ func (r Report) Reconcile(bookPosition, bookTotalPnL money.Decimal) error {
 }
 
 // Replay starts flat. Fills must be chronological with input order breaking
-// timestamp ties. A positive window marks losses followed by a buy within
-// that duration, inclusive. Zero disables the marker.
+// timestamp ties. A positive window marks losses with another purchase within
+// that duration on either side. Prior purchases must remain open after the
+// entire sale. Zero disables the marker.
 func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration) (Report, error) {
 	if !assetName.MatchString(asset) || !mark.Valid() || mark.Sign() < 0 || window < 0 {
 		return Report{}, errFill
@@ -144,7 +145,7 @@ func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration
 			if window > 0 {
 				for i := pending; i < len(r.Matches); i++ {
 					m := &r.Matches[i]
-					m.Reentry = m.PnL.Sign() < 0 && !f.At.After(m.Sold.Add(window))
+					m.Reentry = m.Reentry || (m.PnL.Sign() < 0 && !f.At.After(m.Sold.Add(window)))
 				}
 				pending = len(r.Matches)
 			}
@@ -153,6 +154,7 @@ func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration
 			if err != nil {
 				return Report{}, err
 			}
+			firstMatch := len(r.Matches)
 			for _, take := range selected {
 				l := &r.Open[take.index]
 				basis := l.Basis.Mul(take.qty).Quo(l.Quantity)
@@ -180,6 +182,19 @@ func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration
 				r.Realized = r.Realized.Add(pnl)
 			}
 			r.Open = slices.DeleteFunc(r.Open, func(l Lot) bool { return l.Quantity.IsZero() })
+			if window > 0 {
+				// Open lots retain acquisition order. The newest other lot is
+				// sufficient to test the inclusive lookback for each fragment.
+				cutoff := f.At.Add(-window)
+				for i := firstMatch; i < len(r.Matches); i++ {
+					m := &r.Matches[i]
+					j := len(r.Open) - 1
+					if j >= 0 && r.Open[j].ID == m.LotID {
+						j--
+					}
+					m.Reentry = m.PnL.Sign() < 0 && j >= 0 && !r.Open[j].Acquired.Before(cutoff)
+				}
+			}
 			position = position.Sub(f.Quantity)
 			cash = cash.Add(gross).Sub(f.Fee)
 		default:

@@ -138,3 +138,29 @@ func TestDisplay(t *testing.T) {
 		t.Fatal(string(raw), err)
 	}
 }
+
+func TestOpenPurchaseOverlap(t *testing.T) {
+	const day = 24 * time.Hour
+	original := fill("original", 32, 1, 100, 0, "")
+	replacement := fill("replacement", 36, 1, 80, 0, "")
+	sale := fill("sale", 41, 1, 90, 0, accounting.FIFO)
+	later := fill("later", 52, 1, 80, 0, "")
+	fills := []accounting.Fill{original, replacement, sale}
+	for _, window := range []time.Duration{0, 5*day - time.Nanosecond, 5 * day, 10 * day} {
+		r := replay(t, fills, window)
+		if len(r.Matches) != 1 || r.Matches[0].Reentry != (window >= 5*day) || r.Realized != money.Int(-10) || r.OpenBasis != money.Int(80) || r.Position != money.Int(1) {
+			t.Fatalf("window %v: %+v", window, r)
+		}
+	}
+	if r := replay(t, append(fills, later), 10*day); !r.Matches[0].Reentry {
+		t.Fatal("later buy cleared overlap")
+	}
+	sale.Quantity = money.Int(2)
+	if r := replay(t, []accounting.Fill{original, replacement, sale}, 10*day); r.Matches[0].Reentry || r.Matches[1].Reentry {
+		t.Fatal("sale consumed both lots")
+	}
+	original.Quantity = money.Int(3)
+	if r := replay(t, []accounting.Fill{original, sale}, 10*day); r.Matches[0].Reentry {
+		t.Fatal("fragment matched its own remaining lot")
+	}
+}
