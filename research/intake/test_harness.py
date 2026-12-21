@@ -15,6 +15,37 @@ import harness as h
 
 
 class PublicSweep(unittest.TestCase):
+    def test_batch_two(self):
+        seen = set()
+        for name, count in (("public-sweep.jsonl", 17), ("public-sweep-batch2.jsonl", 9)):
+            lines = (HERE / name).read_bytes().splitlines(keepends=True)
+            self.assertEqual(len(lines), count)
+            for line in lines:
+                row = h.batch.decode(line)
+                self.assertEqual(h.trace_line(row), line)
+                self.assertEqual(row["final_status"], h.REFUSAL)
+                identity = row["source_id"]
+                if identity.startswith("arXiv:"):
+                    identity = identity.rsplit("v", 1)[0]
+                self.assertNotIn(identity, seen)
+                self.assertNotIn(row["title"].casefold(), seen)
+                seen.update((identity, row["title"].casefold()))
+
+    def test_source_profiles(self):
+        arxiv, text, pdf = map(h.batch.decode, (HERE / "public-sweep-batch2.jsonl").read_bytes().splitlines()[:3])
+        for row, changes in (
+                (arxiv, {"pdf_sha256": None}), (arxiv, {"source_form": "public-text"}),
+                (arxiv, {"source_id": text["source_id"], "source_url": text["source_url"]}),
+                (text, {"source_url": pdf["source_url"]}), (text, {"source_form": "pdf"}),
+                (text, {"source_id": "doi:bad", "source_url": "https://doi.org/bad"}),
+                (text, {"subject": "q-fin.ST"}), (text, {"version_date": "2026-02-30"}),
+                (text, {"prompt_version": "public-sweep-v1"}), (text, {"rank": 1}),
+                (pdf, {"source_form": "public-text"}), (pdf, {"pdf_sha256": None}),
+                (pdf, {"pdf_sha256": "bad"}), (pdf, {"replay": "PASS"}),
+                (pdf, {"claim_check_result": h.check_claims({}, {"bars": 2})})):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                h.trace_line({**row, **changes})
+
     def test_refusals(self):
         lines = (HERE / "public-sweep.jsonl").read_bytes().splitlines(keepends=True)
         self.assertEqual(len(lines), 17)
