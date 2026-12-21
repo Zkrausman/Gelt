@@ -79,7 +79,12 @@ func (l *lane) provision(root string, index int, t shadow.ReplayTape) error {
 }
 
 func (l *lane) verifyLock() error {
-	info, err := os.Lstat(filepath.Join(l.journal.Dir, "paper.paper-runner.lock.lock"))
+	root, err := os.OpenRoot(l.journal.Dir)
+	if err != nil {
+		return fmt.Errorf("journal lock root: %w", err)
+	}
+	info, err := root.Lstat("paper.paper-runner.lock.lock")
+	err = errors.Join(err, root.Close())
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || l.lock != nil && !os.SameFile(l.lock, info) {
 		return errors.New("broken journal lock")
 	}

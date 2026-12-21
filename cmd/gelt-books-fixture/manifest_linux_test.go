@@ -55,7 +55,7 @@ func TestManifestEntryPoint(t *testing.T) {
 	path := filepath.Join(dir, "tape.jsonl")
 	check(t, os.WriteFile(path, fixtureTape(), 0600))
 	runCLI := func(args ...string) []byte {
-		cmd := exec.Command(os.Args[0], append([]string{"-test.run=^TestManifestEntryPoint$", "--", "--manifest", manifestPath, "--tape", path}, args...)...)
+		cmd := exec.Command("/proc/self/exe", append([]string{"-test.run=^TestManifestEntryPoint$", "--", "--manifest", manifestPath, "--tape", path}, args...)...)
 		cmd.Env = append(os.Environ(), "GELT_TEST_REPLAY=1")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -82,7 +82,10 @@ func TestManifestEntryPoint(t *testing.T) {
 	if len(runCLI("--out", dest)) != 0 {
 		t.Fatal("unexpected stdout")
 	}
-	actual, err := os.ReadFile(dest)
+	root, err := os.OpenRoot(dir)
+	check(t, err)
+	actual, err := root.ReadFile("receipt")
+	check(t, root.Close())
 	check(t, err)
 	if !bytes.Equal(raw, actual) {
 		t.Fatal("file output drift")
@@ -187,13 +190,16 @@ func TestReplayCompetingReservations(t *testing.T) {
 	check(t, err)
 	m.Entries = nil
 	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	check(t, err)
 	for i := range 5 {
 		id := fmt.Sprintf("btc.competitor%d", i)
 		raw := bytes.ReplaceAll(template, []byte("btc.research.roc"), []byte(id))
-		check(t, os.WriteFile(filepath.Join(dir, id), raw, 0600))
+		check(t, root.WriteFile(id, raw, 0600))
 		r := new(rules.Registry).Compile(raw)
 		m.Entries = append(m.Entries, manifestEntry{ID: id, Digest: r.Digest, Packet: id})
 	}
+	check(t, root.Close())
 	raw, err := json.Marshal(m)
 	check(t, err)
 	_, tape, lanes, err := loadReplay(filepath.Join(dir, "manifest"), raw, fixtureTape())
