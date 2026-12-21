@@ -204,3 +204,13 @@ func TestReplayCompetingReservations(t *testing.T) {
 		t.Fatal(r.Books)
 	}
 }
+
+func TestReplayScientificNotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bars.jsonl")
+	const row = `{"end":"2026-01-01T00:00:00Z","known_at":"2026-01-01T00:00:00Z","o":50000,"h":50001,"l":49999,"c":50000,"v":1e-7}`
+	for _, volume := range []string{"0.0000001", "1e-7"} {
+		check(t, os.WriteFile(path, []byte(strings.Replace(row, "1e-7", volume, 1)), 0600))
+		var out, log bytes.Buffer
+		check(t, manifestCLI([]string{"--manifest", manifestPath, "--tape", path}, &out, &log))
+	}
+}

@@ -44,7 +44,8 @@ type tapeRow struct {
 	V     json.Number `json:"v"`
 }
 
-var replayDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+// Bound the exponent before expanding a JSON number into a rational.
+var replayDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]{1,3})?$`)
 
 func (r tapeRow) price() (*big.Rat, float64, error) {
 	var values [5]*big.Rat
@@ -52,7 +53,11 @@ func (r tapeRow) price() (*big.Rat, float64, error) {
 		if len(n) > 40 || !replayDecimal.MatchString(n.String()) {
 			return nil, 0, fmt.Errorf("invalid OHLCV decimal")
 		}
-		values[i], _ = new(big.Rat).SetString(n.String())
+		value, ok := new(big.Rat).SetString(n.String())
+		if !ok {
+			return nil, 0, fmt.Errorf("invalid OHLCV decimal")
+		}
+		values[i] = value
 	}
 	o, h, l, c := values[0], values[1], values[2], values[3]
 	if l.Sign() <= 0 || l.Cmp(o) > 0 || l.Cmp(c) > 0 || h.Cmp(o) < 0 || h.Cmp(c) < 0 {

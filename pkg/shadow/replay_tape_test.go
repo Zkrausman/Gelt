@@ -34,3 +34,16 @@ func TestReplayTapeRejectsMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestReplayExponentPrecision(t *testing.T) {
+	const row = `{"end":"2026-01-01T00:00:00Z","known_at":"2026-01-01T00:00:00Z","o":5e4,"h":5.0001E+4,"l":49998,"c":4999999e-2,"v":1e-7}`
+	tape, err := ParseReplayTape([]byte(row), time.Hour)
+	if err != nil || len(tape.Closes) != 1 || tape.Closes[0].Price.RatString() != "4999999/100" {
+		t.Fatal(tape, err)
+	}
+	for _, bad := range []string{"1e9999999", "-1e-7", "1e-"} {
+		if _, err := ParseReplayTape([]byte(strings.Replace(row, "1e-7", bad, 1)), time.Hour); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
