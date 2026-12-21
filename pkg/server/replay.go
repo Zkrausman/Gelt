@@ -56,27 +56,40 @@ type replayRow struct {
 	Reason   string
 	Book     replayBook `json:"-"`
 }
+
+// The exporter writes null for an empty history. Reserve nil for an
+// omitted field so a partial export cannot report a false zero.
+type replayHistory[T any] []T
+
+func (h *replayHistory[T]) UnmarshalJSON(raw []byte) error {
+	if string(raw) == "null" {
+		*h = replayHistory[T]{}
+		return nil
+	}
+	return json.Unmarshal(raw, (*[]T)(h))
+}
+
 type replayExport struct {
 	Schema               string
 	OwnerFloorBillionths replayAmount
-	Gaps                 []struct {
+	Gaps                 replayHistory[struct {
 		Event string
 		Count int
-	}
+	}]
 	Lifecycle struct {
 		Schema     string
 		Stop       *bool `json:"global_stop"`
 		Strategies []replayRow
 	}
 	Books       []replayBook
-	Transitions []struct{ Strategy, ConfigSHA256, From, To, At, Source, Breach, Key, PolicySHA256, MetricsSHA256 string }
+	Transitions replayHistory[struct{ Strategy, ConfigSHA256, From, To, At, Source, Breach, Key, PolicySHA256, MetricsSHA256 string }]
 }
 
 // Lifecycle rows are sorted independently of manifest-order books.
 func (x *replayExport) join() bool {
 	rows := x.Lifecycle.Strategies
 	if x.Schema != "gelt.synthetic.replay.v1" || x.Lifecycle.Schema != "gelt.synthetic.lifecycle.v1" ||
-		x.Lifecycle.Stop == nil || len(rows) == 0 || len(rows) > 64 || len(rows) != len(x.Books) {
+		x.Gaps == nil || x.Transitions == nil || x.Lifecycle.Stop == nil || len(rows) == 0 || len(rows) > 64 || len(rows) != len(x.Books) {
 		return false
 	}
 	for _, gap := range x.Gaps {

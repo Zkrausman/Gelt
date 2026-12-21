@@ -32,3 +32,7 @@ timestamps remain unavailable. No journal, auth, broker or control changes.
   the empty page. Invalid exports return 422, over 4 MiB returns 413,
   read failures return 500 and other methods return 405.
 - `docs/specs/FLEET-518.md` records the configuration and test scope.
+
+The review regression reproduced HTTP 200 for an omitted history member.
+Require both `Gaps` and `Transitions`. Explicit null remains a valid empty
+history as emitted by #332.

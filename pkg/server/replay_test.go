@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -79,6 +80,32 @@ func TestReplayFileStates(t *testing.T) {
 		body := replayRequest(t, path, "GET", tc.status)
 		if strings.Contains(body, "secret") || strings.Contains(body, "private.json") || strings.Contains(body, "Global Stop active") {
 			t.Fatalf("unexpected response %.120s", body)
+		}
+	}
+}
+
+func TestReplayHistoryPresence(t *testing.T) {
+	raw, err := os.ReadFile("testdata/replay.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "history.json")
+	for _, key := range []string{"Gaps", "Transitions"} {
+		delete(fields, key)
+		for _, status := range []int{422, 200} {
+			body, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, body, 0600); err != nil {
+				t.Fatal(err)
+			}
+			replayRequest(t, path, "GET", status)
+			fields[key] = json.RawMessage("null")
 		}
 	}
 }
