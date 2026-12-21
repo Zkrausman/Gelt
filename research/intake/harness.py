@@ -1,9 +1,11 @@
 """Run invented paper claims against the pinned FLEET-513 replay. JSONL on stdout."""
 import argparse
 import copy
+from datetime import date
 import json
 import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -211,16 +213,48 @@ def complete_replay(observed, output):
             and observed["starting_units"] > 0 and observed["peak_units"] > 0)
 
 
+def public_refusal(row):
+    # Accept only source-level decisions. No packet, observed market claim or replay.
+    for key in ("source_id", "title", "source_url", "pinpoint", "version_date", "pdf_sha256"):
+        if not isinstance(row[key], str) or not row[key].strip() or len(row[key]) > 4096:
+            return False
+    gaps = row["missing_primitives"]
+    check = row["claim_check_result"]
+    expected = check.get("expected") if isinstance(check, dict) else None
+    return (row["dataset"] == "public-paper-paraphrase" and row["attempt"] == 1
+            and row["final_status"] == REFUSAL and row["score"] is None
+            and row["replay"] == "NOT_PROVED" and row["training_eligibility"] == "UNVERIFIED"
+            and re.fullmatch(r"arXiv:[0-9]{4}\.[0-9]{5}v[1-9][0-9]*", row["source_id"])
+            and row["source_url"] == "https://arxiv.org/abs/" + row["source_id"][6:]
+            and date.fromisoformat(row["version_date"]).isoformat() == row["version_date"]
+            and re.fullmatch("[0-9a-f]{64}", row["pdf_sha256"])
+            and row["subject"] in ("q-fin.TR", "q-fin.ST", "q-fin.PM", "q-fin.PR", "q-fin.CP")
+            and isinstance(gaps, list) and gaps
+            and all(isinstance(g, str) and re.fullmatch("[a-z][a-z_]*", g) for g in gaps)
+            and len(set(gaps)) == len(gaps)
+            and isinstance(expected, dict) and expected.keys() == {"asset", "timeframe"}
+            and valid_paper(dict(row, claims=expected)) and check == check_claims(expected, {}))
+
+
 def trace_line(row):
     keys = {"source_id", "paper_excerpt", "prompt_version", "attempt", "compiler_or_verifier_error",
             "final_status", "final_output_or_not_representable", "claim_check_result",
             "cost_usd", "dataset", "rank"}
+    public = isinstance(row, dict) and row.get("prompt_version") == "public-sweep-v1"
+    if public:
+        keys.update({"title", "source_url", "version_date", "subject", "pinpoint", "pdf_sha256",
+                     "missing_primitives", "score", "replay", "training_eligibility"})
     if not isinstance(row, dict) or row.keys() != keys:
         raise ValueError("invalid trace fields")
     status, output = row["final_status"], row["final_output_or_not_representable"]
     error, check = row["compiler_or_verifier_error"], row["claim_check_result"]
-    if (row["prompt_version"] != VERSION or row["dataset"] != "invented-fixture"
-            or type(row["attempt"]) is not int or not 1 <= row["attempt"] <= MAX_ATTEMPTS
+    if public:
+        if not public_refusal(row):
+            raise ValueError("invalid public refusal")
+    elif row["prompt_version"] != VERSION or row["dataset"] != "invented-fixture":
+        raise ValueError("invalid fixture source")
+    if (type(row["attempt"]) is not int
+            or not 1 <= row["attempt"] <= MAX_ATTEMPTS
             or type(row["cost_usd"]) is not int or row["cost_usd"] != 0 or row["rank"] is not None
             or not all(isinstance(row[k], str) and row[k].strip() for k in ("source_id", "paper_excerpt"))
             or not isinstance(check, dict) or not isinstance(check.get("expected"), dict)

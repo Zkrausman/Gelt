@@ -10,6 +10,8 @@ profile: crypto-rules/v1
 
 - `research/intake/public-sweep.jsonl` records one reviewed decision per versioned
   source. Each excerpt is a paraphrase. PDF SHA-256 covers the downloaded bytes.
+- `research/intake/harness.py` validates public refusals separately from fixtures.
+  `research/intake/test_harness.py` checks round trips and rejects fabricated evidence.
 - [Gap report](../research/paper-sweep-gap-report.md) maps trace line numbers to
   citations and distinguishes shared blockers from sufficient changes.
 - `docs/specs/FLEET-520.md` records scope and offline checks.
@@ -24,7 +26,7 @@ redistribution, training or spending authority.
 The [intake commands](../../research/intake/README.md) ran separately. The
 three fixture candidates were unranked and NOT_PROVED, including one
 two-bar invented replay. The harness emitted five invented attempts for
-four examples. Five batch tests and four harness tests passed.
+four examples. Five batch tests and five harness tests passed.
 
 Run this check from the checkout root to reproduce the refusal checks and
 inventory without downloads, model calls or executing source material.
@@ -41,6 +43,7 @@ seen, counts, core = set(), Counter(), Counter()
 with open("research/intake/public-sweep.jsonl") as stream:
     for number, line in enumerate(stream, 1):
         row = json.loads(line)
+        assert harness.trace_line(row) == line.encode()
         paper = row["source_id"].removeprefix("arXiv:")
         assert re.fullmatch(r"[0-9]{4}\.[0-9]{5}v[1-9][0-9]*", paper)
         assert row["source_url"] == "https://arxiv.org/abs/" + paper

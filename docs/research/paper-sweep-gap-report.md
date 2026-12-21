@@ -65,8 +65,8 @@ retiming, invented parameters or outcome-based repairs were used.
 The public-sweep-v1 records preserve the FLEET-517 refusal and claim fields.
 A fixed extractor supplied the reviewed refusals to
 `harness.attempts`. Each base row passed `trace_line` before adding public
-provenance and replacing fixture labels. The fixture-only validator cannot
-ingest the extended rows. Expected asset and timeframe describe the source.
+provenance and replacing fixture labels. The extended `trace_line` validator accepts the final
+public rows only as refusals with no observations. Expected asset and timeframe describe the source.
 With no packet there are no observations, so all 17 checks are UNVERIFIABLE.
 Separate CLI smoke runs used invented bars only and contributed zero public rows.
 
