@@ -55,16 +55,11 @@ Review the full diff. Inspect output and exit codes. Fix and rerun failures.
 - Delivery requires `golangci-lint run` (v2.15.0, new findings gate),
   `govulncheck ./...` (v1.10.0, default text mode), `go test -race ./...`,
   `go vet ./...` and `go build ./...`. Review and document pin changes.
-- Keep Linux V2 tests/build/smoke, scientific and applicable protected-browser
-  gates. Preserve legacy Windows assertions and failures. Never bypass
-  protections or change admin, access or billing settings.
-- `./gelt.exe test-suite` requires separate operational authorization.
+- Keep offline Python research, scientific, and applicable checks green. Preserve legacy Windows assertions and failures. Never bypass protections or change admin, access or billing settings.
 
 ## Read on demand
 
 - [.context/architecture.md](.context/architecture.md) and [.context/product.md](.context/product.md)
 - [Paper window and Stop](docs/specs/FLEET-495.md)
-- [Offline operator](skills/gelt-operator/SKILL.md) and `./gelt.exe help offline`
-  for supplied/synthetic CSV work.
-- [V2 rules](v2/AGENTS.md) apply only inside v2/. See [setup](v2/README.md)
-  and [.github/workflows/v2.yml](.github/workflows/v2.yml) for Node.js 22.
+- [Offline operator](skills/gelt-operator/SKILL.md)
+- Legacy command trees removed in Stage 2b-1 live in git history (`cmd/gelt-qualify` and `cmd/gelt-books-fixture` remain for offline intake/benchmark tooling).
