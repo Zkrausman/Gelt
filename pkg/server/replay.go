@@ -117,7 +117,7 @@ func (x *replayExport) join() bool {
 	return true
 }
 
-func replayViewer(path string) http.HandlerFunc {
+func replayViewer(path, leaderboardPath string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'")
@@ -133,8 +133,17 @@ func replayViewer(path string) http.HandlerFunc {
 		case http.StatusUnprocessableEntity:
 			http.Error(w, "Invalid replay export.", status)
 		case http.StatusOK:
+			board, code := readLeaderboard(leaderboardPath)
+			if code != http.StatusOK {
+				http.Error(w, "Cannot display benchmark leaderboard.", code)
+				return
+			}
+			view := struct {
+				Replay *replayExport
+				Board  *leaderboard
+			}{x, board}
 			var page bytes.Buffer
-			if err := replayPage.Execute(&page, x); err != nil {
+			if err := replayPage.Execute(&page, view); err != nil {
 				http.Error(w, "Cannot display replay.", http.StatusInternalServerError)
 				return
 			}
@@ -146,7 +155,7 @@ func replayViewer(path string) http.HandlerFunc {
 	}
 }
 
-func readReplay(path string) (*replayExport, int) {
+func readReport(path string, limit int) ([]byte, int) {
 	if path == "" {
 		return nil, http.StatusOK
 	}
@@ -161,12 +170,20 @@ func readReplay(path string) (*replayExport, int) {
 	if err != nil {
 		return nil, http.StatusInternalServerError
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, replayLimit+1))
+	raw, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if closeErr := f.Close(); err != nil || closeErr != nil {
 		return nil, http.StatusInternalServerError
 	}
-	if len(raw) > replayLimit {
+	if len(raw) > limit {
 		return nil, http.StatusRequestEntityTooLarge
+	}
+	return raw, http.StatusOK
+}
+
+func readReplay(path string) (*replayExport, int) {
+	raw, status := readReport(path, replayLimit)
+	if raw == nil {
+		return nil, status
 	}
 	var x replayExport
 	if !utf8.Valid(raw) || json.Unmarshal(raw, &x) != nil || !x.join() {

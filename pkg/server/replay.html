@@ -39,12 +39,25 @@ summary{cursor:pointer;font-size:.85rem}
 b{color:#90ceff}
 .warn,.stop{color:#ffca94}
 .stop{border-left:4px solid #ff965b;background:#34221f}
+.scroll{overflow:auto;margin-top:1rem}
+table{border-collapse:collapse;width:100%;font-size:.88rem;font-variant-numeric:tabular-nums}
+td,th{padding:.45rem;text-align:left;min-width:4.5rem}
+thead{color:#afbed2}
+tbody,.panel{background:#121e2c;border:1px solid #29384b}
+.panel{padding:1rem;border-radius:10px;margin-top:.6rem;min-width:0}
+.panel:target{border-color:#71e5cf}
+.chip{display:inline-block;background:#24354b;padding:.2rem .55rem;border-radius:1rem;font-size:.8rem;margin:.35rem 0}
+.keys{display:flex;flex-wrap:wrap;justify-content:space-between;font-size:.82rem;margin-top:1rem}
+.beat,.keys span:first-child{color:#71e5cf}
+.lose,.keys span:last-child{color:#ffb476}
+svg{width:100%;background:#0b1119;margin-top:.3rem}
+polyline{fill:none;stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 </style>
 </head>
 <body><main>
 <header><a href="/">Gelt</a> Offline replay · Read only</header>
 <h1>Multi-Strategy Replay Viewer</h1>
-{{if .}}
+{{with .Replay}}
 {{if .Stopped}}<p class="stop"><strong>Global Stop active</strong> · New activity blocked. Existing holds remain.</p>{{end}}
 <div class="facts">
 <span>Gap events <b>{{len .Gaps}}</b></span>
@@ -84,5 +97,51 @@ b{color:#90ceff}
 {{else}}<p>No transitions recorded.</p>{{end}}
 {{else}}
 <p>No replay available. Configure GELT_REPLAY_FILE with an offline replay export.</p>
+{{end}}
+<h2>Backtest leaderboard</h2>
+<small>Offline benchmark · Out-of-sample results in export order · Separate from synthetic books and live trading</small>
+{{with .Board}}
+{{if not .Ranked}}<p>No ranked strategies in this export.</p>{{end}}
+{{with .Gaps}}<p class="warn"><strong>Data gaps</strong>{{range .}}<br>{{.}}{{end}}</p>{{else}}<p>No data gaps reported.</p>{{end}}
+{{if .Rows}}
+<div class="scroll" tabindex="0" role="region" aria-label="Strategy results">
+<table>
+<thead><tr><th>Rank</th><th>Strategy / symbol</th><th>Fee tier</th><th>Net return</th><th>Sharpe</th><th>Max drawdown</th><th>Turnover</th><th>vs. buy-and-hold</th><th>Annualized vol.</th><th>Win rate</th></tr></thead>
+{{range $i,$r := .Rows}}
+<tbody>
+<tr><td>{{if .Rank}}#{{.Rank}}{{else}}—{{end}}</td>
+<th scope="row"><a href="#curve-{{$i}}">{{.Strategy}}</a><br>{{.Symbol}}</th>
+<td>{{.Tier}}</td><td>{{.Net.Percent}}</td><td>{{.Sharpe.Number}}</td><td>{{.Drawdown.Percent}}</td><td>{{.Turnover.Number}}</td>
+<td><span class="chip {{.Outcome}}">{{.Outcome}}</span></td><td>{{.Vol.Percent}}</td><td>{{.Wins.Percent}}</td></tr>
+<tr><td colspan="10"><small>{{.Status}} · OOS {{.Start}} → {{.End}}<br>Dataset SHA-256 · <code>{{.SHA}}</code></small></td></tr>
+</tbody>
+{{end}}
+</table></div>
+<h2>Equity and drawdown</h2>
+<small>Each panel uses its own scale. Regime returns are net of fees with sample counts.</small>
+<div class="grid">
+{{range $i,$r := .Rows}}
+<section class="panel" id="curve-{{$i}}">
+<strong>{{.Strategy}}</strong> · {{.Symbol}} · {{.Tier}}
+<div><small>{{.Start}} → {{.End}}</small></div>
+{{with .Note}}<div class="warn">{{.}}</div>{{end}}
+{{if .Chart.Equity}}
+{{with .Chart}}
+<div class="keys"><span>Equity {{.Low}} – {{.High}}</span><span>Drawdown {{.Floor}} – {{.Peak}}</span></div>
+<svg viewBox="0 0 600 150" role="img" aria-label="Equity above and drawdown below over time">
+<path d="M0 90H600" stroke="#44556c"/>
+<polyline points="{{.Equity}}" stroke="#71e5cf"/>
+<polyline points="{{.Drawdown}}" stroke="#ffb476"/>
+</svg>
+<div class="line"><time>{{.Start}}</time><time>{{.End}}</time></div>
+{{end}}
+{{else}}<div>Curve unavailable · {{len .Curve}} points supplied</div>{{end}}
+{{range .Regimes}}<span class="chip">{{.Regime}} {{.Net.Percent}} · n={{.Count}}</span>{{else}}<small>Regime breakdown unavailable</small>{{end}}
+</section>
+{{end}}
+</div>
+{{end}}
+{{else}}
+<p>No leaderboard available. Configure GELT_LEADERBOARD_FILE with an offline benchmark export.</p>
 {{end}}
 </main></body></html>
