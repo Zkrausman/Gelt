@@ -52,7 +52,7 @@ PASS remains NOT_PROVED with no rank. Never use this tape as native evidence.
   three attempts within 36 seconds per feed, and at most 500 items in 1 MiB.
   Retry-After applies across both feeds on the same host. A delay outside
   the budget skips the request. No link traversal, credentials, model calls
-  or metadata-to-packet conversion. Extractor defines a future interface only.
+  or metadata-to-packet conversion. The offline harness uses the Extractor protocol separately.
 
 ## Offline verification
 
@@ -64,3 +64,36 @@ flock /tmp/zack-gelt-heavy-tests.lock env GOFLAGS=-p=2 GOMAXPROCS=2 \
 `test_batch.py` runs the real compiler and qualifier twice, checks identical
 report bytes, pin failures, conflicting revisions, missing evidence, malformed
 inputs, ranking ties and bounded RSS behavior using loopback and stubs only.
+
+## FLEET-517 fixture traces
+
+From the checkout root, run the mock extractor or its integration tests.
+
+```sh
+flock /tmp/zack-gelt-heavy-tests.lock env GOFLAGS=-p=2 GOMAXPROCS=2 \
+  python3 -I -S -B research/intake/harness.py > /tmp/gelt-claims.jsonl
+flock /tmp/zack-gelt-heavy-tests.lock env GOFLAGS=-p=2 GOMAXPROCS=2 \
+  python3 -I -S -B research/intake/test_harness.py -v
+```
+
+The four invented papers in `fixture/claims.jsonl` use the example packet's
+citation to test exact copying. The excerpts and numerical claims are synthetic
+and do not describe findings from the cited paper. Use only public, nonsecret
+fixture inputs. The trace intentionally retains excerpts and validated packets.
+The extractor receives a copy of the paper and at most one prior error code.
+It returns UTF-8 JSON bytes containing a packet envelope or the JSON string
+`"NOT_REPRESENTABLE"`. The default is two total attempts per paper.
+`--attempts` allows 1 to 4. Only translation errors permit another attempt.
+Malformed JSON, responses over 1 MiB, plugin exceptions and unavailable replay
+evidence fail locally. Check every line even when the batch exits successfully.
+
+Each paper has an independent compiler registry. Only the exact configuration
+covered by the pinned invented plan can be replayed. SUCCESS means translation
+and replay completed. Inspect claim_check_result separately. The regime is
+the sign of the trailing close return at the decision preceding the first
+scored open. Direction is the CLI signal there (BUY +1, HOLD 0, SELL -1).
+Turnover is gross fill notional over starting equity. Drawdown is the
+qualifier's maximum close-mark loss over its peak. Compare each ratio to
+its inclusive basis-point limit by cross multiplication using 1e-8 USD units.
+A known contradiction wins over missing evidence. Missing or unsupported
+claims otherwise yield UNVERIFIABLE. No row ranks or grants trading authority.

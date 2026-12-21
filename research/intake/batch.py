@@ -145,6 +145,7 @@ def qualify(directory, row, packet, selection, tape, pin):
                  for fold in receipt["Folds"]]
         row.update(costs=plan["costs"], initial_cash=plan["initialcash"], folds=folds,
                    net_units=sum(int(f["Strategy"]["NetAccountingPnLUnits"]) for f in folds))
+    return receipt
 
 
 def run(args, directory):
