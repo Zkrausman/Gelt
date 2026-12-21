@@ -1,0 +1,23 @@
+{
+  "ConfigSHA256": "fe21189fff5651c26bcf3e87c3a6b173f53bfdfe3309cbead0f1f2b7fb5f2147",
+  "Source": "invented-fixture",
+  "Alias": "BTCUSD",
+  "Controls": "CASH+PASSIVE",
+  "FrozenAt": "2026-01-01T00:00:00Z",
+  "Folds": [
+    {
+      "Start": "2026-01-02T01:00:00Z",
+      "End": "2026-01-02T03:00:00Z"
+    }
+  ],
+  "InitialCash": "10",
+  "Costs": {
+    "FixedFee": "0",
+    "FeeBps": "25",
+    "BuyAdverseBps": "5",
+    "SellAdverseBps": "5"
+  },
+  "MinSamples": 2,
+  "MinNetReturnBps": 0,
+  "MaxDrawdownBps": 200
+}
