@@ -113,3 +113,15 @@ classes are used to turn the gate green.
 ```sh
 python3 scripts/diff_guard.py f4eb79948168584dc557b043e6949297f52cbf55 HEAD
 ```
+
+## Correction after review of adc2972
+
+At day seven, setting the BTC low and close to 8000 generated a 5/21
+drawdown. The storage conversion rejected it before the governor could
+report the portfolio loss. The regression reproduced that failure on the
+reviewed source. Both drawdowns now pass through the finite storage check
+after the governor and before lifecycle or SQLite writes. The corrected
+CLI exited 1 with `TRIP_BREAKER DAILY_LOSS`, logged one critical breaker
+alert and retained only 12 equity points and 12 receipts through day six.
+A 10400 close still fails exact storage without a breaker. Focused tests
+passed in 1.700 seconds and focused lint reported zero findings.

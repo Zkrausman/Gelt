@@ -222,7 +222,7 @@ func TestFailClosed(t *testing.T) {
 	for _, tc := range []struct {
 		days          int
 		price, reason string
-	}{{5, "8000", "TRIP_BREAKER"}, {7, "10400", "recurring exact"}} {
+	}{{5, "8000", "TRIP_BREAKER"}, {7, "8000", "TRIP_BREAKER"}, {7, "10400", "recurring exact"}} {
 		o = options(t)
 		data, err := os.ReadFile(o.Tape) // #nosec G304 -- test fixture
 		var bars []shadowfleet.Bar
@@ -244,6 +244,7 @@ func TestFailClosed(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.reason) || result.Console != nil {
 			t.Fatalf("%s: %v", tc.reason, err)
 		}
+		verifyRejectedTick(t, filepath.Join(o.Dir, "spine"), tc.days, tc.reason == "TRIP_BREAKER")
 	}
 }
 
@@ -274,5 +275,64 @@ func TestGapAndSingleSymbolConstraint(t *testing.T) {
 	o.Manifests = "../../cmd/gelt-shadow-fleet/manifests"
 	if _, err = wiring.Replay(t.Context(), o); err == nil || !strings.Contains(err.Error(), "single-leg") {
 		t.Fatal(err)
+	}
+}
+
+func verifyRejectedTick(t *testing.T, root string, day int, breaker bool) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, "alerts.jsonl")) // #nosec G304 -- isolated local audit
+	if err != nil {
+		t.Fatal(err)
+	}
+	trips := 0
+	for line := range bytes.Lines(data) {
+		var alert notify.Event
+		if err = json.Unmarshal(line, &alert); err != nil {
+			t.Fatal(err)
+		}
+		if alert.Type == notify.CircuitBreakerTripped {
+			if alert.Severity != notify.SeverityCritical || !strings.Contains(alert.Message, "DAILY_LOSS") {
+				t.Fatal(alert)
+			}
+			trips++
+		}
+	}
+	if breaker && trips != 1 || !breaker && trips != 0 {
+		t.Fatalf("breaker=%v, audit=%s", breaker, data)
+	}
+	db, err := store.OpenFleetStore(filepath.Join(root, "fleet.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	var rows bytes.Buffer
+	if err = db.ExportJSONL(t.Context(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	failed := time.Date(2025, time.January, day, 0, 0, 0, 0, time.UTC)
+	counts := map[string]int{}
+	for line := range bytes.Lines(rows.Bytes()) {
+		var row struct {
+			Table string
+			Bar   time.Time `json:"bar_ts"`
+			Last  time.Time `json:"last_bar_ts"`
+			At    time.Time `json:"ts_utc"`
+		}
+		if err = json.Unmarshal(line, &row); err != nil {
+			t.Fatal(err)
+		}
+		if !row.Bar.Before(failed) || !row.Last.Before(failed) || row.At.After(failed) {
+			t.Fatalf("failed tick reached SQLite: %s", line)
+		}
+		counts[row.Table]++
+	}
+	for _, table := range []string{"market_bars", "equity_points", "lifecycle_receipts"} {
+		if counts[table] != 2*(day-1) {
+			t.Fatal(counts)
+		}
 	}
 }

@@ -68,7 +68,7 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 	v := &step.Book
 	if err := exact(map[*money.Decimal]*big.Rat{
 		step.Initial: s.Initial, &v.Cash: p.Cash, &v.Qty: p.Qty, &v.Basis: p.Basis, &v.RealizedPnL: p.Realized,
-		&v.Fees: p.Fees, &v.Equity: s.Equity, &v.PeakEquity: s.Peak, &v.Drawdown: s.Drawdown,
+		&v.Fees: p.Fees, &v.Equity: s.Equity, &v.PeakEquity: s.Peak,
 	}); err != nil {
 		return step, err
 	}
@@ -90,6 +90,17 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 		step.Fills = append(step.Fills, fill)
 	}
 	return step, nil
+}
+
+// Drawdown is a storage column only. Check both books after the
+// governor has processed the close and before committing either book.
+func storageDrawdowns(states []shadowfleet.State, steps []store.BarStep) error {
+	for i, s := range states {
+		if err := exact(map[*money.Decimal]*big.Rat{&steps[i].Book.Drawdown: s.Drawdown}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Synthetic top of book, not a historical quote. Shadowfleet charges

@@ -235,6 +235,9 @@ func (r *replay) tick(ctx context.Context, o shadowfleet.Options, bars []shadowf
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err = storageDrawdowns(states, steps); err != nil {
+		return nil, err
+	}
 	at := states[0].Last.Add(24 * time.Hour)
 	// Bind all lifecycle observations to the full replay tape. Intermediate
 	// states are from strictly shorter prefixes of this same input.
