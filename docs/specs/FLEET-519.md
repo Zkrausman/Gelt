@@ -36,3 +36,32 @@ scripts/benchmark519/ contains acquisition, offline computation and tests.
 docs/research/real-btc-eth-benchmark.md records aggregate results.
 docs/specs/FLEET-519.md records this protocol. Keep raw pages and exports
 private. No qualification, broker, service, launch or spend authority.
+
+## Reproduce on Linux
+
+Run at checkout root with Python 3.11+, local Go toolchain and cached
+modules. Set D to a private directory outside Git containing cache/0.json.
+The only accepted page is pinned in benchmark.py. A fresh public download
+with `python3 scripts/benchmark519/fetch.py "$D/new-cache"` is optional
+and separate. Even key ordering can change the digest. Never replace the
+pin to make a new download pass. No network needed for scoring.
+
+```sh
+export GOFLAGS=-p=2 GOMAXPROCS=2
+python3 -B -m unittest discover -s scripts/benchmark519
+python3 -B scripts/benchmark519/benchmark.py "$D/cache" "$D/first"
+python3 -B scripts/benchmark519/benchmark.py "$D/cache" "$D/second"
+diff -qr "$D/first" "$D/second"
+```
+
+Two full runs agreed byte for byte. See the [report](../research/real-btc-eth-benchmark.md)
+for pins, scope and actual refusals. benchmark.py writes leaderboard.json
+with 168 scored rows and 72 unproved controls. Identify rows by strategy,
+symbol, tier and half-open UTC interval. Metrics use fraction units,
+12 decimal places, null for unavailable evidence. Money, comparisons and
+compounding use exact fractions. Decimal statistics use 48-digit precision.
+evidence.py runs gelt-qualify with diagnostic.json and gelt-books-fixture,
+writing gates.json, manifest.json, daily.json and the original unedited
+lifecycle.json replay envelope. fetch.py stores raw pages and receipt.json.
+test_benchmark.py covers lag, thresholds, gaps, resets, costs, pagination,
+retry bounds, pin rejection and repeatability using invented data.
