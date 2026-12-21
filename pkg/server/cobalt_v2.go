@@ -17,7 +17,7 @@ import (
 
 // CobaltFiles contains only operator-selected paths, captured at startup.
 type CobaltFiles struct {
-	Fleet, Lifecycle, Funnel, Audit, Observer, Benchmark string
+	Fleet, Lifecycle, Funnel, Audit, Observer, Benchmark, Diagnostics string
 }
 
 type console struct {
@@ -54,7 +54,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/events":
 		c.events(w, r)
 	default:
-		http.NotFound(w, r)
+		c.strategy(w, r)
 	}
 }
 
