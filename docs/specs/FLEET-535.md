@@ -92,7 +92,9 @@ bar, destination and hex Config. The numeric bar_unix metric reconstructs
 that key independently of the evaluation clock. Repeated bars cannot climb
 the ladder or advance cooldown. A later safety demotion or pause can still
 commit. binding.json pins the source and policy bytes and checksums the
-committed prefix. A complete synced suffix can be recovered. A torn line
+committed prefix. It also records same-bar cooldown revocations by receipt
+key so a stale or failing re-evaluation clears the streak without duplicating
+an immutable receipt. A complete synced suffix can be recovered. A torn line
 or damaged prefix stops processing. Keep the journal and binding together.
 snapshot.json is replaceable and includes up to 20 recent receipts.
 Local Router alerts in alerts.jsonl are best effort after journal sync.

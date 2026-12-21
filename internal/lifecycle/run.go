@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -81,7 +82,7 @@ func restore(data []byte, mode string, p policy) (history, error) {
 	return h, nil
 }
 
-func (h *history) evaluate(f export, rows map[string]evidence, p policy, now time.Time) (Snapshot, error) {
+func (h *history) evaluate(f export, rows map[string]evidence, p policy, now time.Time, resets map[string]string) (Snapshot, error) {
 	snap := Snapshot{Schema: "gelt.lifecycle.snapshot.v1", Generated: now, Mode: f.Source.Mode, Policy: p.Schema, Locked: true, Stages: map[string]string{}}
 	for _, s := range f.Fleet {
 		prior := h.latest[s.ID]
@@ -101,6 +102,10 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		if same && e.Target == prior.To {
 			e.Target = ""
 		}
+		if prior.Key != "" && resets[s.ID] == prior.Key {
+			prior.Metrics = maps.Clone(prior.Metrics)
+			delete(prior.Metrics, "clean_bars")
+		}
 		r, err := decide(s, e, prior, now, f.Expected, p)
 		if err != nil {
 			return snap, err
@@ -108,8 +113,14 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		// A different destination creates a different key. Suppress same-bar
 		// ladder climbing as well, but never suppress a new safety demotion.
 		if same && !r.safetyChange(prior) {
+			// A dirty re-observation cannot append a second demoted receipt
+			// with the same key. Revoke its credit in the durable checkpoint.
+			if prior.To == demoted && prior.Metrics["clean_bars"] != "" && r.Metrics["clean_bars"] == "" {
+				resets[s.ID] = prior.Key
+			}
 			continue
 		}
+		delete(resets, s.ID)
 		if h.keys[r.Key] {
 			return snap, errors.New("ambiguous idempotency key")
 		}
@@ -154,18 +165,19 @@ func replace(dir, name string, v any) error {
 // A checkpoint protects the committed prefix against truncation or edits.
 // A complete suffix may already have been synced before an interrupted rename.
 type checkpoint struct {
-	Source string
-	Size   int
-	Hash   string
+	Source         string
+	Size           int
+	Hash           string
+	CooldownResets map[string]string
 }
 
-func verify(dir, binding string, data []byte, missing bool) error {
+func verify(dir, binding string, data []byte, missing bool, pin *checkpoint) error {
 	raw, err := os.ReadFile(filepath.Join(dir, "binding.json")) // #nosec G304 -- fixed checkpoint in private state directory
 	if os.IsNotExist(err) && missing {
+		*pin = checkpoint{Source: binding, Hash: fmt.Sprintf("%x", sha256.Sum256(nil)), CooldownResets: map[string]string{}}
 		return nil
 	}
-	var pin checkpoint
-	if err != nil || decode(raw, &pin, true) != nil || pin.Source != binding || pin.Size < 0 || pin.Size > len(data) || pin.Hash != fmt.Sprintf("%x", sha256.Sum256(data[:pin.Size])) {
+	if err != nil || decode(raw, pin, true) != nil || pin.CooldownResets == nil || pin.Source != binding || pin.Size < 0 || pin.Size > len(data) || pin.Hash != fmt.Sprintf("%x", sha256.Sum256(data[:pin.Size])) {
 		return errors.New("journal or source/policy mismatch")
 	}
 	return nil
@@ -203,7 +215,8 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 		return 0, err
 	}
 	binding := fmt.Sprintf("%s:%s:%x", f.Source.Mode, f.Source.SHA256, sha256.Sum256(policyJSON))
-	if err = verify(dir, binding, data, missing); err != nil {
+	var pin checkpoint
+	if err = verify(dir, binding, data, missing, &pin); err != nil {
 		return 0, err
 	}
 	h, err := restore(data, f.Source.Mode, p)
@@ -211,7 +224,7 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 		return 0, err
 	}
 	count := len(h.rows)
-	snap, err := h.evaluate(f, rows, p, at.UTC())
+	snap, err := h.evaluate(f, rows, p, at.UTC(), pin.CooldownResets)
 	if err != nil {
 		return 0, err
 	}
@@ -221,7 +234,7 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	}
 	defer router.Close()
 	if missing {
-		if err = replace(dir, "binding.json", checkpoint{binding, 0, fmt.Sprintf("%x", sha256.Sum256(nil))}); err != nil {
+		if err = replace(dir, "binding.json", pin); err != nil {
 			return 0, err
 		}
 		if err = lock.Sync(); err != nil {
@@ -246,7 +259,8 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 		return 0, err
 	}
 	data = append(data, batch.Bytes()...)
-	if err = replace(dir, "binding.json", checkpoint{binding, len(data), fmt.Sprintf("%x", sha256.Sum256(data))}); err != nil {
+	pin.Size, pin.Hash = len(data), fmt.Sprintf("%x", sha256.Sum256(data))
+	if err = replace(dir, "binding.json", pin); err != nil {
 		return 0, err
 	}
 	for _, r := range h.rows[count:] {

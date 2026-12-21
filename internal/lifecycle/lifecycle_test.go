@@ -302,3 +302,31 @@ func TestStaleFleetFreezesAndDemotesTogether(t *testing.T) {
 		t.Fatal(snap, err)
 	}
 }
+
+func TestSameBarInvalidationResetsCooldown(t *testing.T) {
+	for _, tc := range []struct{ fresh, dd string }{{"gap", "0"}, {"current", "0.26"}} {
+		dir := t.TempDir()
+		tick(t, dir, 0, "0", "current", "5", 0, 1)
+		tick(t, dir, 1, "0.26", "current", "5", 0, 1)
+		tick(t, dir, 2, "0", "current", "5", 0, 1)
+		tick(t, dir, 2, tc.dd, tc.fresh, "5", 0, 0)
+		tick(t, dir, 2, "0", "current", "5", 0, 0)
+		s := tick(t, dir, 3, "0", "current", "5", 0, 1)
+		if s.Stages["alpha"] != demoted || s.Recent[3].Metrics["clean_bars"] != "1" {
+			t.Errorf("after %v got %s, clean bars %s", tc, s.Stages["alpha"], s.Recent[3].Metrics["clean_bars"])
+		}
+		s = tick(t, dir, 4, "0", "current", "5", 0, 1)
+		if s.Stages["alpha"] != shadow {
+			t.Errorf("after second clean bar got %s", s.Stages["alpha"])
+		}
+	}
+}
+
+func TestDuplicateUnlockSentinel(t *testing.T) {
+	for _, fields := range []string{`"tier3_locked":true,"tier3_locked":false`, `"tier3_locked":false,"tier3_locked":true`} {
+		raw := bytes.Replace(example(t), []byte(`"tier3_locked": true`), []byte(fields), 1)
+		if _, err := parsePolicy(raw); !errors.Is(err, ErrTier3) {
+			t.Errorf("unlock error %v", err)
+		}
+	}
+}

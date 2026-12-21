@@ -86,13 +86,16 @@ func checkValue(d *json.Decoder, field string) error {
 					return err
 				}
 				key = strings.ToLower(k.(string))
+			}
+			// Inspect the value first so a repeated unlock still returns ErrTier3.
+			if err := checkValue(d, key); err != nil {
+				return err
+			}
+			if token == json.Delim('{') {
 				if seen[key] {
 					return errors.New("duplicate JSON field")
 				}
 				seen[key] = true
-			}
-			if err := checkValue(d, key); err != nil {
-				return err
 			}
 		}
 		_, err = d.Token()
