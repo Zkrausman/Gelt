@@ -40,8 +40,8 @@ selects the crossing quote. Reject invalid or unordered prefixes without
 shifting offsets. An unavailable offset is a gap. No automatic re-fill.
 Participation is a fraction in (0,1]. Impact moves the crossed price adversely
 by k_bps times filled size / displayed side size. Spread, delay and impact
-are signed price differences in bps of the decision mid. Fees use executed
-notional on each leg. Returns apply to filled units only.
+are signed price differences in bps of the decision mid. Simulated USD fees use executed
+notional. Each fee in bps uses decision mid times that leg’s filled quantity. Returns apply to filled units only.
 
 Simulated edge subtracts those costs from ideal. Retention is simulated
 edge as a percentage of nonzero ideal, otherwise null. A flip requires
@@ -59,7 +59,7 @@ Only numeric provider codes enter failure logs.
 ## Offline evidence
 
 Focused standard and race tests passed for both packages with Go 1.26.12.
-TestSlice checks 0.6 BTC at 100100, 150.15 USD fee, 0.4 remainder and a
+TestSlice and TestFlipAt55Bps check 0.6 BTC at 100100, 150.15 USD fee, 0.4 remainder and a
 40 to -15 bps flip after delay. TestLatest and TestFence use injected
 responses and pre-dial refusals. TestPipeline includes the existing synthetic
 zero-size quote as a rejection case. Full and hosted receipts belong in the PR.

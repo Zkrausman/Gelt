@@ -29,7 +29,7 @@ func TestPipeline(t *testing.T) {
 	if err = run([]string{"simulate"}, strings.NewReader(line), &out, &diag); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"gelt.execsim.shortfall.v1", `"qty":"1/3"`, `"quote_sim_bps":5.5`, `"paper_actual_bps":null`} {
+	for _, want := range []string{"gelt.execsim.shortfall.v1", `"qty":"1/3"`, `"quote_sim_bps":5.475`, `"paper_actual_bps":null`} {
 		if !strings.Contains(out.String(), want) {
 			t.Fatal(out.String())
 		}

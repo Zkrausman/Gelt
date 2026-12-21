@@ -24,7 +24,7 @@ func TestSlice(t *testing.T) {
 		t.Fatal(q, err)
 	}
 	r, err := Simulate(d)
-	if err != nil || r.Fill.Price != q.Ask || r.Fill.Qty != q.AskSize || r.Unfilled != dec("0.4") || *r.Fill.Fee != dec("150.15") || r.Spread != dec("10") || r.Sim != dec("5") {
+	if err != nil || r.Fill.Price != q.Ask || r.Fill.Qty != q.AskSize || r.Unfilled != dec("0.4") || *r.Fill.Fee != dec("150.15") || r.Spread != dec("10") || r.Fee != dec("25.025") || r.Sim != dec("4.975") {
 		t.Fatal(r, err)
 	}
 	b, err := json.Marshal(r)
@@ -38,12 +38,26 @@ func TestSlice(t *testing.T) {
 	fee := dec("25.1")
 	d.Paper = &Receipt{dec("100400"), dec("0.1"), &fee}
 	r, err = Simulate(d)
-	if err != nil || r.Delay != dec("20") || !r.Flipped || r.Sim != dec("-15") || *r.Retention != dec("-37.5") || *r.Actual != dec("-25") || *r.Drift != dec("10") {
+	if err != nil || r.Delay != dec("20") || !r.Flipped || r.Sim != dec("-15.075") || *r.Retention != dec("-37.6875") || *r.Actual != dec("-25.1") || *r.Drift != dec("10.025") {
 		t.Fatal(r, err)
 	}
 	d.Paper.Fee = nil
 	if _, err = Simulate(d); err == nil {
 		t.Fatal("invented Paper fee")
+	}
+}
+
+func TestFlipAt55Bps(t *testing.T) {
+	d := example()
+	q := d.Quotes[0]
+	q.Time = q.Time.Add(time.Second)
+	q.Bid, q.Ask = dec("100350"), dec("100550")
+	d.Quotes = append(d.Quotes, q)
+	d.Offset = 1
+	d.Taker = money.Int(0)
+	r, err := Simulate(d)
+	if err != nil || r.Delay != dec("45") || r.Spread != dec("10") || r.Sim != dec("-15") || !r.Flipped {
+		t.Fatal(r, err)
 	}
 }
 

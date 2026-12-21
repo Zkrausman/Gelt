@@ -153,9 +153,11 @@ func Simulate(d Decision) (Report, error) {
 	}
 	fee := price.Mul(qty).Mul(d.Taker).Quo(scale)
 	cost := func(a, b money.Decimal) money.Decimal { return a.Sub(b).Mul(sign).Mul(scale).Quo(start.Mid) }
+	// Convert both receipts to the same benchmark as the price components.
+	feeCost := func(usd, filled money.Decimal) money.Decimal { return usd.Mul(scale).Quo(start.Mid.Mul(filled)) }
 	r := Report{Schema: "gelt.execsim.shortfall.v1", Strategy: d.Strategy, Symbol: d.Symbol, Side: d.Side,
 		DecisionTime: start.Time, FillTime: q.Time, Fill: Receipt{price, qty, &fee}, Unfilled: d.Qty.Sub(qty),
-		Ideal: d.Ideal, Spread: cost(px, q.Mid), Delay: cost(q.Mid, start.Mid), Impact: cost(price, px), Fee: d.Taker}
+		Ideal: d.Ideal, Spread: cost(px, q.Mid), Delay: cost(q.Mid, start.Mid), Impact: cost(price, px), Fee: feeCost(fee, qty)}
 	r.Sim = r.Ideal.Sub(r.Spread).Sub(r.Delay).Sub(r.Impact).Sub(r.Fee)
 	r.Flipped = r.Ideal.Sign() > 0 && r.Sim.Sign() < 0
 	if !r.Ideal.IsZero() {
@@ -166,7 +168,7 @@ func Simulate(d Decision) (Report, error) {
 		if !positive(p.Price, p.Qty) || p.Qty.Cmp(d.Qty) > 0 || p.Fee == nil || !p.Fee.Valid() || p.Fee.Sign() < 0 {
 			return Report{}, errors.New("invalid Paper receipt")
 		}
-		actual := d.Ideal.Sub(cost(p.Price, start.Mid)).Sub(p.Fee.Mul(scale).Quo(p.Price.Mul(p.Qty)))
+		actual := d.Ideal.Sub(cost(p.Price, start.Mid)).Sub(feeCost(*p.Fee, p.Qty))
 		drift := r.Sim.Sub(actual)
 		r.Actual, r.Drift = &actual, &drift
 	}
