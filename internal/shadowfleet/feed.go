@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -96,8 +97,10 @@ func replay(path, pin string) (tape, error) {
 }
 
 type alpaca struct {
-	client *http.Client
-	wait   func(context.Context, time.Duration) error
+	mu        sync.RWMutex
+	notBefore map[string]time.Time
+	client    *http.Client
+	wait      func(context.Context, time.Duration) error
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -110,7 +113,7 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 func retryAfter(h string) time.Duration {
 	if n, e := strconv.ParseUint(h, 10, 64); e == nil {
-		return time.Duration(min(n, 86400)) * time.Second
+		return time.Duration(min(n, 9223372036)) * time.Second
 	}
 	if t, e := http.ParseTime(h); e == nil {
 		return time.Until(t)
@@ -120,7 +123,13 @@ func retryAfter(h string) time.Duration {
 
 var errFatalHTTP = errors.New("non-transient market data response")
 
-func (a alpaca) read(ctx context.Context, symbol string, start, end time.Time) (series, error) {
+func (a *alpaca) read(ctx context.Context, symbol string, start, end time.Time) (series, error) {
+	a.mu.RLock()
+	until := a.notBefore[symbol]
+	a.mu.RUnlock()
+	if time.Now().Before(until) {
+		return nil, errors.New("provider retry window active")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 65*time.Second)
 	defer cancel()
 	q := url.Values{"symbols": {symbol}, "timeframe": {"1Day"}, "sort": {"asc"}, "start": {start.Format(time.RFC3339)}, "end": {end.Add(day - time.Nanosecond).Format(time.RFC3339Nano)}, "limit": {"10000"}}
@@ -147,7 +156,16 @@ func (a alpaca) read(ctx context.Context, symbol string, start, end time.Time) (
 			}
 			_ = json.Unmarshal(body, &code)
 			if status == 429 || status == 503 {
-				delay = max(delay, retryAfter(resp.Header.Get("Retry-After")))
+				after := retryAfter(resp.Header.Get("Retry-After"))
+				delay = max(delay, after)
+				if after > 0 {
+					a.mu.Lock()
+					if a.notBefore == nil {
+						a.notBefore = make(map[string]time.Time)
+					}
+					a.notBefore[symbol] = time.Now().Add(after)
+					a.mu.Unlock()
+				}
 			}
 		} else if os.IsTimeout(err) {
 			class = "timeout"

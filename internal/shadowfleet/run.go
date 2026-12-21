@@ -70,7 +70,7 @@ func Run(ctx context.Context, o Options) ([]State, error) {
 			return nil, errors.New("replay flags in live-forward mode")
 		}
 		src.Start = time.Now().UTC().Truncate(day).Add(-day)
-		input = alpaca{&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, sleep}
+		input = &alpaca{client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, wait: sleep}
 	default:
 		return nil, errors.New("expected replay or live-forward")
 	}

@@ -149,7 +149,7 @@ func TestFeedRetryAndFatal(t *testing.T) {
 	for _, status := range []int{401, 429, 503, 500} {
 		calls := 0
 		var waits []time.Duration
-		a := alpaca{&http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		a := alpaca{client: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 			calls++
 			if r.Method != "GET" || r.URL.Host != "data.alpaca.markets" || r.URL.Path != "/v1beta3/crypto/us/bars" || r.URL.Query().Get("end") != "2024-01-01T23:59:59.999999999Z" {
 				t.Fatal(r)
@@ -161,7 +161,7 @@ func TestFeedRetryAndFatal(t *testing.T) {
 				body = `{"bars":{"BTC/USD":[{"t":"2024-01-01T00:00:00Z","o":1,"h":2,"l":1,"c":1.000000000000000001,"v":1}]}}`
 			}
 			return &http.Response{StatusCode: code, Header: http.Header{"Retry-After": {"5"}}, Body: io.NopCloser(strings.NewReader(body))}, nil
-		})}, func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }}
+		})}, wait: func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }}
 		data, err := a.read(t.Context(), "BTC/USD", now, now)
 		switch status {
 		case 401:
@@ -290,5 +290,22 @@ func TestForwardWarmupAndIndependentCatchup(t *testing.T) {
 		if s.Bars != 153 || s.Freshness != "current" || s.Legs[0].Turnover.Sign() == 0 {
 			t.Fatal(s)
 		}
+	}
+}
+
+func TestRetryAfterAcrossPolls(t *testing.T) {
+	calls := 0
+	a := alpaca{client: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
+	})}, wait: func(context.Context, time.Duration) error { t.Fatal("wait exceeds deadline"); return nil }}
+	now := time.Now().UTC().Truncate(day)
+	for _, symbol := range []string{"ETH/USD", "ETH/USD", "BTC/USD"} {
+		if _, err := a.read(t.Context(), symbol, now, now); err == nil {
+			t.Fatal("expected unavailable")
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("got %d requests, expected one per symbol", calls)
 	}
 }

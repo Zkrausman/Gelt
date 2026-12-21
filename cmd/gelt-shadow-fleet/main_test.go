@@ -18,7 +18,7 @@ func TestReplayCLI(t *testing.T) {
 	}
 	dir := t.TempDir()
 	tape := filepath.Join(t.TempDir(), "bars.csv")
-	if err := os.WriteFile(tape, []byte("symbol,t,o,h,l,c,v\nBTC/USD,2025-01-01T00:00:00Z,1,2,1,1,0\nETH/USD,2025-01-01T00:00:00Z,1,2,1,2,0\n"), 0600); err != nil {
+	if err := os.WriteFile(tape, []byte("symbol,t,o,h,l,c,v\nBTC/USD,2025-01-01T00:00:00Z,1,2,1,1,0\nETH/USD,2025-01-01T00:00:00Z,1,2,1,2,0\nBTC/USD,2025-01-02T00:00:00Z,1,2,1,1,0\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	exe, err := os.Executable()
@@ -27,7 +27,7 @@ func TestReplayCLI(t *testing.T) {
 	}
 	cmd := exec.Command(exe, "-test.run=^TestReplayCLI$", "--", "-mode", "replay", "-state", dir, "-manifests", "manifests", "-tape", tape) // #nosec G204 -- this test binary
 	cmd.Env = append(os.Environ(), "GELT_FLEET_TEST_CHILD=1")
-	out, err := cmd.CombinedOutput()
+	out, err := cmd.Output()
 	var summary []struct{ Mode string }
 	if err != nil || json.Unmarshal(out, &summary) != nil || len(summary) != 5 || summary[0].Mode != "replay" {
 		t.Fatalf("%v %s", err, out)

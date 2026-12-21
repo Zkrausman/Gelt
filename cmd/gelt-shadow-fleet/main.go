@@ -21,7 +21,11 @@ func main() {
 	flag.StringVar(&o.Tape, "tape", "", "daily JSON or CSV")
 	flag.StringVar(&o.SHA256, "sha256", "", "expected replay tape digest")
 	flag.Parse()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	logs := os.Stdout
+	if o.Mode == "replay" {
+		logs = os.Stderr
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	states, err := shadowfleet.Run(ctx, o)
