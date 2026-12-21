@@ -69,10 +69,11 @@ func CompileDaily(raw []byte) (DailyRule, error) {
 		return DailyRule{}, fmt.Errorf("INVALID_WINDOWS")
 	case r.warmup <= r.slow:
 		return DailyRule{}, fmt.Errorf("INSUFFICIENT_WARMUP")
-	case !(r.entry == "above" && r.exit == "at_or_below" || r.entry == "crosses_above" && r.exit == "crosses_below"):
+	case r.entry == "above" && r.exit == "at_or_below", r.entry == "crosses_above" && r.exit == "crosses_below":
+		return r, nil
+	default:
 		return DailyRule{}, fmt.Errorf("NOT_REPRESENTABLE: entry/exit")
 	}
-	return r, nil
 }
 
 // DailyBar is stamped at the exclusive UTC end. KnownAt is the time
