@@ -24,9 +24,9 @@ BUDGET = 36
 
 
 class Extractor(Protocol):
-    """Future extractors return an untrusted FLEET-511 envelope for validation."""
+    """Return bounded UTF-8 JSON for independent validation by the caller."""
 
-    def extract(self, lead: dict) -> dict | None: ...
+    def extract(self, lead: dict, error: str | None) -> bytes: ...
 
 
 def parse(raw, url):
