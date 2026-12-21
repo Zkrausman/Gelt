@@ -1,0 +1,24 @@
+{
+  "Schema": "gelt.synthetic.replay.v1",
+  "OwnerFloorBillionths": 207247,
+  "Gaps": [{"event":"missing","end":"2026-01-01T01:00:00Z","count":2}],
+  "Lifecycle": {
+    "schema":"gelt.synthetic.lifecycle.v1",
+    "global_stop":true,
+    "strategies":[
+      {"strategy_id":"BRK150","stage":"candidate","reason":"unknown"},
+      {"strategy_id":"momentum","stage":"shadow","reason":"backtest gate passed"},
+      {"strategy_id":"roc","stage":"paused","reason":"drift"}
+    ]
+  },
+  "Books":[
+    {"Proof":{"Strategy":"momentum","ConfigSHA256":"17f581cb41c8cdd3b5c2ab070d016794d8399bd0376e4bae658e4e70a63d4b1c"},
+     "Virtual":{"Cash":"50/3","Qty":9007199254740993,"Realized":0},"Paper":{"Cash":50000000,"Qty":0,"Realized":0},"Reserved":0,"Committed":0},
+    {"Proof":{"Strategy":"roc","ConfigSHA256":"bfbc79d24683abc8e909294836afbcaed766860ecd4997d1880e2f9b33ec2863"},
+     "Virtual":{"Cash":49000000,"Qty":0,"Realized":-1000000},"Paper":{"Cash":40000000,"Qty":150000,"Realized":0},"Reserved":"10000000.00","Committed":10000000},
+    {"Proof":{"Strategy":"BRK150","ConfigSHA256":"2018d0b35beee361f4b7419eab3cbe7fc79b82b0631b014982980c6d5c5fd9d2"},
+     "Virtual":{"Cash":50000000,"Qty":0,"Realized":0},"Paper":{"Cash":50000000,"Qty":0,"Realized":0},"Reserved":0,"Committed":0}
+  ],
+  "Transitions":[{"Strategy":"roc","From":"paper-allocated","To":"paused","At":"2026-01-02T02:03:04.007Z","Source":"synthetic-paper","Breach":"drift <script>alert(1)</script>","ConfigSHA256":"bfbc79d24683abc8e909294836afbcaed766860ecd4997d1880e2f9b33ec2863"}],
+  "extra":{"note":"ignored metadata"}
+}

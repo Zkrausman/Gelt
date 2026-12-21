@@ -1,0 +1,88 @@
+{{define "value"}}{{if .}}{{.}}{{else}}Unavailable{{end}}{{end}}
+{{define "balance"}}
+<dl>
+<dt>Cash</dt><dd>{{template "value" .Cash}}</dd>
+<dt>BTC quantity</dt><dd>{{template "value" .Qty}}</dd>
+<dt>Realized P/L</dt><dd>{{template "value" .Realized}}</dd>
+</dl>
+<details><summary>Balance details</summary><dl>
+<dt>Initial</dt><dd>{{template "value" .Initial}}</dd>
+<dt>Basis</dt><dd>{{template "value" .Basis}}</dd>
+<dt>USD fees</dt><dd>{{template "value" .Fees}}</dd>
+<dt>BTC fees</dt><dd>{{template "value" .BTCFees}}</dd>
+</dl></details>
+{{end}}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Multi-Strategy Replay Viewer · Gelt</title>
+<style>
+:root{color-scheme:dark;background:#0b1119;color:#e9eff8;font:15px/1.5 system-ui;overflow-wrap:anywhere}
+main{max-width:1140px;margin:auto;padding:3vw 2vw}
+header,dl,.line{display:flex;justify-content:space-between;gap:.4rem;align-items:baseline;flex-wrap:wrap}
+header,h3,summary,a{color:#71e5cf}
+header,h3{font:600 .8rem monospace;text-transform:uppercase;letter-spacing:.08em}
+h1{font-size:clamp(1.6rem,4vw,2.3rem);margin-bottom:.6rem}
+h2{font-size:1.15rem;margin:1.6rem 0 .6rem}
+h3{margin:1.1rem 0 .4rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:.8rem}
+article,.facts,p{background:#121e2c;border:1px solid #29384b;border-radius:10px;padding:1rem;margin:.5rem 0}
+.facts{display:flex;flex-wrap:wrap;gap:.6rem 2rem}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);margin:.4rem 0;gap:.2rem}
+dt,small,code,time{color:#afbed2}
+dd,code,time{font: .87rem/1.5 monospace}
+dd{margin:0;text-align:right}
+summary{cursor:pointer;font-size:.85rem}
+b{color:#90ceff}
+.warn,.stop{color:#ffca94}
+.stop{border-left:4px solid #ff965b;background:#34221f}
+</style>
+</head>
+<body><main>
+<header><a href="/">Gelt</a> Offline replay · Read only</header>
+<h1>Multi-Strategy Replay Viewer</h1>
+{{if .}}
+{{if .Stopped}}<p class="stop"><strong>Global Stop active</strong> · New activity blocked. Existing holds remain.</p>{{end}}
+<div class="facts">
+<span>Gap events <b>{{len .Gaps}}</b></span>
+<span>Restart verification <b>Unavailable</b></span>
+<span>Protected BTC floor (billionths) <b>{{template "value" .OwnerFloorBillionths}}</b>
+{{if eq .OwnerFloorBillionths "207247"}} · 0.000207247 BTC{{else}}<strong class="warn">Expected 207247</strong>{{end}}</span>
+</div>
+{{with .Gaps}}<details><summary>Gap counts by event</summary>{{range .}}<div>{{template "value" .Event}} · {{.Count}}</div>{{end}}</details>{{end}}
+<h2>Isolated books</h2>
+<small>Synthetic replay · USD in millionths · BTC in billionths · Values as exported</small>
+<div class="grid">
+{{range .Lifecycle.Strategies}}
+<article>
+<div class="line"><strong>{{.Strategy}}</strong><b>{{template "value" .Stage}}</b></div>
+{{if .Manual}}<strong class="warn">Manual pause</strong>{{end}}
+{{with .Book.PauseCause}}<div>Pause cause · {{.}}</div>{{end}}
+<div>{{template "value" .Reason}}</div>
+<h3>Virtual</h3>{{template "balance" .Book.Virtual}}
+<h3>Synthetic Paper</h3>{{template "balance" .Book.Paper}}
+<dl><dt>Reserved</dt><dd>{{template "value" .Book.Reserved}}</dd>
+<dt>Committed</dt><dd>{{template "value" .Book.Committed}}</dd></dl>
+<h3>Config SHA-256</h3><code>{{template "value" .Book.Proof.ConfigSHA256}}</code>
+</article>
+{{end}}
+</div>
+<h2>Lifecycle transitions</h2>
+{{range .Transitions}}
+<article>
+<div class="line"><strong>{{template "value" .Strategy}} · {{template "value" .From}} → {{template "value" .To}}</strong>
+<time>{{template "value" .At}}</time></div>
+<div>Source · {{template "value" .Source}}{{with .Breach}} · Breach · {{.}}{{end}}</div>
+<code>Config SHA-256 · {{template "value" .ConfigSHA256}}</code>
+{{with .PolicySHA256}}<br><code>Policy SHA-256 · {{.}}</code>{{end}}
+{{with .MetricsSHA256}}<br><code>Metrics SHA-256 · {{.}}</code>{{end}}
+{{with .Key}}<br><code>Transition key · {{.}}</code>{{end}}
+</article>
+{{else}}<p>No transitions recorded.</p>{{end}}
+{{else}}
+<p>No replay available. Configure GELT_REPLAY_FILE with an offline replay export.</p>
+{{end}}
+</main></body></html>
