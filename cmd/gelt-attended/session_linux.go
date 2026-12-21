@@ -232,8 +232,16 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 	timedOut := func(t instant) bool {
 		return ctx.Err() != nil || (s.daily == nil && (t.wall.Sub(started.wall) >= readLimit || t.boot-started.boot >= readLimit))
 	}
-	var lanes sync.WaitGroup
 	if s.daily != nil {
+		var lanes sync.WaitGroup
+		// Each lane publishes independently. Keep Stop and the scheduler
+		// attached to the slot until both workers have drained.
+		defer func() {
+			lanes.Wait()
+			s.mu.Lock()
+			s.finishLocked()
+			s.mu.Unlock()
+		}()
 		lanes.Go(func() { s.collectDaily(ctx, slot, started.wall, checkedNow) })
 	}
 	read := func(symbol string, out *price) string {
@@ -273,13 +281,12 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 		symbol = "ETH/USD"
 		reason = read(symbol, &p.ETH)
 	}
-	lanes.Wait()
 	s.mu.Lock()
 	t := s.updateLocked()
-	s.v.Busy = false
-	s.cancel = nil
-	if s.v.State == "stopping" {
-		s.v.State = s.stopReason
+	if s.daily == nil {
+		s.finishLocked()
+	}
+	if s.v.State != "running" {
 		s.mu.Unlock()
 		return
 	}
@@ -307,5 +314,13 @@ func (s *session) collect(ctx context.Context, cancel context.CancelFunc, slot t
 	s.mu.Unlock()
 	if s.logger != nil {
 		s.logger.Info("pair accepted", "slot", slot, "btc_received", p.BTC.Received, "eth_received", p.ETH.Received, "pairs", v.Samples, "get_admissions", v.GETs)
+	}
+}
+
+func (s *session) finishLocked() {
+	s.v.Busy = false
+	s.cancel = nil
+	if s.v.State == "stopping" {
+		s.v.State = s.stopReason
 	}
 }

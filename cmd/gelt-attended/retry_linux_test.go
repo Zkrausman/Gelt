@@ -145,3 +145,32 @@ func TestObserverFences(t *testing.T) {
 		})
 	}
 }
+
+func TestPairPublishedDuringDailyRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := fixture()
+		s.logger = slog.New(slog.DiscardHandler)
+		slot := s.now().wall.Truncate(period)
+		calls := 0
+		s.daily = &dailyRun{ctx: t.Context(), target: slot, seed: &dailyEvidence{
+			Decision: "SEED", End: slot.Add(-day), KnownAt: slot.Add(-period), Count: 150, Maximum: "100", Digest: strings.Repeat("a", 64),
+		}, read: func(g broker.CryptoShadowGuard, ctx context.Context, _ time.Time, _ int) (broker.BTCDaily, error) {
+			if err := g.Check(); err != nil {
+				return broker.BTCDaily{}, err
+			}
+			calls++
+			<-ctx.Done()
+			return broker.BTCDaily{}, ctx.Err()
+		}}
+		s.start(s.now())
+		s.poll()
+		synctest.Wait()
+		before := s.status()
+		time.Sleep(49 * time.Second)
+		synctest.Wait()
+		after := s.status()
+		if before.Samples != 1 || before.Latest == nil || !before.Busy || after.Busy || after.Samples != 1 || calls != 3 || s.daily.published {
+			t.Fatal(before, after, calls)
+		}
+	})
+}
