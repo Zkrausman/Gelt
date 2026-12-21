@@ -1,0 +1,245 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"gelt/internal/money"
+	"gelt/pkg/notify"
+)
+
+// Cap expanded struct slices as well as input bytes.
+type opsRows[T any] []T
+
+func (rows *opsRows[T]) UnmarshalJSON(raw []byte) error {
+	if string(raw) == "null" {
+		*rows = nil
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := d.Token()
+	if err != nil || tok != json.Delim('[') {
+		return errors.New("expected rows")
+	}
+	*rows = opsRows[T]{}
+	for d.More() {
+		var row T
+		if len(*rows) >= 4096 || d.Decode(&row) != nil {
+			return errors.New("invalid rows")
+		}
+		*rows = append(*rows, row)
+	}
+	return nil
+}
+
+type fleetCard struct {
+	ID, Mode, Freshness string
+	At                  time.Time
+	Equity, Drawdown    money.WireDecimal
+	Legs                []legView
+}
+type legView struct {
+	Symbol, Unit, Regime string
+	Cash, Qty, Realized  money.WireDecimal
+}
+
+// big.Rat emits even terminating values as fractions. Use exact
+// decimal text for finite values and canonical journal text otherwise.
+func fleetNumber(s string, scale int) (money.WireDecimal, error) {
+	var empty money.WireDecimal
+	if len(s) > 4096 || !amountSyntax.MatchString(s) {
+		return empty, errors.New("invalid fleet number")
+	}
+	r, ok := new(big.Rat).SetString(s)
+	if !ok {
+		return empty, errors.New("invalid fleet ratio")
+	}
+	d := money.Int(0)
+	places, finite := r.FloatPrec()
+	if finite {
+		v, err := money.Parse(r.FloatString(places))
+		if err != nil {
+			return empty, err
+		}
+		d = v
+	} else if err := json.Unmarshal([]byte(`"`+r.RatString()+`"`), &d); err != nil {
+		return empty, err
+	}
+	return money.NewWireDecimal(d, scale)
+}
+
+func decodeFleet(raw []byte) *[]fleetCard {
+	type leg struct{ Symbol, Regime, Cash, Qty, Realized string }
+	type row struct {
+		ID                                string `json:"strategy_id"`
+		Mode, Freshness, Equity, Drawdown string
+		At                                time.Time `json:"bar_ts"`
+		Bars                              *int
+		Legs                              opsRows[leg]
+	}
+	var x struct {
+		Schema, Mode string
+		Source       struct{ Mode string }
+		Fleet        opsRows[row]
+	}
+	if json.Unmarshal(raw, &x) != nil || len(x.Fleet) == 0 {
+		return nil
+	}
+	mode := x.Source.Mode
+	forward := x.Schema == "gelt.shadowfleet.forward.v1" && mode == "live-forward" && x.Mode == mode
+	replay := x.Schema == "gelt.synthetic.replay.v1" && mode == "replay" && x.Mode == ""
+	if !forward && !replay {
+		return nil
+	}
+	var cards []fleetCard
+	seen := map[string]bool{}
+	for _, r := range x.Fleet {
+		if r.Mode != mode || r.ID == "" || seen[r.ID] || r.Bars == nil || *r.Bars < 0 || len(r.Legs) == 0 ||
+			(*r.Bars > 0 && r.At.IsZero()) || (r.Freshness != "gap" && r.Freshness != "current" && r.Freshness != "halted") {
+			return nil
+		}
+		seen[r.ID] = true
+		equity, err := fleetNumber(r.Equity, 2)
+		dd, ddErr := fleetNumber(r.Drawdown, 8)
+		if err != nil || ddErr != nil {
+			return nil
+		}
+		card := fleetCard{ID: r.ID, Mode: strings.ToUpper(mode), At: r.At, Freshness: r.Freshness, Equity: equity, Drawdown: dd}
+		for _, l := range r.Legs {
+			unit, quote, _ := strings.Cut(l.Symbol, "/")
+			cash, e1 := fleetNumber(l.Cash, 2)
+			qty, e2 := fleetNumber(l.Qty, 9)
+			realized, e3 := fleetNumber(l.Realized, 2)
+			if unit == "" || quote != "USD" || e1 != nil || e2 != nil || e3 != nil {
+				return nil
+			}
+			card.Legs = append(card.Legs, legView{l.Symbol, unit, l.Regime, cash, qty, realized})
+		}
+		cards = append(cards, card)
+	}
+	return &cards
+}
+
+type transitionView struct {
+	At   time.Time `json:"ts_utc"`
+	ID   string    `json:"strategy_id"`
+	From string    `json:"from_stage"`
+	To   string    `json:"to_stage"`
+}
+type allocationView struct {
+	Mode    string
+	Locked  bool `json:"tier3_locked"`
+	Weights map[string]money.WireDecimal
+	Reserve money.WireDecimal
+	Recent  opsRows[transitionView]
+}
+
+func decodeAllocation(raw []byte) *allocationView {
+	var x struct {
+		Schema, Mode string
+		Locked       *bool `json:"tier3_locked"`
+		Allocations  map[string]json.RawMessage
+		Cash         json.RawMessage         `json:"cash_reserve"`
+		Recent       opsRows[transitionView] `json:"recent_receipts"`
+	}
+	if json.Unmarshal(raw, &x) != nil || x.Schema != "gelt.lifecycle.snapshot.v1" || x.Locked == nil || !*x.Locked ||
+		(x.Mode != "replay" && x.Mode != "live-forward") || x.Cash == nil || x.Allocations == nil || len(x.Allocations) > 4096 {
+		return nil
+	}
+	v := allocationView{Mode: x.Mode, Locked: *x.Locked, Weights: map[string]money.WireDecimal{}, Recent: x.Recent}
+	cash := money.Int(0)
+	if json.Unmarshal(x.Cash, &cash) != nil || cash.Sign() < 0 {
+		return nil
+	}
+	total := cash
+	for id, weight := range x.Allocations {
+		d := money.Int(0)
+		if id == "" || json.Unmarshal(weight, &d) != nil || d.Sign() < 0 || d.Cmp(money.Int(1)) > 0 {
+			return nil
+		}
+		total = total.Add(d)
+		if !total.Valid() {
+			return nil
+		}
+		v.Weights[id], _ = money.NewWireDecimal(d, 8)
+	}
+	if total.Cmp(money.Int(1)) != 0 {
+		return nil
+	}
+	v.Reserve, _ = money.NewWireDecimal(cash, 8)
+	for _, r := range x.Recent {
+		if r.At.IsZero() || r.ID == "" || r.From == "" || r.To == "" {
+			return nil
+		}
+	}
+	sort.SliceStable(v.Recent, func(i, j int) bool { return v.Recent[i].At.Before(v.Recent[j].At) })
+	return &v
+}
+
+type blockerView struct {
+	Tag   string
+	Count *int
+}
+type funnelView struct {
+	Schema     string
+	Counts     map[string]*int      `json:"stage_counts"`
+	Total      *int                 `json:"total_count"`
+	Duplicates *int                 `json:"duplicate_count"`
+	Blockers   opsRows[blockerView] `json:"top_blockers"`
+	Cost       string               `json:"paid_llm_cost_usd"`
+}
+
+func decodeFunnel(raw []byte) *funnelView {
+	var f funnelView
+	if json.Unmarshal(raw, &f) != nil || f.Schema != "gelt.research.funnel.v1" || f.Total == nil || *f.Total < 0 || f.Duplicates == nil || *f.Duplicates < 0 || *f.Duplicates > *f.Total || f.Cost != "0" || f.Blockers == nil || len(f.Counts) != 7 {
+		return nil
+	}
+	remaining := *f.Total
+	for _, stage := range []string{"discovered", "screened", "extracted", "compiled", "qualified", "rejected", "not_representable"} {
+		count := f.Counts[stage]
+		if count == nil || *count < 0 || *count > remaining {
+			return nil
+		}
+		remaining -= *count
+	}
+	if remaining != 0 {
+		return nil
+	}
+	for _, b := range f.Blockers {
+		if b.Tag == "" || b.Count == nil || *b.Count < 0 || *b.Count > *f.Total {
+			return nil
+		}
+	}
+	return &f
+}
+
+type alertView struct {
+	notify.Event
+	Timestamp time.Time      `json:"timestamp"`
+	Decision  string         `json:"decision"`
+	Counts    map[string]int `json:"counts,omitempty"`
+}
+
+func decodeAlerts(raw []byte) []alertView {
+	raw = bytes.TrimSuffix(raw, []byte("\n"))
+	var rows []alertView
+	for len(raw) > 0 && len(rows) < 25 {
+		i := bytes.LastIndexByte(raw, '\n')
+		line := raw[i+1:]
+		var a alertView
+		if !utf8.Valid(line) || json.Unmarshal(line, &a) != nil || a.Timestamp.IsZero() || a.Type == "" || a.Decision == "" || a.Severity == "" {
+			return nil
+		}
+		a.StrategyID = notify.Redact(a.StrategyID)
+		a.Message = notify.Redact(a.Message)
+		rows = append(rows, a)
+		raw = raw[:max(0, i)]
+	}
+	return rows
+}

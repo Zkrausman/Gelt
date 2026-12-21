@@ -1,0 +1,139 @@
+{
+  "schema": "gelt.lifecycle.snapshot.v1",
+  "generated_at": "2024-06-06T00:00:00Z",
+  "mode": "replay",
+  "policy_version": "lifecycle.policy.v1",
+  "tier3_locked": true,
+  "stages": {
+    "ab-50-50": "paper_allocated",
+    "btc-brk150": "paper_allocated",
+    "btc-ema6-95": "paper_allocated",
+    "btc-sma20-100": "paper_allocated",
+    "eth-brk150": "paper_allocated"
+  },
+  "allocations": {
+    "ab-50-50": 0.18,
+    "btc-brk150": 0.18,
+    "btc-ema6-95": 0.18,
+    "btc-sma20-100": 0.18,
+    "eth-brk150": 0.18
+  },
+  "cash_reserve": 0.1,
+  "recent_receipts": [
+    {
+      "schema": "gelt.lifecycle.receipt.v1",
+      "seq": 1,
+      "ts_utc": "2024-06-06T00:00:00Z",
+      "strategy_id": "ab-50-50",
+      "from_stage": "shadow_active",
+      "to_stage": "paper_allocated",
+      "rule_digest": "0c38d7c20645b5f2ee3955046a6eb6735699bfcc1c099596de3879b016550961",
+      "mode": "replay",
+      "reason_code": "POLICY_PASSED",
+      "metrics": {
+        "bar_unix": "1717632000",
+        "closed_trades": "12",
+        "drawdown_bps": "14.992503938",
+        "max_pairwise_corr": "0.19",
+        "net_expectancy_bps_2x": "120",
+        "oos_days": "90",
+        "slippage_drift_bps": "0",
+        "volatility": "0"
+      },
+      "policy_version": "lifecycle.policy.v1",
+      "idempotency_key": "dae127b1486ea6bfc74517991c447286268c27ccd8691b02e427042f85633398"
+    },
+    {
+      "schema": "gelt.lifecycle.receipt.v1",
+      "seq": 2,
+      "ts_utc": "2024-06-06T00:00:00Z",
+      "strategy_id": "btc-brk150",
+      "from_stage": "shadow_active",
+      "to_stage": "paper_allocated",
+      "rule_digest": "dc8759d326dac72eebcea1426f70c30655b493c0856a59d2d7a209fa22284d31",
+      "mode": "replay",
+      "reason_code": "POLICY_PASSED",
+      "metrics": {
+        "bar_unix": "1717632000",
+        "closed_trades": "12",
+        "drawdown_bps": "29.985007636",
+        "max_pairwise_corr": "0.19",
+        "net_expectancy_bps_2x": "120",
+        "oos_days": "90",
+        "slippage_drift_bps": "0",
+        "volatility": "0"
+      },
+      "policy_version": "lifecycle.policy.v1",
+      "idempotency_key": "1a4fb81f70d9f613c38c87383b9821daf0518ad58a96fd2d3171c5d3d09b9fd0"
+    },
+    {
+      "schema": "gelt.lifecycle.receipt.v1",
+      "seq": 3,
+      "ts_utc": "2024-06-06T00:00:00Z",
+      "strategy_id": "btc-ema6-95",
+      "from_stage": "shadow_active",
+      "to_stage": "paper_allocated",
+      "rule_digest": "b224b04056640cee0290714a378561a0c79d9640c64ed7129fe6f58d7feb0749",
+      "mode": "replay",
+      "reason_code": "POLICY_PASSED",
+      "metrics": {
+        "bar_unix": "1717632000",
+        "closed_trades": "12",
+        "drawdown_bps": "29.985007677",
+        "max_pairwise_corr": "0.19",
+        "net_expectancy_bps_2x": "120",
+        "oos_days": "90",
+        "slippage_drift_bps": "0",
+        "volatility": "0"
+      },
+      "policy_version": "lifecycle.policy.v1",
+      "idempotency_key": "6e570339c1f61ab55e64757b130ed7e3d398decf5980214b2dc91fdf9fcfc330"
+    },
+    {
+      "schema": "gelt.lifecycle.receipt.v1",
+      "seq": 4,
+      "ts_utc": "2024-06-06T00:00:00Z",
+      "strategy_id": "btc-sma20-100",
+      "from_stage": "shadow_active",
+      "to_stage": "paper_allocated",
+      "rule_digest": "5eb16b0d4a1c92e42efa76951e041b98769dc4d4f186735c67de59ccd701eeec",
+      "mode": "replay",
+      "reason_code": "POLICY_PASSED",
+      "metrics": {
+        "bar_unix": "1717632000",
+        "closed_trades": "12",
+        "drawdown_bps": "29.985007674",
+        "max_pairwise_corr": "0.19",
+        "net_expectancy_bps_2x": "120",
+        "oos_days": "90",
+        "slippage_drift_bps": "0",
+        "volatility": "0"
+      },
+      "policy_version": "lifecycle.policy.v1",
+      "idempotency_key": "f22ec10f23bb53101c7f70e9fcbe097437f24a623c11ea56c357cf53708904f7"
+    },
+    {
+      "schema": "gelt.lifecycle.receipt.v1",
+      "seq": 5,
+      "ts_utc": "2024-06-06T00:00:00Z",
+      "strategy_id": "eth-brk150",
+      "from_stage": "shadow_active",
+      "to_stage": "paper_allocated",
+      "rule_digest": "3910506eaf9598d8e570a511870e6de0751def386f817dae5660b863dd4d138c",
+      "mode": "replay",
+      "reason_code": "POLICY_PASSED",
+      "metrics": {
+        "bar_unix": "1717632000",
+        "closed_trades": "12",
+        "drawdown_bps": "29.985007601",
+        "max_pairwise_corr": "0.19",
+        "net_expectancy_bps_2x": "120",
+        "oos_days": "90",
+        "slippage_drift_bps": "0",
+        "volatility": "0"
+      },
+      "policy_version": "lifecycle.policy.v1",
+      "idempotency_key": "51230441b560240c3ff259aaf25f67d802ff0c312bb090613b771b62f6f78007"
+    }
+  ]
+}

@@ -166,3 +166,232 @@ Recorded state · {{.State}}<div class="line">Samples<b>{{.Samples}}</b></div><d
 <div class="line">BTC quantity<b>{{.Qty.Display}}</b></div>
 <div class="line">Realized P/L<b>{{.Realized.Display}}</b></div>
 {{end}}
+
+{{define "ops"}}<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gelt · Terminal Cobalt</title><link rel="icon" href="data:,">
+<style nonce="{{.}}">
+*{box-sizing:border-box}
+body{margin:0;background:#080f1d;color:#edf5ff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+header,main{max-width:1480px;margin:auto;padding:22px 3vw}
+header,.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #26374f}
+header strong{font-size:20px;letter-spacing:-.5px}
+header b,small,.muted{color:#9fb6d1}
+main,.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+section,article{min-width:0;border:1px solid #293c56;border-radius:12px;padding:18px;background:#0e1a2c}
+article{background:#101f34;padding:14px}
+#fleet,#history,#health{grid-column:1/-1}
+.cards{grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:10px}
+h2,h3,p{margin:0 0 10px}
+h2{font-size:18px;letter-spacing:-.3px}
+h2:before{content:attr(data-index);color:#7bb7ff;font:13px monospace;margin-right:10px}
+h3{font-size:15px}
+b,td,small,.badge,.number{font:13px/1.6 ui-monospace,monospace}
+.number{font-size:22px;color:#f3f9ff}
+.badge{display:inline-block;color:#76ebc4;background:#103933;border-radius:5px;padding:2px 8px;text-transform:uppercase;font-size:11px;letter-spacing:.08em}
+.warn{color:#ffcc80;background:#3f301b}
+.row{margin:7px 0}
+.row>*{min-width:0}
+hr{border:none;border-top:1px solid #293c56}
+progress{width:100%;height:9px;accent-color:#72afff;margin:0 0 8px}
+table{border-collapse:collapse;width:100%;text-align:left;margin:12px 0;table-layout:fixed}
+th,td{border-bottom:1px solid #293c56;padding:7px 5px;vertical-align:top}
+th{font-size:12px;color:#9fb6d1}
+svg{width:100%;background:#0a1425;border-radius:6px}
+polyline{fill:none;stroke:#76ebc4;stroke-width:3}
+polyline+polyline{stroke:#ffad78}
+.matrix{overflow:auto}
+.matrix table{width:auto}
+.matrix td{text-align:center;min-width:65px}
+.pos{background:#145047}.neg{background:#5e3230}
+#status{color:#89c1ff}
+@media(max-width:760px){main{grid-template-columns:minmax(0,1fr);gap:12px}header,main{padding:14px}section{padding:13px}td{font-size:11px}header strong{font-size:17px}}
+</style></head>
+<body>
+<header><strong>Gelt <b>/ Terminal Cobalt</b></strong><span class="badge">Read-only</span><small id="status" role="status">Connecting…</small></header>
+<main>
+<section id="fleet"><h2 data-index="01">Shadow Fleet</h2><div>Unavailable</div></section>
+<section id="allocation"><h2 data-index="02">Lifecycle &amp; Allocator</h2><div>Unavailable</div></section>
+<section id="research"><h2 data-index="03">Research Funnel</h2><div>Unavailable</div></section>
+<section id="history"><h2 data-index="04">Correlation &amp; Regimes</h2><div>Unavailable</div></section>
+<section id="health"><h2 data-index="05">Health &amp; Alerts</h2><div>Unavailable</div></section>
+</main>
+<script nonce="{{.}}">
+"use strict";
+const unavailable="Unavailable";
+function add(parent, tag, value, cls){
+ const node=document.createElement(tag);
+ if(value!=null) node.textContent=value;
+ if(cls) node.className=cls;
+ parent.append(node);
+ return node;
+}
+function panel(id){
+ const node=document.querySelector("#"+id+">div");
+ node.replaceChildren();
+ return node;
+}
+function line(parent,label,value,cls){
+ const row=add(parent,"div",null,"row");
+ add(row,"span",label);
+ add(row,"b",value,cls);
+}
+function bar(parent,name,value,max){
+ line(parent,name,value);
+ const meter=add(parent,"progress");
+ meter.max=max||1;
+ meter.value=Number(value);
+ meter.setAttribute("aria-label",name);
+}
+function table(parent,labels){
+ const t=add(parent,"table");
+ const row=add(t,"tr");
+ for(const label of labels) add(row,"th",label);
+ return t;
+}
+function cells(t,values){
+ const row=add(t,"tr");
+ for(const v of values) add(row,"td",v);
+ return row;
+}
+function stamp(ts){
+ return ts.startsWith("0001-")?unavailable:new Date(ts).toISOString().slice(0,19).replace("T"," ")+" UTC";
+}
+function fleet(rows){
+ const p=panel("fleet");
+ if(!rows){p.textContent=unavailable;return}
+ line(p,"Terminal snapshot",rows[0].Mode,"badge");
+ const grid=add(p,"div",null,"cards");
+ for(const r of rows){
+  const c=add(grid,"article");
+  line(c,r.ID,"At export · "+r.Freshness,r.Freshness==="current"?"badge":"badge warn");
+  add(c,"small",stamp(r.At));
+  add(c,"div","$"+r.Equity,"number");
+  line(c,"Max drawdown · ratio",r.Drawdown);
+  for(const l of r.Legs){
+   add(c,"hr");
+   line(c,l.Symbol,l.Regime||unavailable);
+   line(c,"Cash","$"+l.Cash);
+   line(c,"Quantity",l.Qty+" "+l.Unit);
+   line(c,"Realized P/L",l.Realized+" USD");
+  }
+ }
+ add(p,"small","Fleet equity and drawdown curves · Unavailable in terminal snapshots");
+}
+function allocation(a){
+ const p=panel("allocation");
+ if(!a){p.textContent=unavailable;return}
+ line(p,a.Mode,"tier3_locked: "+a.tier3_locked,"badge");
+ for(const [id,v] of Object.entries(a.Weights))bar(p,id,v,1);
+ bar(p,"Cash reserve",a.Reserve,1);
+ const t=table(p,["Receipt · UTC","Strategy","From → to"]);
+ for(const r of a.Recent||[])cells(t,[stamp(r.ts_utc),r.strategy_id,r.from_stage+" → "+r.to_stage]);
+ if(!a.Recent?.length)add(p,"small","No recent receipts");
+}
+function research(f){
+ const p=panel("research");
+ if(!f){p.textContent=unavailable;return}
+ line(p,f.total_count+" papers","$"+f.paid_llm_cost_usd+" paid LLM spend","badge");
+ for(const stage of ["discovered","screened","extracted","compiled","qualified"])bar(p,stage,f.stage_counts[stage],f.total_count);
+ for(const stage of ["rejected","not_representable"])line(p,stage,f.stage_counts[stage]);
+ line(p,"Duplicates",f.duplicate_count);
+ add(p,"hr");
+ add(p,"h3","Missing primitives");
+ for(const b of f.top_blockers)line(p,b.Tag,b.Count);
+ if(!f.top_blockers.length)add(p,"small","No blockers reported");
+}
+function historyPanel(rows,matrix){
+ const p=panel("history");
+ if(!rows){p.textContent=unavailable;return}
+ add(p,"p","Historical benchmarks only · Pearson correlation of matching return intervals","muted");
+ if(rows.length<2||!matrix)add(p,"p","Pairwise correlation · Unavailable (requires 2–32 scored series)");
+ else{
+  const t=table(add(p,"div",null,"matrix"),["Series",...rows.map((_,i)=>i+1)]);
+  matrix.forEach((values,i)=>{
+   const row=cells(t,[i+1,...values]);
+   values.forEach((v,j)=>{
+    if(v!==unavailable)row.children[j+1].className=Number(v)>0?"pos":Number(v)<0?"neg":"";
+   });
+  });
+ }
+ const grid=add(p,"div",null,"cards");
+ rows.forEach((r,i)=>{
+  const c=add(grid,"article");
+  add(c,"h3",(i+1)+" · "+r.Strategy+" · "+r.Symbol+" · "+r.Tier);
+  add(c,"small",r.Start.slice(0,10)+" → "+r.End.slice(0,10));
+  if(r.Chart.Equity){
+   const ns="http://www.w3.org/2000/svg";
+   const svg=document.createElementNS(ns,"svg");
+   svg.setAttribute("viewBox","0 0 600 150");
+   svg.setAttribute("role","img");
+   svg.setAttribute("aria-label","Equity above and drawdown below");
+   for(const points of [r.Chart.Equity,r.Chart.Drawdown]){
+    const path=document.createElementNS(ns,"polyline");
+    path.setAttribute("points",points);
+    svg.append(path);
+   }
+   c.append(svg);
+   line(c,"Equity",r.Chart.Low+" → "+r.Chart.High+" (range)");
+   line(c,"Drawdown",r.Chart.Floor+" → "+r.Chart.Peak+" (range)");
+  }else add(c,"p","Curve · Unavailable");
+  for(const key of ["bull","bear","chop"])line(c,key,r.Regimes[key]||unavailable);
+ });
+}
+function updateAge(){
+ const age=document.querySelector("[data-clock]");
+ if(!age)return;
+ const minutes=Math.floor((Date.now()-Date.parse(age.dataset.clock))/60000);
+ age.textContent=minutes<0?"Future timestamp":minutes+" min";
+}
+setInterval(updateAge,60000);
+function health(o,alerts,rows){
+ const p=panel("health");
+ line(p,"Fleet strategies with feed gaps",rows?rows.filter(r=>r.Freshness==="gap").length:unavailable);
+ line(p,"Observer gaps",o?.Gaps??unavailable);
+ line(p,"Observer snapshot",o?o.State+" · "+stamp(o.Now):unavailable);
+ if(o){
+  line(p,"Snapshot age","");
+  p.lastElementChild.lastElementChild.dataset.clock=o.Now;
+  updateAge();
+ }
+ add(p,"h3","Notification audit · latest 25");
+ if(!alerts){add(p,"p",unavailable);return}
+ for(const a of alerts){
+  add(p,"hr");
+  line(p,a.event_type+" · "+a.severity,a.decision,"badge");
+  add(p,"small",stamp(a.timestamp)+" · "+(a.strategy_id||"Fleet"));
+  if(a.message)add(p,"div",a.message);
+  for(const [key,count] of Object.entries(a.counts||{}))line(p,key,count);
+ }
+}
+const statusNode=document.getElementById("status");
+let polling=false, request;
+async function refresh(){
+ request?.abort();
+ const current=request=new AbortController();
+ try{
+  const response=await fetch("/api/state",{signal:current.signal});
+  if(!response.ok)throw Error();
+  const s=await response.json();
+  if(current!==request)return;
+  fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
+  statusNode.textContent=(polling?"Polling":"Snapshot")+" · "+new Date().toISOString().slice(11,19)+" UTC";
+ }catch{
+  if(current===request){statusNode.textContent="Refresh unavailable · retrying";fallback()}
+ }
+}
+function fallback(){
+ if(polling)return;
+ polling=true;
+ setInterval(refresh,10000);
+}
+refresh();
+if(window.EventSource){
+ const stream=new EventSource("/events");
+ stream.addEventListener("state_updated",refresh);
+ stream.onerror=()=>{stream.close();fallback()};
+}else fallback();
+</script></body></html>{{end}}

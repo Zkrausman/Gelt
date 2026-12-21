@@ -1,0 +1,5 @@
+{"event_type":"strategy_promoted","severity":"info","strategy_id":"ab-50-50","message":"offline paper_allocated POLICY_PASSED","timestamp":"2026-12-21T20:50:49.461428038Z","decision":"send"}
+{"event_type":"strategy_promoted","severity":"info","strategy_id":"btc-brk150","message":"offline paper_allocated POLICY_PASSED","timestamp":"2026-12-21T20:50:49.467949914Z","decision":"send"}
+{"event_type":"strategy_promoted","severity":"info","strategy_id":"btc-ema6-95","message":"offline paper_allocated POLICY_PASSED","timestamp":"2026-12-21T20:50:49.475617421Z","decision":"send"}
+{"event_type":"strategy_promoted","severity":"info","strategy_id":"btc-sma20-100","message":"offline paper_allocated POLICY_PASSED","timestamp":"2026-12-21T20:50:49.48395816Z","decision":"send"}
+{"event_type":"strategy_promoted","severity":"info","strategy_id":"eth-brk150","message":"offline paper_allocated POLICY_PASSED","timestamp":"2026-12-21T20:50:49.491960898Z","decision":"send"}
