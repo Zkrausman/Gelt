@@ -15,6 +15,25 @@ def flat(day):
 
 
 class Research(unittest.TestCase):
+    def test_invalid_timestamp_preserves_other_dates(self):
+        gaps = []
+        with patch.object(b, "LAST", b.FIRST+2*DAY):
+            rows = [flat(b.FIRST), {"t": "bad-date"}, flat(b.LAST)]
+            self.assertEqual(list(b.validate(rows, "BTC/USD", gaps)), [b.FIRST, b.LAST])
+            self.assertEqual(gaps, ["BTC/USD invalid timestamp at row 1",
+                                    "BTC/USD unavailable 2021-01-02"])
+
+    def test_slow_success_is_rejected(self):
+        with patch.object(fetch, "HTTPSConnection") as connection, patch(
+                "time.monotonic", side_effect=[0, 0, 70]), patch("signal.setitimer") as timer:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = b"late"
+            with self.assertRaisesRegex(RuntimeError, "deadline"):
+                fetch.get(fetch.QUERY)
+            self.assertEqual([c.args[1] for c in timer.call_args_list], [15, 0])
+            connection.return_value.close.assert_called_once()
+
     def test_exact_round_trip_and_minimum(self):
         slip = F(5, 10000)
         cash, units, turns = b.trade(F(10000), F(0), F(100), F(1), slip)

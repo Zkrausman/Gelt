@@ -23,7 +23,11 @@ def validate(rows, symbol, gaps):
     bars = {}
     previous = None
     for index, row in enumerate(rows):
-        day = date.fromisoformat(row["t"][:10])
+        try:
+            day = date.fromisoformat(row["t"][:10])
+        except (KeyError, TypeError, ValueError):
+            gaps.append(f"{symbol} invalid timestamp at row {index}")
+            continue
         if not FIRST <= day <= LAST or (previous and previous >= day):
             raise ValueError(f"{symbol} out of sequence at {index}")
         previous = day

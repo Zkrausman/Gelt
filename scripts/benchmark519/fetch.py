@@ -2,6 +2,7 @@
 import hashlib
 import json
 import random
+import signal
 import sys
 import time
 from datetime import datetime, timezone
@@ -25,15 +26,27 @@ def delay(header):
         return max(0, parsedate_to_datetime(header).timestamp() - time.time())
 
 
+def timeout(signum, frame):
+    raise TimeoutError("read deadline exceeded")
+
+
 def get(query):
     deadline = time.monotonic() + 65
     for attempt in range(4):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError("read retries exhausted")
         conn = HTTPSConnection(HOST, timeout=15)
         wait = 0
+        # Linux CLI main thread. Socket timeouts alone reset on every byte.
+        previous = signal.signal(signal.SIGALRM, timeout)
         try:
+            signal.setitimer(signal.ITIMER_REAL, min(15, remaining))
             conn.request("GET", PATH + "?" + urlencode(query))
             response = conn.getresponse()
             body = response.read(16_777_217)
+            if time.monotonic() >= deadline:
+                raise RuntimeError("read deadline exceeded")
             if len(body) > 16_777_216:
                 raise ValueError("oversized response")
             if response.status == 200:
@@ -51,6 +64,8 @@ def get(query):
         except (OSError, HTTPException) as exc:
             print(type(exc).__name__, file=sys.stderr)
         finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
             conn.close()
         wait = max(wait, 2**attempt + random.random())
         if attempt == 3 or time.monotonic() + wait + 15 > deadline:
