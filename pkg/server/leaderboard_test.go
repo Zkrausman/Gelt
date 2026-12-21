@@ -43,7 +43,17 @@ func TestLeaderboardViewer(t *testing.T) {
 }
 
 func TestLeaderboardFileStates(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "private.json")
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := root.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	path := filepath.Join(dir, "private.json")
 	for _, file := range []string{"", path} {
 		t.Setenv("GELT_LEADERBOARD_FILE", file)
 		if page := replayRequest(t, "testdata/replay.json", "GET", 200); !strings.Contains(page, "No leaderboard available") || !strings.Contains(page, "Global Stop active") {
@@ -52,7 +62,7 @@ func TestLeaderboardFileStates(t *testing.T) {
 	}
 	render := func(body string, status int) string {
 		t.Helper()
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		if err := root.WriteFile("private.json", []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 		page := replayRequest(t, "", "GET", status)
