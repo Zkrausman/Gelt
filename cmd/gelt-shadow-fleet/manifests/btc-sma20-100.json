@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "strategy_id": "btc-sma20-100",
+  "fee_bps": 25,
+  "slippage_bps": 5,
+  "starting_cash": "10000",
+  "rules": [
+    {
+      "schema": "crypto-rules/v3",
+      "venue": "alpaca",
+      "symbol": "BTC/USD",
+      "timeframe": "1d",
+      "position": "LONG",
+      "target_weight": 1,
+      "feature": "ma_pair",
+      "kind": "sma",
+      "warmup": 101,
+      "sizing": "fixed",
+      "entry_n": 20,
+      "exit_m": 100
+    }
+  ]
+}

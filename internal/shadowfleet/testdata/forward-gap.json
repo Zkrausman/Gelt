@@ -1,0 +1,172 @@
+{
+  "Fleet": [
+    {
+      "strategy_id": "ab-50-50",
+      "mode": "live-forward",
+      "Config": "0c38d7c20645b5f2ee3955046a6eb6735699bfcc1c099596de3879b016550961",
+      "trade_from": "2024-06-01T00:00:00Z",
+      "bar_ts": "2024-05-31T00:00:00Z",
+      "Initial": "10000",
+      "Equity": "10000",
+      "Peak": "10000",
+      "Drawdown": "0",
+      "Legs": [
+        {
+          "Symbol": "BTC/USD",
+          "Regime": "bull",
+          "Initial": "5000",
+          "Cash": "5000",
+          "Qty": "0",
+          "Basis": "0",
+          "Realized": "0",
+          "Unrealized": "0",
+          "Fees": "0",
+          "Turnover": "0",
+          "Mark": "251"
+        },
+        {
+          "Symbol": "ETH/USD",
+          "Regime": "bull",
+          "Initial": "5000",
+          "Cash": "5000",
+          "Qty": "0",
+          "Basis": "0",
+          "Realized": "0",
+          "Unrealized": "0",
+          "Fees": "0",
+          "Turnover": "0",
+          "Mark": "252"
+        }
+      ],
+      "Bars": 152,
+      "Freshness": "gap"
+    },
+    {
+      "strategy_id": "btc-brk150",
+      "mode": "live-forward",
+      "Config": "dc8759d326dac72eebcea1426f70c30655b493c0856a59d2d7a209fa22284d31",
+      "trade_from": "2024-06-01T00:00:00Z",
+      "bar_ts": "2024-06-01T00:00:00Z",
+      "Initial": "10000",
+      "Equity": "2492503748091/250000000",
+      "Peak": "10000",
+      "Drawdown": "7496251909/2500000000000",
+      "Legs": [
+        {
+          "Symbol": "BTC/USD",
+          "Regime": "bull",
+          "Initial": "10000",
+          "Cash": "0",
+          "Qty": "39563551557/1000000000",
+          "Basis": "10000",
+          "Realized": "0",
+          "Unrealized": "-7496251909/250000000",
+          "Fees": "25",
+          "Turnover": "10000",
+          "Mark": "252"
+        }
+      ],
+      "Bars": 153,
+      "Freshness": "current"
+    },
+    {
+      "strategy_id": "btc-ema6-95",
+      "mode": "live-forward",
+      "Config": "b224b04056640cee0290714a378561a0c79d9640c64ed7129fe6f58d7feb0749",
+      "trade_from": "2024-06-01T00:00:00Z",
+      "bar_ts": "2024-06-01T00:00:00Z",
+      "Initial": "10000",
+      "Equity": "2492503748091/250000000",
+      "Peak": "10000",
+      "Drawdown": "7496251909/2500000000000",
+      "Legs": [
+        {
+          "Symbol": "BTC/USD",
+          "Regime": "bull",
+          "Initial": "10000",
+          "Cash": "0",
+          "Qty": "39563551557/1000000000",
+          "Basis": "10000",
+          "Realized": "0",
+          "Unrealized": "-7496251909/250000000",
+          "Fees": "25",
+          "Turnover": "10000",
+          "Mark": "252"
+        }
+      ],
+      "Bars": 153,
+      "Freshness": "current"
+    },
+    {
+      "strategy_id": "btc-sma20-100",
+      "mode": "live-forward",
+      "Config": "5eb16b0d4a1c92e42efa76951e041b98769dc4d4f186735c67de59ccd701eeec",
+      "trade_from": "2024-06-01T00:00:00Z",
+      "bar_ts": "2024-06-01T00:00:00Z",
+      "Initial": "10000",
+      "Equity": "2492503748091/250000000",
+      "Peak": "10000",
+      "Drawdown": "7496251909/2500000000000",
+      "Legs": [
+        {
+          "Symbol": "BTC/USD",
+          "Regime": "bull",
+          "Initial": "10000",
+          "Cash": "0",
+          "Qty": "39563551557/1000000000",
+          "Basis": "10000",
+          "Realized": "0",
+          "Unrealized": "-7496251909/250000000",
+          "Fees": "25",
+          "Turnover": "10000",
+          "Mark": "252"
+        }
+      ],
+      "Bars": 153,
+      "Freshness": "current"
+    },
+    {
+      "strategy_id": "eth-brk150",
+      "mode": "live-forward",
+      "Config": "3910506eaf9598d8e570a511870e6de0751def386f817dae5660b863dd4d138c",
+      "trade_from": "2024-06-01T00:00:00Z",
+      "bar_ts": "2024-05-31T00:00:00Z",
+      "Initial": "10000",
+      "Equity": "10000",
+      "Peak": "10000",
+      "Drawdown": "0",
+      "Legs": [
+        {
+          "Symbol": "ETH/USD",
+          "Regime": "bull",
+          "Initial": "10000",
+          "Cash": "10000",
+          "Qty": "0",
+          "Basis": "0",
+          "Realized": "0",
+          "Unrealized": "0",
+          "Fees": "0",
+          "Turnover": "0",
+          "Mark": "252"
+        }
+      ],
+      "Bars": 152,
+      "Freshness": "gap"
+    }
+  ],
+  "Schema": "gelt.shadowfleet.forward.v1",
+  "Source": {
+    "Mode": "live-forward",
+    "SHA256": "",
+    "Start": "2024-05-30T00:00:00Z",
+    "Enrolled": {
+      "ab-50-50": "2024-06-01T00:00:00Z",
+      "btc-brk150": "2024-06-01T00:00:00Z",
+      "btc-ema6-95": "2024-06-01T00:00:00Z",
+      "btc-sma20-100": "2024-06-01T00:00:00Z",
+      "eth-brk150": "2024-06-01T00:00:00Z"
+    }
+  },
+  "expected_bar_ts": "2024-06-01T00:00:00Z",
+  "mode": "live-forward"
+}
