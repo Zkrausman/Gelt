@@ -193,13 +193,14 @@ func (s *DailyStateV3) breakout(closePrice *big.Rat) bool {
 }
 
 // Annualized sample deviation of completed simple daily returns.
-// Form each ratio before float conversion so equal returns stay equal.
+// Convert the signed return, preserving small changes near a unit ratio.
 func volWeight(bars []DailyBarV3, target float64) float64 {
 	var mean, m2 float64
-	var ratio big.Rat
+	var change big.Rat
 	for i := 1; i < len(bars); i++ {
-		x, _ := ratio.Quo(bars[i].Close, bars[i-1].Close).Float64()
-		x--
+		prior := bars[i-1].Close
+		change.Sub(bars[i].Close, prior)
+		x, _ := change.Quo(&change, prior).Float64()
 		delta := x - mean
 		mean += delta / float64(i)
 		m2 += delta * (x - mean)

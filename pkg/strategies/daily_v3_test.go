@@ -91,3 +91,28 @@ func TestDailyV3Vol(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestDailyV3SmallReturns(t *testing.T) {
+	packet := strings.Replace(trendV3, "0.4", "1e-17", 1)
+	r, err := CompileDailyV3([]byte(packet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := r.NewState()
+	var d DailyDecisionV3
+	for i, price := range []string{"1", "1", "1.000000000000000001"} {
+		end := time.Date(2024, 1, 1+i, 0, 0, 0, 0, time.UTC)
+		p, ok := new(big.Rat).SetString(price)
+		if !ok {
+			t.Fatal(price)
+		}
+		d, err = state.Observe(DailyBarV3{r.Symbol(), end, end, p, p, p}, end)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := 10 / math.Sqrt(365./2)
+	if !d.Long || math.Abs(d.Weight-want) > 1e-14 {
+		t.Fatalf("got %+v, want weight %.16g", d, want)
+	}
+}
