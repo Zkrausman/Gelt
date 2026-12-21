@@ -60,6 +60,7 @@ class Review:
             return -n if n is not None else None
 
     def inspect(self, nodes, cell):
+        split_end = None
         for node in sorted((n for n in nodes if hasattr(n, "lineno")),
                            key=lambda n: (n.lineno, n.col_offset)):
             def flag(kind):
@@ -122,8 +123,12 @@ class Review:
                 flag("unsafe_call")
             if fn in GRID:
                 flag("parameter_grid")
-            if fn in ("train_test_split", "TimeSeriesSplit"):
+            # Arguments run before the split. Keep scanning them in source order.
+            if split_end is not None and (node.lineno, node.col_offset) >= split_end:
                 self.split = True
+            if fn in ("train_test_split", "TimeSeriesSplit"):
+                end = (node.end_lineno, node.end_col_offset)
+                split_end = end if split_end is None else min(split_end, end)
             if not self.split and fn in ("fit", "fit_transform", "normalize", "standardize", "scale",
                                         "zscore", "mean", "std", "min", "max"):
                 if not (isinstance(receiver, ast.Call) and name(receiver.func) in
@@ -146,3 +151,5 @@ class Review:
                 v4, v5 = HINTS[key]
                 self.hints.append(dict(cell=cell, line=node.lineno, indicator=key,
                                        window=window, v4=v4, v5=v5))
+        if split_end is not None:
+            self.split = True  # Carry the completed split into later notebook cells.

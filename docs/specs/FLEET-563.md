@@ -58,7 +58,8 @@ status. A complete scan does not establish safety or claim validity.
 The review follows lexical order within files and stored cell order within
 notebooks. It records negative shifts, negative indices, additive slice
 bounds and possible full-sample fitting or reductions before recognized
-split calls. Assigned names and call keywords indicate possible cost
+split calls. Preprocessing nested in a split argument precedes that split,
+including across multiple lines. Assigned names and call keywords indicate possible cost
 assumptions. Missing fee and slippage findings cover the entire file.
 A supplied value may be zero or unused. Short positions, exposure words,
 grid loops and direct call names are syntactic leads. Common import aliases
@@ -76,7 +77,7 @@ review. No compilable packet or automated selection is implied.
 
 ## Evidence
 
-Five offline tests passed on Python 3.12.14 and 3.14.4. A harmless marker
+Six offline tests passed on Python 3.12.14 and 3.14.4. A harmless marker
 statement in a script and notebook remained inert across repeated CLI
 calls with byte-identical output. Additional cases cover trace line endings,
 location reporting, research patterns, malformed and oversized sources,

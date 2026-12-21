@@ -93,6 +93,17 @@ trail = atr(period=21)
                          [(20, "sma", "sma_cross"), (100, "ema_cross", "ema_cross"),
                           (14, "rsi14", "rsi14"), (21, None, "atr_breakout")])
 
+    def test_transform_in_split_arguments(self):
+        for source, line in (
+            ("train, test = train_test_split(scaler.fit_transform(all_data))", 1),
+            ("train, test = train_test_split(\n    scaler.fit_transform(all_data),\n    y)", 2),
+        ):
+            with self.subTest(source=source):
+                (self.root / "split.py").write_text(source + "\nmodel.fit(train)\n")
+                file, = self.cli()["files"]
+                findings = [f for f in file["findings"] if f["kind"].startswith("possible_full_sample")]
+                self.assertEqual(findings, [dict(cell=None, line=line, kind="possible_full_sample_fit_transform")])
+
     def test_notebook_order_and_costs(self):
         cells = [dict(cell_type="code", source="W=14\ntrain, test = train_test_split(df)"),
                  dict(cell_type="code", source="model.fit(train)\nrsi(W)\n"
