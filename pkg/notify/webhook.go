@@ -69,10 +69,9 @@ func (h Webhook) send(client *http.Client, data []byte) {
 			class = "http"
 		}
 		routerLog.Warn("webhook failure", "class", class, "status", status, "attempt", attempt+1)
-		// A 429 explicitly refuses the request. Other transient failures may
-		// follow acceptance, so replay only under a receiver deduplication contract.
-		transient := status == 0 || status == 408 || status >= 500
-		if status != 429 && (!h.Idempotent || !transient) {
+		// Even a rate limit response can follow a downstream side effect.
+		transient := status == 0 || status == 408 || status == 429 || status >= 500
+		if !h.Idempotent || !transient {
 			return
 		}
 		delay := backoff(attempt, retryAfter, time.Now())

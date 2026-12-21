@@ -87,11 +87,13 @@ func (f fakeTransport) RoundTrip(r *http.Request) (*http.Response, error) { retu
 
 func TestDelivery(t *testing.T) {
 	for _, tc := range []struct {
-		status int
-		safe   bool
-		want   int
+		status        int
+		safe, discord bool
+		want          int
 	}{
-		{429, false, 2}, {400, true, 1}, {503, false, 1}, {503, true, 2}, {0, false, 1}, {0, true, 2}, {302, false, 1},
+		{429, false, false, 1}, {429, false, true, 1}, {429, true, false, 2},
+		{400, true, false, 1}, {503, false, true, 1}, {503, true, false, 2},
+		{0, false, false, 1}, {0, true, false, 2}, {302, false, true, 1},
 	} {
 		calls := 0
 		key := ""
@@ -104,7 +106,7 @@ func TestDelivery(t *testing.T) {
 				t.Fatal("unstable key")
 			}
 			body, err := io.ReadAll(r.Body)
-			if err != nil || !json.Valid(body) || (!tc.safe && !bytes.Contains(body, []byte("allowed_mentions"))) {
+			if err != nil || !json.Valid(body) || (tc.discord && !bytes.Contains(body, []byte("allowed_mentions"))) {
 				t.Fatal("bad payload")
 			}
 			status := tc.status
@@ -116,7 +118,7 @@ func TestDelivery(t *testing.T) {
 			}
 			return &http.Response{StatusCode: status, Body: http.NoBody, Header: http.Header{"Retry-After": {"0"}}}, nil
 		})}
-		h := Webhook{URL: "https://receiver.invalid", Discord: !tc.safe, Idempotent: tc.safe}
+		h := Webhook{URL: "https://receiver.invalid", Discord: tc.discord, Idempotent: tc.safe}
 		h.send(client, []byte("{}"))
 		if calls != tc.want {
 			t.Fatalf("status %d got %d", tc.status, calls)

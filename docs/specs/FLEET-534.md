@@ -14,7 +14,7 @@ activation: disabled
   and queues are in memory. Close drains work but does not replay quiet counts.
   Only supply public operational text and IDs. Redaction is defense in depth.
 - `pkg/notify/webhook.go` delivers asynchronously to an optional HTTPS receiver.
-  No redirect following. A 429 permits retry. Transport failures, 408 and 5xx
+  No redirect following. Transport failures, 408, 429 and 5xx
   require an explicit generic recipient idempotency contract. Discord never
   retries ambiguous delivery. Three attempts maximum with 10s per request,
   jitter and Retry-After within 30s. A send decision records intent only.
