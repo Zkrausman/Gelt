@@ -37,3 +37,20 @@ OK
 
 This note is `docs/specs/diff-guard-test-relocation.md`. No test files
 were relocated in the project.
+
+## Review correction
+
+The review identified that a new Go filename can narrow platform selection.
+The guard now compares implicit OS and architecture constraints using Go
+1.26 filename rules. The name tables were checked against Go 1.26.12
+`internal/syslist` and should be rechecked on toolchain upgrades. A matching
+Linux/amd64 rename passes. Introducing or changing a constraint fails.
+The final `python3 -m unittest scripts/test_diff_guard.py` run reported
+
+```text
+...............
+----------------------------------------------------------------------
+Ran 15 tests in 4.735s
+
+OK
+```

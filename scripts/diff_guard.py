@@ -167,6 +167,24 @@ def test_kind(path):
     return "suite:" + match[1] if match else None
 
 
+# Match Go 1.26 go/build.goodOSArchFile and internal/syslist, including
+# historical targets that "go tool dist list" no longer lists.
+GO_OS = set("aix android darwin dragonfly freebsd hurd illumos ios js linux nacl "
+            "netbsd openbsd plan9 solaris wasip1 windows zos".split())
+GO_ARCH = set("386 amd64 amd64p32 arm armbe arm64 arm64be loong64 mips mipsle "
+              "mips64 mips64le mips64p32 mips64p32le ppc ppc64 ppc64le riscv "
+              "riscv64 s390 s390x sparc sparc64 wasm".split())
+
+
+def go_platform(path):
+    fields = PurePosixPath(path).name.partition(".")[0].split("_")[1:]
+    if fields and fields[-1] == "test":
+        fields.pop()
+    arch = fields.pop() if fields and fields[-1] in GO_ARCH else None
+    system = fields[-1] if fields and fields[-1] in GO_OS else None
+    return system, arch
+
+
 def intact_test_moves(changes):
     # Pair only unique deletions and additions of the very same Git blob.
     # Keep both raw entries so all checks on added content still run.
@@ -187,6 +205,8 @@ def intact_test_moves(changes):
         if any(part.startswith(".") for part in parts):
             continue
         if kind == "go" and any(part.startswith("_") or part in ("vendor", "testdata") for part in parts):
+            continue
+        if kind == "go" and go_platform(path) != go_platform(dest):
             continue
         yield path
 

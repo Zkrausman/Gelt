@@ -76,10 +76,17 @@ class Guard(unittest.TestCase):
         self.verify({"sample.spec.mjs": None, "test/sample.spec.mjs": "it('one', () => {})\n"}, "delete")
 
     def test_invalid_test_destinations(self):
-        for dst in ("test/plain.go", "test/wrong_test.py", "test/_ignored_test.go", "testdata/unit_test.go"):
+        for dst in ("test/plain.go", "test/wrong_test.py", "test/_ignored_test.go", "testdata/unit_test.go",
+                    "test/unit_windows_test.go", "test/unit_arm64_test.go"):
             with self.subTest(dst=dst):
                 self.commit({"unit_test.go": "package demo\n"})
                 self.verify({"unit_test.go": None, dst: "package demo\n"}, "delete")
+
+    def test_matching_go_platform(self):
+        text = "package demo\n"
+        self.commit({"case_linux_amd64_test.go": text})
+        self.verify({"case_linux_amd64_test.go": None, "test/new_linux_amd64_test.go": text})
+        self.verify({"test/new_linux_amd64_test.go": None, "test/new_windows_amd64_test.go": text}, "delete")
 
     def test_ambiguous_relocation(self):
         text = "package demo\n"
