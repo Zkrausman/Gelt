@@ -2,6 +2,7 @@ package backtest
 
 import (
 	"bytes"
+	"encoding/json"
 	"maps"
 	"os"
 	"strings"
@@ -163,4 +164,65 @@ func TestDossierNoTradeStress(t *testing.T) {
 	if d.Status != dossierMissing {
 		t.Fatal(d.Checks)
 	}
+}
+
+// Extend the invented monitor fixture with flat forward returns. These are
+// the rolling summaries emitted by research.monitor.evaluate at days 159/160.
+func TestDossierForwardConfidence(t *testing.T) {
+	m, files := dossierInputs(t)
+	var r map[string]any
+	if err := json.Unmarshal(files["decay"], &r); err != nil {
+		t.Fatal(err)
+	}
+	r["rolling"].(map[string]any)["days"] = 20
+	r["rolling_reference"] = map[string]any{"days": 20, "expectancy": 0, "hit_rate": .5, "slippage_bps": 5, "max_drawdown_days": 19}
+	r["delta"] = map[string]any{"expectancy": 0, "hit_rate": -.5, "slippage_bps": 0, "max_drawdown_days": -19}
+	detector := r["detector"].(map[string]any)
+	row := r["lifecycle_evidence"].([]any)[0].(map[string]any)
+	check := func(days int, bounds string, want string) {
+		t.Helper()
+		m.AsOf = time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC).AddDate(0, 0, days-1)
+		r["bar_ts"], row["bar_ts"] = m.AsOf, m.AsOf
+		r["forward_days"], detector["day"] = days, days
+		r["confidence"].(map[string]any)["forward"] = json.RawMessage(bounds)
+		files["decay"] = fixtureJSON(t, r)
+		root, pin := dossierRoot(t, m, files)
+		got := ReadDossier(root, pin)
+		if want == "FAIL" {
+			if got.Status != "FAIL" {
+				t.Fatal(got.Markdown)
+			}
+		} else if got.Status != "PASS" || !strings.Contains(got.Markdown, want) {
+			t.Fatal(got.Markdown)
+		}
+	}
+	const short = `{"limitation":"INSUFFICIENT_SAMPLES","lower":null,"upper":null}`
+	const flat = `{"limitation":"ZERO_VARIANCE","lower":null,"upper":null}`
+	check(159, short, "INSUFFICIENT_SAMPLES")
+	check(160, flat, "ZERO_VARIANCE")
+	check(160, `{"limitation":null,"lower":-0.001,"upper":0.001}`, "healthy monitor")
+	check(159, flat, "FAIL")
+	check(160, short, "FAIL")
+	check(159, `{"limitation":"INSUFFICIENT_SAMPLES","upper":null}`, "FAIL")
+	check(160, `{"limitation":"ZERO_VARIANCE","lower":null}`, "FAIL")
+	check(160, `{"limitation":"ZERO_VARIANCE","lower":0,"upper":0}`, "FAIL")
+	check(160, `{"limitation":"UNKNOWN","lower":null,"upper":null}`, "FAIL")
+	check(160, `{"lower":0,"upper":1}`, "FAIL")
+	check(160, `{"limitation":null,"lower":null,"upper":null}`, "FAIL")
+	detector["return_z"] = -0.1
+	check(160, flat, "FAIL")
+	detector["return_z"] = 0
+	r["rolling"].(map[string]any)["hit_rate"] = .5
+	r["delta"].(map[string]any)["hit_rate"] = 0
+	check(160, flat, "FAIL")
+	r["rolling"].(map[string]any)["hit_rate"] = 0
+	r["delta"].(map[string]any)["hit_rate"] = -.5
+	detector["triggers"] = []string{"LOSS_CUSUM"}
+	check(160, flat, "FAIL")
+	detector["triggers"] = []string{}
+	row["mode"] = "replay"
+	check(160, flat, "FAIL")
+	row["mode"] = "live-forward"
+	row["strategy_id"] = "unrelated"
+	check(160, flat, "FAIL")
 }

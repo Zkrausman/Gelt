@@ -39,14 +39,11 @@ type monitorReport struct {
 	Confidence        struct {
 		Metric, Method    string
 		Level             float64
-		Backtest, Forward struct {
-			Limitation   *string
-			Lower, Upper *float64
-		}
-		MinDays int `json:"min_days"`
-		Seed    int
-		N       int `json:"n_boot"`
-		Block   int `json:"mean_block_len"`
+		Backtest, Forward monitorBounds
+		MinDays           int `json:"min_days"`
+		Seed              int
+		N                 int `json:"n_boot"`
+		Block             int `json:"mean_block_len"`
 	}
 	Evidence []struct {
 		Strategy string `json:"strategy_id"`
@@ -56,6 +53,23 @@ type monitorReport struct {
 		Realized string    `json:"realized_slippage_bps"`
 		Modeled  string    `json:"modeled_slippage_bps"`
 	} `json:"lifecycle_evidence"`
+}
+
+// Raw fields distinguish omitted keys from the explicit nulls emitted by
+// research.monitor for a limited interval.
+type monitorBounds struct {
+	Limitation, Lower, Upper json.RawMessage
+}
+
+func (b monitorBounds) interval() bool {
+	var lo, hi *float64
+	return string(b.Limitation) == "null" && json.Unmarshal(b.Lower, &lo) == nil && json.Unmarshal(b.Upper, &hi) == nil &&
+		lo != nil && hi != nil && *lo <= *hi
+}
+
+func (b monitorBounds) limited(reason string) bool {
+	var code string
+	return string(b.Lower) == "null" && string(b.Upper) == "null" && json.Unmarshal(b.Limitation, &code) == nil && code == reason
 }
 
 type monitorSummary struct {
@@ -93,8 +107,9 @@ func (d *Dossier) decay(raw []byte, m dossierManifest, end time.Time) {
 		return
 	}
 	reason := fmt.Sprintf("healthy monitor over %d forward days, no recorded alert", r.Days)
-	if r.Days < 160 {
-		reason += ", insufficient samples for forward confidence interval"
+	var limitation string
+	if json.Unmarshal(r.Confidence.Forward.Limitation, &limitation) == nil && limitation != "" {
+		reason += ", forward confidence interval unavailable (" + limitation + ")"
 	}
 	d.add("decay", dossierPass, reason)
 }
@@ -134,15 +149,14 @@ func (r monitorReport) healthy() bool {
 	}
 	c := r.Confidence
 	if c.Metric != "daily_expectancy" || c.Method != "stationary_bootstrap_percentile" || c.Level != .95 ||
-		c.MinDays != 160 || c.N != 2000 || c.Seed != 562 || c.Block != 10 || c.Backtest.Limitation != nil ||
-		c.Backtest.Lower == nil || c.Backtest.Upper == nil || *c.Backtest.Lower > *c.Backtest.Upper {
+		c.MinDays != 160 || c.N != 2000 || c.Seed != 562 || c.Block != 10 || !c.Backtest.interval() {
 		return false
 	}
 	if r.Days < 160 {
-		if c.Forward.Limitation == nil || *c.Forward.Limitation != "INSUFFICIENT_SAMPLES" || c.Forward.Lower != nil || c.Forward.Upper != nil {
+		if !c.Forward.limited("INSUFFICIENT_SAMPLES") {
 			return false
 		}
-	} else if c.Forward.Limitation != nil || c.Forward.Lower == nil || c.Forward.Upper == nil || *c.Forward.Lower > *c.Forward.Upper {
+	} else if !c.Forward.interval() && !c.Forward.limited("ZERO_VARIANCE") {
 		return false
 	}
 	a := r.Detector
@@ -150,6 +164,17 @@ func (r monitorReport) healthy() bool {
 		r.First == nil || len(r.First) > 0 || a.Z == nil || a.Loss == nil || a.Up == nil || a.Down == nil ||
 		a.Realized == nil || a.Drift == nil || a.Threshold == nil {
 		return false
+	}
+	if c.Forward.limited("ZERO_VARIANCE") {
+		// A constant series has a uniform sign and no partial drawdown.
+		// fmean can shift the repeated value by one ULP before standardization.
+		mean := *w.Expectancy
+		lo := (math.Nextafter(mean, math.Inf(-1)) - *b.Expectancy) / r.Sigma
+		hi := (math.Nextafter(mean, math.Inf(1)) - *b.Expectancy) / r.Sigma
+		if *a.Z < lo || *a.Z > hi || (*w.Hit != 0 && *w.Hit != 1) || (*w.Hit == 1) != (mean > 0) ||
+			(mean < 0 && *w.Drawdown != w.Days) || (mean >= 0 && *w.Drawdown != 0) {
+			return false
+		}
 	}
 	// The last day belongs to the rolling window. Compare in z space
 	// to avoid reconstructing a near-zero return with cancellation.

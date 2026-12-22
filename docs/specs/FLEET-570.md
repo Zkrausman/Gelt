@@ -74,9 +74,10 @@ invented data presented as genuine.
   Backtest history ends on the final scored UTC day. Require at least 160
   backtest days and five subsequent forward days, consistent summary and
   detector readings, native thresholds, HEALTHY and no previous alert.
-  Under 160 forward days the report explicitly flags insufficient samples
-  for a forward confidence interval. Monitor v1 carries no original daily
-  series or plan/tape digest. The trusted manifest binds the report to
+  Unavailable forward intervals require explicit null bounds. The dossier
+  reports the monitor's reason, `INSUFFICIENT_SAMPLES` before 160 days
+  or `ZERO_VARIANCE` for a constant series from day 160 onward. Monitor
+  v1 carries no original daily series or plan/tape digest. The trusted manifest binds the report to
   this dossier. The reader checks internal consistency and cannot reproduce
   the monitor path or independently verify observations.
 
@@ -100,7 +101,7 @@ has been qualified by this test.
 - qualification · PASS · pinned receipt reproduced, all folds within limits
 - replay · PASS · pinned receipt reproduced, all folds within limits
 - stress · PASS · pinned receipt reproduced, all folds within limits
-- decay · PASS · healthy monitor over 5 forward days, no recorded alert, insufficient samples for forward confidence interval
+- decay · PASS · healthy monitor over 5 forward days, no recorded alert, forward confidence interval unavailable (INSUFFICIENT_SAMPLES)
 
 Fold 1 · 2026-01-02T01:00:00Z to 2026-01-02T03:00:00Z · 2 bars · 0.10000000 USD net
 ```
