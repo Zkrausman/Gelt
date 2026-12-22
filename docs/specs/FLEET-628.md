@@ -24,10 +24,18 @@ activation: false
 ## Compatibility
 
 SQLite would coerce numeric strings back into binary floats in an existing
-`REAL` column. The store detects that schema on open and binds canonical
-UTF-8 bytes (SQLite BLOB) for new writes there. This leaves historical
-rows, IDs and schema untouched. Both representations scan into strings.
-Previously rounded data cannot recover lost precision.
+`REAL` column. On open, the store transactionally copies the original schema's
+rows into a replacement with three `TEXT NOT NULL` columns. It scans legacy
+amounts as round-trip strings and canonicalizes them with `money.Parse`.
+It preserves IDs, timestamps, labels and the autoincrement high-water mark.
+Previously rounded data cannot recover lost precision. Invalid values,
+custom legacy schemas or dependent indexes, triggers or foreign keys block
+the conversion and roll back the transaction.
+
+The first review found that binding bytes to legacy columns produced BLOBs
+that failed an equality query for `0.25`. The regression now requires TEXT
+and checks the same query against historical and newly written rows.
+Another test checks rollback, custom index protection and retry.
 
 The legacy portfolio query still uses SQLite `SUM(realized_pnl)` and a
 floating-point weight. Its mixed-row regression covers finite decimal PnL.
