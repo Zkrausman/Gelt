@@ -31,3 +31,9 @@ Both runs showed 18 existing islands and `new=[]`. No checker edits.
 exercise per-turn identity, identical retry bytes, attempt limits, both
 Retry-After forms, cancellation, redirects and ambiguous failures. The
 multi-turn fixture uses an unknown tool name. No external receiver was used.
+
+For retry-enabled 429/503 failures, the client reads at most 512 bytes
+before closing the response. Structured warnings include class, status,
+attempt, action and a fixed excerpt label. No upstream text is emitted.
+The synthetic 429/503/429 sequence verified two retry records, exhaustion,
+bounded reads, one close per body and redaction of request and response data.

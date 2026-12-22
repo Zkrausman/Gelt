@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"os"
@@ -74,6 +75,23 @@ type bodyError struct{ cause error }
 func (bodyError) Error() string   { return "response body failure" }
 func (e bodyError) Unwrap() error { return e.cause }
 
+const errorExcerptLimit = 512
+
+// Only emit fixed labels. Even structured upstream messages may echo secrets.
+func errorExcerpt(body io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(body, errorExcerptLimit))
+	switch {
+	case err != nil:
+		return "unreadable", err
+	case len(data) == 0:
+		return "empty", nil
+	case len(data) == errorExcerptLimit:
+		return "redacted_at_limit", nil
+	default:
+		return "redacted", nil
+	}
+}
+
 // postTurn owns one immutable payload and key. Only the caller processes tools.
 func (c *client) postTurn(parent context.Context, data []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, turnTimeout)
@@ -114,21 +132,37 @@ func (c *client) postTurn(parent context.Context, data []byte) ([]byte, error) {
 			return body, nil
 		}
 		statusErr := fmt.Errorf("agent HTTP %d on attempt %d", resp.StatusCode, attempt+1)
-		if err := resp.Body.Close(); err != nil {
+		if !c.deduplicates || (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
+			if err := resp.Body.Close(); err != nil {
+				return nil, fmt.Errorf("%w: %w", statusErr, bodyError{err})
+			}
+			return nil, statusErr
+		}
+		class := "rate_limited"
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			class = "unavailable"
+		}
+		excerpt, readErr := errorExcerpt(resp.Body)
+		closeErr := resp.Body.Close()
+		logFailure := func(action string) {
+			slog.WarnContext(ctx, "agent POST failed", "class", class, "status", resp.StatusCode, "attempt", attempt+1, "action", action, "excerpt", excerpt)
+		}
+		if ctx.Err() != nil {
+			logFailure("cancelled")
+			return nil, ctx.Err()
+		}
+		if err := errors.Join(readErr, closeErr); err != nil {
+			logFailure("exhausted")
 			return nil, fmt.Errorf("%w: %w", statusErr, bodyError{err})
 		}
-		if !c.deduplicates || attempt == 2 || (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
-			return nil, statusErr
-		}
 		retryAfter := resp.Header.Get("Retry-After")
-		if len(resp.Header.Values("Retry-After")) > 1 {
-			return nil, statusErr
-		}
 		delay := backoff(attempt, retryAfter, time.Now())
 		deadline, _ := ctx.Deadline()
-		if delay >= time.Until(deadline) {
+		if attempt == 2 || len(resp.Header.Values("Retry-After")) > 1 || delay >= time.Until(deadline) {
+			logFailure("exhausted")
 			return nil, statusErr
 		}
+		logFailure("retry")
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()

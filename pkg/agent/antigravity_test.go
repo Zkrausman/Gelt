@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -244,5 +245,64 @@ func TestAgentDoesNotReplayAmbiguousTransportOrRedirect(t *testing.T) {
 	})
 	if _, err := c.Dispatch(t.Context(), InteractionPayload{}); err == nil || strings.Contains(err.Error(), "secret") || calls.Load() != 2 {
 		t.Fatalf("transport calls=%d err=%v", calls.Load(), err)
+	}
+}
+
+type trackedErrorBody struct {
+	*strings.Reader
+	closed int
+}
+
+func (b *trackedErrorBody) Close() error { b.closed++; return nil }
+
+func TestAgentRetryLogsRedactAndBoundBodies(t *testing.T) {
+	var logs strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(previous)
+
+	c := newClient(Config{Endpoint: "http://synthetic.test/?url-secret", APIKey: t.Name()}, true)
+	var bodies []*trackedErrorBody
+	var key string
+	statuses := []int{429, 503, 429}
+	c.httpClient.Transport = responseTransportFunc(func(r *http.Request) (*http.Response, error) {
+		key = r.Header.Get("Idempotency-Key")
+		w := httptest.NewRecorder()
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(statuses[len(bodies)])
+		resp := w.Result()
+		text := `{"error":"arbitrary-value","detail":"` + r.Header.Get("Authorization") + key + strings.Repeat("x", 1024) + `"}`
+		body := &trackedErrorBody{Reader: strings.NewReader(text)}
+		bodies = append(bodies, body)
+		resp.Body = body
+		return resp, nil
+	})
+	_, err := c.Dispatch(t.Context(), InteractionPayload{Prompt: "prompt-secret"})
+	if err == nil || len(bodies) != 3 || key == "" {
+		t.Fatal("expected three attempts and exhaustion")
+	}
+	for _, secret := range []string{"arbitrary-value", "url-secret", t.Name(), "prompt-secret", "Bearer", key} {
+		if strings.Contains(logs.String(), secret) || strings.Contains(err.Error(), secret) {
+			t.Fatal("sensitive data in failure output")
+		}
+	}
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("got %d log records", len(lines))
+	}
+	for i, body := range bodies {
+		if body.closed != 1 || body.Size()-int64(body.Len()) != errorExcerptLimit {
+			t.Fatalf("attempt %d body limit or close count", i+1)
+		}
+		var row struct {
+			Class, Action, Excerpt string
+			Status, Attempt        int
+		}
+		if err := json.Unmarshal([]byte(lines[i]), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Status != statuses[i] || row.Attempt != i+1 || row.Class != []string{"rate_limited", "unavailable", "rate_limited"}[i] || row.Action != []string{"retry", "retry", "exhausted"}[i] || row.Excerpt != "redacted_at_limit" {
+			t.Fatalf("unexpected log fields on attempt %d", i+1)
+		}
 	}
 }
