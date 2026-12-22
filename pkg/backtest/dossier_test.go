@@ -128,6 +128,7 @@ func TestDossierRepinnedMismatches(t *testing.T) {
 		{"decay", "2026-01-07", "2026-01-08"},
 		{"decay", "2026-01-02", "2026-01-01"},
 		{"decay", `"forward_days": 5`, `"forward_days": 4`},
+		{"decay", `"return_z": 0.0`, `"return_z": 1.0`},
 		{"decay", `"slow_loss": 0.0`, `"slow_loss": 12`},
 		{"decay", `"fast_up": 0.0`, `"fast_up": null`},
 		{"decay", `"modeled_slippage_bps": "5.0"`, `"modeled_slippage_bps": "9.0"`},

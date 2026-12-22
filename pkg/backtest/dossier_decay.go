@@ -151,6 +151,13 @@ func (r monitorReport) healthy() bool {
 		a.Realized == nil || a.Drift == nil || a.Threshold == nil {
 		return false
 	}
+	// The last day belongs to the rolling window. Compare in z space
+	// to avoid reconstructing a near-zero return with cancellation.
+	// A tie cannot establish the strictly positive return an all-hit window requires.
+	zeroZ := -*b.Expectancy / r.Sigma
+	if (*w.Hit == 0 && *a.Z > zeroZ) || (*w.Hit == 1 && *a.Z <= zeroZ) {
+		return false
+	}
 	e := r.Evidence[0]
 	if !json.Valid([]byte(e.Realized)) || !json.Valid([]byte(e.Modeled)) {
 		return false
