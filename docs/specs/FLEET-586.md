@@ -18,24 +18,25 @@ status: draft
   a floating-point infinity sentinel.
 - `internal/books/books_linux.go` keeps feature window validation and
   compares exact close returns against the compiled decimal thresholds.
+  Decision closes use exact decimals. Their JSON preserves zero omission
+  and the former exponent cutoffs for byte-checked journal snapshots.
+- `internal/books/lifecycle_linux.go` checks freshness using positive closes.
+  `metrics_linux.go` matches fills against the exact close.
+  `metrics_linux_test.go` checks the strict 2% boundary, late samples,
+  canonical snapshot bytes and slippage just above 50 basis points.
 - `pkg/shadow/shadow_test.go`, `ensemble_test.go` and `paper_runner_test.go`
   cover exact arithmetic, journal reload, numeric JSON and breaker limits.
 
 ## Evidence
 
 At `c8583cdc84bfeec91af37c80bb92e2632d1ea461`, the architecture checker
-reported 13 M1 findings. The partial change leaves one at `Decision.Close`.
-The graph retains 35/47 reachable packages and 12 existing islands with
-none added. No checker or diff guard changes.
-
-The remaining conversion requires caller changes outside the assigned files.
-`internal/books/metrics_linux.go` passes the close to `strconv.FormatFloat`,
-`lifecycle_linux.go` compares it to a numeric literal, and
-`metrics_linux_test.go` initializes it with an integer literal. All three
-need decimal-compatible operations before the field can change.
+reported 13 M1 findings. The patched tree reports **0**. The graph retains
+35/47 reachable packages and 12 existing islands with none added. No
+checker or diff guard changes.
 
 `go test -exec 'env -u GOTMPDIR' -p 2 -count=1` passed for
-`./pkg/shadow/...` (6.208s), `./test/shadow_e2e/...` (0.522s) and
-`./internal/books/...` (0.007s). The compiler used disk storage while
+`./pkg/shadow/...` (6.185s), `./test/shadow_e2e/...` (0.484s) and
+`./internal/books/...` (0.009s). The compiler used disk storage while
 temporary fixtures used `/tmp`. `go test -v -count=1 ./test/archcheck/...`
-passed (0.526s) with M2 unchanged at 63 and W unchanged at 1.
+passed (0.488s). M2 fell from 63 to 61 as slippage now takes the exact
+close directly. W stayed at 1.

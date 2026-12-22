@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"gelt/internal/brk150"
@@ -62,8 +63,39 @@ type Decision struct {
 	Slot, At                                               time.Time
 	VirtualSide                                            string
 	VirtualQty                                             int64
-	Close                                                  float64 `json:",omitempty"`
+	Close                                                  money.Decimal `json:",omitzero"`
 }
+
+// Journal.update verifies the checksum and canonical bytes on every read.
+// Preserve the old numeric close, including omission of zero and the JSON
+// exponent cutoffs, without converting the decimal through binary floating point.
+func (d Decision) MarshalJSON() ([]byte, error) {
+	type fields Decision
+	var closeNumber json.Number
+	if !d.Close.IsZero() {
+		text := d.Close.String()
+		if !d.Close.Valid() || d.Close.Sign() < 0 || strings.Contains(text, "/") {
+			return nil, ErrHold
+		}
+		whole, fraction, _ := strings.Cut(text, ".")
+		digits := whole + fraction
+		significant := strings.TrimLeft(digits, "0")
+		exponent := len(whole) - 1 - (len(digits) - len(significant))
+		if exponent < -6 || exponent >= 21 {
+			mantissa := strings.TrimRight(significant, "0")
+			if len(mantissa) > 1 {
+				mantissa = mantissa[:1] + "." + mantissa[1:]
+			}
+			text = fmt.Sprintf("%se%+d", mantissa, exponent)
+		}
+		closeNumber = json.Number(text)
+	}
+	return json.Marshal(struct {
+		*fields
+		Close json.Number `json:",omitempty"`
+	}{(*fields)(&d), closeNumber})
+}
+
 type State struct {
 	Account           string
 	Windows           []Window
@@ -298,7 +330,7 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			}
 			sig := signal(b.Approval, x.Feed, slot, at)
 			side, qty := b.Virtual.target(sig, 1)
-			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty, 0}
+			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty, money.Decimal{}}
 			if a != nil && a.Stage == Shadow {
 				if a.AwaitingVirtual || sig == "GAP" {
 					a.Shadow.Incomplete = true
@@ -307,8 +339,8 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			}
 			if a != nil && sig != "GAP" && len(x.Feed.Bars) > 0 {
 				last := x.Feed.Bars[len(x.Feed.Bars)-1]
-				if last.End.Equal(slot) && last.Close > 0 {
-					d.Close = last.Close
+				if last.End.Equal(slot) {
+					d.Close, _ = barClose(last)
 				}
 			}
 			s.Decisions = append(s.Decisions, d)
@@ -319,7 +351,7 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			if side == "" {
 				continue
 			}
-			if a != nil && (!a.admit(at, side) || d.Close <= 0) {
+			if a != nil && (!a.admit(at, side) || d.Close.Sign() <= 0) {
 				blocked = true
 				continue
 			}

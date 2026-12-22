@@ -112,7 +112,7 @@ func (j Journal) Lifecycle(asOf time.Time) (LifecycleView, error) {
 			}
 			switch d.Signal {
 			case "LONG", "CASH", "HOLD":
-				if d.Close > 0 {
+				if d.Close.Sign() > 0 {
 					row.Sample = &d.Slot
 					row.Freshness = "historical"
 					continue
