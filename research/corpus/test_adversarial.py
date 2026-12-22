@@ -1,12 +1,21 @@
 """Synthetic corpus identities, trace records and offline pagination."""
 import json
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from research import corpus
 from research.corpus import sweep
+
+
+def setUpModule():
+    # Also enforce offline operation when run outside the isolated test runner.
+    for name in ("socket", "create_connection", "getaddrinfo"):
+        guard = patch.object(socket, name, side_effect=AssertionError("offline tests only"))
+        guard.start()
+        unittest.addModuleCleanup(guard.stop)
 
 
 class CorpusEdges(unittest.TestCase):

@@ -2,6 +2,7 @@
 import json
 import math
 from pathlib import Path
+import socket
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,14 @@ from unittest.mock import patch
 
 with patch.object(sys, "path", sys.path.copy()):
     from research import evals
+
+
+def setUpModule():
+    # Also enforce offline operation when run outside the isolated test runner.
+    for name in ("socket", "create_connection", "getaddrinfo"):
+        guard = patch.object(socket, name, side_effect=AssertionError("offline tests only"))
+        guard.start()
+        unittest.addModuleCleanup(guard.stop)
 
 
 def refusal(name):

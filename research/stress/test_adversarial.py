@@ -1,11 +1,21 @@
 """Boundary checks on synthetic stress rows and their lake interface."""
 from decimal import Decimal
 from pathlib import Path
+import socket
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from research import stress
 from research.datalake import lake
+
+
+def setUpModule():
+    # Also enforce offline operation when run outside the isolated test runner.
+    for name in ("socket", "create_connection", "getaddrinfo"):
+        guard = patch.object(socket, name, side_effect=AssertionError("offline tests only"))
+        guard.start()
+        unittest.addModuleCleanup(guard.stop)
 
 
 class StressEdges(unittest.TestCase):
