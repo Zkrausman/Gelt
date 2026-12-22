@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net/http"
 	"os"
@@ -86,10 +87,10 @@ func TestResearchHandoff(t *testing.T) {
 	}
 }
 
-// Score a separate invented 90-day hourly holdout with the same compiled
+// Score a separate invented 160-day hourly holdout with the same compiled
 // candidate. Average round-trip returns after 10 bp slip and twice the 25 bp fee.
 func syntheticHistory(t *testing.T, rule rules.V5, end time.Time) (int, int, money.Decimal) {
-	const n = 90*24 + 2
+	const n = 160*24 + 2
 	bars := make([]rules.HourV5, n)
 	for i := range bars {
 		at := end.Add(time.Duration(i-n) * time.Hour)
@@ -120,7 +121,7 @@ func syntheticHistory(t *testing.T, rule rules.V5, end time.Time) (int, int, mon
 		closed++
 		entry = nil
 	}
-	require(t, entry == nil && closed == 12 && len(steps) == 90*24, closed, len(steps))
+	require(t, entry == nil && closed == 12 && len(steps) == 160*24, closed, len(steps))
 	total.Mul(&total, big.NewRat(10000, int64(closed)))
 	require(t, total.Num().IsInt64() && total.Denom().IsInt64(), total.String())
 	return len(steps) / 24, closed, money.Int(total.Num().Int64()).Quo(money.Int(total.Denom().Int64()))
@@ -140,7 +141,7 @@ func syntheticLoop(t *testing.T) []byte {
 	check(t, os.Mkdir(rulesDir, 0700))
 	check(t, os.WriteFile(filepath.Join(rulesDir, "synthetic.json"), manifest, 0600))
 	const burn = 7 * 24
-	bars := make([]shadowfleet.Bar, burn+3)
+	bars := make([]shadowfleet.Bar, burn+1+2*24)
 	for i := range bars {
 		price := "100.1"
 		if i < 16 && i%2 == 0 {
@@ -162,11 +163,13 @@ func syntheticLoop(t *testing.T) []byte {
 	pin := handoffPin(tapeBytes(t, bars))
 	state := filepath.Join(dir, "history")
 	var trace bytes.Buffer
+	var journal bytes.Buffer
 	sides := 0
 	qty := money.Int(0)
 	floor := money.MustParse("0.000207247")
 	states, err := spine.Walk(t.Context(), filepath.Join(dir, "stream"), pin, bars, func(ss []shadowfleet.State, lines [][]byte) error {
 		s := ss[0]
+		journal.Write(lines[0])
 		trace.Write(lines[0])
 		if s.Bars == 17 {
 			require(t, bytes.Equal(prefix, trace.Bytes()), "wiring diverged")
@@ -184,7 +187,7 @@ func syntheticLoop(t *testing.T) []byte {
 			require(t, ok && f.Qty.Sign() > 0 && f.SlippageUSD.Cmp(new(big.Rat).Mul(f.Qty, open.Quo(open, big.NewRat(2000, 1)))) == 0, "expected five bp fill cost")
 			sides++
 		}
-		if s.Bars < burn-1 {
+		if s.Bars < burn-1 || (s.Bars > burn+3 && (s.Bars-burn-1)%24 != 0) {
 			return nil
 		}
 		require(t, s.Config == handoffPin(manifest) && sides == 15 && s.Legs[0].Qty.Sign() > 0, s.Bars, sides)
@@ -196,13 +199,21 @@ func syntheticLoop(t *testing.T) []byte {
 			slip = 16
 		}
 		evidence := map[string]any{"strategy_id": s.ID, "mode": s.Mode, "rule_digest": s.Config, "bar_ts": s.Last, "oos_days": days, "closed_trades": closed, "net_expectancy_bps_2x": expectancy, "max_pairwise_corr": 0, "shadow_forward_days": s.Bars / 24, "shadow_trades": sides, "realized_slippage_bps": slip, "modeled_slippage_bps": 5}
+		at := s.Last.Add(time.Hour)
+		if s.Bars > burn && (s.Bars-burn-1)%24 == 0 {
+			for _, shock := range []string{"ALPHA_DECAY", "FAST_BREAK"} {
+				trace.Write(returnShock(t, dir, shock, (s.Bars-burn-1)/24, policy, fleet, evidence, s, at))
+			}
+		}
+		if s.Bars > burn+3 {
+			return nil
+		}
 		raw := handoffJSON(t, []any{evidence})
 		positions := handoffJSON(t, map[string]any{"inventory": map[string]any{"BTC": floor.Add(qty)}, "sleeves": map[string]any{s.ID: map[string]any{"rule_digest": s.Config, "units": map[string]any{"BTC": qty}}}})
 		prior := state
 		if s.Bars == burn-1 {
 			prior = ""
 		}
-		at := s.Last.Add(time.Hour)
 		plan, err := router.Simulate(prior, policy, fleet, raw, at, positions)
 		check(t, err)
 		a := plan.Sleeves[s.ID]
@@ -255,6 +266,9 @@ func syntheticLoop(t *testing.T) []byte {
 	})
 	check(t, err)
 	require(t, states[0].Bars == len(bars) && states[0].Last.Equal(bars[len(bars)-1].T) && states[0].Legs[0].Qty.Sign() > 0, states)
+	stored, err := os.ReadFile(filepath.Join(dir, "stream", "synthetic.jsonl")) // #nosec G304 -- temporary fixture
+	check(t, err)
+	require(t, bytes.Equal(journal.Bytes(), stored) && bytes.Count(stored, []byte("\n")) == len(bars), "dropped or changed shadow observations")
 	receipts, err := os.ReadFile(filepath.Join(state, "receipts.jsonl")) // #nosec G304 -- temporary fixture
 	check(t, err)
 	rows := bytes.Split(bytes.TrimSpace(receipts), []byte("\n"))
@@ -267,4 +281,68 @@ func syntheticLoop(t *testing.T) []byte {
 	}
 	trace.Write(receipts)
 	return trace.Bytes()
+}
+
+// Fork the committed promotion before any shock. These deliberately injected
+// stress paths are never inputs to qualification. Decay accepts UTC daily
+// observations only, while the shadow book keeps processing every hour.
+func returnShock(t *testing.T, dir, reason string, day int, policy, fleet []byte, observed map[string]any, s shadowfleet.State, at time.Time) []byte {
+	t.Helper()
+	branch := filepath.Join(dir, reason)
+	if day == 0 {
+		check(t, os.Mkdir(branch, 0700))
+		root, err := os.OpenRoot(branch)
+		check(t, err)
+		for _, name := range []string{"binding.json", "receipts.jsonl"} {
+			raw, err := os.ReadFile(filepath.Join(dir, "history", name)) // #nosec G304 -- test-only checkpoint
+			check(t, err)
+			check(t, root.WriteFile(name, raw, 0600))
+		}
+		check(t, root.Close())
+	}
+	// At eight observations slow loss reaches 14 or fast upside reaches
+	// 11.2. Neither crosses its threshold at the preceding observation.
+	shock, recovery := "-0.021", "0.04"
+	if reason == "FAST_BREAK" {
+		shock, recovery = "0.029", "0"
+	}
+	var path []any
+	for i := 0; i < 8+day; i++ {
+		value := shock
+		if i >= 8 {
+			value = recovery
+		}
+		path = append(path, map[string]any{"bar_ts": s.TradeFrom.AddDate(0, 0, i), "return": value, "slippage_bps": 5})
+	}
+	e := maps.Clone(observed)
+	e["realized_slippage_bps"] = 5
+	e["decay"] = map[string]any{"backtest_days": e["oos_days"], "backtest_end": s.TradeFrom.AddDate(0, 0, -1), "backtest_mean": "0", "backtest_sigma": "0.01", "forward": path}
+	raw := handoffJSON(t, []any{e})
+	qty := money.Int(0)
+	if day == 0 {
+		var err error
+		qty, err = money.Parse(s.Legs[0].Qty.FloatString(9))
+		check(t, err)
+	}
+	floor := money.MustParse("0.000207247")
+	positions := handoffJSON(t, map[string]any{"inventory": map[string]any{"BTC": floor.Add(qty)}, "sleeves": map[string]any{s.ID: map[string]any{"rule_digest": s.Config, "units": map[string]any{"BTC": qty}}}})
+	plan, err := router.Simulate(branch, policy, fleet, raw, at, positions)
+	check(t, err)
+	a := plan.Sleeves[s.ID]
+	require(t, plan.Locked && plan.Inventory["BTC"] == floor && a.Halt && a.Route == router.ShadowOnly && a.Weight.IsZero(), plan)
+	if day == 0 {
+		require(t, a.Action == "DEMOTE" && a.Reason == reason && a.Flattened["BTC"] == qty && qty.Sign() > 0 && len(a.Positions) == 0, plan)
+	} else {
+		require(t, a.Action == "HOLD" && len(a.Flattened) == 0, a)
+	}
+	n, err := lifecycle.Run(branch, policy, fleet, raw, at)
+	check(t, err)
+	require(t, n == 1, n)
+	data, err := os.ReadFile(filepath.Join(branch, "snapshot.json")) // #nosec G304 -- private simulation
+	check(t, err)
+	var snap lifecycle.Snapshot
+	check(t, json.Unmarshal(data, &snap))
+	r := snap.Recent[len(snap.Recent)-1]
+	require(t, snap.Locked && r.Reason == []string{reason, "COOLDOWN", "COOLDOWN_COMPLETE"}[day] && r.To == []string{"demoted", "demoted", "shadow_active"}[day], r)
+	return handoffJSON(t, []any{plan, r})
 }
