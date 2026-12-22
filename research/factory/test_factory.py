@@ -1,0 +1,351 @@
+"""Invented inputs only. Even the CLI runs in-process with sockets disabled."""
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from io import StringIO
+import json
+from pathlib import Path
+import socket
+import sqlite3
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from research.factory import __main__ as cli, generator as gen, projection as proj, screener as sc
+from research.factory.ledger import decode, digest, encode, experiment, identity
+from research.intake.v5_1 import UNIVERSE
+from research.factory.projection import DAY
+
+
+def stamp(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def prices(n, step=DAY, shift=0):
+    for i in range(n):
+        phase = (i+shift) % 32
+        c = 1000 + 10*min(phase, 32-phase) - 50*(phase == 17)
+        yield dict(ts=1577836800+i*step, o=str(c-3+i % 7), h=str(c+4), l=str(c-4), c=str(c))
+
+
+def v5():
+    signals = [dict(kind=k, n=n, m=m) for k, n, m in
+               (("sma_cross", 3, 8), ("ema_cross", 4, 10), ("donchian_channel", 5, 3),
+                ("atr_breakout", 5, 2500), ("rsi14", 30, 70))]
+    return dict(schema=gen.V5, venue="alpaca", symbol="BTC/USD", timeframe="1h",
+                position="LONG", cash="zero", min_hold_hours=3, cooldown_hours=6,
+                session_utc_start=0, session_utc_end=0, atr_period=14, atr_trail_mult_bps=25000,
+                signals=signals)
+
+
+def publish(root, meta):
+    pin = identity(meta)
+    (root / "manifest.json").write_bytes(encode(dict(manifest=meta, sha256=pin)))
+    return pin
+
+
+def fixture(root, venue="coinbase", shift=0, days=200):
+    root.mkdir()
+    start = 1577836800
+    meta = dict(schema="gelt.train-val.v1", venue=venue, timeframe="1d", start=start,
+                validation=start+days*3//5*DAY, end=start+days*4//5*DAY,
+                holdout_end=start+days*DAY, source_objects={}, trainval={})
+    parent = dict(schema_version=1, series={}, synthetic=True)
+    for j, symbol in enumerate(UNIVERSE):
+        raw = encode(list(prices(days*4//5, shift=j+shift)))
+        pin = digest(raw)
+        (root / (pin + ".json")).write_bytes(raw)
+        meta["trainval"][symbol] = pin
+        key = identity([venue, symbol, "invented parent", days])
+        meta["source_objects"][symbol] = key
+        parent["series"][symbol+":1Day"] = dict(
+            symbol=symbol, timeframe="1Day", sha256=key, start=stamp(start), end=stamp(start+days*DAY),
+            feed="synthetic", source="fixture:" + venue)
+    (root / "parent.json").write_bytes(encode(parent))
+    meta["source_sha256"] = identity(parent)
+    return meta
+
+
+class Factory(unittest.TestCase):
+    def setUp(self):
+        for name in ("socket", "create_connection", "getaddrinfo"):
+            self.enterContext(patch.object(socket, name, side_effect=AssertionError("network forbidden")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.lake = self.root / "input"
+        self.ledger = self.root / "ledger.jsonl"
+        self.inbox = self.root / "never-created"
+        self.proposals = self.root / "hypotheses.jsonl"
+        self.batch = list(gen.grammar())
+
+    def invoke(self, pin, *extra, code=0):
+        self.proposals.write_bytes(b"".join(map(encode, self.batch)))
+        argv = ["run", "--lake", self.lake, "--ledger", self.ledger, "--proposals", self.proposals,
+                "--manifest-sha256", pin, "--out-manifests", self.inbox, *extra]
+        buf = StringIO()
+        with redirect_stdout(buf):
+            got = cli.main(list(map(str, argv)))
+        self.assertEqual(got, code, buf.getvalue())
+        result = json.loads(buf.getvalue())
+        self.assertEqual(result["status"], "NOT_QUALIFIED")
+        self.assertEqual(result["emitted"], 0)
+        self.assertFalse(self.inbox.exists())
+        return result
+
+    def test_preregistration_and_airlock(self):
+        meta = fixture(self.lake)
+        pin = publish(self.lake, meta)
+        allowed = {p.name for p in self.lake.iterdir()}
+        sealed = self.lake / "holdout.json"
+        sealed.write_text("unreadable to the screen")
+        real = proj.read
+
+        def guarded(path, limit):
+            self.assertIn(path.name, allowed)
+            if path.stem in meta["trainval"].values():
+                rows = self.ledger.read_bytes().splitlines()
+                self.assertEqual(len(rows), 1)
+                reg = decode(rows[0])["data"]
+                self.assertEqual(len(reg["candidates"]), 3)
+                self.assertEqual(reg["holdout"], identity(reg["sealed"]))
+            return real(path, limit)
+
+        with patch.object(proj, "read", guarded):
+            result = self.invoke(pin)
+        self.assertEqual(result["source"], "SYNTHETIC")
+        self.assertEqual(result["roster"], "ACTIVE_ROSTER_UNPROVED")
+        for row in result["candidates"]:
+            self.assertEqual(row["days"], 40)
+            self.assertIn("roster", row["failed_or_unproved"])
+            self.assertIn("venue_concordance", row["failed_or_unproved"])
+            self.assertIsNone(row["dsr"])
+        before = self.ledger.read_bytes()
+        first, last = map(json.loads, before.splitlines())
+        self.assertEqual(last["registration"], first["sha256"])
+        self.assertEqual(last["previous"], first["sha256"])
+        self.assertEqual(last["data"], result)
+        self.inbox = self.root / "different"
+        self.batch[0]["packet"]["window"] += 1
+        self.assertIn("reserved", self.invoke(pin, code=2)["reason"])
+        self.assertEqual(self.ledger.read_bytes(), before)
+        self.ledger.write_bytes(before.replace(b"REGISTER", b"REGISTEr"))
+        self.assertIn("chain", self.invoke(pin, code=2)["reason"])
+
+    def test_mixed_catalog_refused_before_object_access(self):
+        self.lake.mkdir()
+        pin = publish(self.lake, dict(schema_version=1, series={"BTC/USD:1Day": {}}))
+        with patch.object(cli, "load", side_effect=AssertionError("read mixed bars")):
+            self.assertEqual(self.invoke(pin, code=2)["reason"], "PREPARTITIONED_TRAIN_VAL_REQUIRED")
+            self.assertIn("pin", self.invoke("0"*64, code=2)["reason"])
+        self.assertFalse(self.ledger.exists())
+
+    def test_projection_integrity_and_cutoff(self):
+        meta = fixture(self.lake)
+        wrong = dict(meta, end=meta["end"]+DAY)
+        self.assertIn("split", self.invoke(publish(self.lake, wrong), code=2)["reason"])
+        pin = publish(self.lake, meta)
+        path = self.lake / (meta["trainval"]["BTC/USD"]+".json")
+        path.write_bytes(path.read_bytes()+b" ")
+        result = self.invoke(pin, code=2)
+        self.assertEqual(result["screening"], "NOT_SCORED")
+        self.assertIn("object pin", result["reason"])
+        self.assertEqual(len(self.ledger.read_bytes().splitlines()), 2)
+
+    def test_missing_and_corpus(self):
+        db = self.root / "corpus.db"
+        conn = sqlite3.connect(db)
+        conn.executescript("""PRAGMA user_version=1;
+            CREATE TABLE papers(paper_id,canonical_url,blocker_tags_json,duplicate_of,stage);
+            INSERT INTO papers VALUES('paper','https://example.invalid/p','["intrabar_stop"]',NULL,'not_representable');""")
+        conn.close()
+        before = db.read_bytes()
+        self.batch[0]["packet"]["feature"] = "order_imbalance"
+        self.batch[1]["requires"] = ["intrabar_fills"]
+        result = self.invoke(publish(self.lake, fixture(self.lake)), "--corpus", db)
+        self.assertEqual(db.read_bytes(), before)
+        self.assertEqual(result["missing_count"], 3)
+        receipts = (self.root / "missing_primitives.jsonl").read_bytes().splitlines()
+        self.assertEqual([decode(x)["missing"] for x in receipts],
+                         [["order_imbalance"], ["intrabar_fills"], ["intrabar_stop"]])
+        self.assertIn("limitation", result["family"])
+        self.batch[2]["corpus_id"] = "paper"
+        self.proposals.write_bytes(b"".join(map(encode, self.batch)))
+        with self.assertRaisesRegex(ValueError, "unmatched"):
+            gen.intake(self.proposals, db, 8)
+        self.batch[2]["citations"] = ["https://example.invalid/p"]
+        self.proposals.write_bytes(b"".join(map(encode, self.batch)))
+        candidates, gaps, _ = gen.intake(self.proposals, db, 8)
+        self.assertEqual(candidates, [])
+        self.assertEqual(gaps[-1]["missing"], ["intrabar_stop"])
+
+    def test_strict_packets_and_limits(self):
+        for bad in (b'{"k":1,"k":2}', b'{"k":-0}', b'{"k":2.0}', b'{"k":NaN}'):
+            with self.assertRaises(ValueError):
+                decode(bad)
+        for p in (dict(v5(), session_utc_end=24), dict(v5(), atr_period=0),
+                  dict(v5(), cooldown_hours=True), dict(v5(), signals=v5()["signals"]*2),
+                  dict(self.batch[0]["packet"], window=False), dict(self.batch[1]["packet"], extra=True)):
+            with self.assertRaises(ValueError):
+                gen.compile_rule(p)
+        for batch in (self.batch[:2], self.batch*3, self.batch[:1]*3,
+                      [dict(self.batch[0], citations=[])]+self.batch[1:]):
+            self.proposals.write_bytes(b"".join(map(encode, batch)))
+            with self.assertRaises(ValueError):
+                gen.intake(self.proposals, None, 8)
+        with self.assertRaises(ValueError):
+            gen.intake(None, None, 9)
+
+    def test_manifest_fixture_only(self):
+        for i, p in enumerate([v5()]+[r["packet"] for r in self.batch]):
+            raw, pin = gen.candidate_manifest(p)
+            path = self.root / (str(i)+".json")
+            path.write_bytes(raw)
+            self.assertEqual(digest(path.read_bytes()), pin)
+            m = decode(raw)
+            self.assertEqual(set(m), {"version","strategy_id","fee_bps","slippage_bps","starting_cash","rules"})
+            self.assertEqual(m["version"], 1)
+            self.assertRegex(m["strategy_id"], r"^[a-z][a-z0-9_-]{0,63}$")
+            self.assertEqual(m["rules"], [gen.compile_rule(p)])
+            self.assertEqual(m["fee_bps"], 50 if i == 3 else 25)
+        self.assertEqual([gen.cost(s) for s in UNIVERSE], [50, 25, 25, 50, 50, 50])
+
+    def test_hourly_latches(self):
+        # Compare the FLEET-553 frozen vote/stop trace, including next-open timing.
+        from research.intake import v5_hourly
+        bars = list(prices(200, 3600))
+        got = list(sc.hourly(gen.compile_rule(v5()), bars))
+        self.assertEqual(got[16:], [[10000 if s["Long"] else 0] for s in v5_hourly.oracle(5)])
+
+    def test_v51_unrestricted_targets_match_intake_oracle(self):
+        for item in self.batch:
+            p = gen.compile_rule(item["packet"])
+            keys = p["symbols"]
+            panel = {s: [dict(r, symbol=s, known=r["ts"]+DAY) for r in prices(96, shift=j)]
+                     for j, s in enumerate(keys)}
+            frames = ((rows[0]["known"], list(rows))
+                      for rows in zip(*(panel[s][:-1] for s in keys), strict=True))
+            expected = [[a["weight_bps"] for a in alloc]
+                        for alloc in sc.v5_1.evaluate(encode(p), frames)]
+            self.assertEqual(list(sc.targets(p, panel))[1:], expected)
+
+    def test_v51_validation_starts_flat_with_warm_indicators(self):
+        p = gen.compile_rule(self.batch[0]["packet"])
+        symbol = p["symbols"][0]
+        bars = [dict(b, symbol=symbol, known=b["ts"]+DAY, o="100", h="101", l="99", c="100")
+                for b in prices(23)]
+        # The first drop would open a training position at open 21.
+        bars[20].update(c="90", l="90")
+        for close, expected in (("98", False), ("80", True)):
+            with self.subTest(close=close):
+                # 98 is below the mean but inside the entry band. 80 is a
+                # fresh entry, even though a carried trailing stop would fire.
+                bars[21].update(o="90", h="98", l=str(min(90, int(close))), c=close)
+                path = sc.replay(p, {symbol: bars}, bars[22]["ts"])
+                self.assertEqual(path["signals"], [(expected,)])
+                self.assertEqual(path["sides"], 2 if expected else 0)
+
+    def test_hourly_validation_starts_flat(self):
+        p = gen.compile_rule(dict(v5(), signals=[dict(kind="donchian_channel", n=5, m=3)],
+                                  min_hold_hours=4, atr_trail_mult_bps=0))
+        bars = [dict(b, known=b["ts"]+3600, o="100", h="101", l="99", c="100")
+                for b in prices(48, 3600)]
+        # A breakout at close 22 would enter at open 23, before validation.
+        bars[22].update(h="110", c="110")
+        bars[23].update(l="90", c="90")
+        path = sc.replay(p, {"BTC/USD": bars}, bars[24]["ts"])
+        self.assertEqual(path["sides"], 0)
+        self.assertEqual(path["days"], [(0, 0, 0)])
+        # A still-active training vote should enter at the first validation open.
+        bars[23].update(l="99", c="100")
+        path = sc.replay(p, {"BTC/USD": bars}, bars[24]["ts"])
+        self.assertTrue(path["signals"][0][0])
+        self.assertEqual(path["sides"], 2)
+
+    def test_costs_and_real_overlap_logic(self):
+        meta = fixture(self.lake)
+        other = self.root / "other"
+        secondary = fixture(other, "alpaca", 13)
+        result = self.invoke(publish(self.lake, meta), "--alpaca-overlap-lake", other,
+                             "--alpaca-manifest-sha256", publish(other, secondary))
+        row = result["candidates"][-1]
+        self.assertGreater(row["sides"], 0)
+        a, b, c = row["expectancies"]
+        self.assertGreater(a, b)
+        self.assertGreater(b, c)
+        self.assertLess(row["overlap"]["signal_agreement"], .8)
+        self.assertIn("venue_concordance", row["failed_or_unproved"])
+        path = dict(signals=[(True,)]*160, days=[(.03,.02,.01),(.04,.03,.02)]*80, sides=20)
+        self.assertTrue(sc.concordance(path, path)["concordant"])
+        reversed_path = dict(path, days=path["days"][::-1])
+        self.assertFalse(sc.concordance(path, reversed_path)["concordant"])
+
+    def test_family_statistics_and_strict_cutoffs(self):
+        paths = [dict(days=[((i%j-2)*.001,) for i in range(160)], sides=18) for j in (5,6,7)]
+        family, inference = sc.metrics(paths, 3)
+        self.assertEqual(set(family), {"pbo", "spa", "reality_check"})
+        self.assertTrue(all(0 <= v <= 1 for pair in inference for v in pair))
+        row = dict(dsr=.95, bonferroni=.05, sides=15, max_abs_roster_corr=.49,
+                   expectancies=[.03,.02,.01], overlap={"concordant": True})
+        good = dict(pbo=.49, spa=.05, reality_check=.05)
+        self.assertEqual(sc.gates(row, good), [])
+        for k, v in dict(dsr=.949, bonferroni=.051, sides=14, max_abs_roster_corr=.5,
+                         expectancies=[.1,.1,0]).items():
+            self.assertTrue(sc.gates(dict(row, **{k:v}), good))
+        for k, v in dict(pbo=.5, spa=.051, reality_check=.051).items():
+            self.assertTrue(sc.gates(row, dict(good, **{k:v})))
+
+    def test_interrupted_registration_consumed(self):
+        with self.assertRaises(RuntimeError):
+            with experiment(self.ledger, {"holdout":"frozen"}):
+                raise RuntimeError
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            with experiment(self.ledger, {"holdout":"frozen"}):
+                self.fail("reentered interrupted registration")
+
+    def test_prior_holdout_cannot_become_validation(self):
+        with experiment(self.ledger, dict(holdout="h1", sealed={"end": 80, "holdout_end": 100})):
+            pass
+        with self.assertRaisesRegex(ValueError, "previously sealed"):
+            with experiment(self.ledger, dict(holdout="h2", projection={"start": 40, "end": 90})):
+                self.fail("read sealed dates")
+
+    def test_projected_roster_and_bad_overlap(self):
+        meta = fixture(self.lake)
+        refs = dict(active_ids=["a"], returns={"a": ["0.001","-0.003"]*20},
+                    start=meta["validation"], end=meta["end"])
+        meta["roster_sha256"] = identity(refs)
+        (self.lake / (identity(refs)+".json")).write_bytes(encode(refs))
+        other = self.root / "second"
+        other_meta = fixture(other, "alpaca")
+        other_meta["end"] += DAY
+        meta["overlap_sha256"] = publish(other, other_meta)
+        result = self.invoke(publish(self.lake, meta), "--alpaca-overlap-lake", other)
+        self.assertEqual(result["venue"], "INVALID_OR_INCOMPLETE_OVERLAP")
+        self.assertIsNotNone(result["candidates"][-1]["max_abs_roster_corr"])
+        for row in result["candidates"]:
+            self.assertIn("venue_concordance", row["failed_or_unproved"])
+
+    def test_reject_parent_mismatch_and_reused_objects(self):
+        meta = fixture(self.lake)
+        changed = dict(meta, source_sha256="b"*64)
+        self.assertIn("source catalog", self.invoke(publish(self.lake, changed), code=2)["reason"])
+        meta["trainval"]["BTC/USD"] = meta["source_objects"]["ETH/USD"]
+        self.assertIn("mixed source", self.invoke(publish(self.lake, meta), code=2)["reason"])
+
+    def test_causal_tiered_round_trip(self):
+        # One entry at the last open, flat price and mandatory same-bar exit.
+        for symbol, bp in (("BTC/USD", 25), ("SOL/USD", 50)):
+            p = dict(self.batch[0]["packet"], symbols=[symbol])
+            bars = list(prices(22))
+            bars[-1].update(o="1000", c="1000", known=bars[-1]["ts"]+DAY)
+            for b in bars[:-1]:
+                b["known"] = b["ts"]+DAY
+            with patch.object(sc, "targets", return_value=[[0]]*21+[[10000]]):
+                path = sc.replay(p, {symbol:bars}, bars[-1]["ts"])
+            self.assertEqual(path["sides"], 2)
+            for i, x in enumerate(path["days"][0], 1):
+                self.assertAlmostEqual(x, (1-i*bp/10000)**2-1)
+        p = gen.compile_rule(self.batch[-1]["packet"])
+        panel = {s: [dict(r, symbol=s, known=r["ts"]+DAY) for r in prices(48, shift=j)]
+                 for j, s in enumerate(UNIVERSE)}
+        original = list(sc.targets(p, panel))
+        panel["BTC/USD"][27].update(c="2000", h="2001")
+        self.assertEqual(original[:28], list(sc.targets(p, panel))[:28])
