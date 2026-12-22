@@ -21,8 +21,12 @@ producer supplies trade counts. Paper and cooldown bars retain the last
 shadow counts. Clean cooldown bars return a demoted strategy to shadow.
 
 Paper tenure starts at zero. Each consecutive qualified, fresh daily bar
-adds a day. A gap resets credit. At `min_paper_days` (default and minimum
-90), `paper_age_met` records age only. The owner gate remains required.
+adds a day. Stale or missing evidence resets credit even if the bar was
+already committed. The checkpoint binds that reset to the prior receipt
+without rewriting it. A clean retry of the same bar cannot restore credit.
+The next qualifying daily bar starts at day one after restart.
+At `min_paper_days` (default and minimum 90), `paper_age_met` records age
+only. The owner gate remains required.
 Unlocks, grants in the policy and live targets are rejected. The only
 modeled live origin allowed in replay is a safety demotion. No live adapter,
 broker calls, account access, order submission or activation is provided.
@@ -84,8 +88,8 @@ promotion with holdings. A new demotion invalidates the previous key.
 
 ## Files and verification
 
-- `internal/lifecycle/input.go`, `decision.go` and `lifecycle_test.go` define
-  the policy, preview and gate tests. Tests cover both threshold sides,
+- `internal/lifecycle/input.go`, `decision.go`, `run.go` and `lifecycle_test.go`
+  cover policy, preview, checkpointing and gate tests. Tests cover both threshold sides,
   locked day 90, four immediate demotions and cooldown re-entry.
 - `internal/router/router.go` and `router_test.go` implement and exercise
   the execution interface, private ledger, reserve, batch and replay checks.

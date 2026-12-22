@@ -455,3 +455,83 @@ func TestV2ImmediateDemotionAndReentry(t *testing.T) {
 		})
 	}
 }
+
+func TestSuppressedPaperAgeReset(t *testing.T) {
+	policyJSON := read(t, "../../cmd/gelt-lifecycle/policy.simulated.json")
+	observe := func(t *testing.T, dir string, day int, kind string, want int) {
+		t.Helper()
+		f, e, at := inputs(day, "0", "current", "5")
+		switch kind {
+		case "stale":
+			f, e, at = inputs(day, "0", "gap", "5")
+		case "missing":
+			e = nil
+		}
+		if day == 0 {
+			e = bytes.Replace(e, []byte(`[{`), []byte(`[{"shadow_forward_days":7,"shadow_trades":15,`), 1)
+		}
+		if n, err := Run(dir, policyJSON, f, e, at); err != nil || n != want {
+			t.Fatal(day, kind, n, err)
+		}
+	}
+	base := t.TempDir()
+	for day := 0; day <= 89; day++ {
+		observe(t, base, day, "clean", 1)
+	}
+	journal := read(t, filepath.Join(base, "receipts.jsonl"))
+	binding := read(t, filepath.Join(base, "binding.json"))
+	var snap Snapshot
+	if err := json.Unmarshal(read(t, filepath.Join(base, "snapshot.json")), &snap); err != nil {
+		t.Fatal(err)
+	}
+	prior := snap.Recent[len(snap.Recent)-1]
+	if prior.To != paper || prior.Metrics["paper_days"] != "89" || prior.Metrics["paper_age_met"] != "" {
+		t.Fatal(prior)
+	}
+	for _, kind := range []string{"stale", "missing", "clean"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, data := range map[string][]byte{"receipts.jsonl": journal, "binding.json": binding} {
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Every call reopens the checkpoint. Healthy retries must neither
+			// revoke a qualifying bar nor restore credit after invalidation.
+			observe(t, dir, 89, kind, 0)
+			observe(t, dir, 89, "clean", 0)
+			if !bytes.Equal(read(t, filepath.Join(dir, "receipts.jsonl")), journal) {
+				t.Fatal("suppressed observation changed receipt history")
+			}
+			var retry Snapshot
+			if err := json.Unmarshal(read(t, filepath.Join(dir, "snapshot.json")), &retry); err != nil || retry.Recent[len(retry.Recent)-1].Metrics["paper_days"] != "89" {
+				t.Fatal("historical snapshot credit was rewritten", err)
+			}
+			wantAge, met := 1, ""
+			if kind == "clean" {
+				wantAge, met = 90, "1"
+			}
+			for day := 90; day <= 91; day++ {
+				f, e, at := inputs(day, "0", "current", "5")
+				preview, err := Preview(dir, policyJSON, f, e, at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				observe(t, dir, day, "clean", 1)
+				var current Snapshot
+				if err := json.Unmarshal(read(t, filepath.Join(dir, "snapshot.json")), &current); err != nil {
+					t.Fatal(err)
+				}
+				for _, r := range []Receipt{preview.Latest["alpha"], current.Recent[len(current.Recent)-1]} {
+					if r.To != paper || r.Metrics["paper_days"] != fmt.Sprint(wantAge) || r.Metrics["paper_age_met"] != met || r.Metrics["owner_gate_required"] != "1" {
+						t.Fatal(day, r)
+					}
+				}
+				wantAge++
+			}
+			if !bytes.HasPrefix(read(t, filepath.Join(dir, "receipts.jsonl")), journal) || bytes.Contains(read(t, filepath.Join(dir, "binding.json")), []byte(`"PaperAgeResets"`)) {
+				t.Fatal("changed historical bytes or retained a consumed reset")
+			}
+		})
+	}
+}
