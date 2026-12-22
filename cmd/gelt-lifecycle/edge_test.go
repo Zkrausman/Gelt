@@ -36,7 +36,8 @@ func TestLifecycleEdges(t *testing.T) {
 		}
 		return out
 	}
-	missing := filepath.Join(dir, "missing.json")
+	t.Chdir(dir)
+	const missing = "missing.json"
 	_, missingErr := os.ReadFile(missing)
 	if !errors.Is(missingErr, os.ErrNotExist) {
 		t.Fatalf("expected missing policy fixture, got %v", missingErr)
