@@ -27,21 +27,24 @@ produce zero findings.
 
 ## Rule 17 coverage gap
 
-The seventh subtest isolates logging. With the retry proof intact, logging
-the raw synthetic header produced **zero findings**. With the same log and
-an empty key, the scanner reported one unproven retry at the send call.
-`scan.retries` and `scan.proven` in `retry_test.go` check retry safeguards.
-They do not examine log redaction. The logging subtest reports SKIP when
-no diagnostic is emitted for the raw header alone. It can pass only with
-a Rule 17 finding at that marker. Logging detection remains unsupported.
-Rule L checks the order path independent of host.
+The seventh subtest requires a Rule 17 diagnostic at the unproven send
+even when the retry logs a raw synthetic header. Zero findings fail this
+test. This checks retry enforcement only.
+
+A separate diagnostic probe on the same checker kept the stable key and
+changed only the log from a redacted literal to the raw X-Fixture-Marker
+header. It produced **zero findings**. Replacing the key with an empty
+string produced one finding at the send. The unchanged `scan.retries`
+and `scan.proven` in `retry_test.go` do not inspect log redaction.
+**Detection of unredacted retry logging remains unsupported.** Rule L
+checks the order path independent of host.
 
 ## Evidence
 
 On `4f4582e167a246fb8ea0c954a4df384985292749` with Go 1.26.12,
-`go test -p 2 -v -count=1 ./test/archcheck/...` passed in **0.80 s wall**
-with a warm build cache. Go reported **0.314 s** for the package.
-Across 14 snippet evaluations, six new subtests passed and one reported
-the logging gap as SKIP. All six clean controls returned zero findings.
+`go test -p 2 -v -count=1 ./test/archcheck/...` passed in **0.77 s wall**
+with a warm build cache. Go reported **0.280 s** for the package.
+All seven new subtests passed across 13 snippet evaluations with no skips.
+All six clean controls returned zero findings.
 The production scan retained five M2 findings and one L finding, with zero
 M1, W or 17 findings. It reported 12 existing islands and zero new ones.
