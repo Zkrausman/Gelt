@@ -23,6 +23,7 @@ func main() {
 	flag.StringVar(&paths.Audit, "audit", "", "notification audit JSONL")
 	flag.StringVar(&paths.Observer, "observer", "", "saved observer status")
 	flag.StringVar(&paths.Benchmark, "benchmark", "", "historical benchmark leaderboard")
+	flag.StringVar(&paths.Diagnostics, "diagnostics", "", "optional Cobalt strategy diagnostics v1 snapshot")
 	flag.Parse()
 	s := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: server.NewCobaltConsole(paths), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))

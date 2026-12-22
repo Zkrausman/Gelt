@@ -208,12 +208,14 @@ polyline+polyline{stroke:#ffad78}
 .matrix td{text-align:center;min-width:65px}
 .pos{background:#145047}.neg{background:#5e3230}
 #status{color:#89c1ff}
+#fleet a{color:#93c8ff;font-weight:600;display:block;margin-top:12px}
+#strategy-filter{background:#081221;color:white;border:1px solid #45658a;padding:9px 12px;border-radius:6px;width:min(100%,320px);font-size:16px}
 @media(max-width:760px){main{grid-template-columns:minmax(0,1fr);gap:12px}header,main{padding:14px}section{padding:13px}td{font-size:11px}header strong{font-size:17px}}
 </style></head>
 <body>
 <header><strong>Gelt <b>/ Terminal Cobalt</b></strong><span class="badge">Read-only</span><small id="status" role="status">Connecting…</small></header>
 <main>
-<section id="fleet"><h2 data-index="01">Shadow Fleet</h2><div>Unavailable</div></section>
+<section id="fleet"><h2 data-index="01">Shadow Fleet</h2><input type="search" id="strategy-filter" aria-label="Filter strategies" placeholder="Filter strategies or symbols    /"><div>Unavailable</div></section>
 <section id="allocation"><h2 data-index="02">Lifecycle &amp; Allocator</h2><div>Unavailable</div></section>
 <section id="research"><h2 data-index="03">Research Funnel</h2><div>Unavailable</div></section>
 <section id="history"><h2 data-index="04">Correlation &amp; Regimes</h2><div>Unavailable</div></section>
@@ -260,6 +262,17 @@ function cells(t,values){
 function stamp(ts){
  return ts.startsWith("0001-")?unavailable:new Date(ts).toISOString().slice(0,19).replace("T"," ")+" UTC";
 }
+const strategyFilter=document.getElementById("strategy-filter");
+function filterStrategies(){
+ const q=strategyFilter.value.trim().toLowerCase();
+ for(const c of document.querySelectorAll("#fleet article"))c.hidden=!c.textContent.toLowerCase().includes(q);
+}
+strategyFilter.addEventListener("input",filterStrategies);
+document.addEventListener("keydown",e=>{
+ if(e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement!==strategyFilter){
+  e.preventDefault();strategyFilter.focus();strategyFilter.select();
+ }
+});
 function fleet(rows){
  const p=panel("fleet");
  if(!rows){p.textContent=unavailable;return}
@@ -278,7 +291,10 @@ function fleet(rows){
    line(c,"Quantity",l.Qty+" "+l.Unit);
    line(c,"Realized P/L",l.Realized+" USD");
   }
+  const link=add(c,"a","View strategy →");
+  link.href="/strategies/"+encodeURIComponent(r.ID);
  }
+ filterStrategies();
  add(p,"small","Fleet equity and drawdown curves · Unavailable in terminal snapshots");
 }
 function allocation(a){
@@ -394,4 +410,113 @@ if(window.EventSource){
  stream.addEventListener("state_updated",refresh);
  stream.onerror=()=>{stream.close();fallback()};
 }else fallback();
+</script></body></html>{{end}}
+
+{{define "strategy"}}<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Card.ID}} · Terminal Cobalt</title><link rel="icon" href="data:,">
+<style nonce="{{.Nonce}}">
+*{box-sizing:border-box}
+body{margin:0;background:#080f1d;color:#eef5ff;font:14px/1.5 system-ui,sans-serif;overflow-wrap:anywhere}
+main,header{width:min(1160px,94%);margin:auto}
+header,.line,.actions{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{padding:19px 0;border-bottom:1px solid #273951}
+strong{font-size:19px;letter-spacing:-.6px}
+small,.muted,th{color:#9eb4d0}
+small,.tag,td,.number,.matrix,svg{font:13px/1.45 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+a{color:#92c4ff;text-decoration:none}a:hover{text-decoration:underline}
+.tag{font-size:11px;padding:3px 8px;border:1px solid #315588;border-radius:5px;color:#a8d1ff;letter-spacing:1px}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,3vw,34px);letter-spacing:-1px}h2{font-size:17px;letter-spacing:-.4px}
+.actions{margin:22px 0 16px}
+.download{background:#2467da;color:white;padding:10px 16px;border-radius:7px;font-weight:600}
+.metrics,.plots{display:grid;gap:14px;margin-bottom:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+.plots{grid-template-columns:1.5fr 1fr}
+section,article{border-radius:12px;border:1px solid #253953;padding:17px 20px;background:#0e1a2c;min-width:0}
+.number{font-size:21px;margin-top:3px}
+svg{width:100%;display:block;max-height:190px;margin-top:8px;fill:#a4bad6}
+rect{fill:#ee928a}rect.up{fill:#58d6b2}
+.matrix{display:grid;grid-template-columns:30px repeat(3,minmax(0,1fr));gap:4px;text-align:center;margin:13px 0 0;align-items:center}
+.matrix b{padding:10px 2px;border-radius:5px;background:#172b43;font-weight:500}
+.matrix b.win{background:#12453f;color:#95f5d4}
+.matrix b.loss{background:#4c2932;color:#ffb4ad}
+.matrix b:nth-child(11){outline:2px solid #78adff}
+.matrix small{font-size:11px}
+input{background:#091424;color:#fff;border:1px solid #385575;padding:9px 12px;border-radius:7px;font-size:15px;max-width:100%}
+table{border-collapse:collapse;width:100%;table-layout:fixed;margin-top:14px}
+td,th{border-top:1px solid #263951;text-align:right;padding:11px 4px}
+td:first-child,th:first-child{text-align:left}
+@media(min-width:721px){th:first-child{width:19%}th:nth-child(2){width:12%}th:nth-child(3){width:8%}th:nth-child(6){width:10%}th:last-child{width:20%}}
+th{font-weight:500;font-size:12px}
+.buy{color:#6ee2bd}.sell{color:#ffaba1}
+footer{padding:20px 0 32px}
+@media(max-width:720px){
+ header{padding:12px 0;gap:6px}strong{font-size:16px}
+ .actions{margin:13px 0;gap:9px}.download{font-size:13px;padding:8px 12px}
+ .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .metrics,.plots{gap:9px;margin-bottom:9px}
+ section,article{padding:12px}.number{font-size:17px}
+ .plots{grid-template-columns:minmax(0,1fr)}
+ .matrix b{padding:7px 1px}
+ .line{gap:5px}input{width:100%;font-size:16px}
+ thead,tr[hidden]{display:none}tbody,tr,td{display:block}
+ tr{padding:9px 0;border-top:1px solid #29415e}
+ td,td:first-child{width:100%;padding:3px 0;border:none;display:grid;grid-template-columns:98px minmax(0,1fr);text-align:right}
+ td:before{content:attr(data-label);text-align:left;color:#9eb4d0}
+}
+</style></head>
+<body>
+<header><strong>Gelt <span class="muted">/ Terminal Cobalt</span></strong><a href="/">← Shadow Fleet</a><span class="tag">READ ONLY</span></header>
+<main>
+<div class="actions"><div><div class="line"><h1>{{.Card.ID}}</h1><span class="tag">{{.Card.Mode}}</span></div>
+<small>{{if .Card.At.IsZero}}Time unavailable{{else}}{{.Card.At.UTC.Format "02 Jan 2006 · 15:04 UTC"}}{{end}} · {{.Card.Freshness}} at export</small></div>
+<a class="download" href="{{.Path}}/diagnostics.zip" download>↓ Download diagnostics</a></div>
+<div class="metrics">
+<article><span class="muted">Book equity</span><div class="number">${{.Card.Equity}}</div></article>
+<article><span class="muted">Max drawdown · ratio</span><div class="number">{{.Card.Drawdown}}</div></article>
+<article><span class="muted">Markets</span><div class="number">{{range .Card.Legs}}{{.Symbol}} {{end}}</div></article>
+<article><span class="muted">Recorded fills</span><div class="number">{{if .HasFills}}{{len .Fills}}{{else}}Unavailable{{end}}</div></article>
+</div>
+<div class="plots">
+<section><div class="line"><h2>Trade distribution</h2><small>Realized P/L · USD</small></div>
+{{if .Trades}}
+<svg viewBox="0 0 480 151" role="img" aria-label="Trade counts by realized profit and loss in USD">
+<path d="M4 26H476 M4 75H476 M4 124H476" stroke="#2c405c"/>
+{{range .Bins}}<g transform="translate({{.X}} 0)">
+<rect class="{{if .Gain}}up{{end}}" width="36" y="{{.Y}}" height="{{.Height}}" rx="3"/>
+<text x="18" y="{{.Y}}" dy="-7" text-anchor="middle">{{.Count}}</text>
+<text x="18" y="144" text-anchor="middle">{{.Label}}</text></g>{{end}}
+</svg>
+<small>{{.Trades}} outcomes · Bin floors after first</small>
+{{else}}<p class="muted">Trade outcomes unavailable</p>{{end}}</section>
+<section><div class="line"><h2>Neighbor plateau</h2><small>Net return · %</small></div>
+<div class="matrix"><span></span><small>−1</small><small>Base</small><small>+1</small>
+{{range $i,$cell:=.Grid}}{{if eq $i 0}}<small>−1</small>{{else if eq $i 3}}<small>Base</small>{{else if eq $i 6}}<small>+1</small>{{end}}<b class="{{.Tone}}">{{.Label}}</b>{{end}}
+</div><small>Parameter offsets · — unavailable</small></section>
+</div>
+<section><div class="line"><h2>Fill blotter</h2><input type="search" placeholder="Filter fills    /" aria-label="Filter fills"></div>
+{{if .Fills}}<table><thead><tr><th>Filled · UTC</th><th>Market</th><th>Side</th><th>Quantity</th><th>Price · USD</th><th>Fee · USD</th><th>P/L · USD</th></tr></thead>
+<tbody>{{range .Fills}}<tr><td data-label="UTC">{{.At.Format "2006-01-02 15:04:05"}}</td><td data-label="Market">{{.Symbol}}</td><td data-label="Side" class="{{.Side}}">{{.Side}}</td><td data-label="Quantity">{{.Compact .Qty}}</td><td data-label="Price · USD">{{.Compact .Price}}</td><td data-label="Fee · USD">{{.Compact .Fee}}</td><td data-label="P/L · USD">{{if .PnL}}{{.Compact .PnL}}{{else}}—{{end}}</td></tr>{{end}}</tbody></table>
+<p id="empty" hidden>No matching fills</p>
+{{else}}<p class="muted">{{if .HasFills}}No fills recorded{{else}}Fill history unavailable{{end}}</p>{{end}}</section>
+<footer class="muted">Saved snapshot · {{.Card.Mode}} · Diagnostic bundle includes CSV and JSON</footer>
+</main>
+<script nonce="{{.Nonce}}">
+const filter=document.querySelector("input");
+document.addEventListener("keydown",e=>{
+ if(e.key==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&document.activeElement!==filter){
+  e.preventDefault();filter.focus();filter.select();
+ }
+});
+filter.addEventListener("input",()=>{
+ const q=filter.value.trim().toLowerCase();
+ const rows=document.querySelectorAll("tbody tr");
+ let count=0;
+ for(const row of rows){
+  row.hidden=!row.textContent.toLowerCase().includes(q);
+  if(!row.hidden)count++;
+ }
+ const empty=document.getElementById("empty");
+ if(empty)empty.hidden=count>0;
+});
 </script></body></html>{{end}}
