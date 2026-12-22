@@ -1,6 +1,7 @@
 package thesis
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,5 +135,49 @@ func TestSyncShadowTelemetryRequiresConfiguredPath(t *testing.T) {
 	record := ShadowTelemetryRecord{PlanName: "SyntheticRangePlan", Mode: "SHADOW", Timestamp: time.Now()}
 	if err := SyncShadowTelemetry("", record); err == nil {
 		t.Fatal("expected an explicit unconfigured-path error")
+	}
+}
+
+func TestShadowTelemetryRecordWire(t *testing.T) {
+	var record ShadowTelemetryRecord
+	if err := json.Unmarshal([]byte(`{"plan_name":"test","total_trades":3,"net_pnl_usd":-16.666666666666668,"avg_win":1.005,"avg_loss":-1.005,"max_drawdown":0}`), &record); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"plan_name": `"test"`, "total_trades": "3", "net_pnl_usd": `"-16.67"`, "avg_win": `"1.01"`, "avg_loss": `"-1.01"`, "max_drawdown": `"0.00"`} {
+		if string(out[key]) != want {
+			t.Errorf("%s: got %s, want %s", key, out[key], want)
+		}
+	}
+	var round ShadowTelemetryRecord
+	if err := json.Unmarshal(raw, &round); err != nil || round.PlanName != "test" || round.TotalTrades != 3 || round.NetPnLUSD != -16.67 {
+		t.Fatalf("round trip: %+v, %v", round, err)
+	}
+}
+
+func TestShadowTelemetryUnavailableAmounts(t *testing.T) {
+	var record ShadowTelemetryRecord
+	if err := json.Unmarshal([]byte(`{"net_pnl_usd":null,"avg_win":0,"max_drawdown":"0.00"}`), &record); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"net_pnl_usd": "null", "avg_loss": "null", "avg_win": `"0.00"`, "max_drawdown": `"0.00"`} {
+		if string(out[key]) != want {
+			t.Errorf("%s: got %s, want %s", key, out[key], want)
+		}
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"gelt/internal/money"
 )
 
 const leaderboardLimit = 16 << 20
@@ -111,13 +113,78 @@ type benchmarkRow struct {
 	Net              benchmarkMetric `json:"net_return"`
 	Vol              benchmarkMetric `json:"annualized_vol"`
 	Sharpe, Turnover benchmarkMetric
-	Drawdown         benchmarkMetric `json:"max_drawdown"`
+	Drawdown         benchmarkMetric `json:"-"`
 	Wins             benchmarkMetric `json:"win_rate"`
 	Note             string          `json:"evidence_note"`
 	Regimes          benchmarkList[benchmarkRegime]
 	Curve            benchmarkList[benchmarkPoint]
 	Rank             int            `json:"-"`
 	Chart            benchmarkChart `json:"-"`
+}
+
+// Keep the exact ratio for Percent and distinguish absent, null and zero
+// before projecting a row to the fixed-scale JSON contract.
+type benchmarkRowFields benchmarkRow
+
+// transferRow embeds benchmarkRow, so its JSON methods must also retain
+// the two transfer-specific fields.
+type transferFields struct {
+	Qualification string
+	ExportRank    json.RawMessage `json:"rank"`
+}
+
+func (r *benchmarkRow) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, (*benchmarkRowFields)(r)); err != nil {
+		return err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return err
+	}
+	if dd, ok := fields["max_drawdown"]; ok {
+		return json.Unmarshal(dd, &r.Drawdown)
+	}
+	return nil
+}
+
+func (r *transferRow) UnmarshalJSON(raw []byte) error {
+	if err := r.benchmarkRow.UnmarshalJSON(raw); err != nil {
+		return err
+	}
+	var extra transferFields
+	if err := json.Unmarshal(raw, &extra); err != nil {
+		return err
+	}
+	r.Qualification, r.ExportRank = extra.Qualification, extra.ExportRank
+	return nil
+}
+
+func (r benchmarkRow) encode(extra *transferFields) ([]byte, error) {
+	type fields struct {
+		benchmarkRowFields
+		*transferFields
+	}
+	base := fields{benchmarkRowFields(r), extra}
+	if !r.Drawdown.present {
+		return json.Marshal(base)
+	}
+	var dd *money.WireDecimal
+	if r.Drawdown.value != nil {
+		v, err := fleetNumber(r.Drawdown.value.RatString(), 2)
+		if err != nil {
+			return nil, err
+		}
+		dd = &v
+	}
+	return json.Marshal(struct {
+		fields
+		Drawdown *money.WireDecimal `json:"max_drawdown"`
+	}{base, dd})
+}
+
+func (r benchmarkRow) MarshalJSON() ([]byte, error) { return r.encode(nil) }
+func (r transferRow) MarshalJSON() ([]byte, error) {
+	return r.encode(&transferFields{r.Qualification, r.ExportRank})
 }
 
 type benchmarkPoint struct {

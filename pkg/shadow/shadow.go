@@ -55,12 +55,46 @@ type PlanPerformance struct {
 	WinCount     int           `json:"win_count"`
 	LossCount    int           `json:"loss_count"`
 	WinRate      float64       `json:"win_rate"`
-	TotalPnLUSD  money.Decimal `json:"total_pnl_usd"`
+	TotalPnLUSD  money.Decimal `json:"-"`
 	PnLPct       float64       `json:"pnl_pct"`
 	ProfitFactor float64       `json:"profit_factor"`
-	AvgWin       money.Decimal `json:"avg_win"`
-	AvgLoss      money.Decimal `json:"avg_loss"`
-	MaxDrawdown  money.Decimal `json:"max_drawdown"`
+	AvgWin       money.Decimal `json:"-"`
+	AvgLoss      money.Decimal `json:"-"`
+	MaxDrawdown  money.Decimal `json:"-"`
+}
+
+// Keep exact journal values in the model. Only the JSON projection rounds
+// to cents, using the same Rat.FloatString contract as money.NewWireDecimal.
+type performanceFields PlanPerformance
+type performanceJSON[T any] struct {
+	*performanceFields
+	TotalPnLUSD T `json:"total_pnl_usd"`
+	AvgWin      T `json:"avg_win"`
+	AvgLoss     T `json:"avg_loss"`
+	MaxDrawdown T `json:"max_drawdown"`
+}
+
+func (p PlanPerformance) MarshalJSON() ([]byte, error) {
+	if !p.TotalPnLUSD.Valid() || !p.AvgWin.Valid() || !p.AvgLoss.Valid() || !p.MaxDrawdown.Valid() {
+		return nil, errors.New("invalid performance amount")
+	}
+	return json.Marshal(performanceJSON[string]{
+		performanceFields: (*performanceFields)(&p),
+		TotalPnLUSD:       p.TotalPnLUSD.Fixed(2),
+		AvgWin:            p.AvgWin.Fixed(2),
+		AvgLoss:           p.AvgLoss.Fixed(2),
+		MaxDrawdown:       p.MaxDrawdown.Fixed(2),
+	})
+}
+
+// Decimal accepts both legacy journal quotients/numbers and wire strings.
+func (p *PlanPerformance) UnmarshalJSON(raw []byte) error {
+	v := performanceJSON[money.Decimal]{(*performanceFields)(p), p.TotalPnLUSD, p.AvgWin, p.AvgLoss, p.MaxDrawdown}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	p.TotalPnLUSD, p.AvgWin, p.AvgLoss, p.MaxDrawdown = v.TotalPnLUSD, v.AvgWin, v.AvgLoss, v.MaxDrawdown
+	return nil
 }
 
 // Store manages persistence of shadow trades in ~/.gelt/gelt_shadow_journal.json.

@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"gelt/internal/money"
 )
 
 // TradeThesis captures the complete decision context, technical signals, risk guardrails, and execution evidence for a trade.
@@ -113,12 +115,85 @@ type ShadowTelemetryRecord struct {
 	Mode         string    `json:"mode"` // "LIVE" or "SHADOW"
 	TotalTrades  int       `json:"total_trades"`
 	WinRate      float64   `json:"win_rate"`
-	NetPnLUSD    float64   `json:"net_pnl_usd"`
+	NetPnLUSD    float64   `json:"-"`
 	ProfitFactor float64   `json:"profit_factor"`
-	AvgWin       float64   `json:"avg_win"`
-	AvgLoss      float64   `json:"avg_loss"`
-	MaxDrawdown  float64   `json:"max_drawdown"`
+	AvgWin       float64   `json:"-"`
+	AvgLoss      float64   `json:"-"`
+	MaxDrawdown  float64   `json:"-"`
 	Timestamp    time.Time `json:"timestamp"`
+
+	// Locally computed zeroes are real values. Only decoded records may
+	// have missing or null amounts, which must stay unavailable on export.
+	unavailable struct{ net, win, loss, drawdown bool }
+}
+
+type telemetryFields ShadowTelemetryRecord
+type telemetryJSON[T any] struct {
+	*telemetryFields
+	NetPnLUSD   T `json:"net_pnl_usd"`
+	AvgWin      T `json:"avg_win"`
+	AvgLoss     T `json:"avg_loss"`
+	MaxDrawdown T `json:"max_drawdown"`
+}
+
+// Convert legacy statistics only for display. Use their shortest decimal
+// representation so half-cent ties agree with journal decimal rounding.
+func (s ShadowTelemetryRecord) MarshalJSON() ([]byte, error) {
+	v := telemetryJSON[*money.WireDecimal]{telemetryFields: (*telemetryFields)(&s)}
+	for _, field := range []struct {
+		amount  float64
+		missing bool
+		dest    **money.WireDecimal
+	}{
+		{s.NetPnLUSD, s.unavailable.net, &v.NetPnLUSD},
+		{s.AvgWin, s.unavailable.win, &v.AvgWin},
+		{s.AvgLoss, s.unavailable.loss, &v.AvgLoss},
+		{s.MaxDrawdown, s.unavailable.drawdown, &v.MaxDrawdown},
+	} {
+		if field.missing && field.amount == 0 {
+			continue
+		}
+		if !money.Ratio(field.amount).Valid() {
+			return nil, fmt.Errorf("invalid shadow telemetry amount")
+		}
+		wire, err := money.ParseWireDecimal(money.Ratio(field.amount).Fixed(2))
+		if err != nil {
+			return nil, err
+		}
+		*field.dest = &wire
+	}
+	return json.Marshal(v)
+}
+
+// Accept legacy JSON numbers and decimal strings without changing the
+// float statistics consumed by FormatShadowSelfDoc.
+func (s *ShadowTelemetryRecord) UnmarshalJSON(raw []byte) error {
+	v := telemetryJSON[json.Number]{telemetryFields: (*telemetryFields)(s)}
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return err
+	}
+	for _, field := range []struct {
+		value   json.Number
+		missing *bool
+		dest    *float64
+	}{
+		{v.NetPnLUSD, &s.unavailable.net, &s.NetPnLUSD},
+		{v.AvgWin, &s.unavailable.win, &s.AvgWin},
+		{v.AvgLoss, &s.unavailable.loss, &s.AvgLoss},
+		{v.MaxDrawdown, &s.unavailable.drawdown, &s.MaxDrawdown},
+	} {
+		*field.missing = field.value == ""
+		if *field.missing {
+			*field.dest = 0
+			continue
+		}
+		n, err := field.value.Float64()
+		if err != nil {
+			return err
+		}
+		*field.dest = n
+	}
+	return nil
 }
 
 // FormatShadowSelfDoc returns Thneed-compliant Rationale and Evidence string blocks for shadow engine telemetry.

@@ -1,6 +1,7 @@
 package shadow
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -275,5 +276,29 @@ func TestShadowTradeNewFields(t *testing.T) {
 
 	if trade.MarketPrice != money.Int(65000) {
 		t.Errorf("expected 65000 market price, got %v", trade.MarketPrice)
+	}
+}
+
+func TestPlanPerformanceWire(t *testing.T) {
+	var record PlanPerformance
+	if err := json.Unmarshal([]byte(`{"plan_name":"test","total_trades":3,"total_pnl_usd":"-50/3","avg_win":1.005,"avg_loss":-1.005,"max_drawdown":0}`), &record); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"plan_name": `"test"`, "total_trades": "3", "total_pnl_usd": `"-16.67"`, "avg_win": `"1.01"`, "avg_loss": `"-1.01"`, "max_drawdown": `"0.00"`} {
+		if string(out[key]) != want {
+			t.Errorf("%s: got %s, want %s", key, out[key], want)
+		}
+	}
+	var round PlanPerformance
+	if err := json.Unmarshal(raw, &round); err != nil || round.PlanName != "test" || round.TotalTrades != 3 || record.TotalPnLUSD.String() != "-50/3" || round.TotalPnLUSD.String() != "-16.67" {
+		t.Fatalf("round trip: %+v, %v", round, err)
 	}
 }
