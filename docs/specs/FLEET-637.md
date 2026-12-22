@@ -68,8 +68,10 @@ before validating aggregate claims. Excess claims abort the whole plan.
 A fresh, positively weighted shadow promotion permits simulated entries.
 Holds, shadow observations and previously committed transitions halt
 entries. A demotion halts entries and removes only that sleeve's units
-from simulated inventory. A batch uses every latest receipt, including
-strategies outside the snapshot's 20-receipt display window.
+from simulated inventory. Committing a lifecycle decision leaves the
+ledger untouched. A demoted sleeve with residual units still flattens
+on replay or during cooldown. A reconciled sleeve stays at zero.
+A batch uses every latest receipt, including strategies outside the snapshot's 20-receipt display window.
 
 ## Files and verification
 

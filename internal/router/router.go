@@ -134,6 +134,15 @@ func (l *ledger) FlattenSleeveToZero(id string) error {
 	return nil
 }
 
+func (s Sleeve) funded() bool {
+	for _, n := range s.Positions {
+		if n.Sign() > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func dispatch(target ExecutionTarget, r lifecycle.Receipt, weight money.Decimal) error {
 	switch {
 	case r.To == "live_allocated":
@@ -143,7 +152,7 @@ func dispatch(target ExecutionTarget, r lifecycle.Receipt, weight money.Decimal)
 			return nil
 		}
 		return target.ApplyAllocation(r.ID, weight)
-	case (r.From == "paper_allocated" || r.From == "live_allocated") && r.To == "demoted":
+	case r.To == "demoted" && (r.From == "paper_allocated" || r.From == "live_allocated" || r.From == "demoted"):
 		return target.FlattenSleeveToZero(r.ID)
 	case r.From == "live_allocated":
 		return lifecycle.ErrTier3
@@ -181,10 +190,13 @@ func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 		if r.ID != id || r.Mode != snap.Mode || r.Policy != snap.Policy || r.To != snap.Stages[id] || r.Seq <= 0 || r.Key == "" {
 			return Plan{}, errors.New("unbound lifecycle decision")
 		}
-		if r.Seq <= sim.PriorSeq {
+		s := l.Sleeves[id]
+		// Lifecycle commits record decisions only. Reconcile a demoted
+		// sleeve until the supplied ledger confirms it has no units.
+		reconcile := r.To == "demoted" && s.funded()
+		if !reconcile && (r.Seq <= sim.PriorSeq || r.From == "demoted" && r.To == "demoted") {
 			continue
 		}
-		s := l.Sleeves[id]
 		s.ReceiptKey, s.Reason = r.Key, r.Reason
 		l.Sleeves[id] = s
 		if err := dispatch(l, r, snap.Allocations[id]); err != nil {

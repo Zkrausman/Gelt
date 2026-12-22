@@ -91,7 +91,7 @@ func TestAtomicRejection(t *testing.T) {
 	}
 }
 
-func TestHoldAndPreviouslyAppliedReceipts(t *testing.T) {
+func TestHoldAndCommittedDemotion(t *testing.T) {
 	for _, old := range []bool{true, false} {
 		sim := simulation()
 		if old {
@@ -106,13 +106,30 @@ func TestHoldAndPreviouslyAppliedReceipts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, s := range plan.Sleeves {
-			if s.Route != ShadowOnly || !s.Halt || !s.Weight.IsZero() || s.Action != "HOLD" || len(s.Positions) != 2 {
-				t.Fatal(s)
-			}
+		a, b := plan.Sleeves["a"], plan.Sleeves["b"]
+		if !a.Halt || a.Route != ShadowOnly || !a.Weight.IsZero() || a.Action != "DEMOTE" || len(a.Positions) != 0 || a.Flattened["BTC"].String() != "0.1" || a.Flattened["ETH"].String() != "1.25" {
+			t.Fatal(a)
 		}
-		if plan.Inventory["BTC"].String() != "0.300207247" {
+		if b.Route != ShadowOnly || !b.Halt || !b.Weight.IsZero() || b.Action != "HOLD" || len(b.Positions) != 2 {
+			t.Fatal(b)
+		}
+		if plan.Inventory["BTC"].String() != "0.200207247" || plan.Inventory["ETH"].String() != "0.75" {
 			t.Fatal(plan)
+		}
+		// The same history with a reconciled ledger must not flatten twice.
+		var p portfolio
+		if err := json.Unmarshal([]byte(fixture), &p); err != nil {
+			t.Fatal(err)
+		}
+		p.Inventory = plan.Inventory
+		p.Sleeves["a"] = position{Digest: "one", Units: units{"BTC": money.Int(0)}}
+		raw, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replay, err := execute(sim, raw)
+		if err != nil || replay.Sleeves["a"].Action != "HOLD" || replay.Sleeves["a"].Flattened != nil || replay.Inventory["BTC"] != plan.Inventory["BTC"] {
+			t.Fatal(replay, err)
 		}
 	}
 }

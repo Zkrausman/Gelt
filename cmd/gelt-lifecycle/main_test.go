@@ -275,9 +275,23 @@ func TestRoutePlan(t *testing.T) {
 			t.Fatal("route plan changed state", name, err)
 		}
 	}
+	// A normal lifecycle commit records the demotion without touching the
+	// synthetic ledger. Reconcile any remaining units even after restart.
+	write("fleet", strings.Replace(fleet, `"Drawdown":"0"`, `"Drawdown":"0.30"`, 1))
+	if n, err := execute(append(slices.Clone(base), "-state", state), io.Discard); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	runPlan(args, "DEMOTE")
+	write("positions", strings.Replace(strings.Replace(pos, "0.001207247", "0.000207247", 1), `"units":{"BTC":"0.001"}`, `"units":{}`, 1))
+	runPlan(args, "HOLD")
+	write("positions", pos)
 	write("fleet", fleet)
+	current, err := os.ReadFile(filepath.Join(state, "binding.json")) // #nosec G304 -- private test fixture
+	if err != nil {
+		t.Fatal(err)
+	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(before["binding.json"], &fields); err != nil {
+	if err := json.Unmarshal(current, &fields); err != nil {
 		t.Fatal(err)
 	}
 	delete(fields, "CooldownResets")
