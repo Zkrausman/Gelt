@@ -44,7 +44,10 @@ inputs only. The oracle has no live execution target.
 4. Each funded sleeve owns one to five billionths of BTC. Inventory starts
    at exactly those claims plus 207,247 billionths of reserved BTC. The
    oracle checks sibling units and reconstructs final inventory from the
-   reserve and all unflattened claims using integer arithmetic.
+   reserve and all unflattened claims using integer arithmetic. For every
+   breach and both origins, reduce inventory from 0.000207248 to
+   0.000207247 BTC while retaining a 0.000000001 BTC claim. This must
+   fail without returning any sleeve or inventory plan.
 5. Gate rows give required days, observed days, trades and expected
    promotion (0 or 1). Cases cover 7 and 14 days and the 15-trade boundary.
    To keep race runtime bounded, a synthetic daily receipt suffix for
@@ -67,11 +70,11 @@ go test -p 2 -race -count=1 -timeout=3s -run '^TestDemotionOracle$' -v ./interna
 go test -p 2 -race -count=1 -v ./internal/router/... ./internal/lifecycle/... ./test/archcheck
 ```
 
-The focused test passed in 0.82 s normally and 1.75 s under race.
-Package times were 0.827 s and 2.767 s. Full command wall times including
-build and race shutdown were 1.332 s and 3.668 s. The scoped race suite
-passed in 17.366 s wall time, including 1.73 s for the oracle. Router,
-lifecycle and archcheck package times were 2.779 s, 16.762 s and 2.652 s.
+The focused test passed in 0.97 s normally and 1.80 s under race.
+Package times were 0.974 s and 2.814 s. Full command wall times including
+build and race shutdown were 1.455 s and 3.795 s. The scoped race suite
+passed in 17.747 s wall time, including 1.97 s for the oracle. Router,
+lifecycle and archcheck package times were 3.008 s, 17.070 s and 2.663 s.
 Architecture reported M1=0, M2=0, W=0, 17=0, L=1 and unchanged reachability
 of 36/45 with nine existing islands and `new=[]`. Build, vet, new-finding
 lint and govulncheck with the cached offline database passed.

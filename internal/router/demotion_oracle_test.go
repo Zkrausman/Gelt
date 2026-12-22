@@ -153,22 +153,25 @@ func TestDemotionOracle(t *testing.T) {
 			t.Fatal(n, err)
 		}
 		for _, x := range v.Breaches {
-			for _, from := range []string{"paper_allocated", "live_allocated"} {
-				history := dir
-				if from == "live_allocated" {
-					history, x.Origin = "", from
-				}
+			for _, tc := range []struct{ history, origin string }{{dir, ""}, {"", "live_allocated"}} {
+				history, from := tc.history, cmp.Or(tc.origin, "paper_allocated")
+				x.Origin = tc.origin
 				f, e, at := oracleBar(t, 0, []shock{x}, []int{0})
 				sim, err := lifecycle.Preview(history, policy, f, e, at)
 				r := sim.Latest["a"]
 				if err != nil || r.From != from || r.To != "demoted" || r.Reason != x.Reason || !r.At.Equal(at) {
 					t.Fatal(x, from, r, err)
 				}
-				p, err := Simulate(history, policy, f, e, at, oracleBook(t, 1, 1))
+				book := oracleBook(t, 1, 1)
+				p, err := Simulate(history, policy, f, e, at, book)
 				if err != nil || p.Sleeves["a"].Reason != x.Reason {
 					t.Fatal(x, err, p)
 				}
 				oracleCheck(t, sim, p, 1, map[string]string{"a": r.Key})
+				reserved := strings.Replace(string(book), "0.000207248", "0.000207247", 1)
+				if refused, err := execute(sim, []byte(reserved)); err == nil || refused.Sleeves != nil || refused.Inventory != nil {
+					t.Fatal("sleeve claimed reserved BTC", refused, err)
+				}
 			}
 		}
 	})
@@ -208,9 +211,6 @@ func TestDemotionOracle(t *testing.T) {
 					stage[i] = "paper_allocated"
 				case x.Reason != "":
 					stage[i], pending[id], clean[i] = "demoted", r.Key, 0
-					if r.Reason != x.Reason {
-						t.Fatal(day, id, r)
-					}
 				case x.Health == "halted":
 					stage[i] = "paused"
 				case x.Health == "gap":
@@ -221,7 +221,7 @@ func TestDemotionOracle(t *testing.T) {
 						stage[i] = "shadow_active"
 					}
 				}
-				if r.From != from || r.To != stage[i] || sim.Snapshot.Stages[id] != stage[i] {
+				if x.Reason != "" && r.Reason != x.Reason || r.From != from || r.To != stage[i] || sim.Snapshot.Stages[id] != stage[i] {
 					t.Fatal(day, id, stage[i], r)
 				}
 			}
