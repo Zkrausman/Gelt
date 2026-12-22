@@ -1,6 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -10,9 +14,9 @@ import (
 	"gelt/internal/money"
 )
 
-// Only the lifecycle snapshot owns these counts. Corpus papers and shadow
-// fills are neither tested hypotheses nor matched Paper executions.
+// The replay snapshot owns stage counts. Only the factory owns screening counts.
 type loopView struct {
+	Factory                           *factoryView
 	At                                time.Time
 	Qualified, Shadow, Paper, Demoted int
 	Rows                              []loopRow
@@ -110,4 +114,210 @@ func decodeLoop(raw []byte) *loopView {
 	}
 	sort.Slice(v.Rows, func(i, j int) bool { return v.Rows[i].ID < v.Rows[j].ID })
 	return &v
+}
+
+// Only completed retrospective candidate scores count as tests. Neither
+// unsupported proposals nor unscored candidates are lifecycle qualifications.
+type factoryView struct {
+	Screened, Refused, MissingPrimitiveIDs int
+}
+
+type factoryObject = map[string]any
+
+// Match research.factory.ledger.encode, including LF. UseNumber keeps the
+// producer's float spelling intact when checking RESULT hashes.
+func factoryBytes(v any) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return nil
+	}
+	return b.Bytes()
+}
+
+func factoryID(v any) string {
+	sum := sha256.Sum256(factoryBytes(v))
+	return hex.EncodeToString(sum[:])
+}
+
+func factoryRow(line []byte, event, previous string) (factoryObject, string) {
+	var row factoryObject
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.UseNumber()
+	if d.Decode(&row) != nil || !bytes.Equal(factoryBytes(row), line) ||
+		row["event"] != event || row["previous"] != previous {
+		return nil, ""
+	}
+	if event == "REGISTER" && len(row) != 4 || event == "RESULT" && (len(row) != 5 || row["registration"] != previous) {
+		return nil, ""
+	}
+	pin, _ := row["sha256"].(string)
+	delete(row, "sha256")
+	if pin != factoryID(row) {
+		return nil, ""
+	}
+	data, _ := row["data"].(factoryObject)
+	return data, pin
+}
+
+func decodeFactory(ledger, receipts []byte) *factoryView {
+	var view factoryView
+	previous := strings.Repeat("0", 64)
+	ids := map[string]bool{}
+	holdouts := map[string]bool{}
+	var expected bytes.Buffer
+	var reg factoryObject
+	for line := range bytes.Lines(ledger) {
+		if reg == nil {
+			if len(holdouts) >= 256 {
+				return nil
+			}
+			reg, previous = factoryRow(line, "REGISTER", previous)
+			if reg == nil {
+				return nil
+			}
+			continue
+		}
+		result, pin := factoryRow(line, "RESULT", previous)
+		holdout, _ := reg["holdout"].(string)
+		if result == nil || holdouts[holdout] || !view.batch(reg, result, ids, &expected) {
+			return nil
+		}
+		holdouts[holdout] = true
+		previous = pin
+		reg = nil
+	}
+	if reg != nil || len(holdouts) == 0 || !bytes.Equal(expected.Bytes(), receipts) {
+		return nil
+	}
+	view.MissingPrimitiveIDs = len(ids)
+	return &view
+}
+
+func factoryText(v any) bool {
+	s, ok := v.(string)
+	return ok && strings.TrimSpace(s) != ""
+}
+
+func factoryList(v any) bool {
+	items, _ := v.([]any)
+	for _, item := range items {
+		if !factoryText(item) {
+			return false
+		}
+	}
+	return len(items) > 0
+}
+
+func (v *factoryView) batch(reg, result factoryObject, ids map[string]bool, receipts *bytes.Buffer) bool {
+	candidates, _ := reg["candidates"].([]any)
+	missing, _ := reg["missing"].([]any)
+	sealed, _ := reg["sealed"].(factoryObject)
+	projection, _ := reg["projection"].(factoryObject)
+	if reg["protocol"] != "factory.v1" || candidates == nil || missing == nil || len(candidates) > 8 || len(missing) > 16 ||
+		len(reg) != 12 || len(sealed) != 4 || reg["holdout"] != factoryID(sealed) || projection["schema"] != "gelt.train-val.v1" || reg["projection_pin"] != factoryID(projection) {
+		return false
+	}
+	for _, key := range []string{"source_sha256", "timeframe", "end", "holdout_end"} {
+		if sealed[key] == nil || !bytes.Equal(factoryBytes(sealed[key]), factoryBytes(projection[key])) {
+			return false
+		}
+	}
+	declared, _ := reg["family"].(string)
+	source, _ := sealed["source_sha256"].(string)
+	if !datasetDigest.MatchString(declared) || !datasetDigest.MatchString(source) || (sealed["timeframe"] != "1d" && sealed["timeframe"] != "1h") ||
+		projection["venue"] != "coinbase" || string(factoryBytes(reg["stress"])) != "[1,2,3]\n" {
+		return false
+	}
+	compatible := true
+	var pins, gaps []string
+	seen := map[string]bool{}
+	for _, item := range candidates {
+		c, _ := item.(factoryObject)
+		packet, _ := c["packet"].(factoryObject)
+		proposal, _ := c["proposal_sha256"].(string)
+		key := factoryID(packet)
+		if len(c) != 5 || (packet["schema"] != "crypto-rules/v5" && packet["schema"] != "crypto-rules/v5.1") || seen[key] || c["sha256"] != key ||
+			!datasetDigest.MatchString(proposal) || !factoryText(c["rationale"]) || !factoryList(c["citations"]) {
+			return false
+		}
+		compatible = compatible && packet["timeframe"] == sealed["timeframe"]
+		seen[key] = true
+		pins = append(pins, key)
+	}
+	trials := len(pins)
+	for _, item := range missing {
+		m, _ := item.(factoryObject)
+		proposal, proposed := m["proposal_sha256"]
+		if len(m) != 3 || !factoryList(m["missing"]) || !factoryList(m["citations"]) {
+			return false
+		}
+		if proposed {
+			p, _ := proposal.(string)
+			if !datasetDigest.MatchString(p) {
+				return false
+			}
+			trials++
+			v.Refused++
+		} else if !factoryText(m["corpus_id"]) {
+			return false
+		}
+		for _, id := range m["missing"].([]any) {
+			ids[id.(string)] = true
+		}
+		gaps = append(gaps, factoryID(m))
+		m["family"] = reg["family"]
+		receipts.Write(factoryBytes(m))
+	}
+	sort.Strings(gaps)
+	sorted := append([]string{}, pins...)
+	sort.Strings(sorted)
+	family := factoryID(append(sorted, gaps...))
+	if trials < 3 || trials > 8 || reg["trials"] != json.Number(strconv.Itoa(trials)) || reg["family"] != family {
+		return false
+	}
+	return v.result(result, family, pins, len(missing), compatible)
+}
+
+func (v *factoryView) result(result factoryObject, family string, pins []string, missing int, compatible bool) bool {
+	if result["family_sha256"] != family ||
+		result["missing_count"] != json.Number(strconv.Itoa(missing)) || result["status"] != "NOT_QUALIFIED" || result["emitted"] != json.Number("0") ||
+		result["holdout"] != "SEALED" || result["qualification"] != "NO_COMPATIBLE_SINGLE_SHOT_QUALIFIER" ||
+		result["cost_evidence"] != "TIER_FLOORS_ONLY" || (result["source"] != "SYNTHETIC" && result["source"] != "COINBASE_EXCHANGE") {
+		return false
+	}
+	rows, scored := result["candidates"]
+	if result["screening"] == "NOT_SCORED" {
+		v.Refused += len(pins)
+		_, hasMetrics := result["family"]
+		return !scored && !hasMetrics && factoryText(result["reason"])
+	}
+	scores, _ := rows.([]any)
+	metrics, _ := result["family"].(factoryObject)
+	if _, hasReason := result["reason"]; hasReason || !compatible || result["screening"] != "RETROSPECTIVE_TRAIN_VAL_ONLY" || len(metrics) == 0 || len(pins) == 0 || len(scores) != len(pins) {
+		return false
+	}
+	for i, score := range scores {
+		r, _ := score.(factoryObject)
+		days, _ := r["days"].(json.Number)
+		sides, _ := r["sides"].(json.Number)
+		overlap, _ := r["overlap"].(factoryObject)
+		stress, _ := r["expectancies"].([]any)
+		failed, _ := r["failed_or_unproved"].([]any)
+		if len(r) != 9 || len(overlap) == 0 || loopCount(string(sides)) == nil ||
+			r["sha256"] != pins[i] || loopCount(string(days)) == nil || days == "0" || len(stress) != 3 || failed == nil {
+			return false
+		}
+		if len(failed) > 0 && !factoryList(failed) {
+			return false
+		}
+		for _, x := range stress {
+			if _, ok := x.(json.Number); !ok {
+				return false
+			}
+		}
+	}
+	v.Screened += len(scores)
+	return true
 }

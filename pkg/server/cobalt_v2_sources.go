@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/big"
+	"os"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -231,6 +234,9 @@ func decodeAllocation(raw []byte) *allocationView {
 		}
 	}
 	v.Loop = decodeLoop(raw)
+	if v.Loop != nil {
+		v.Loop.Factory = readFactory(os.Getenv("GELT_COBALT_FACTORY_DIR"))
+	}
 	sort.SliceStable(v.Recent, func(i, j int) bool { return v.Recent[i].At.Before(v.Recent[j].At) })
 	return &v
 }
@@ -295,4 +301,45 @@ func decodeAlerts(raw []byte) []alertView {
 		raw = raw[:max(0, i)]
 	}
 	return rows
+}
+
+const factoryLimit = 1 << 20
+
+func readFactory(dir string) *factoryView {
+	// Reuse the offline export directory walk (absolute, no symlinks).
+	root := exportJournal(dir).open()
+	if root == nil {
+		return nil
+	}
+	defer func() { _ = root.Close() }()
+	ledger := factoryFile(root, "ledger.jsonl")
+	if len(ledger) == 0 {
+		return nil
+	}
+	receipts := factoryFile(root, "missing_primitives.jsonl")
+	if receipts == nil {
+		return nil
+	}
+	return decodeFactory(ledger, receipts)
+}
+
+func factoryFile(root *os.Root, name string) []byte {
+	info, err := root.Lstat(name)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > factoryLimit {
+		return nil
+	}
+	file, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	opened, err := file.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, factoryLimit+1))
+	if err != nil || int64(len(raw)) != info.Size() || !utf8.Valid(raw) {
+		return nil
+	}
+	return raw
 }

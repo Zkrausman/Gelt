@@ -365,7 +365,7 @@ function lifecycleLoop(view){
  add(head,"span",view?"Simulated · Replay":"No snapshot","badge"+(view?"":" warn"));
  add(root,"small",view?stamp(view.At)+" · Current stages":"Locked v2 replay export required");
  const steps=add(root,"div",null,"steps");
- for(const [label,value] of [["Hypotheses tested",null],["Qualified",view?.Qualified],["Shadow active",view?.Shadow],["Paper allocated",view?.Paper],["Demoted",view?.Demoted]]){
+ for(const [label,value] of [["Hypotheses tested",view?.Factory?.Screened],["Qualified",view?.Qualified],["Shadow active",view?.Shadow],["Paper allocated",view?.Paper],["Demoted",view?.Demoted]]){
   const cell=add(steps,"div",null,"step");
   add(cell,"span",label);
   add(cell,"strong",value??missing,value==null?"absent":"");

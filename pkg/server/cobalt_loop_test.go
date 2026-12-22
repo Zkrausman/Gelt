@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -96,5 +99,137 @@ func TestCobaltLoopSameBarRefresh(t *testing.T) {
 	v := decodeLoop([]byte(loopRaw(t, s)))
 	if v == nil || v.Rows[1].ReceiptAt == nil || !v.Rows[1].ReceiptAt.Equal(s.Recent[3].At) || v.Rows[1].Trigger != "ALPHA_DECAY" || v.Rows[1].Clean == nil || *v.Rows[1].Clean != 1 || v.Rows[2].Drift == nil {
 		t.Fatal("same-bar refresh lost committed evidence")
+	}
+}
+
+// Exercise the committed writer, including Python's canonical float encoding.
+// All inputs and exports live under t.TempDir.
+func factoryFixture(t *testing.T) (string, string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cmd := exec.Command("python3", "-IBS", "-c", `
+import sys
+sys.path.insert(0, "../..")
+from research.factory.test_factory import Path, fixture, publish, gen, cli, encode, socket, patch
+root = Path(sys.stdin.read())
+lake = root / "lake"
+batch = list(gen.grammar())
+batch[0]["requires"] = ["private-gap", "other-gap"]
+batch[1]["rationale"] = "private-prompt <&>"
+proposals = root / "input"
+proposals.write_bytes(b"".join(map(encode, batch)))
+with patch.object(socket, "socket", side_effect=AssertionError("offline")):
+    pin = publish(lake, fixture(lake))
+    args = cli.arguments(["run", "--lake", str(lake), "--manifest-sha256", pin,
+        "--ledger", str(root / "ledger.jsonl"), "--out-manifests", str(root / "unused"),
+        "--proposals", str(proposals)])
+    assert cli.run(args)["screening"] == "RETROSPECTIVE_TRAIN_VAL_ONLY"
+    args.lake = root / "second"
+    meta = fixture(args.lake, days=180)
+    args.manifest_sha256 = publish(args.lake, meta)
+    (args.lake / (meta["trainval"]["ETH/USD"] + ".json")).unlink()
+    assert cli.run(args)["screening"] == "NOT_SCORED"
+`)
+	cmd.Stdin = strings.NewReader(dir)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("synthetic factory: %v %s", err, out)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	read := func(name string) string {
+		raw, err := root.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	return dir, read("ledger.jsonl"), read("missing_primitives.jsonl")
+}
+
+func TestCobaltFactory(t *testing.T) {
+	dir, ledger, receipts := factoryFixture(t)
+	t.Setenv("GELT_COBALT_FACTORY_DIR", dir)
+	snap := loopFixture()
+	snap.Stages["eligible"] = "qualified"
+	h := NewCobaltConsole(CobaltFiles{Lifecycle: terminalFixture(t, loopRaw(t, snap))})
+	if !strings.Contains(opsRequest(t, h, "GET", "/", 200), `["Hypotheses tested",view?.Factory?.Screened]`) {
+		t.Fatal("factory card binding missing")
+	}
+	get := func() string { return opsRequest(t, h, "GET", "/api/state", 200) }
+	body := get()
+	if !strings.Contains(body, `"Factory":{"Screened":2,"Refused":4,"MissingPrimitiveIDs":2}`) || !strings.Contains(body, `"Qualified":1`) {
+		t.Fatal("missing separate factory and lifecycle counts", body)
+	}
+	for _, private := range []string{dir, "private", "sha256", "citations", "rationale", "SYNTHETIC", "BTC/USD"} {
+		if strings.Contains(body, private) {
+			t.Fatal("leaked factory data")
+		}
+	}
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		opsRequest(t, h, method, "/api/state", 405)
+	}
+	path := filepath.Join(dir, "missing_primitives.jsonl")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(get(), `"Factory":null`) {
+		t.Fatal("missing receipt file")
+	}
+	if err := os.Symlink(filepath.Join(dir, "ledger.jsonl"), path); err != nil {
+		t.Fatal(err)
+	}
+	if readFactory(dir) != nil || readFactory("") != nil || readFactory(".") != nil {
+		t.Fatal("accepted unsafe source")
+	}
+	// A new hash alone cannot turn inconsistent results into tests.
+	lines := strings.Split(ledger, "\n")
+	first := lines[0] + "\n"
+	receipt := strings.Split(receipts, "\n")[0] + "\n"
+	for _, change := range []func(factoryObject){
+		func(r factoryObject) { r["missing_count"] = 0 },
+		func(r factoryObject) { r["status"] = "QUALIFIED" },
+		func(r factoryObject) { r["screening"] = "NOT_SCORED" },
+		func(r factoryObject) { r["family_sha256"] = strings.Repeat("f", 64) },
+		func(r factoryObject) { a := r["candidates"].([]any); a[0] = a[1] },
+	} {
+		var row factoryObject
+		if err := json.Unmarshal([]byte(lines[1]), &row); err != nil {
+			t.Fatal(err)
+		}
+		change(row["data"].(factoryObject))
+		delete(row, "sha256")
+		row["sha256"] = factoryID(row)
+		if decodeFactory(append([]byte(first), factoryBytes(row)...), []byte(receipt)) != nil {
+			t.Fatal("accepted inconsistent result")
+		}
+	}
+	for _, tc := range []struct{ ledger, receipts string }{
+		{"", receipts}, {ledger, ""}, {ledger, receipts + receipts}, {ledger, receipts + "{"},
+		{ledger[:len(ledger)-1], receipts}, {strings.Split(ledger, "\n")[0] + "\n", receipts},
+		{strings.Replace(ledger, "private-prompt", "tampered", 1), receipts},
+		{strings.Replace(ledger, `"event":`, `"event":"REGISTER","event":`, 1), receipts},
+		{ledger + ledger, receipts + receipts},
+		{ledger, strings.Replace(receipts, "private-gap", "unknown", 1)},
+	} {
+		if decodeFactory([]byte(tc.ledger), []byte(tc.receipts)) != nil {
+			t.Fatal("accepted malformed pair")
+		}
+	}
+	for _, name := range []string{"ledger.jsonl", "missing_primitives.jsonl"} {
+		tmp := t.TempDir()
+		for file, data := range map[string]string{"ledger.jsonl": ledger, "missing_primitives.jsonl": receipts} {
+			if file == name {
+				data = strings.Repeat("x", factoryLimit+1)
+			}
+			if err := os.WriteFile(filepath.Join(tmp, file), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if readFactory(tmp) != nil {
+			t.Fatal("accepted oversized", name)
+		}
 	}
 }
