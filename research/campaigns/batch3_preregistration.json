@@ -1,0 +1,25 @@
+{
+  "schema": "gelt.batch3.protocol.v1",
+  "N_trials": 60,
+  "symbols": ["BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LTC/USD", "LINK/USD"],
+  "signals": {
+    "sma20_100": [["sma",20,100]],
+    "ema6_95": [["ema_cross",6,95]],
+    "brk150": [["breakout",150,0]],
+    "donchian55_20": [["channel",55,20]],
+    "rsi14": [["rsi14",30,55]],
+    "rsi14_stop35": [["rsi14",30,55]],
+    "log100": [["log_ma_spread",100,0]],
+    "log150": [["log_ma_spread",150,0]],
+    "blend8": [["sma",1,50],["sma",1,100],["sma",1,200],["momentum",63,0],["momentum",126,0],["momentum",252,0],["channel",20,10],["channel",55,20]],
+    "blend8_rv20": [["sma",1,50],["sma",1,100],["sma",1,200],["momentum",63,0],["momentum",126,0],["momentum",252,0],["channel",20,10],["channel",55,20]]
+  },
+  "definition": "Cartesian product. Signal triples are v4 kind,n,m. Equal vote fractions per Putri and Sanjaya mapping in v4_corpus. Only rsi14_stop35 has stop_bp=3500. Only blend8_rv20 multiplies weight by min(1,0.40/annualized RV20), zero if flat. Sample standard deviation of last 20 daily simple returns through D-2, annualized by sqrt(365).",
+  "input": "Offline lake only. Require explicit externally supplied SHA-256 of canonical lake manifest payload, all six verified Alpaca US daily historical objects and caller confirmation of untouched provenance. No tagged synthetic rows. Fail closed on absent, corrupt, stale, misaligned or gapped history. Missing data means unscored, no substitution or allowlist request.",
+  "split": "Common completed UTC daily overlap [latest start, earliest end), T days. lake.split: first floor(3T/5) warmup, validation until floor(4T/5), untouched final 20% [floor(4T/5), T). Require >=254 warmup and >=160 days each validation and holdout. Freeze selection before one holdout pass over all 60. No tuning or fallback selection.",
+  "execution": "Fresh flat $10000 per trial and segment. v4_math oracle D-2, daily-low stop, final liquidation, benchmark519 precision and minimum. 25 bp taker each side. Slippage tiers are mandatory stresses, not separate selection trials. Zero cash yield by default. Optional separately pinned dated annual decimal Treasury CSV date,yield requires prior UTC day for each scored date, divided by 365, credited to flat books only.",
+  "slippage_bps": [5,10,15],
+  "selection": "Validation only. At every cost count positive full-period results for same rule on five other coins, and positive compounded returns across five contiguous equal-count validation blocks cut at floor(j*N/5). FRAGILE_SPIKE if <=1 peer or <=1 block positive at any cost. ROBUST_PLATEAU if >=4 peers and >=4 blocks positive plus positive own net at every cost. Otherwise MIXED. Select every ROBUST_PLATEAU, no ranking.",
+  "control": "50/50 AB initial independent sleeves BTC sma20_100 and ETH brk150 with $5000 each, no transfers. Daily close simple returns. Pearson correlation matrix across 60 trials and AB at 5 bp. Marginal impact = static 90% AB + 10% trial minus AB, annualized sample Sharpe (sqrt(365), zero hurdle) and max daily close drawdown including starting NAV.",
+  "qualification": "Require selection, positive holdout net at all costs, >=15 executed sides at 5 bp, v4_gate DSR >=0.95 and Bonferroni p <=0.05 (5 bp daily Sharpe hurdle across all 60 holdout columns including undefined trials), absolute Pearson correlation with AB <0.50, positive marginal Sharpe and nonpositive marginal DD. Undefined required statistics block qualification. Only qualified non-BTC/ETH symbols may request expansion. No Go or trading changes."
+}
