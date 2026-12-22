@@ -131,3 +131,37 @@ func TestForwardContinuityAndGapEdges(t *testing.T) {
 	}
 	check(-1, 2)
 }
+
+func TestDigestCommand(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "alerts.jsonl")
+	if err := os.WriteFile(file, []byte(`{"table":"alerts","ts_utc":"2025-01-02T00:00:00Z","message":"api_key=do-not-echo"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-digest", "-period", "daily", "-as-of", "2025-01-02T00:00:00Z", "-store", file, "-fleet", filepath.Join(dir, "missing")}
+	var first, again, markdown bytes.Buffer
+	for _, out := range []*bytes.Buffer{&first, &again} {
+		if _, err := execute(args, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var report struct {
+		Markdown string
+		Store    struct{ Counts map[string]int }
+	}
+	if !bytes.Equal(first.Bytes(), again.Bytes()) || json.Unmarshal(first.Bytes(), &report) != nil || report.Store.Counts["redacted_alerts"] != 1 || bytes.Contains(first.Bytes(), []byte("do-not-echo")) {
+		t.Fatal("invalid digest output")
+	}
+	if _, err := execute(append(args, "-format", "markdown"), &markdown); err != nil || report.Markdown != markdown.String() || !bytes.Contains(markdown.Bytes(), []byte("## Shadowfleet snapshot\n\nunavailable")) {
+		t.Fatal("inconsistent Markdown", err)
+	}
+	for _, extra := range [][]string{{"-state", dir}, {"-period", "monthly"}, {"-as-of", "do-not-echo"}, {"-format", "html"}} {
+		var out bytes.Buffer
+		if _, err := execute(append(args, extra...), &out); err == nil || bytes.Contains([]byte(err.Error()), []byte("do-not-echo")) || out.Len() != 0 {
+			t.Fatal("unsafe digest arguments accepted")
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatal("unexpected writes", err)
+	}
+}

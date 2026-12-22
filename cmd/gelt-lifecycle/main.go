@@ -2,7 +2,10 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"os"
 	"time"
@@ -11,16 +14,43 @@ import (
 )
 
 func run(args []string) (int, error) {
+	return execute(args, os.Stdout)
+}
+
+func execute(args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
 	policy := flags.String("policy", "", "lifecycle.policy.v1 JSON")
 	fleet := flags.String("fleet", "", "shadow fleet export")
 	evidence := flags.String("evidence", "", "optional per-bar evidence JSON array")
 	state := flags.String("state", "", "private offline output directory")
 	asof := flags.String("as-of", "", "required RFC3339 simulation clock")
+	digest := flags.Bool("digest", false, "summarize explicit offline exports without writing state")
+	period := flags.String("period", "", "digest window: daily or weekly")
+	format := flags.String("format", "", "digest output: json (includes Markdown) or markdown")
+	snapshot := flags.String("lifecycle", "", "lifecycle snapshot JSON")
+	store := flags.String("store", "", "fleet store JSONL export")
+	research := flags.String("research", "", "research funnel JSON")
 	if err := flags.Parse(args); err != nil {
 		return 0, err
 	}
 	at, err := time.Parse(time.RFC3339, *asof)
+	if *digest {
+		if err != nil || flags.NArg() != 0 || *policy != "" || *evidence != "" || *state != "" || (*format != "" && *format != "json" && *format != "markdown") {
+			return 0, errors.New("invalid digest arguments or missing RFC3339 as-of")
+		}
+		report, err := lifecycle.Digest(lifecycle.DigestInputs{Fleet: *fleet, Lifecycle: *snapshot, Store: *store, Research: *research}, *period, at)
+		if err != nil {
+			return 0, err
+		}
+		if *format == "markdown" {
+			_, err = io.WriteString(out, report.Markdown)
+			return 0, err
+		}
+		return 0, json.NewEncoder(out).Encode(report)
+	}
+	if *period != "" || *format != "" || *snapshot != "" || *store != "" || *research != "" {
+		return 0, errors.New("digest options require -digest")
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -39,15 +69,18 @@ func run(args []string) (int, error) {
 			return 0, err
 		}
 	}
-	return lifecycle.Run(*state, p, f, extra, at)
+	n, err := lifecycle.Run(*state, p, f, extra, at)
+	if err == nil {
+		slog.New(slog.NewJSONHandler(out, nil)).Info("offline lifecycle evaluated", "new_receipts", n)
+	}
+	return n, err
 }
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	n, err := run(os.Args[1:])
+	_, err := run(os.Args[1:])
 	if err != nil {
 		log.Error("offline lifecycle failed", "error", err)
 		os.Exit(1)
 	}
-	log.Info("offline lifecycle evaluated", "new_receipts", n)
 }
