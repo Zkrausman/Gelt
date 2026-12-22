@@ -9,8 +9,7 @@ import sys
 from research.intake import v5_1
 from research.stats.pbo import pbo
 from research.stats.spa import spa
-from .generator import V5, cost, symbols
-from .ledger import encode
+from .generator import V5, compile_rule, cost, symbols
 from .projection import DAY, STEP
 
 # Existing independent vote and DSR oracles use sibling imports.
@@ -85,10 +84,51 @@ def targets(packet, panel, first=1):
     if packet["schema"] == V5:
         yield from hourly(packet, panel[keys[0]], first)
         return
+    # evaluate() trades every frame. Reuse its exact primitives but delay
+    # selection and book updates until the first validation open.
+    p = compile_rule(packet)
+    keys = p["symbols"]
+    interval = STEP[p["timeframe"]]
+    slots = p["top_k"] or 1
+    closes = {s: [] for s in keys}
+    ranges = {s: [] for s in keys}
+    peaks, stops = {}, {}
+    previous = None
     yield [0]*len(keys)
-    frames = ((rows[0]["known"], list(rows)) for rows in zip(*(panel[k][:-1] for k in keys), strict=True))
-    for allocation in v5_1.evaluate(encode(packet), frames):
-        yield [a["weight_bps"] for a in allocation]
+    frames = zip(*(panel[k][:-1] for k in keys), strict=True)
+    for i, rows in enumerate(frames, 1):
+        at = rows[0]["known"]
+        frame = v5_1._frame(list(rows), keys, at, interval)
+        if previous is not None and at != previous + interval:
+            raise ValueError("gap or duplicate")
+        previous = at
+        scores = {}
+        for s in keys:
+            high, low, c = frame[s]
+            h = closes[s]
+            score = v5_1._score(p, h, ranges[s], c, s in peaks) if i >= first else 0
+            last = h[-1] if h else c
+            ranges[s] = (ranges[s] + [max(high, last) - min(low, last)])[-p["atr_period"]:]
+            closes[s] = (h + [c])[-max(21, p["window"]+1):]
+            if s in peaks:
+                peaks[s] = max(high, peaks[s])
+                trail = peaks[s] - F(p["atr_mult_bps"], 10000) * v5_1._mean(ranges[s])
+                stops[s] = max(stops.get(s, trail), trail)
+                if c <= stops[s]:
+                    continue
+            if score > 0:
+                scores[s] = score
+        chosen = sorted(scores, key=lambda s: (-scores[s], s))[:slots]
+        weights = []
+        for s in keys:
+            weight = v5_1._size(closes[s], p["target_vol_bps"]) // slots if s in chosen else 0
+            if weight:
+                peaks.setdefault(s, frame[s][2])
+            else:
+                peaks.pop(s, None)
+                stops.pop(s, None)
+            weights.append(weight)
+        yield weights
 
 
 def replay(packet, panel, validation):

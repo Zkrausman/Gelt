@@ -61,6 +61,10 @@ manifest destination was created.
 
 ## Separate synthetic timing
 
+This timing predates the v5.1 cash-start correction at PR #439. It is
+historical evidence for the earlier implementation only. The synthetic
+benchmark and historical invocation were not repeated.
+
 The CLI processed the same three packets against two temporary,
 explicitly synthetic six-symbol projections. The fixture builder in
 `research/factory/test_factory.py` used 1,000 logical days, with only 600

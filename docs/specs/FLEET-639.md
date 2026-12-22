@@ -47,11 +47,13 @@ for the missing real-data projection and qualification boundary.
   local history, so it cannot establish global single-shot qualification.
 - `projection.py` accepts only the physical projection below. It does
   not split mixed data or contain a holdout reader.
-- `screener.py` uses the existing v5.1 evaluator, the v4 vote oracle
+- `screener.py` uses the existing v5.1 frame, score, sizing and ATR primitives, the v4 vote oracle
   with v5 session, majority, hourly ATR, hold and cooldown semantics, and
   the existing statistical routines. v5 dated carry is unsupported by
   the shadow consumer. Causal decisions use closed candles and fill at
-  the following open. Training warms state. Validation starts with cash
+  the following open. Training warms indicators only. The factory delays selection until the
+  first validation open because the intake evaluator trades every frame.
+  Validation starts with cash, no holdings, peaks or trailing stops,
   and liquidates at the last validation close.
 - `test_factory.py` exercises these boundaries with temporary synthetic
   inputs. Only tests write candidate manifest bytes to temporary files.
@@ -114,7 +116,7 @@ Missing inputs cannot clear a gate. No gate grants trading authority.
 ## Verification
 
 With sockets disabled, `python3 -m unittest discover -s research/factory`
-passed 15 tests on Python 3.14.4 and 3.12.14. The same discovery command
+passed 17 tests on Python 3.14.4 and 3.12.14. The same discovery command
 passed 26 data-lake, 20 statistics and 31 campaign tests in their respective
 directories. Go vet, build, lint, cached govulncheck and 20 diff-guard
 tests passed. No raw data, ledger, SQLite file or generated manifest is

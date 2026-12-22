@@ -214,6 +214,34 @@ class Factory(unittest.TestCase):
         got = list(sc.hourly(gen.compile_rule(v5()), bars))
         self.assertEqual(got[16:], [[10000 if s["Long"] else 0] for s in v5_hourly.oracle(5)])
 
+    def test_v51_unrestricted_targets_match_intake_oracle(self):
+        for item in self.batch:
+            p = gen.compile_rule(item["packet"])
+            keys = p["symbols"]
+            panel = {s: [dict(r, symbol=s, known=r["ts"]+DAY) for r in prices(96, shift=j)]
+                     for j, s in enumerate(keys)}
+            frames = ((rows[0]["known"], list(rows))
+                      for rows in zip(*(panel[s][:-1] for s in keys), strict=True))
+            expected = [[a["weight_bps"] for a in alloc]
+                        for alloc in sc.v5_1.evaluate(encode(p), frames)]
+            self.assertEqual(list(sc.targets(p, panel))[1:], expected)
+
+    def test_v51_validation_starts_flat_with_warm_indicators(self):
+        p = gen.compile_rule(self.batch[0]["packet"])
+        symbol = p["symbols"][0]
+        bars = [dict(b, symbol=symbol, known=b["ts"]+DAY, o="100", h="101", l="99", c="100")
+                for b in prices(23)]
+        # The first drop would open a training position at open 21.
+        bars[20].update(c="90", l="90")
+        for close, expected in (("98", False), ("80", True)):
+            with self.subTest(close=close):
+                # 98 is below the mean but inside the entry band. 80 is a
+                # fresh entry, even though a carried trailing stop would fire.
+                bars[21].update(o="90", h="98", l=str(min(90, int(close))), c=close)
+                path = sc.replay(p, {symbol: bars}, bars[22]["ts"])
+                self.assertEqual(path["signals"], [(expected,)])
+                self.assertEqual(path["sides"], 2 if expected else 0)
+
     def test_hourly_validation_starts_flat(self):
         p = gen.compile_rule(dict(v5(), signals=[dict(kind="donchian_channel", n=5, m=3)],
                                   min_hold_hours=4, atr_trail_mult_bps=0))
