@@ -43,7 +43,17 @@ type journalEvidence struct {
 type journalDir string
 
 func configuredJournal() journalDir {
-	path := filepath.Clean(os.Getenv("GELT_PAPER_JOURNAL_DIR"))
+	return exportJournal(os.Getenv("GELT_PAPER_JOURNAL_DIR"))
+}
+
+// NewPaperJournalHandler projects one explicit offline export using the same
+// path and receipt checks as the terminal. An empty path is unavailable.
+func NewPaperJournalHandler(path string) http.Handler {
+	return exportJournal(path)
+}
+
+func exportJournal(path string) journalDir {
+	path = filepath.Clean(path)
 	if !filepath.IsAbs(path) || path == filepath.Dir(path) {
 		return ""
 	}

@@ -38,7 +38,7 @@ func operator(args []string, out io.Writer) error {
 	fs.SetOutput(io.Discard)
 	compact := fs.Bool("json", false, "compact JSON")
 	values := map[string]string{}
-	for _, name := range []string{"op", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir"} {
+	for _, name := range []string{"op", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal"} {
 		fs.Func(name, "", func(v string) error {
 			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -52,11 +52,25 @@ func operator(args []string, out io.Writer) error {
 	}
 	op := values["op"]
 	delete(values, "op")
+	if op != "serve-cobalt" && (values["addr"] != "" || values["paper-journal"] != "") {
+		return errOperator
+	}
 	enc := json.NewEncoder(out)
 	if !*compact {
 		enc.SetIndent("", "  ")
 	}
 	switch op {
+	case "serve-cobalt":
+		for name := range values {
+			switch name {
+			case "addr", "fleet", "lifecycle", "store", "research", "paper-journal":
+			default:
+				return errOperator
+			}
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return serveCobalt(ctx, values, out)
 	case "status", "verify-invariants":
 		if len(values) != 3 || values["tape"] == "" || values["manifests"] == "" || values["sha256"] == "" {
 			return errOperator
