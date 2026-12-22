@@ -1,12 +1,13 @@
 package risk
 
 import (
-	"gelt/pkg/config"
-	"gelt/pkg/notify"
 	"math"
 	"testing"
 	"time"
 
+	"gelt/internal/money"
+	"gelt/pkg/config"
+	"gelt/pkg/notify"
 	"gelt/pkg/options"
 )
 
@@ -155,8 +156,8 @@ func init() {
 func TestTestAccountRiskLimitsClamping(t *testing.T) {
 	cfg := &config.AppConfig{
 		Risk: config.RiskConfig{
-			MaxPositionPct:     30.0, // Should clamp to 20.0
-			DefaultStopLossPct: 4.0,
+			MaxPositionPct:     money.Int(30), // Should clamp to 20.0
+			DefaultStopLossPct: money.Int(4),
 		},
 	}
 	limits := TestAccountRiskLimits(cfg)
@@ -169,7 +170,7 @@ func TestTestAccountRiskLimitsClamping(t *testing.T) {
 
 	cfgZero := &config.AppConfig{
 		Risk: config.RiskConfig{
-			MaxPositionPct: 0.0, // Should fallback to default 20.0
+			MaxPositionPct: money.Int(0), // Should fallback to default 20.0
 		},
 	}
 	limitsZero := TestAccountRiskLimits(cfgZero)
@@ -181,7 +182,7 @@ func TestTestAccountRiskLimitsClamping(t *testing.T) {
 func TestGetAdaptiveRiskGuardrailsValidation(t *testing.T) {
 	cfg := &config.AppConfig{
 		Risk: config.RiskConfig{
-			DefaultStopLossPct: 3.5,
+			DefaultStopLossPct: money.MustParse("3.5"),
 			PerSymbolStopLoss: map[string]float64{
 				"SPY":  -1.0, // Should be rejected, fallback to DefaultStopLossPct
 				"QQQ":  0.0,  // Should be rejected, fallback to DefaultStopLossPct
@@ -246,7 +247,7 @@ func TestAdaptiveStopPrecedence(t *testing.T) {
 	for _, symbol := range []string{"SPY", "QQQ", "AAPL", "NVDA"} {
 		defaults := GetAdaptiveRiskGuardrails(symbol, nil)
 		stops := map[string]float64{symbol: 0.125, defaults.AssetClass: 0.25}
-		cfg := &config.AppConfig{Risk: config.RiskConfig{PerSymbolStopLoss: stops, DefaultStopLossPct: 0.5}}
+		cfg := &config.AppConfig{Risk: config.RiskConfig{PerSymbolStopLoss: stops, DefaultStopLossPct: money.MustParse("0.5")}}
 		check := func(want float64) {
 			t.Helper()
 			got := GetAdaptiveRiskGuardrails(symbol, cfg)
@@ -259,7 +260,7 @@ func TestAdaptiveStopPrecedence(t *testing.T) {
 		check(0.25)
 		stops[defaults.AssetClass] = math.NaN()
 		check(0.5)
-		cfg.Risk.DefaultStopLossPct = -1
+		cfg.Risk.DefaultStopLossPct = money.Int(-1)
 		check(defaults.StopLossPct)
 	}
 }
@@ -380,9 +381,13 @@ func TestExactOptionLimits(t *testing.T) {
 
 func TestExactRiskOverrides(t *testing.T) {
 	for _, v := range []float64{math.NaN(), math.Inf(-1), math.Inf(1), -1, 0, math.SmallestNonzeroFloat64, math.Nextafter(20, 0), 20, math.Nextafter(20, 21)} {
-		cfg := &config.AppConfig{Risk: config.RiskConfig{MaxPositionPct: v, DefaultStopLossPct: v}}
+		cfg := &config.AppConfig{Risk: config.RiskConfig{MaxPositionPct: money.Ratio(v), DefaultStopLossPct: money.Ratio(v)}}
 		full, small := DefaultRiskLimits(cfg), TestAccountRiskLimits(cfg)
-		if v > 0 {
+		if !cfg.Risk.MaxPositionPct.Valid() {
+			if full.ValidateTrade("fixture", 1, 100) == nil || small != TestAccountRiskLimits(nil) || full.StopLossPct != 3 {
+				t.Errorf("nonfinite override %v: %+v %+v", v, full, small)
+			}
+		} else if v > 0 {
 			if full.MaxPositionPct != v || small.MaxPositionPct != min(v, 20) || full.StopLossPct != v || small.StopLossPct != v {
 				t.Errorf("override %v: %+v %+v", v, full, small)
 			}
@@ -390,8 +395,28 @@ func TestExactRiskOverrides(t *testing.T) {
 			t.Errorf("invalid override %v: %+v %+v", v, full, small)
 		}
 	}
-	cfg := &config.AppConfig{Risk: config.RiskConfig{MaxPositionPct: math.Inf(1)}}
-	if DefaultRiskLimits(cfg).ValidateTrade("fixture", 1, 100) == nil || TestAccountRiskLimits(cfg).MaxPositionPct != 20 {
-		t.Fatal("infinite position override changed admission")
+}
+
+func TestDecimalPositionBoundary(t *testing.T) {
+	cfg := &config.AppConfig{}
+	cfg.Risk.MaxPositionPct = money.MustParse("19.999999999999999999")
+	for _, limits := range []RiskLimits{DefaultRiskLimits(cfg), TestAccountRiskLimits(cfg)} {
+		if limits.ValidateTrade("fixture", 10, 50) == nil || limits.ValidateTrade("fixture", 9, 50) != nil {
+			t.Fatalf("position rounded across exact cap: %+v", limits)
+		}
+	}
+	cfg.Risk.MaxPositionPct = money.MustParse("20.000000000000000001")
+	if TestAccountRiskLimits(cfg).MaxPositionPct != 20 {
+		t.Fatal("test account exceeded its cap")
+	}
+}
+
+func TestUnrepresentableStopFallback(t *testing.T) {
+	for _, stop := range []money.Decimal{money.MustParse("1e-400"), money.Ratio(math.Inf(1))} {
+		cfg := &config.AppConfig{Risk: config.RiskConfig{DefaultStopLossPct: stop}}
+		if DefaultRiskLimits(cfg).StopLossPct != 3 || TestAccountRiskLimits(cfg).StopLossPct != 3 ||
+			GetAdaptiveRiskGuardrails("SPY", cfg) != GetAdaptiveRiskGuardrails("SPY", nil) {
+			t.Fatalf("unusable stop replaced default: %s", stop)
+		}
 	}
 }

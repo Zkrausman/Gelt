@@ -26,6 +26,9 @@ func TestAppConfigLoadAndSave(t *testing.T) {
 		t.Fatalf("failed to init user config: %v", err)
 	}
 
+	if cfg.Risk.MaxPositionPct != money.Int(20) || cfg.Risk.DefaultStopLossPct != money.Int(3) {
+		t.Fatalf("unexpected initial risk settings: %+v", cfg.Risk)
+	}
 	if cfg.ScanIntervalMins != 15 {
 		t.Errorf("expected 15 min interval, got %d", cfg.ScanIntervalMins)
 	}
@@ -290,5 +293,48 @@ func TestLoadAppConfig_MCPTimeout(t *testing.T) {
 
 	if loadedCfg.MCPTimeoutMins != 30 {
 		t.Errorf("expected MCPTimeoutMins override to be 30, got %d", loadedCfg.MCPTimeoutMins)
+	}
+}
+
+func TestRiskConfigDecimalJSON(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	path, err := DefaultConfigPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	load := func(risk string) (*AppConfig, error) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"risk":`+risk+`}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return LoadAppConfig()
+	}
+	for _, tc := range []struct{ raw, position, stop string }{
+		{`{"max_position_pct":20.0,"default_stop_loss_pct":3.0}`, "20", "3"},
+		{`{"max_position_pct":"20","default_stop_loss_pct":"3"}`, "20", "3"},
+		{`{"max_position_pct":19.999999999999999999,"default_stop_loss_pct":"3.000000000000000001"}`, "19.999999999999999999", "3.000000000000000001"},
+	} {
+		cfg, err := load(tc.raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveAppConfig(cfg); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LoadAppConfig()
+		if err != nil || got.Risk.MaxPositionPct.String() != tc.position || got.Risk.DefaultStopLossPct.String() != tc.stop {
+			t.Fatalf("round trip %s: %v, %v", tc.raw, got, err)
+		}
+	}
+	for _, raw := range []string{
+		`{"max_position_pct":"NaN"}`, `{"default_stop_loss_pct":"Inf"}`,
+		`{"max_position_pct":1e309}`, `{"default_stop_loss_pct":null}`,
+		`{"max_position_pct":-1}`, `{"default_stop_loss_pct":"-0.01"}`,
+	} {
+		if _, err := load(raw); err == nil {
+			t.Errorf("accepted invalid risk config %s", raw)
+		}
 	}
 }
