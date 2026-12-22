@@ -39,7 +39,7 @@ func (r Receipt) safetyChange(prior Receipt) bool {
 	if r.From == demoted && r.To == paused && r.Reason == "HALTED" {
 		return prior.Metrics["halted"] != "1"
 	}
-	return r.From == paper && r.To == demoted || r.Reason == "SAFETY_REQUEST" && (r.From == demoted && r.To == paused || r.From == paused && r.To == retired)
+	return (r.From == paper || r.From == live) && r.To == demoted || r.Reason == "SAFETY_REQUEST" && (r.From == demoted && r.To == paused || r.From == paused && r.To == retired)
 }
 
 func restore(data []byte, mode string, p policy) (history, error) {
@@ -61,7 +61,10 @@ func restore(data []byte, mode string, p policy) (history, error) {
 			return h, errors.New("invalid receipt identity")
 		}
 		if prior.ID == "" {
-			if r.From != "proposed" && r.From != "compiled" && r.From != "qualified" && r.From != shadow {
+			if r.From == live && (mode != "replay" || r.To != demoted) {
+				return h, ErrTier3
+			}
+			if r.From != live && r.From != "proposed" && r.From != "compiled" && r.From != "qualified" && r.From != shadow {
 				return h, errors.New("invalid origin")
 			}
 		} else if prior.Digest != r.Digest || prior.To != r.From || bar.Before(last) || r.At.Before(prior.At) || bar.Equal(last) && !r.safetyChange(prior) {
@@ -103,8 +106,20 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		if same && e.Target == prior.To {
 			e.Target = ""
 		}
-		if prior.Key != "" && pin.CooldownResets[s.ID] == prior.Key {
+		// A suppressed first enrollment belongs to this receipt only. A
+		// synced suffix after an interrupted checkpoint carries its own pin.
+		pending, enrolled := pin.PendingDecay[s.ID]
+		reset := prior.Key != "" && pin.CooldownResets[s.ID] == prior.Key
+		if reset || enrolled {
 			prior.Metrics = maps.Clone(prior.Metrics)
+		}
+		if enrolled && prior.Metrics["decay_prefix"] == "" {
+			if prior.Key == "" || pending.Receipt != prior.Key || pending.Prefix == "" || pending.Days == "" {
+				return snap, errors.New("invalid pending decay enrollment")
+			}
+			prior.Metrics["decay_prefix"], prior.Metrics["decay_days"] = pending.Prefix, pending.Days
+		}
+		if reset {
 			delete(prior.Metrics, "clean_bars")
 		}
 		r, err := decide(s, e, prior, now, f.Expected, p)
@@ -125,6 +140,14 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		// A different destination creates a different key. Suppress same-bar
 		// ladder climbing as well, but never suppress a new safety demotion.
 		if same && !r.safetyChange(prior) {
+			if prior.Metrics["decay_prefix"] == "" && r.Metrics["decay_prefix"] != "" {
+				if pin.PendingDecay == nil {
+					pin.PendingDecay = make(map[string]decayEnrollment)
+				}
+				pin.PendingDecay[s.ID] = decayEnrollment{
+					Receipt: prior.Key, Prefix: r.Metrics["decay_prefix"], Days: r.Metrics["decay_days"],
+				}
+			}
 			// A dirty re-observation cannot append a second demoted receipt
 			// with the same key. Revoke its credit in the durable checkpoint.
 			if prior.To == demoted && prior.Metrics["clean_bars"] != "" && r.Metrics["clean_bars"] == "" {
@@ -133,6 +156,7 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 			continue
 		}
 		delete(pin.CooldownResets, s.ID)
+		delete(pin.PendingDecay, s.ID)
 		if h.keys[r.Key] {
 			return snap, errors.New("ambiguous idempotency key")
 		}
@@ -175,6 +199,10 @@ func replace(dir, name string, v any) error {
 	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
+type decayEnrollment struct {
+	Receipt, Prefix, Days string
+}
+
 // A checkpoint protects the committed prefix against truncation or edits.
 // A complete suffix may already have been synced before an interrupted rename.
 type checkpoint struct {
@@ -182,6 +210,7 @@ type checkpoint struct {
 	Size           int
 	Hash           string
 	CooldownResets map[string]string
+	PendingDecay   map[string]decayEnrollment `json:",omitempty"`
 	Enrolled       map[string]time.Time
 	Gaps           map[string]bool
 }
@@ -266,6 +295,7 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	before := pin
 	before.Gaps = maps.Clone(pin.Gaps)
 	before.CooldownResets = maps.Clone(pin.CooldownResets)
+	before.PendingDecay = maps.Clone(pin.PendingDecay)
 	count := len(h.rows)
 	snap, err := h.evaluate(f, rows, p, at.UTC(), &pin)
 	if err != nil {

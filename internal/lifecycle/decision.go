@@ -17,6 +17,7 @@ import (
 const (
 	shadow        = "shadow_active"
 	paper         = "paper_allocated"
+	live          = "live_allocated"
 	demoted       = "demoted"
 	paused        = "paused"
 	retired       = "retired"
@@ -24,7 +25,7 @@ const (
 	receiptSchema = "gelt.lifecycle.receipt.v1"
 )
 
-var next = map[string]string{"proposed": "compiled", "compiled": "qualified", "qualified": shadow, shadow: paper, paper: demoted, demoted: paused, paused: retired}
+var next = map[string]string{"proposed": "compiled", "compiled": "qualified", "qualified": shadow, shadow: paper, paper: demoted, live: demoted, demoted: paused, paused: retired}
 
 type Receipt struct {
 	Schema  string            `json:"schema"`
@@ -145,13 +146,24 @@ func measurement(s shadowfleet.State, e evidence, now, expected time.Time, p pol
 }
 
 func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.Time, p policy) (Receipt, error) {
+	if e.Target == live || !p.Locked || e.Start == live && s.Mode != "replay" {
+		return Receipt{}, ErrTier3
+	}
+	// A modeled origin cannot replace an existing stage. Permit only
+	// a retry of the original replay bar that already demoted.
+	if e.Start == live && prior.To != "" {
+		last, err := prior.bar()
+		if err != nil || !last.Equal(s.Last) || prior.From != live || prior.To != demoted {
+			return Receipt{}, ErrTier3
+		}
+	}
 	from := prior.To
 	if from == "" {
 		from = e.Start
 		if from == "" {
 			from = shadow
 		}
-		if from != "proposed" && from != "compiled" && from != "qualified" && from != shadow {
+		if from != "proposed" && from != "compiled" && from != "qualified" && from != shadow && from != live {
 			return Receipt{}, errors.New("invalid initial stage")
 		}
 	}
@@ -159,21 +171,35 @@ func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.T
 	if err != nil {
 		return Receipt{}, err
 	}
+	signal, err := decaySignal(e, prior, s.Last, m, p)
+	if err != nil {
+		return Receipt{}, err
+	}
+	// Existing hard breaches retain precedence. Missing telemetry must
+	// never hide a qualification failure or count as clean recovery.
+	if failure == "" || (failure == "QUALIFICATION_FAILED" || failure == "INSUFFICIENT_EVIDENCE") && signal != "" && signal != "INSUFFICIENT_EVIDENCE" {
+		failure = signal
+	}
 	r := Receipt{Schema: receiptSchema, At: now, ID: s.ID, From: from, To: from, Digest: s.Config, Mode: s.Mode, Metrics: m, Policy: p.Schema, Reason: "HOLD"}
-	if e.Target != "" && (e.Target != next[from] || (from != paper && from != demoted && from != paused)) {
+	allocated := from == paper || from == live
+	if e.Target != "" && (e.Target != next[from] || (!allocated && from != demoted && from != paused)) {
 		return Receipt{}, errors.New("invalid safety target")
 	}
 	switch {
-	case from == paper && (failure == "DRAWDOWN_BREACH" || failure == "SLIPPAGE_DRIFT" || failure == "QUALIFICATION_FAILED"):
+	case allocated && failure != "" && failure != "INSUFFICIENT_EVIDENCE":
 		r.To, r.Reason = demoted, failure
 	case e.Target != "":
 		r.To, r.Reason = e.Target, "SAFETY_REQUEST"
+	case from == live:
+		return Receipt{}, ErrTier3
 	case from == demoted && s.Freshness == "halted":
 		r.To, r.Reason = paused, "HALTED"
 	case m["stale"] == "1":
 		r.Reason = frozen
 	case failure != "":
 		r.Reason = failure
+	case from == demoted && (m["loss_watch"] == "1" || m["slippage_watch"] == "1"):
+		r.Reason = "WATCH"
 	case from == demoted:
 		count, _ := strconv.Atoi(prior.Metrics["clean_bars"])
 		count++
@@ -184,6 +210,9 @@ func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.T
 		}
 	case from != paper && from != paused && from != retired:
 		r.To, r.Reason = next[from], "POLICY_PASSED"
+	}
+	if from == live && r.To != demoted {
+		return Receipt{}, ErrTier3
 	}
 	r.Key = r.key(s.Last)
 	return r, nil
