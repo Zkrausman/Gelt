@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/broker"
 	"gelt/pkg/config"
 	"gelt/pkg/data"
@@ -167,13 +168,28 @@ func (s *TelemetryServer) handleRisk(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		telemetry, err := broker.GetAccountTelemetry(cfg)
 		if err == nil && telemetry != nil {
-			var positions []map[string]interface{}
+			stop, err := money.NewWireDecimal(money.Int(0), 2)
+			if err != nil {
+				http.Error(w, "Invalid risk data", http.StatusInternalServerError)
+				return
+			}
+			positions := make([]map[string]interface{}, 0, len(telemetry.Positions))
 			for _, p := range telemetry.Positions {
+				qty, err := money.NewWireDecimal(p.Quantity, 9)
+				if err != nil {
+					http.Error(w, "Invalid risk data", http.StatusInternalServerError)
+					return
+				}
+				pnl, err := money.NewWireDecimal(p.UnrealizedPnL, 2)
+				if err != nil {
+					http.Error(w, "Invalid risk data", http.StatusInternalServerError)
+					return
+				}
 				positions = append(positions, map[string]interface{}{
 					"symbol":         p.Symbol,
-					"qty":            p.Quantity,
-					"unrealized_pnl": p.UnrealizedPnL,
-					"atr_stop":       0.0,
+					"qty":            qty,
+					"unrealized_pnl": pnl,
+					"atr_stop":       stop,
 				})
 			}
 			resp["active_positions"] = positions
@@ -201,21 +217,13 @@ func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// Keep rational amounts exact in the ledger. The dashboard formats P&L
-	// with Number.toFixed, so override only this field on the wire.
-	type dashboardPlan struct {
-		shadow.PlanPerformance
-		TotalPnLUSD float64 `json:"total_pnl_usd"`
-	}
-	rows := make([]dashboardPlan, len(perf))
 	for i := range perf {
 		if math.IsInf(perf[i].ProfitFactor, 0) || math.IsNaN(perf[i].ProfitFactor) {
 			perf[i].ProfitFactor = 999.0
 		}
-		rows[i] = dashboardPlan{PlanPerformance: perf[i], TotalPnLUSD: perf[i].TotalPnLUSD.Float64()}
 	}
 
-	if err := json.NewEncoder(w).Encode(rows); err != nil {
+	if err := json.NewEncoder(w).Encode(perf); err != nil {
 		slog.Warn("failed to encode shadow response", "error", err)
 	}
 }

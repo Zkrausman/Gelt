@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -132,5 +133,48 @@ func TestBenchmarkElapsedTimeAcrossCenturies(t *testing.T) {
 	}
 	if got := plotBenchmark(points).Equity; got != "0,44 299,44 525,44 600,44 " {
 		t.Fatalf("elapsed positions: %s", got)
+	}
+}
+
+func TestBenchmarkDrawdownWire(t *testing.T) {
+	for _, tc := range []struct{ input, want, percent string }{
+		{`{"max_drawdown":"-1/12"}`, `"-0.08"`, "-8.33%"},
+		{`{"max_drawdown":"0.00"}`, `"0.00"`, "0.00%"},
+		{`{"max_drawdown":null}`, "null", "Unavailable"},
+		{`{}`, "", "Unavailable"},
+	} {
+		var row benchmarkRow
+		if err := json.Unmarshal([]byte(tc.input), &row); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		if string(out["max_drawdown"]) != tc.want || row.Drawdown.Percent() != tc.percent {
+			t.Errorf("%s => %s (%s)", tc.input, raw, row.Drawdown.Percent())
+		}
+	}
+}
+
+func TestTransferDrawdownWire(t *testing.T) {
+	var row transferRow
+	if err := json.Unmarshal([]byte(`{"qualification":"NOT_PROVED","rank":null,"max_drawdown":"1/3"}`), &row); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if string(out["max_drawdown"]) != `"0.33"` || string(out["rank"]) != "null" || string(out["Qualification"]) != `"NOT_PROVED"` {
+		t.Fatal(string(raw))
 	}
 }
