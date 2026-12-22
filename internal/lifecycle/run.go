@@ -110,7 +110,8 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		// synced suffix after an interrupted checkpoint carries its own pin.
 		pending, enrolled := pin.PendingDecay[s.ID]
 		reset := prior.Key != "" && pin.CooldownResets[s.ID] == prior.Key
-		if reset || enrolled {
+		resetAge := prior.Key != "" && pin.PaperAgeResets[s.ID] == prior.Key
+		if reset || resetAge || enrolled {
 			prior.Metrics = maps.Clone(prior.Metrics)
 		}
 		if enrolled && prior.Metrics["decay_prefix"] == "" {
@@ -121,6 +122,10 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		}
 		if reset {
 			delete(prior.Metrics, "clean_bars")
+		}
+		if resetAge {
+			delete(prior.Metrics, "paper_days")
+			delete(prior.Metrics, "paper_age_met")
 		}
 		r, err := decide(s, e, prior, now, f.Expected, p)
 		if err != nil {
@@ -153,9 +158,18 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 			if prior.To == demoted && prior.Metrics["clean_bars"] != "" && r.Metrics["clean_bars"] == "" {
 				pin.CooldownResets[s.ID] = prior.Key
 			}
+			// A later clean retry of this bar cannot undo a gap. Bind the
+			// invalidation to the receipt until a new observation replaces it.
+			if prior.To == paper && prior.Metrics["paper_days"] != "" && (stale || r.Reason == "INSUFFICIENT_EVIDENCE") {
+				if pin.PaperAgeResets == nil {
+					pin.PaperAgeResets = make(map[string]string)
+				}
+				pin.PaperAgeResets[s.ID] = prior.Key
+			}
 			continue
 		}
 		delete(pin.CooldownResets, s.ID)
+		delete(pin.PaperAgeResets, s.ID)
 		delete(pin.PendingDecay, s.ID)
 		if h.keys[r.Key] {
 			return snap, errors.New("ambiguous idempotency key")
@@ -210,6 +224,7 @@ type checkpoint struct {
 	Size           int
 	Hash           string
 	CooldownResets map[string]string
+	PaperAgeResets map[string]string          `json:",omitempty"`
 	PendingDecay   map[string]decayEnrollment `json:",omitempty"`
 	Enrolled       map[string]time.Time
 	Gaps           map[string]bool
@@ -295,6 +310,7 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	before := pin
 	before.Gaps = maps.Clone(pin.Gaps)
 	before.CooldownResets = maps.Clone(pin.CooldownResets)
+	before.PaperAgeResets = maps.Clone(pin.PaperAgeResets)
 	before.PendingDecay = maps.Clone(pin.PendingDecay)
 	count := len(h.rows)
 	snap, err := h.evaluate(f, rows, p, at.UTC(), &pin)
