@@ -10,6 +10,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "-dossier" {
+		os.Exit(dossier(os.Args[2:]))
+	}
 	if len(os.Args) != 5 {
 		fmt.Fprintln(os.Stderr, "usage: gelt-qualify packet.json plan.json PLAN_SHA256 TAPE_SHA256 < tape.json")
 		os.Exit(2)
@@ -31,4 +34,28 @@ func main() {
 	if r.Status != "PASS" {
 		os.Exit(1)
 	}
+}
+
+func dossier(args []string) int {
+	if len(args) != 2 && (len(args) != 3 || args[2] != "markdown") {
+		fmt.Fprintln(os.Stderr, "usage: gelt-qualify -dossier DIR MANIFEST_SHA256 [markdown]")
+		return 2
+	}
+	root, err := os.OpenRoot(args[0])
+	if err == nil {
+		defer func() { _ = root.Close() }()
+	}
+	report := backtest.ReadDossier(root, args[1])
+	if len(args) == 3 {
+		_, err = fmt.Fprint(os.Stdout, report.Markdown)
+	} else {
+		err = json.NewEncoder(os.Stdout).Encode(report)
+	}
+	if err != nil {
+		return 2
+	}
+	if report.Status != "PASS" {
+		return 1
+	}
+	return 0
 }
