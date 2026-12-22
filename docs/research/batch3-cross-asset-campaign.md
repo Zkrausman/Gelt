@@ -21,6 +21,8 @@ Reason `MISSING_OR_UNVERIFIED_HISTORY`. No valid joint result. Missing series re
 
 The 60 trials are ten rules per coin. The three adverse slippage tiers are mandatory sensitivities at 5/10/15 bp with 25 bp taker fees per side. The v4 oracle uses D−2 information, open execution, daily low for a triggered stop and terminal liquidation. The eight-vote blend follows the Putri and Sanjaya mapping. RV20 targets 40% annual volatility with exposure capped at one. Cash earns zero unless separately pinned prior-day annual decimal yields are supplied.
 
+Each daily series must end (exclusive) at the UTC midnight opening the fetch date. A verified but lagging series is STALE. Complete archived snapshots remain eligible regardless of their age at replay.
+
 Common completed UTC daily overlap [latest start, earliest end), T days. lake.split: first floor(3T/5) warmup, validation until floor(4T/5), untouched final 20% [floor(4T/5), T). Require >=254 warmup and >=160 days each validation and holdout. Freeze selection before one holdout pass over all 60. No tuning or fallback selection.
 
 Validation only. At every cost count positive full-period results for same rule on five other coins, and positive compounded returns across five contiguous equal-count validation blocks cut at floor(j*N/5). FRAGILE_SPIKE if <=1 peer or <=1 block positive at any cost. ROBUST_PLATEAU if >=4 peers and >=4 blocks positive plus positive own net at every cost. Otherwise MIXED. Select every ROBUST_PLATEAU, no ranking.

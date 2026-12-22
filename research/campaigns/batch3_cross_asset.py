@@ -91,7 +91,10 @@ def history(root, pin, now):
             record.update(audit, count=len(rows), first=rows[0]["t"], last=rows[-1]["t"],
                           sha256=entry["sha256"])
             if audit["status"] == "PASS":
-                panel[s] = rows
+                if end != lake.boundary(fetched, DAY):
+                    record.update(status="STALE")
+                else:
+                    panel[s] = rows
         except BAD:
             record.update(status="INVALID")
     return coverage, panel, actual
@@ -338,6 +341,9 @@ def markdown(report):
               "The eight-vote blend follows the Putri and Sanjaya mapping. RV20 targets 40% annual "
               "volatility with exposure capped at one. Cash earns zero unless separately pinned prior-day "
               "annual decimal yields are supplied.", "",
+              "Each daily series must end (exclusive) at the UTC midnight opening the fetch date. "
+              "A verified but lagging series is STALE. Complete archived snapshots remain eligible "
+              "regardless of their age at replay.", "",
               PLAN["split"], "", PLAN["selection"], "", PLAN["control"], "", PLAN["qualification"], "",
               "All returns and drawdowns are fractions. Smaller drawdown is better. Selection uses validation "
               "only. DSR and Bonferroni cover the full 60 including unselected rules. These diagnostics "

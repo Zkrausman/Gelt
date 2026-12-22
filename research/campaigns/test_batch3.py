@@ -47,7 +47,7 @@ class Batch3(unittest.TestCase):
         now = lake.parse("2025-01-01T00:00:00Z")
         entry = dict(symbol=s, feed="us", timeframe="1Day", source=lake.alpaca.SOURCE,
                      count=len(rows), start=rows[0]["t"], minimum=rows[0]["t"],
-                     maximum=rows[-1]["t"], fetched_at=lake.stamp(now),
+                     maximum=rows[-1]["t"], fetched_at=lake.stamp(lake.parse(rows[-1]["t"])+1.5*b.DAY),
                      end=lake.stamp(lake.parse(rows[-1]["t"])+b.DAY), sha256=lake.digest(lake.encode(rows)))
         entries = {s+":1Day": entry}
         payload = dict(schema_version=1, series=entries, extra="metadata")
@@ -67,6 +67,30 @@ class Batch3(unittest.TestCase):
         rows[0]["provenance"] = "synthetic_stress"
         entry["sha256"] = lake.digest(lake.encode(rows))
         self.assertEqual(check(lake.digest(lake.encode(payload)), lake.encode(rows)), "INVALID")
+
+    def test_stale_verified_snapshot_blocks_scoring(self):
+        entries, objects = {}, {}
+        for s, rows in fixture().items():
+            data = lake.encode(rows)
+            sha = lake.digest(data)
+            objects[sha] = data
+            end = lake.parse(rows[-1]["t"])+b.DAY
+            entries[s+":1Day"] = dict(symbol=s, feed="us", timeframe="1Day",
+                source=lake.alpaca.SOURCE, count=len(rows), sha256=sha,
+                start=rows[0]["t"], minimum=rows[0]["t"], maximum=rows[-1]["t"],
+                end=lake.stamp(end), fetched_at=lake.stamp(end+b.DAY))
+        payload = dict(schema_version=1, series=entries)
+        pin = lake.digest(lake.encode(payload))
+        manifest = lake.encode(dict(manifest=payload, sha256=pin))
+        with patch.object(Path, "exists", return_value=True), patch.object(
+                Path, "read_bytes", autospec=True,
+                side_effect=lambda p: manifest if p.name == "manifest.json" else objects[p.stem]), \
+                patch.object(b, "evaluate", side_effect=AssertionError("stale panel scored")) as score:
+            report = b.campaign(Path("."), pin, True)
+            score.assert_not_called()
+        self.assertEqual(report["status"], "UNSCORED")
+        self.assertEqual([v["status"] for v in report["coverage"].values()], ["STALE"]*6)
+        self.assertEqual(report["go_allowlist_expansion_request"], [])
 
     def test_holdout_isolation_and_complete_evaluation(self):
         panel, split, dates, a, cutoff = b.overlap(fixture())
