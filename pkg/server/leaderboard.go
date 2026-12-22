@@ -294,8 +294,26 @@ func readLeaderboard(path string) (*leaderboard, int) {
 }
 
 type benchmarkChart struct {
-	Equity, Drawdown                   string
+	Equity                             string `json:"-"`
+	Drawdown                           string
 	Low, High, Floor, Peak, Start, End string
+}
+
+// Cobalt's legacy Equity key holds SVG points, not a monetary amount.
+// Keep it first and let encoding/json escape both the points and the remaining fields.
+func (c benchmarkChart) MarshalJSON() ([]byte, error) {
+	points, err := json.Marshal(c.Equity)
+	if err != nil {
+		return nil, err
+	}
+	type chartFields benchmarkChart
+	rest, err := json.Marshal(chartFields(c))
+	if err != nil {
+		return nil, err
+	}
+	out := append([]byte(`{"Equity":`), points...)
+	out = append(out, ',')
+	return append(out, rest[1:]...), nil
 }
 
 // Scale before rounding so adjacent values above 2^53 stay distinct.

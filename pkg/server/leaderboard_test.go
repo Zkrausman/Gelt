@@ -178,3 +178,22 @@ func TestTransferDrawdownWire(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 }
+
+func TestLeaderboardChartWire(t *testing.T) {
+	h := NewCobaltConsole(CobaltFiles{Benchmark: boardFixture})
+	body := opsRequest(t, h, "GET", "/api/state", 200)
+	const want = `"Chart":{"Equity":"0,74 100,40 200,49 300,6 400,82 500,32 600,6 ",` +
+		`"Drawdown":"0,96 100,96 200,102 300,96 400,144 500,112 600,96 ",` +
+		`"Low":"99.000","High":"108.000","Floor":"-8.33%","Peak":"0.00%",` +
+		`"Start":"2026-01-01T00:00:00Z","End":"2026-01-07T00:00:00Z"}`
+	if !json.Valid([]byte(body)) || !strings.Contains(body, want) {
+		t.Fatal("Cobalt history chart JSON changed")
+	}
+	raw, err := json.Marshal(benchmarkChart{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"Equity":"","Drawdown":"","Low":"","High":"","Floor":"","Peak":"","Start":"","End":""}` {
+		t.Fatalf("empty chart: %s", raw)
+	}
+}
