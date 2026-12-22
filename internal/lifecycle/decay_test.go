@@ -280,3 +280,88 @@ func TestDecayWarmupAndUTCEquivalence(t *testing.T) {
 		}
 	}
 }
+
+func TestSuppressedDecayEnrollment(t *testing.T) {
+	dir := t.TempDir()
+	tick(t, dir, 2, "0", "current", "5", 0, 1)
+	tick(t, dir, 3, "0.26", "current", "5", 0, 1)
+	tick(t, dir, 4, "0", "current", "5", 0, 1)
+	journal := filepath.Join(dir, "receipts.jsonl")
+	binding := filepath.Join(dir, "binding.json")
+	original := read(t, journal)
+
+	// The five-day drift is 4 bps, above watch but below hard demotion.
+	path := pathEvidence(9, "0", "5").Decay
+	path.Forward[0].Slip = point("25")
+	first := *path
+	first.Forward = path.Forward[:5]
+	prefix, err := first.fingerprint(money.Int(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decayRun(t, dir, &first, "", "", 0)
+	checkpointBytes := read(t, binding)
+	retry := decayRun(t, dir, &first, "", "", 0)
+	historical := retry.Recent[len(retry.Recent)-1]
+	var pin checkpoint
+	if err := json.Unmarshal(checkpointBytes, &pin); err != nil {
+		t.Fatal(err)
+	}
+	wantPin := decayEnrollment{Receipt: historical.Key, Prefix: prefix, Days: "5"}
+	if pin.PendingDecay["alpha"] != wantPin || pin.CooldownResets["alpha"] != historical.Key ||
+		historical.Metrics["decay_prefix"] != "" || historical.Metrics["clean_bars"] != "1" {
+		t.Fatal("expected durable enrollment and cooldown reset without changing the receipt", pin, historical)
+	}
+	if !bytes.Equal(original, read(t, journal)) || !bytes.Equal(checkpointBytes, read(t, binding)) {
+		t.Fatal("retry changed durable history")
+	}
+
+	// Each Run reloads the checkpoint and journal from disk.
+	for _, day := range []int{4, 5} {
+		f, raw, at := inputs(day, "0", "current", "5")
+		var rows []evidence
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			t.Fatal(err)
+		}
+		changed := *path
+		changed.Forward = append([]decayDay(nil), path.Forward[:day+1]...)
+		if day == 4 {
+			changed.Sigma = point("0.02")
+		} else {
+			changed.Forward[0].Slip = point("5")
+		}
+		rows[0].Decay = &changed
+		extra, err := json.Marshal(rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = Run(dir, example(t), f, extra, at); err == nil {
+			t.Fatalf("accepted changed history on day %d", day)
+		}
+		if !bytes.Equal(original, read(t, journal)) || !bytes.Equal(checkpointBytes, read(t, binding)) {
+			t.Fatal("rejection changed durable history")
+		}
+	}
+	for _, day := range []int{5, 6} {
+		s := tick(t, dir, day, "0", "current", "5", 0, 1)
+		r := s.Recent[len(s.Recent)-1]
+		if r.To != demoted || r.Reason != "INSUFFICIENT_EVIDENCE" || r.Metrics["clean_bars"] != "" || r.Metrics["decay_prefix"] != prefix || r.Metrics["decay_days"] != "5" {
+			t.Fatal(r)
+		}
+	}
+	if bytes.Contains(read(t, binding), []byte(`"PendingDecay"`)) {
+		t.Fatal("checkpoint retained pending enrollment after receipt handoff")
+	}
+	for i, want := range []string{demoted, shadow} {
+		nextPath := *path
+		nextPath.Forward = path.Forward[:8+i]
+		s := decayRun(t, dir, &nextPath, "", "", 1)
+		r := s.Recent[len(s.Recent)-1]
+		if r.To != want || r.Metrics["clean_bars"] != []string{"1", "2"}[i] {
+			t.Fatal(r)
+		}
+	}
+	if !bytes.HasPrefix(read(t, journal), original) {
+		t.Fatal("historical receipts rewritten")
+	}
+}

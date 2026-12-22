@@ -84,3 +84,18 @@ go test -race -p 2 -count=1 -v ./internal/lifecycle/... ./cmd/gelt-lifecycle/...
 
 Archcheck reported M1=0, M2=0, W=0, 17=0 and `new=[]` at 35/44 reached
 packages. The unrelated L count remained one.
+
+## Same-bar enrollment correction
+
+A first decay observation can arrive after the bar's receipt is committed.
+If no safety transition occurs, `internal/lifecycle/run.go` checkpoints its
+prefix and day count against the strategy and receipt key in `binding.json`.
+On restart the decision uses a copy of the prior metrics. The next appended
+receipt carries the pin and clears the pending entry. An already synced
+receipt takes precedence after an interrupted checkpoint update.
+
+`TestSuppressedDecayEnrollment` in `internal/lifecycle/decay_test.go`
+reproduced acceptance of a changed baseline on the original head. It checks
+a same-bar watch, idempotent reloads, rejected baseline and history changes,
+missing telemetry without cooldown credit, clean recovery and preservation
+of the original receipt bytes.
