@@ -84,15 +84,21 @@ func operator(args []string, out io.Writer) error {
 		if len(values) != 2 || values["dir"] == "" || values["sha256"] == "" {
 			return errOperator
 		}
-		root, err := os.OpenRoot(values["dir"])
-		if err == nil {
+		root, openErr := os.OpenRoot(values["dir"])
+		if openErr == nil {
 			defer func() { _ = root.Close() }()
 		}
+		// ReadDossier explicitly supports a nil root for MISSING_EVIDENCE.
+		// Keep its structured report even when the directory cannot be opened.
 		d := backtest.ReadDossier(root, values["sha256"])
+		var err error
 		if *compact {
 			err = enc.Encode(d)
 		} else {
 			_, err = fmt.Fprint(out, d.Markdown)
+		}
+		if err == nil && openErr != nil {
+			return errors.New("offline dossier directory unavailable")
 		}
 		if err == nil && d.Status != "PASS" {
 			return errors.New("offline dossier did not pass")

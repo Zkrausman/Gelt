@@ -83,7 +83,11 @@ func TestOperatorReports(t *testing.T) {
 		t.Fatal(string(data))
 	}
 	const pin = "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
-	args := []string{"-op", "dossier", "-dir", dir, "-sha256", pin, "--json"}
+	args := []string{"-op", "dossier", "-dir", filepath.Join(dir, "nonexistent"), "-sha256", pin, "--json"}
+	if out := runOperatorCLI(t, 1, args...); !bytes.Contains(out, []byte(`"status":"MISSING_EVIDENCE"`)) {
+		t.Fatalf("missing directory: %s", out)
+	}
+	args[3] = dir
 	if out := runOperatorCLI(t, 1, args...); !bytes.Contains(out, []byte(`"status":"MISSING_EVIDENCE"`)) {
 		t.Fatal(string(out))
 	}
