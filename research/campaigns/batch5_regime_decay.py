@@ -50,7 +50,7 @@ def fixtures():
         yield scenario, warmup[-HISTORY:], rows[len(before):]
 
 
-def score(name, history, forward):
+def score(name, history, forward, *, real_bp=None):
     record = dict(regime=name, history_days=len(history), forward_days=len(forward),
                   input_sha256=lake.digest(lake.encode([history, forward])))
     if len(history) < monitor.MIN_HISTORY or len(forward) < monitor.SLIP_DAYS:
@@ -59,6 +59,9 @@ def score(name, history, forward):
         raise ValueError("noncontiguous history and forward periods")
     data = dict(strategy_id="synthetic-" + name, mode="replay", backtest=history,
                 forward=forward, rule_digest=lake.digest(lake.encode([PROTOCOL, name])))
+    if real_bp is not None:
+        data["strategy_id"] = "retrospective-" + name
+        data["rule_digest"] = lake.digest(lake.encode([WINDOW, name, real_bp, "buy-hold-exit"]))
     try:
         result = monitor.evaluate(data)
     except ValueError as error:
@@ -90,5 +93,65 @@ def scorecard():
                 regimes=[score(*case) for case in fixtures()])
 
 
+WINDOW = ("2026-02-05", "2026-07-15", "2026-12-22")
+
+
+def segment(bars, bp):
+    previous = bars[0]["o"]
+    rows = []
+    for i, bar in enumerate(bars):
+        gross = bar["c"]/previous
+        if i == 0:
+            gross *= 1-bp/10000
+        if i == len(bars)-1:
+            gross *= 1-bp/10000
+        rows.append(dict(bar_ts=bar["t"], **{"return": gross-1}, slippage_bps=bp))
+        previous = bar["c"]
+    return rows
+
+
+def real_decay(data):
+    from research.campaigns.batch4_ensemble import COSTS, metrics
+    runs = {}
+    lines = ["# Batch 5 · Historical regime and decay monitor", "",
+             "History covers 2026-02-05 through 2026-07-14 UTC. Forward replay covers "
+             "2026-07-15 through 2026-12-21 UTC. Both segments were in the Batch 3 holdout. "
+             "Each buys once at the initial open and exits at the last close. "
+             "The monitor compares the last 20 days of each 160-day segment. "
+             "Constant slippage inputs cannot identify spread drift. Alerts describe asset "
+             "returns relative to cash and do not establish strategy alpha.", "",
+             "| Stress | Asset | History net | Forward net | Δ daily mean (bp) | Last verdict |",
+             "|---|---|---:|---:|---:|---|"]
+    for m in (1, 2, 3):
+        runs[str(m)] = {}
+        for symbol in lake.SYMBOLS:
+            bars = data["1Day"][symbol]
+            bp = COSTS[symbol]*m
+            history = segment(bars[:HISTORY], bp)
+            forward = segment(bars[HISTORY:], bp)
+            result = score(symbol, history, forward, real_bp=bp)
+            for name, rows in (("history", history), ("forward", forward)):
+                result[name] = metrics([r["return"] for r in rows])
+            runs[str(m)][symbol] = result
+            change = result.get("expectancy_change_bps")
+            lines.append(f"| {m}× | {symbol} | {result['history']['net']:.2%} | "
+                         f"{result['forward']['net']:.2%} | {change if change is not None else '—'} | "
+                         f"{result['verdict'] or result['limitation']} |")
+    return runs, lines
+
+
+def main(argv=None):
+    import argparse
+    from research.campaigns import batch4_ensemble as common
+    cli = argparse.ArgumentParser(description=__doc__)
+    common.real_arguments(cli)
+    args = cli.parse_args(argv)
+    if common.real_requested(args):
+        common.run_real(args, "batch5-real-regime-report", WINDOW, real_decay)
+    else:
+        sys.stdout.buffer.write(lake.encode(scorecard()))
+
+
 if __name__ == "__main__":
-    sys.stdout.buffer.write(lake.encode(scorecard()))
+    # An embedded runpy invocation inherits the host interpreter’s arguments.
+    main([] if sys.argv[0] == "-c" else None)
