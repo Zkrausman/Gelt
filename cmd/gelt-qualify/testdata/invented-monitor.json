@@ -1,0 +1,91 @@
+{
+  "schema": "gelt.monitor.verdict.v1",
+  "bar_ts": "2026-01-07T00:00:00Z",
+  "verdict": "HEALTHY",
+  "first_observed": {},
+  "detector": {
+    "day": 5,
+    "verdict": "HEALTHY",
+    "triggers": [],
+    "return_z": 0.0,
+    "slow_loss": 0.0,
+    "fast_up": 0.0,
+    "fast_down": 0.0,
+    "realized_slippage_bps": 5.0,
+    "slippage_drift_bps": 0.0,
+    "slippage_threshold_bps": 3.75
+  },
+  "thresholds": {
+    "slow_allowance": 0.35,
+    "slow_watch": 11,
+    "slow_decay": 14,
+    "fast_allowance": 1.5,
+    "fast_break": 11,
+    "slip_relative": 0.75,
+    "slip_floor_bps": 1,
+    "window_days": 20,
+    "slip_days": 5,
+    "min_backtest_days": 160
+  },
+  "backtest": {
+    "days": 160,
+    "expectancy": 0.0,
+    "hit_rate": 0.5,
+    "slippage_bps": 5.0,
+    "max_drawdown_days": 159
+  },
+  "backtest_sigma": 0.010031397251510383,
+  "forward_days": 5,
+  "backtest_end": "2026-01-02T00:00:00Z",
+  "forward_start": "2026-01-03T00:00:00Z",
+  "rolling_reference": {
+    "days": 5,
+    "expectancy": -0.002,
+    "hit_rate": 0.4,
+    "slippage_bps": 5.0,
+    "max_drawdown_days": 5
+  },
+  "rolling": {
+    "days": 5,
+    "expectancy": 0.0,
+    "hit_rate": 0.0,
+    "slippage_bps": 5.0,
+    "max_drawdown_days": 0
+  },
+  "delta": {
+    "expectancy": 0.002,
+    "hit_rate": -0.4,
+    "slippage_bps": 0.0,
+    "max_drawdown_days": -5
+  },
+  "rolling_return_z": 0.0,
+  "confidence": {
+    "metric": "daily_expectancy",
+    "level": 0.95,
+    "method": "stationary_bootstrap_percentile",
+    "backtest": {
+      "limitation": null,
+      "lower": -0.000375,
+      "upper": 0.000375
+    },
+    "forward": {
+      "limitation": "INSUFFICIENT_SAMPLES",
+      "lower": null,
+      "upper": null
+    },
+    "min_days": 160,
+    "seed": 562,
+    "n_boot": 2000,
+    "mean_block_len": 10
+  },
+  "lifecycle_evidence": [
+    {
+      "strategy_id": "btc.momentum",
+      "mode": "live-forward",
+      "rule_digest": "fe21189fff5651c26bcf3e87c3a6b173f53bfdfe3309cbead0f1f2b7fb5f2147",
+      "bar_ts": "2026-01-07T00:00:00Z",
+      "realized_slippage_bps": "5.0",
+      "modeled_slippage_bps": "5.0"
+    }
+  ]
+}
