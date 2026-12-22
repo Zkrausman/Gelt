@@ -7,7 +7,7 @@ import os
 import tempfile
 from datetime import date, datetime, timedelta, timezone
 
-from . import alpaca
+from . import alpaca, coinbase
 
 SYMBOLS = ("BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LTC/USD", "LINK/USD")
 STEPS = {"1Day": timedelta(days=1), "1Hour": timedelta(hours=1)}
@@ -151,7 +151,20 @@ def yields(path):
         return rows
 
 
-def sync(root, entries, symbol, frame, start, now):
+PROVIDERS = {"alpaca": (alpaca.SOURCE, "us"), "coinbase": (coinbase.SOURCE, "exchange")}
+
+
+def provenance(entries):
+    identities = {(e["source"], e["feed"]) for k, e in entries.items() if k != "rates"}
+    if len(identities) > 1 or not identities.issubset(PROVIDERS.values()):
+        raise ValueError("mixed or unrecognized provider")
+    return next(iter(identities), None)
+
+
+def sync(root, entries, symbol, frame, start, now, provider="alpaca"):
+    source, feed = PROVIDERS[provider]
+    if provenance(entries) not in (None, (source, feed)):
+        raise ValueError("provider mismatch")
     key = symbol + ":" + frame
     step = STEPS[frame]
     end = boundary(now, step)
@@ -167,7 +180,9 @@ def sync(root, entries, symbol, frame, start, now):
     cursor = parse(rows[-1]["t"]) + step if rows else start
     if cursor >= end:
         return
-    for raw in alpaca.bars(symbol, frame, stamp(cursor), stamp(end - timedelta(seconds=1))):
+    stream = (coinbase.bars(symbol, frame, cursor, end) if provider == "coinbase" else
+              alpaca.bars(symbol, frame, stamp(cursor), stamp(end - timedelta(seconds=1))))
+    for raw in stream:
         t = parse(raw["t"])
         if t >= end:
             continue
@@ -177,8 +192,8 @@ def sync(root, entries, symbol, frame, start, now):
     health = inspect(rows, frame, start, end, now)
     if health["errors"] or not rows:
         return health
-    entries[key] = store(root, rows, symbol=symbol, timeframe=frame, feed="us",
-                         source=alpaca.SOURCE, start=stamp(start), end=stamp(end),
+    entries[key] = store(root, rows, symbol=symbol, timeframe=frame, feed=feed,
+                         source=source, start=stamp(start), end=stamp(end),
                          fetched_at=stamp(datetime.now(UTC)))
 
 
@@ -213,3 +228,26 @@ def split(entries):
     a, b = start + step * (3 * n // 5), start + step * (4 * n // 5)
     return dict(train=[stamp(start), stamp(a)], validation=[stamp(a), stamp(b)],
                 untouched_holdout=[stamp(b), stamp(end)])
+
+
+def common_days(entries, reports):
+    """Longest complete UTC day run across every supplied series, earliest on ties."""
+    start = max(parse(e["start"]) for e in entries.values())
+    end = min(parse(e["end"]) for e in entries.values())
+    day = STEPS["1Day"]
+    gaps = []
+    for key in entries:
+        report = reports[key]
+        if report["status"] not in ("PASS", "GAP"):
+            raise ValueError("invalid source series")
+        gaps.extend((parse(a), parse(b)) for a, b in report["gaps"])
+    spans = []
+    for a, b in sorted(gaps) + [(end, end)]:
+        left = boundary(start + day - timedelta(microseconds=1), day)
+        right = boundary(min(a, end), day)
+        if right > left:
+            spans.append((left, right))
+        start = max(start, b)
+    if not spans:
+        raise ValueError("no full days in common")
+    return max(spans, key=lambda span: span[1] - span[0])

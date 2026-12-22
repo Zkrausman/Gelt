@@ -12,12 +12,14 @@ from . import lake
 def run(args, root):
     now = datetime.now(lake.UTC)
     entries = lake.catalog(root)
+    lake.provenance(entries)
     reports = lake.audit(root, entries, now)
     if args.command == "sync":
         if any(r["status"] in ("INVALID", "CHECKSUM") for r in reports.values()):
             return dict(status="REFUSED", series=reports)
         if args.rates:
-            if not args.source or not args.source.strip() or args.symbol or args.timeframe or args.start:
+            if (args.provider != "alpaca" or not args.source or not args.source.strip()
+                    or args.symbol or args.timeframe or args.start):
                 raise ValueError("rates require source only")
             entries["rates"] = lake.store(root, lake.yields(args.rates), source=args.source,
                                          units="annual_decimal", fetched_at=lake.stamp(now))
@@ -27,7 +29,7 @@ def run(args, root):
             start = lake.parse(args.start) if args.start else None
             for symbol in args.symbol or lake.SYMBOLS:
                 for frame in args.timeframe or lake.STEPS:
-                    rejected = lake.sync(root, entries, symbol, frame, start, now)
+                    rejected = lake.sync(root, entries, symbol, frame, start, now, args.provider)
                     if rejected:
                         return dict(status=rejected["status"], published=False,
                                     series={symbol + ":" + frame: rejected})
@@ -53,6 +55,7 @@ def main():
     for action in ("audit", "status", "export-manifest", "sync"):
         cmd = sub.add_parser(action)
         cmd.add_argument("--dir", type=Path, default=os.getenv("GELT_DATA_DIR") or ".gelt/lake")
+    cmd.add_argument("--provider", choices=lake.PROVIDERS, default="alpaca")
     cmd.add_argument("--start", help="aligned ISO UTC timestamp for new series")
     cmd.add_argument("--symbol", choices=lake.SYMBOLS, action="append")
     cmd.add_argument("--timeframe", choices=lake.STEPS, action="append")
