@@ -74,19 +74,49 @@ func fleetNumber(s string, scale int) (money.WireDecimal, error) {
 	return money.NewWireDecimal(d, scale)
 }
 
-func decodeFleet(raw []byte) *[]fleetCard {
-	type leg struct{ Symbol, Regime, Cash, Qty, Realized string }
-	type row struct {
-		ID                                string `json:"strategy_id"`
-		Mode, Freshness, Equity, Drawdown string
-		At                                time.Time `json:"bar_ts"`
-		Bars                              *int
-		Legs                              opsRows[leg]
+// Read a bounded set of input fields without retaining arbitrary metadata.
+// Callers supply a complete JSON value from UnmarshalJSON or RawMessage.
+// Source tokens may be ratios, so never decode them as wire decimals.
+type sourceField struct {
+	name string
+	dst  any
+}
+
+func readSourceFields(raw []byte, fields ...sourceField) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("expected report object")
 	}
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		var skip json.RawMessage
+		var dst any = &skip
+		for i, f := range fields {
+			if strings.EqualFold(key.(string), f.name) {
+				if f.dst == nil {
+					return errors.New("duplicate report field")
+				}
+				dst = f.dst
+				fields[i].dst = nil
+				break
+			}
+		}
+		if err := dec.Decode(dst); err != nil {
+			return err
+		}
+	}
+	_, err := dec.Token()
+	return err
+}
+
+func decodeFleet(raw []byte) *[]fleetCard {
 	var x struct {
 		Schema, Mode string
 		Source       struct{ Mode string }
-		Fleet        opsRows[row]
+		Fleet        opsRows[json.RawMessage]
 	}
 	if json.Unmarshal(raw, &x) != nil || len(x.Fleet) == 0 {
 		return nil
@@ -99,27 +129,40 @@ func decodeFleet(raw []byte) *[]fleetCard {
 	}
 	var cards []fleetCard
 	seen := map[string]bool{}
-	for _, r := range x.Fleet {
-		if r.Mode != mode || r.ID == "" || seen[r.ID] || r.Bars == nil || *r.Bars < 0 || len(r.Legs) == 0 ||
-			(*r.Bars > 0 && r.At.IsZero()) || (r.Freshness != "gap" && r.Freshness != "current" && r.Freshness != "halted") {
+	for _, row := range x.Fleet {
+		var card fleetCard
+		var bars *int
+		var equityText, drawdownText string
+		var legs opsRows[json.RawMessage]
+		err := readSourceFields(row, sourceField{"strategy_id", &card.ID}, sourceField{"Mode", &card.Mode},
+			sourceField{"Freshness", &card.Freshness}, sourceField{"bar_ts", &card.At}, sourceField{"Bars", &bars},
+			sourceField{"Equity", &equityText}, sourceField{"Drawdown", &drawdownText}, sourceField{"Legs", &legs})
+		if err != nil || card.Mode != mode || card.ID == "" || seen[card.ID] || bars == nil || *bars < 0 || len(legs) == 0 ||
+			(*bars > 0 && card.At.IsZero()) || (card.Freshness != "gap" && card.Freshness != "current" && card.Freshness != "halted") {
 			return nil
 		}
-		seen[r.ID] = true
-		equity, err := fleetNumber(r.Equity, 2)
-		dd, ddErr := fleetNumber(r.Drawdown, 8)
-		if err != nil || ddErr != nil {
+		seen[card.ID] = true
+		card.Mode = strings.ToUpper(mode)
+		equity, e1 := fleetNumber(equityText, 2)
+		dd, e2 := fleetNumber(drawdownText, 8)
+		if e1 != nil || e2 != nil {
 			return nil
 		}
-		card := fleetCard{ID: r.ID, Mode: strings.ToUpper(mode), At: r.At, Freshness: r.Freshness, Equity: equity, Drawdown: dd}
-		for _, l := range r.Legs {
-			unit, quote, _ := strings.Cut(l.Symbol, "/")
-			cash, e1 := fleetNumber(l.Cash, 2)
-			qty, e2 := fleetNumber(l.Qty, 9)
-			realized, e3 := fleetNumber(l.Realized, 2)
+		card.Equity, card.Drawdown = equity, dd
+		for _, leg := range legs {
+			var symbol, regime, cashText, qtyText, realizedText string
+			if readSourceFields(leg, sourceField{"Symbol", &symbol}, sourceField{"Regime", &regime},
+				sourceField{"Cash", &cashText}, sourceField{"Qty", &qtyText}, sourceField{"Realized", &realizedText}) != nil {
+				return nil
+			}
+			unit, quote, _ := strings.Cut(symbol, "/")
+			cash, e1 := fleetNumber(cashText, 2)
+			qty, e2 := fleetNumber(qtyText, 9)
+			realized, e3 := fleetNumber(realizedText, 2)
 			if unit == "" || quote != "USD" || e1 != nil || e2 != nil || e3 != nil {
 				return nil
 			}
-			card.Legs = append(card.Legs, legView{l.Symbol, unit, l.Regime, cash, qty, realized})
+			card.Legs = append(card.Legs, legView{symbol, unit, regime, cash, qty, realized})
 		}
 		cards = append(cards, card)
 	}
@@ -142,22 +185,22 @@ type allocationView struct {
 
 func decodeAllocation(raw []byte) *allocationView {
 	var x struct {
-		Schema, Mode string
-		Locked       *bool `json:"tier3_locked"`
-		Allocations  map[string]json.RawMessage
-		Cash         json.RawMessage         `json:"cash_reserve"`
-		Recent       opsRows[transitionView] `json:"recent_receipts"`
+		Schema, Mode    string
+		Locked          *bool `json:"tier3_locked"`
+		Allocations     map[string]json.RawMessage
+		ReserveFraction json.RawMessage         `json:"cash_reserve"`
+		Recent          opsRows[transitionView] `json:"recent_receipts"`
 	}
 	if json.Unmarshal(raw, &x) != nil || x.Schema != "gelt.lifecycle.snapshot.v1" || x.Locked == nil || !*x.Locked ||
-		(x.Mode != "replay" && x.Mode != "live-forward") || x.Cash == nil || x.Allocations == nil || len(x.Allocations) > 4096 {
+		(x.Mode != "replay" && x.Mode != "live-forward") || x.ReserveFraction == nil || x.Allocations == nil || len(x.Allocations) > 4096 {
 		return nil
 	}
 	v := allocationView{Mode: x.Mode, Locked: *x.Locked, Weights: map[string]money.WireDecimal{}, Recent: x.Recent}
-	cash := money.Int(0)
-	if json.Unmarshal(x.Cash, &cash) != nil || cash.Sign() < 0 {
+	reserve := money.Int(0)
+	if json.Unmarshal(x.ReserveFraction, &reserve) != nil || reserve.Sign() < 0 {
 		return nil
 	}
-	total := cash
+	total := reserve
 	for id, weight := range x.Allocations {
 		d := money.Int(0)
 		if id == "" || json.Unmarshal(weight, &d) != nil || d.Sign() < 0 || d.Cmp(money.Int(1)) > 0 {
@@ -167,12 +210,20 @@ func decodeAllocation(raw []byte) *allocationView {
 		if !total.Valid() {
 			return nil
 		}
-		v.Weights[id], _ = money.NewWireDecimal(d, 8)
+		weightWire, err := money.NewWireDecimal(d, 8)
+		if err != nil {
+			return nil
+		}
+		v.Weights[id] = weightWire
 	}
 	if total.Cmp(money.Int(1)) != 0 {
 		return nil
 	}
-	v.Reserve, _ = money.NewWireDecimal(cash, 8)
+	reserveWire, err := money.NewWireDecimal(reserve, 8)
+	if err != nil {
+		return nil
+	}
+	v.Reserve = reserveWire
 	for _, r := range x.Recent {
 		if r.At.IsZero() || r.ID == "" || r.From == "" || r.To == "" {
 			return nil

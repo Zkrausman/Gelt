@@ -24,13 +24,9 @@ const diagnosticLimit = 2 << 20
 type diagnosticSource struct {
 	Schema, Mode string
 	Strategies   opsRows[struct {
-		ID    string    `json:"strategy_id"`
-		At    time.Time `json:"bar_ts"`
-		Fills opsRows[struct {
-			At                            time.Time
-			Symbol, Side, Qty, Price, Fee string
-			PnL                           *string
-		}]
+		ID        string    `json:"strategy_id"`
+		At        time.Time `json:"bar_ts"`
+		Fills     opsRows[json.RawMessage]
 		Neighbors opsRows[struct {
 			X, Y   *int
 			Return string
@@ -44,6 +40,48 @@ type blotterEntry struct {
 	Qty, Price, Fee money.WireDecimal
 	PnL             *money.WireDecimal
 }
+
+// Select the histogram bin before rounding the source P&L for display.
+type diagnosticFill struct {
+	blotterEntry
+	bin int
+}
+
+func (f *diagnosticFill) UnmarshalJSON(raw []byte) error {
+	*f = diagnosticFill{}
+	var quantityText, priceText, feeText string
+	var pnlText *string
+	if err := readSourceFields(raw, sourceField{"At", &f.At}, sourceField{"Symbol", &f.Symbol}, sourceField{"Side", &f.Side},
+		sourceField{"Qty", &quantityText}, sourceField{"Price", &priceText}, sourceField{"Fee", &feeText}, sourceField{"PnL", &pnlText}); err != nil {
+		return err
+	}
+	var err error
+	if f.Qty, err = diagnosticNumber(quantityText); err != nil {
+		return err
+	}
+	if f.Price, err = diagnosticNumber(priceText); err != nil {
+		return err
+	}
+	if f.Fee, err = diagnosticNumber(feeText); err != nil {
+		return err
+	}
+	if pnlText != nil {
+		v, err := diagnosticNumber(*pnlText)
+		if err != nil {
+			return err
+		}
+		f.PnL = &v
+		n, _ := new(big.Rat).SetString(*pnlText)
+		for _, cut := range []int64{-100, -50, -10, 0, 10, 50, 100} {
+			if n.Cmp(big.NewRat(cut, 1)) < 0 {
+				break
+			}
+			f.bin++
+		}
+	}
+	return nil
+}
+
 type plateauCell struct {
 	X, Y   int
 	Return *money.WireDecimal
@@ -66,13 +104,6 @@ type drill struct {
 // diagnosticNumber preserves terminating journal values beyond the fixed
 // display scale. Reject values that cannot round-trip through WireDecimal.
 func diagnosticNumber(s string) (money.WireDecimal, error) {
-	// Rat.SetString treats a leading zero in an integer numerator as octal.
-	// Require a canonical base-ten numerator before parsing or binning.
-	n, _, ratio := strings.Cut(s, "/")
-	n = strings.TrimPrefix(n, "-")
-	if ratio && len(n) > 1 && n[0] == '0' {
-		return money.WireDecimal{}, errors.New("ambiguous diagnostic ratio")
-	}
 	v, err := fleetNumber(s, 18)
 	if err != nil {
 		return v, err
@@ -108,35 +139,22 @@ func (d *drill) load(path string) bool {
 		for i, label := range []string{"<−100", "−100", "−50", "−10", "0", "10", "50", "100+"} {
 			d.Bins = append(d.Bins, histogramBin{Label: label, X: 12 + 60*i, Gain: i >= 4})
 		}
-		for _, f := range r.Fills {
+		// Only decode amounts after selecting this strategy and enforcing
+		// its fill bound. An unrelated strategy cannot poison this view.
+		for _, rawFill := range r.Fills {
+			var f diagnosticFill
+			if err := json.Unmarshal(rawFill, &f); err != nil {
+				return false
+			}
 			if f.At.IsZero() || f.At.After(r.At) || len(f.Symbol) > 32 || !slices.ContainsFunc(d.Card.Legs, func(l legView) bool { return l.Symbol == f.Symbol }) || (f.Side != "buy" && f.Side != "sell") {
 				return false
 			}
-			q, e1 := diagnosticNumber(f.Qty)
-			p, e2 := diagnosticNumber(f.Price)
-			fee, e3 := diagnosticNumber(f.Fee)
-			if e1 != nil || e2 != nil || e3 != nil {
-				return false
-			}
-			row := blotterEntry{f.At.UTC(), f.Symbol, f.Side, q, p, fee, nil}
 			if f.PnL != nil {
-				v, err := diagnosticNumber(*f.PnL)
-				if err != nil {
-					return false
-				}
-				row.PnL = &v
-				n, _ := new(big.Rat).SetString(*f.PnL)
-				i := 0
-				for _, cut := range []int64{-100, -50, -10, 0, 10, 50, 100} {
-					if n.Cmp(big.NewRat(cut, 1)) < 0 {
-						break
-					}
-					i++
-				}
-				d.Bins[i].Count++
+				d.Bins[f.bin].Count++
 				d.Trades++
 			}
-			d.Fills = append(d.Fills, row)
+			f.At = f.At.UTC()
+			d.Fills = append(d.Fills, f.blotterEntry)
 		}
 		slices.SortStableFunc(d.Fills, func(a, b blotterEntry) int { return b.At.Compare(a.At) })
 		high := 1

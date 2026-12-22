@@ -156,8 +156,14 @@ func (s *TelemetryServer) handleRisk(w http.ResponseWriter, r *http.Request) {
 	appCfg, _ := config.LoadAppConfig()
 	gov := risk.DefaultRiskLimits(appCfg)
 
+	// RiskLimits is a legacy float configuration. Convert only for display.
+	dailyCap, err := money.ParseWireDecimal(strconv.FormatFloat(gov.DailyLossCapUsd, 'f', 2, 64))
+	if err != nil {
+		http.Error(w, "Invalid risk data", http.StatusInternalServerError)
+		return
+	}
 	resp := map[string]interface{}{
-		"daily_cap":         gov.DailyLossCapUsd,
+		"daily_cap":         dailyCap,
 		"current_drawdown":  0.0,
 		"max_position_size": gov.MaxPositionPct,
 		"active_positions":  []map[string]interface{}{},
