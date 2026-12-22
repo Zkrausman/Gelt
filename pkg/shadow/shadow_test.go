@@ -39,7 +39,7 @@ func TestShadowStore(t *testing.T) {
 		Quantity:   money.MustParse("0.022"),
 		AmountUSD:  money.Int(10),
 		PnLUSD:     money.MustParse("0.05"),
-		PnLPct:     0.5,
+		PnLPct:     money.MustParse("0.5"),
 		Status:     "CLOSED",
 		EntryTime:  time.Now().Add(-50 * time.Minute),
 		ExitTime:   time.Now().Add(-40 * time.Minute),
@@ -66,10 +66,10 @@ func TestShadowStore(t *testing.T) {
 	if perf[0].PlanName != "RangeBoundDefensivePlan" {
 		t.Errorf("expected RangeBoundDefensivePlan, got %s", perf[0].PlanName)
 	}
-	if perf[0].WinRate != 100.0 {
+	if perf[0].WinRate != money.Int(100) {
 		t.Errorf("expected 100%% win rate, got %.1f%%", perf[0].WinRate)
 	}
-	if perf[0].ProfitFactor != 0 {
+	if !perf[0].ProfitFactor.IsZero() {
 		t.Errorf("expected undefined all-win ProfitFactor to be suppressed as 0, got %.2f", perf[0].ProfitFactor)
 	}
 	if perf[0].AvgWin != money.MustParse("0.05") {
@@ -87,7 +87,7 @@ func TestShadowStore(t *testing.T) {
 		Quantity:   money.MustParse("0.02"),
 		AmountUSD:  money.MustParse("7.60"),
 		PnLUSD:     money.MustParse("-0.10"),
-		PnLPct:     -1.3,
+		PnLPct:     money.MustParse("-1.3"),
 		Status:     "CLOSED",
 		EntryTime:  time.Now().Add(-30 * time.Minute),
 		ExitTime:   time.Now().Add(-20 * time.Minute),
@@ -102,7 +102,7 @@ func TestShadowStore(t *testing.T) {
 		Quantity:   money.MustParse("0.03"),
 		AmountUSD:  money.MustParse("5.40"),
 		PnLUSD:     money.MustParse("0.15"),
-		PnLPct:     2.7,
+		PnLPct:     money.MustParse("2.7"),
 		Status:     "CLOSED",
 		EntryTime:  time.Now().Add(-10 * time.Minute),
 		ExitTime:   time.Now(),
@@ -129,7 +129,7 @@ func TestShadowStore(t *testing.T) {
 	// Gross profit: 0.05 + 0.15 = 0.20
 	// Gross loss: 0.10
 	// Profit factor: 0.20 / 0.10 = 2.0
-	if p.ProfitFactor != 2.0 {
+	if p.ProfitFactor != money.Int(2) {
 		t.Errorf("expected ProfitFactor 2.0, got %.2f", p.ProfitFactor)
 	}
 	// Avg win: 0.20 / 2 = 0.10
@@ -281,7 +281,7 @@ func TestShadowTradeNewFields(t *testing.T) {
 
 func TestPlanPerformanceWire(t *testing.T) {
 	var record PlanPerformance
-	if err := json.Unmarshal([]byte(`{"plan_name":"test","total_trades":3,"total_pnl_usd":"-50/3","avg_win":1.005,"avg_loss":-1.005,"max_drawdown":0}`), &record); err != nil {
+	if err := json.Unmarshal([]byte(`{"plan_name":"test","total_trades":3,"win_rate":62.5,"pnl_pct":-0.125,"profit_factor":1.75,"total_pnl_usd":"-50/3","avg_win":1.005,"avg_loss":-1.005,"max_drawdown":0}`), &record); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(record)
@@ -292,7 +292,7 @@ func TestPlanPerformanceWire(t *testing.T) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"plan_name": `"test"`, "total_trades": "3", "total_pnl_usd": `"-16.67"`, "avg_win": `"1.01"`, "avg_loss": `"-1.01"`, "max_drawdown": `"0.00"`} {
+	for key, want := range map[string]string{"plan_name": `"test"`, "total_trades": "3", "win_rate": "62.5", "pnl_pct": "-0.125", "profit_factor": "1.75", "total_pnl_usd": `"-16.67"`, "avg_win": `"1.01"`, "avg_loss": `"-1.01"`, "max_drawdown": `"0.00"`} {
 		if string(out[key]) != want {
 			t.Errorf("%s: got %s, want %s", key, out[key], want)
 		}
@@ -300,5 +300,54 @@ func TestPlanPerformanceWire(t *testing.T) {
 	var round PlanPerformance
 	if err := json.Unmarshal(raw, &round); err != nil || round.PlanName != "test" || round.TotalTrades != 3 || record.TotalPnLUSD.String() != "-50/3" || round.TotalPnLUSD.String() != "-16.67" {
 		t.Fatalf("round trip: %+v, %v", round, err)
+	}
+	if round.WinRate != record.WinRate || round.PnLPct != record.PnLPct || round.ProfitFactor != record.ProfitFactor {
+		t.Fatalf("ratio round trip: %+v", round)
+	}
+}
+
+func TestExactShadowRatiosAndNumericProjection(t *testing.T) {
+	dir := t.TempDir()
+	store := NewStore(filepath.Join(dir, "trades.json"), filepath.Join(dir, "cycles.json"))
+	var trades []ShadowTrade
+	for i, price := range []int64{4, 0, 3} {
+		trade := ShadowTrade{ID: string(rune('a' + i)), PlanName: "exact", Status: "CLOSED", EntryPrice: money.Int(3), Quantity: money.Int(1)}
+		trade.markAt(money.Int(price))
+		trades = append(trades, trade)
+	}
+	if err := store.save(trades); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Load()
+	if err != nil || len(loaded) != 3 || loaded[0].PnLPct.String() != "100/3" {
+		t.Fatalf("journal lost exact ratio: %+v, %v", loaded, err)
+	}
+	perf, err := store.GetPerformance("exact")
+	if err != nil || len(perf) != 1 || perf[0].WinRate.String() != "100/3" || perf[0].ProfitFactor.String() != "1/3" || !perf[0].PnLPct.IsZero() {
+		t.Fatalf("performance: %+v, %v", perf, err)
+	}
+	now := time.Unix(100, 0)
+	state := PaperRunnerRiskState{ObservedAt: now, Healthy: true, EquityUSD: money.Int(2), DayStartEquityUSD: money.Int(3), HighWaterEquityUSD: money.Int(3)}
+	limits := PaperRunnerRiskLimits{MaxOpenOrders: 1, MaxDailyLossUSD: money.Int(1), MaxDrawdownPercent: money.MustParse("33.33333333333333333333"), MaxPositionRiskUSD: money.Int(1), MaxQuoteAge: time.Minute, MaxStateAge: time.Minute}
+	gate := EvaluatePaperRunnerGate(now, state, limits, PaperRunnerCandidate{StructureValid: true, QuoteAt: now, MaximumLossUSD: money.Int(1)})
+	if gate.DrawdownPercent.String() != "100/3" || gate.CircuitBreakerStatus != "halted" {
+		t.Fatalf("drawdown: %+v", gate)
+	}
+	perf[0].PnLPct = loaded[0].PnLPct
+	for _, tc := range []struct {
+		value     any
+		key, want string
+	}{
+		{loaded[0], "pnl_pct", "33.33333333333333333333"},
+		{perf[0], "pnl_pct", "33.33333333333333333333"},
+		{perf[0], "win_rate", "33.33333333333333333333"},
+		{perf[0], "profit_factor", "0.33333333333333333333"},
+		{gate, "DrawdownPercent", "33.33333333333333333333"},
+	} {
+		raw, err := json.Marshal(tc.value)
+		var fields map[string]json.RawMessage
+		if err != nil || json.Unmarshal(raw, &fields) != nil || string(fields[tc.key]) != tc.want {
+			t.Fatalf("%s: %s (%v)", tc.key, raw, err)
+		}
 	}
 }

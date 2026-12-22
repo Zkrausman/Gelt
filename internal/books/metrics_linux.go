@@ -2,9 +2,9 @@ package books
 
 import (
 	"math/big"
-	"strconv"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/shadow"
 )
 
@@ -37,14 +37,14 @@ func (m Metrics) breach(p Policy) string {
 
 // Compare each execution with its own completed decision close. Round
 // adverse slippage up. Missing references never count as perfect fills.
-func (m *Metrics) match(d Decision, side string, x Execution) {
-	if d.Close <= 0 || x.Qty <= 0 {
+func (m *Metrics) match(closePrice money.Decimal, side string, x Execution) {
+	if !closePrice.Valid() || closePrice.Sign() <= 0 || x.Qty <= 0 {
 		m.Incomplete = true
 		return
 	}
 	// Use the decimal close as journaled to avoid rounding a boundary
 	// fill into a breach. USD is in millionths and BTC in billionths.
-	price, ok := new(big.Rat).SetString(strconv.FormatFloat(d.Close, 'g', -1, 64))
+	price, ok := new(big.Rat).SetString(closePrice.String())
 	if !ok {
 		m.Incomplete = true
 		return
@@ -87,7 +87,7 @@ func (s *State) observe(b *Book, source string, slot time.Time, side string, fil
 		}
 	}
 	for _, x := range fills {
-		m.match(d, side, x)
+		m.match(d.Close, side, x)
 		if !a.active(x.At) {
 			m.Incomplete = true
 		}

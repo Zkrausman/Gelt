@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"math"
 	"net/http"
 	"os"
 	"strconv"
@@ -219,14 +218,7 @@ func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
 			PlanName:    "options-alpha",
 			IsLive:      true,
 			TotalTrades: 0,
-			WinRate:     0.0,
 		})
-	}
-
-	for i := range perf {
-		if math.IsInf(perf[i].ProfitFactor, 0) || math.IsNaN(perf[i].ProfitFactor) {
-			perf[i].ProfitFactor = 999.0
-		}
 	}
 
 	if err := json.NewEncoder(w).Encode(perf); err != nil {

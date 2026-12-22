@@ -34,7 +34,7 @@ type ShadowTrade struct {
 	Quantity     money.Decimal `json:"quantity"`
 	AmountUSD    money.Decimal `json:"amount_usd"`
 	PnLUSD       money.Decimal `json:"pnl_usd"`
-	PnLPct       float64       `json:"pnl_pct"`
+	PnLPct       money.Decimal `json:"pnl_pct"`
 	StopLossPct  money.Decimal `json:"stop_loss_pct"`
 	TargetPct    money.Decimal `json:"target_pct"`
 	SlippagePct  money.Decimal `json:"slippage_pct"`
@@ -46,6 +46,45 @@ type ShadowTrade struct {
 	ExitTime     time.Time     `json:"exit_time"`
 }
 
+// JSON consumers expect numeric ratios. Keep finite decimals verbatim and
+// round recurring quotients only here, retaining at least 20 significant
+// digits even when the first nonzero digit falls far after the decimal point.
+type numericRatio money.Decimal
+
+func (r numericRatio) MarshalJSON() ([]byte, error) {
+	d := money.Decimal(r)
+	if !d.Valid() {
+		return nil, errors.New("invalid shadow ratio")
+	}
+	if n, den, recurring := strings.Cut(d.String(), "/"); recurring {
+		places := 20 + max(0, len(den)-len(strings.TrimPrefix(n, "-")))
+		return []byte(d.Fixed(places)), nil
+	}
+	return d.MarshalJSON()
+}
+
+// The journal uses Decimal's lossless quotient encoding, independent of
+// the public projection. Reading either encoding uses Decimal.UnmarshalJSON.
+type journalTrade ShadowTrade
+
+func (t ShadowTrade) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		*journalTrade
+		PnLPct numericRatio `json:"pnl_pct"`
+	}{(*journalTrade)(&t), numericRatio(t.PnLPct)})
+}
+
+func (s *Store) writeTrades(trades []ShadowTrade) error {
+	var records []*journalTrade
+	if trades != nil {
+		records = make([]*journalTrade, len(trades))
+		for i := range trades {
+			records[i] = (*journalTrade)(&trades[i])
+		}
+	}
+	return marshalAndReplace(s.filePath, records, s.replace)
+}
+
 // PlanPerformance holds comparative performance stats for a trading plan.
 type PlanPerformance struct {
 	PlanName     string        `json:"plan_name"`
@@ -54,10 +93,10 @@ type PlanPerformance struct {
 	OpenTrades   int           `json:"open_trades"`
 	WinCount     int           `json:"win_count"`
 	LossCount    int           `json:"loss_count"`
-	WinRate      float64       `json:"win_rate"`
+	WinRate      money.Decimal `json:"-"`
 	TotalPnLUSD  money.Decimal `json:"-"`
-	PnLPct       float64       `json:"pnl_pct"`
-	ProfitFactor float64       `json:"profit_factor"`
+	PnLPct       money.Decimal `json:"-"`
+	ProfitFactor money.Decimal `json:"-"`
 	AvgWin       money.Decimal `json:"-"`
 	AvgLoss      money.Decimal `json:"-"`
 	MaxDrawdown  money.Decimal `json:"-"`
@@ -66,19 +105,25 @@ type PlanPerformance struct {
 // Keep exact journal values in the model. Only the JSON projection rounds
 // to cents, using the same Rat.FloatString contract as money.NewWireDecimal.
 type performanceFields PlanPerformance
-type performanceJSON[T any] struct {
+type performanceJSON[T, R any] struct {
 	*performanceFields
-	TotalPnLUSD T `json:"total_pnl_usd"`
-	AvgWin      T `json:"avg_win"`
-	AvgLoss     T `json:"avg_loss"`
-	MaxDrawdown T `json:"max_drawdown"`
+	TotalPnLUSD  T `json:"total_pnl_usd"`
+	AvgWin       T `json:"avg_win"`
+	AvgLoss      T `json:"avg_loss"`
+	MaxDrawdown  T `json:"max_drawdown"`
+	WinRate      R `json:"win_rate"`
+	PnLPct       R `json:"pnl_pct"`
+	ProfitFactor R `json:"profit_factor"`
 }
 
 func (p PlanPerformance) MarshalJSON() ([]byte, error) {
 	if !p.TotalPnLUSD.Valid() || !p.AvgWin.Valid() || !p.AvgLoss.Valid() || !p.MaxDrawdown.Valid() {
 		return nil, errors.New("invalid performance amount")
 	}
-	return json.Marshal(performanceJSON[string]{
+	return json.Marshal(performanceJSON[string, numericRatio]{
+		WinRate:           numericRatio(p.WinRate),
+		PnLPct:            numericRatio(p.PnLPct),
+		ProfitFactor:      numericRatio(p.ProfitFactor),
 		performanceFields: (*performanceFields)(&p),
 		TotalPnLUSD:       p.TotalPnLUSD.Fixed(2),
 		AvgWin:            p.AvgWin.Fixed(2),
@@ -89,10 +134,15 @@ func (p PlanPerformance) MarshalJSON() ([]byte, error) {
 
 // Decimal accepts both legacy journal quotients/numbers and wire strings.
 func (p *PlanPerformance) UnmarshalJSON(raw []byte) error {
-	v := performanceJSON[money.Decimal]{(*performanceFields)(p), p.TotalPnLUSD, p.AvgWin, p.AvgLoss, p.MaxDrawdown}
+	v := performanceJSON[money.Decimal, money.Decimal]{
+		performanceFields: (*performanceFields)(p),
+		TotalPnLUSD:       p.TotalPnLUSD, AvgWin: p.AvgWin, AvgLoss: p.AvgLoss, MaxDrawdown: p.MaxDrawdown,
+		WinRate: p.WinRate, PnLPct: p.PnLPct, ProfitFactor: p.ProfitFactor,
+	}
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return err
 	}
+	p.WinRate, p.PnLPct, p.ProfitFactor = v.WinRate, v.PnLPct, v.ProfitFactor
 	p.TotalPnLUSD, p.AvgWin, p.AvgLoss, p.MaxDrawdown = v.TotalPnLUSD, v.AvgWin, v.AvgLoss, v.MaxDrawdown
 	return nil
 }
@@ -381,7 +431,7 @@ func (s *Store) save(trades []ShadowTrade) error {
 		if _, err := s.loadTrades(); err != nil {
 			return fmt.Errorf("load trades before save: %w", err)
 		}
-		return marshalAndReplace(s.filePath, trades, s.replace)
+		return s.writeTrades(trades)
 	})
 }
 
@@ -393,7 +443,7 @@ func (s *Store) addTrade(t ShadowTrade) error {
 			return fmt.Errorf("load trades before add: %w", err)
 		}
 		trades = append(trades, t)
-		return marshalAndReplace(s.filePath, trades, s.replace)
+		return s.writeTrades(trades)
 	})
 }
 
@@ -457,7 +507,7 @@ func (s *Store) ReserveTrade(t ShadowTrade, totalCapitalUSD money.Decimal) error
 			return fmt.Errorf("%w: requested $%s with $%s capacity remaining", ErrInsufficientShadowCapital, t.AmountUSD, totalCapitalUSD.Sub(deployed))
 		}
 		trades = append(trades, t)
-		return marshalAndReplace(s.filePath, trades, s.replace)
+		return s.writeTrades(trades)
 	})
 }
 
@@ -697,14 +747,14 @@ func (s *Store) GetPerformance(livePlanName string) ([]PlanPerformance, error) {
 			}
 		}
 		if p.TotalTrades > 0 {
-			p.WinRate = float64(p.WinCount) / float64(p.TotalTrades) * 100
+			p.WinRate = money.Int(int64(p.WinCount)).Mul(money.Int(100)).Quo(money.Int(int64(p.TotalTrades)))
 		}
 		if grossLoss.Sign() > 0 {
-			p.ProfitFactor = grossProfit.Quo(grossLoss).Float64()
+			p.ProfitFactor = grossProfit.Quo(grossLoss)
 		} else if grossProfit.Sign() > 0 {
 			// Undefined all-win profit factor is deliberately rendered as unavailable
 			// (zero), never as an infinite operational performance claim.
-			p.ProfitFactor = 0
+			p.ProfitFactor = money.Int(0)
 		}
 		if p.WinCount > 0 {
 			p.AvgWin = grossProfit.Quo(money.Int(int64(p.WinCount)))
@@ -713,7 +763,7 @@ func (s *Store) GetPerformance(livePlanName string) ([]PlanPerformance, error) {
 			p.AvgLoss = grossLoss.Quo(money.Int(int64(p.LossCount)))
 		}
 		p.MaxDrawdown = maxDD
-		if !isFinitePromotionValue(p.WinRate) || !isFinitePromotionValue(p.ProfitFactor) || !p.AvgWin.Valid() || !p.AvgLoss.Valid() || !p.MaxDrawdown.Valid() {
+		if !p.WinRate.Valid() || !p.ProfitFactor.Valid() || !p.AvgWin.Valid() || !p.AvgLoss.Valid() || !p.MaxDrawdown.Valid() {
 			return nil, fmt.Errorf("shadow performance is unavailable: derived metric is non-finite for plan %q", planName)
 		}
 		list = append(list, p)
@@ -739,7 +789,7 @@ func (s *Store) updateTrades(updatedTrades []ShadowTrade) error {
 				trades[i] = updated
 			}
 		}
-		return marshalAndReplace(s.filePath, trades, s.replace)
+		return s.writeTrades(trades)
 	})
 }
 
@@ -805,7 +855,7 @@ func (s *Store) updateTradesIfCurrent(expectedTrades, updatedTrades []ShadowTrad
 		for id, updated := range updates {
 			trades[current[id]] = updated
 		}
-		return marshalAndReplace(s.filePath, trades, s.replace)
+		return s.writeTrades(trades)
 	})
 }
 

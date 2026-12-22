@@ -1,14 +1,17 @@
 package books
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"gelt/internal/brk150"
 	"gelt/internal/brk150/inventory"
+	"gelt/internal/money"
 	"gelt/pkg/rules"
 	"gelt/pkg/strategies"
 )
@@ -60,8 +63,39 @@ type Decision struct {
 	Slot, At                                               time.Time
 	VirtualSide                                            string
 	VirtualQty                                             int64
-	Close                                                  float64 `json:",omitempty"`
+	Close                                                  money.Decimal `json:",omitzero"`
 }
+
+// Journal.update verifies the checksum and canonical bytes on every read.
+// Preserve the old numeric close, including omission of zero and the JSON
+// exponent cutoffs, without converting the decimal through binary floating point.
+func (d Decision) MarshalJSON() ([]byte, error) {
+	type fields Decision
+	var closeNumber json.Number
+	if !d.Close.IsZero() {
+		text := d.Close.String()
+		if !d.Close.Valid() || d.Close.Sign() < 0 || strings.Contains(text, "/") {
+			return nil, ErrHold
+		}
+		whole, fraction, _ := strings.Cut(text, ".")
+		digits := whole + fraction
+		significant := strings.TrimLeft(digits, "0")
+		exponent := len(whole) - 1 - (len(digits) - len(significant))
+		if exponent < -6 || exponent >= 21 {
+			mantissa := strings.TrimRight(significant, "0")
+			if len(mantissa) > 1 {
+				mantissa = mantissa[:1] + "." + mantissa[1:]
+			}
+			text = fmt.Sprintf("%se%+d", mantissa, exponent)
+		}
+		closeNumber = json.Number(text)
+	}
+	return json.Marshal(struct {
+		*fields
+		Close json.Number `json:",omitempty"`
+	}{(*fields)(&d), closeNumber})
+}
+
 type State struct {
 	Account           string
 	Windows           []Window
@@ -129,10 +163,42 @@ type Feed struct {
 	Bars []rules.Bar
 }
 
-func matches(d rules.Definition, x float64) bool {
+// The feed digest and compiled conditions use JSON numbers. Consume their
+// canonical decimal spelling before computing returns or comparing thresholds.
+func barClose(b rules.Bar) (money.Decimal, bool) {
+	raw, err := json.Marshal(b.Close)
+	var price money.Decimal
+	if err != nil || price.UnmarshalJSON(raw) != nil || price.Sign() <= 0 {
+		return money.Decimal{}, false
+	}
+	return price, true
+}
+
+func matches(d rules.Definition, x money.Decimal) bool {
 	anyMatch := d.LogicalOp == strategies.LogOpOr
 	for _, c := range d.Conditions {
-		if c.Matches(x) == anyMatch {
+		raw, err := json.Marshal(c.Threshold)
+		var threshold money.Decimal
+		if err != nil || threshold.UnmarshalJSON(raw) != nil {
+			return false
+		}
+		cmp := x.Cmp(threshold)
+		var match bool
+		switch c.Operator {
+		case strategies.OpGreaterThan:
+			match = cmp > 0
+		case strategies.OpLessThan:
+			match = cmp < 0
+		case strategies.OpEquals:
+			match = cmp == 0
+		case strategies.OpGreaterThanOrEqual:
+			match = cmp >= 0
+		case strategies.OpLessThanOrEqual:
+			match = cmp <= 0
+		case strategies.OpNotEquals:
+			match = cmp != 0
+		}
+		if match == anyMatch {
 			return anyMatch
 		}
 	}
@@ -166,8 +232,19 @@ func signal(a Approval, f Feed, slot, at time.Time) string {
 	if len(f.Bars) < n || !at.Before(c.ExpiresAt) {
 		return "GAP"
 	}
-	v, ok := c.Feature.AsOf(f.Bars[len(f.Bars)-n:], at)
-	if !ok {
+	window := f.Bars[len(f.Bars)-n:]
+	// Retain the shared finality, time and gap checks. The statistical
+	// return from AsOf is not suitable for exact boundary decisions.
+	if _, ok := c.Feature.AsOf(window, at); !ok {
+		return "GAP"
+	}
+	first, okFirst := barClose(window[0])
+	last, okLast := barClose(window[n-1])
+	if !okFirst || !okLast {
+		return "GAP"
+	}
+	v := last.Sub(first).Quo(first)
+	if !v.Valid() {
 		return "GAP"
 	}
 	if matches(c.Exit, v) {
@@ -253,7 +330,7 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			}
 			sig := signal(b.Approval, x.Feed, slot, at)
 			side, qty := b.Virtual.target(sig, 1)
-			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty, 0}
+			d := Decision{k, b.Approval.ConfigSHA256, run, Pair, sig, input, slot, at, side, qty, money.Decimal{}}
 			if a != nil && a.Stage == Shadow {
 				if a.AwaitingVirtual || sig == "GAP" {
 					a.Shadow.Incomplete = true
@@ -262,8 +339,8 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			}
 			if a != nil && sig != "GAP" && len(x.Feed.Bars) > 0 {
 				last := x.Feed.Bars[len(x.Feed.Bars)-1]
-				if last.End.Equal(slot) && last.Close > 0 {
-					d.Close = last.Close
+				if last.End.Equal(slot) {
+					d.Close, _ = barClose(last)
 				}
 			}
 			s.Decisions = append(s.Decisions, d)
@@ -274,7 +351,7 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 			if side == "" {
 				continue
 			}
-			if a != nil && (!a.admit(at, side) || d.Close <= 0) {
+			if a != nil && (!a.admit(at, side) || d.Close.Sign() <= 0) {
 				blocked = true
 				continue
 			}

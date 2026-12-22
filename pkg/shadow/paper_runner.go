@@ -1,6 +1,7 @@
 package shadow
 
 import (
+	"encoding/json"
 	"time"
 
 	"gelt/internal/money"
@@ -48,8 +49,16 @@ type PaperRunnerGate struct {
 	LockoutStatus            string
 	Reasons                  []string
 	DailyLossUSD             money.Decimal
-	DrawdownPercent          float64
+	DrawdownPercent          money.Decimal
 	ProjectedPositionRiskUSD money.Decimal
+}
+
+func (g PaperRunnerGate) MarshalJSON() ([]byte, error) {
+	type gateFields PaperRunnerGate
+	return json.Marshal(struct {
+		*gateFields
+		DrawdownPercent numericRatio
+	}{(*gateFields)(&g), numericRatio(g.DrawdownPercent)})
 }
 
 // EvaluatePaperRunnerGate checks one proposed structure without performing
@@ -112,7 +121,7 @@ func EvaluatePaperRunnerGate(now time.Time, state PaperRunnerRiskState, limits P
 		gate.DailyLossUSD = state.DayStartEquityUSD.Sub(state.EquityUSD)
 	}
 	drawdown := state.HighWaterEquityUSD.Sub(state.EquityUSD).Mul(money.Int(100)).Quo(state.HighWaterEquityUSD)
-	gate.DrawdownPercent = drawdown.Float64()
+	gate.DrawdownPercent = drawdown
 	halted := drawdown.Cmp(limits.MaxDrawdownPercent) > 0
 	if halted || gate.DailyLossUSD.Cmp(limits.MaxDailyLossUSD) > 0 {
 		gate.CircuitBreakerStatus = "halted"
