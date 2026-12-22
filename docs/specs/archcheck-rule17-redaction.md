@@ -20,21 +20,22 @@ adds a separate finding at the send.
   constant sensitive header names in Get, Values and index expressions,
   common token and secret identifiers, and simple local copies. A
   notify.Redact call protects only its own argument subtree.
-- `test/archcheck/negative_test.go` pairs eight raw cases with clean
+- `test/archcheck/negative_test.go` pairs eleven raw cases with clean
   controls, including literal markers, local redactions and Retry-After.
   It also checks a separate loop and the combined send and log diagnostics.
   The fixtures are parsed in memory and never executed.
 - `docs/specs/archcheck-rule17-redaction.md` records the check and evidence.
 
-This is a source-order heuristic. A binding once marked sensitive stays
-sensitive. Dynamic header names, arbitrary logger wrappers and data flow
+This is a source-order heuristic. A direct overwrite with a redacted
+marker or notify.Redact in the declaring block clears a raw local value.
+A conditional overwrite alone leaves the finding in place. Dynamic header names, arbitrary logger wrappers and data flow
 across functions are outside the check. Production code is unchanged.
 
 ## Evidence
 
-`go test -p 2 -v -count=1 ./test/archcheck/...` passed in 0.307 s
-(Go package time). All 11 Rule 17 subtests passed. TestArchitecture
+`go test -p 2 -v -count=1 ./test/archcheck/...` passed in 0.303 s
+(Go package time). All 14 Rule 17 subtests passed. TestArchitecture
 reported M1=0, W=0 and 17=0. Reachability stayed at 35/47 packages,
 with 12 existing islands and zero new ones. The production Go sources
-on origin/master at `0392dc8fd8a6c881f93038d0c608b522016bd640` matched
-the pinned base. Only a server test and its spec differed.
+on origin/master at `e4e62e8a571eb898eabcf0f70611aad99d42989e` matched
+the pinned base. Only tests and specs differed.

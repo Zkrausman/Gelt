@@ -81,6 +81,12 @@ func send(backoff func(int, string) time.Duration, accessToken, clientSecret str
 		{"headerIndex", "", `fmt.Printf("%v", req.Header["X-Example-Key"])`, `fmt.Printf("%v", req.Header["Retry-After"])`},
 		{"localRedaction", `safeToken := n.Redact(accessToken); secret := "[redacted]"; `,
 			`audit.Default().Info("retry", "value", accessToken)`, `audit.Default().Info("retry", "value", safeToken, "other", secret)`},
+		{"overwriteMarker", `value := req.Header.Get("Authorization"); `,
+			`log.Print(value)`, `value = "[redacted]"; log.Print(value)`},
+		{"overwriteRedact", `value := req.Header.Get("Authorization"); `,
+			`log.Print(value)`, `value = n.Redact(value); log.Print(value)`},
+		{"conditionalMarker", `value := req.Header.Get("Authorization"); if i == 1 { value = "[redacted]" }; `,
+			`log.Print(value)`, `log.Print(n.Redact(value))`},
 		{"mixed", "", `log.Print(n.Redact(accessToken), clientSecret)`, `log.Print(n.Redact(accessToken), resp.Header.Get("Retry-After"))`},
 	} {
 		t.Run("17/"+tc.name, func(t *testing.T) {

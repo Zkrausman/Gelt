@@ -360,13 +360,13 @@ func (s *scan) rawRetryValue(e ast.Expr, aliases map[types.Object]bool) bool {
 // bindings with the same spelling do not inherit a sensitive header read.
 func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
 	aliases := map[types.Object]bool{}
-	record := func(lhs ast.Expr, rhs ast.Expr) {
+	record := func(lhs, rhs ast.Expr, block *ast.BlockStmt) {
 		name, ok := lhs.(*ast.Ident)
 		if !ok || name.Name == "_" {
 			return
 		}
 		obj := s.ObjectOf(name)
-		if obj == nil || aliases[obj] {
+		if obj == nil {
 			return
 		}
 		// Only an explicit redaction or marker overrides a sensitive name.
@@ -374,23 +374,28 @@ func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
 		v := s.Types[rhs].Value
 		if called && s.sym(call.Fun) == "gelt/pkg/notify.Redact" ||
 			v != nil && v.Kind() == constant.String && strings.EqualFold(constant.StringVal(v), "[redacted]") {
-			aliases[obj] = false
-		} else {
-			aliases[obj] = sensitiveName(name.Name) || s.rawRetryValue(rhs, aliases)
+			// A nested conditional assignment may never run. Only clear
+			// a previous read on a direct write in the declaring block.
+			if s.Defs[name] != nil || block != nil && obj.Parent() != nil && obj.Parent().Pos() == block.Pos() {
+				aliases[obj] = false
+			}
+		} else if sensitiveName(name.Name) || s.rawRetryValue(rhs, aliases) {
+			aliases[obj] = true
 		}
 	}
-	ast.Inspect(f.Body, func(n ast.Node) bool {
+	ast.PreorderStack(f.Body, nil, func(n ast.Node, stack []ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.AssignStmt:
+			block, _ := stack[len(stack)-1].(*ast.BlockStmt)
 			if len(x.Lhs) == len(x.Rhs) {
 				for i, lhs := range x.Lhs {
-					record(lhs, x.Rhs[i])
+					record(lhs, x.Rhs[i], block)
 				}
 			}
 		case *ast.ValueSpec:
 			if len(x.Names) == len(x.Values) {
 				for i, lhs := range x.Names {
-					record(lhs, x.Values[i])
+					record(lhs, x.Values[i], nil)
 				}
 			}
 		case *ast.CallExpr:
