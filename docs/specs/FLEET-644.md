@@ -21,6 +21,18 @@ V1 keeps its existing envelope, plan, tape, receipt and dossier.
   holdout status. Never backdate a plan or reuse previously scored windows.
   Neither an argument hash nor a timestamp proves the custodian's history.
   The published retrospective screens do not supply this evidence.
+- The repository build has **no release**. It returns `NOT_PROVED` before
+  reading the tape even if all caller-provided hashes agree. A controlled
+  custodian build pins `gelt/pkg/backtest.sealedReleaseSHA256` at link time
+  to the approved plan file digest. This commitment covers the family,
+  selection, thresholds and exact tape including KnownAt. The custodian
+  must attest eligibility and exclusive use before issuing that build.
+  There is no runtime flag for supplying this trust anchor.
+- For verification only, the custodian also pins
+  `gelt/pkg/backtest.sealedReceiptSHA256` to the original CLI receipt bytes
+  including the terminal LF. Pure Qualify and v2 dossiers require both
+  commitments. A replay build returns no scores on receipt mismatch.
+  Trust depends on the integrity and custody of the binary and ledger.
 - `gelt.sealed.v1` freezes the exact tape SHA-256, selected canonical
   ConfigSHA256, ordered family, source, split, UTC FrozenAt before the first
   scored open, initial USD cash, minimum scored bars, minimum net return and
@@ -46,12 +58,11 @@ V1 keeps its existing envelope, plan, tape, receipt and dossier.
   duplicate or malformed observations invalidate the entire attempt.
   No interpolation or inferred availability.
 - CLI usage remains `gelt-qualify packet.json plan.json PLAN_SHA256 TAPE_SHA256 < sealed-tape.json`.
-  After plan validation and before reading stdin it exclusively creates and
+  For an authorized first attempt, before reading stdin it exclusively creates and
   syncs `consumed-HOLDOUT_SHA256` in the working directory with the plan
   digest. Even interruption or invalid input consumes this local attempt.
   Preserve a single protected working directory. This cannot prevent copying
-  data or replacing a directory. The pure Go Qualify API is deterministic
-  for independent verification and does not maintain a global ledger.
+  data or replacing a directory. There is no global ledger.
 
 ## Replay and evidence
 
@@ -70,7 +81,7 @@ drawdown numerator and denominator for each scenario.
 The `gelt.dossier.v2` manifest retains authorized_local origin, requires
 COINBASE_EXCHANGE and strategy ID `factory-` plus the first 32 config hex
 digits. Pin packet, plan, sealed-tape, qualification, replay and decay JSON
-files. Both complete receipts must match recomputation, including stressed
+files. Both complete receipts must match the trusted digest and recomputation, including stressed
 paths. The existing independent forward decay gate still applies.
 No deployment, promotion, service interaction or trading authority.
 

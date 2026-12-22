@@ -180,31 +180,54 @@ func (r sealedRule) score(q QualificationReceipt, p SealedPlan, frames [][]rules
 // marked weights, then the last close's liquidation. A nil target is
 // equal-weight buy-and-hold. Settle down to 1e-8 USD at each next open.
 func accountSealed(frames [][]rules.HourV5, targets [][]int, costs []int, stress int, initial int64) (SealedScore, bool) {
+	if len(frames) == 0 || len(costs) == 0 || targets != nil && len(targets) != len(frames) {
+		return SealedScore{}, false
+	}
 	one := big.NewRat(1, 1)
 	equity, peak, loss, atLoss := initial, initial, int64(0), initial
 	drift := make([]big.Rat, len(costs))
 	sides := 0
 	for i, f := range frames {
-		final := i == len(frames)-1
+		if len(f) != len(costs) {
+			return SealedScore{}, false
+		}
+		var weights []int
+		if targets != nil {
+			if i >= len(targets) {
+				return SealedScore{}, false
+			}
+			weights = targets[i]
+			if len(weights) != len(f) {
+				return SealedScore{}, false
+			}
+		}
+		var next []rules.HourV5
+		if i+1 < len(frames) {
+			next = frames[i+1]
+			if len(next) != len(f) {
+				return SealedScore{}, false
+			}
+		}
 		remaining := new(big.Rat).Set(one)
 		gross, closeMark := new(big.Rat).Set(one), new(big.Rat).Set(one)
-		for j, b := range f {
+		for j, cost := range costs {
+			b := f[j]
 			w := new(big.Rat).Set(&drift[j])
-			if targets != nil {
-				w.SetFrac64(int64(targets[i][j]), 10000)
+			if weights != nil {
+				w.SetFrac64(int64(weights[j]), 10000)
 			} else if i == 0 {
 				w.SetFrac64(1, int64(len(f)))
 			}
 			delta := new(big.Rat).Sub(w, &drift[j])
 			if delta.Sign() != 0 {
 				sides++
-				rate := big.NewRat(int64(stress*costs[j]), 10000)
+				rate := big.NewRat(int64(stress*cost), 10000)
 				remaining.Sub(remaining, delta.Mul(delta.Abs(delta), rate))
 			}
 			mark := new(big.Rat).Mul(w, new(big.Rat).Quo(b.Close, b.Open))
 			closeMark.Add(closeMark, new(big.Rat).Sub(mark, w))
-			if !final {
-				mark.Mul(w, new(big.Rat).Quo(frames[i+1][j].Open, b.Open))
+			if next != nil {
+				mark.Mul(w, new(big.Rat).Quo(next[j].Open, b.Open))
 			}
 			gross.Add(gross, new(big.Rat).Sub(mark, w))
 			drift[j].Set(mark)
@@ -212,11 +235,11 @@ func accountSealed(frames [][]rules.HourV5, targets [][]int, costs []int, stress
 		for j := range drift {
 			drift[j].Quo(&drift[j], gross)
 		}
-		if final {
-			for j := range drift {
+		if next == nil {
+			for j, cost := range costs {
 				if drift[j].Sign() > 0 {
 					sides++
-					fee := new(big.Rat).Mul(&drift[j], big.NewRat(int64(stress*costs[j]), 10000))
+					fee := new(big.Rat).Mul(&drift[j], big.NewRat(int64(stress*cost), 10000))
 					closeMark.Sub(closeMark, new(big.Rat).Mul(fee, gross))
 				}
 			}

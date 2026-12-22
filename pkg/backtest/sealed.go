@@ -162,6 +162,13 @@ func QualifyOnce(root *os.Root, packet, plan []byte, planPin, tapePin string, ta
 	})
 }
 
+// Independent build-time commitments, never obtained from packet, tape,
+// manifest, argv or environment. The custodian releases one exact plan
+// (including the digest of availability evidence) for a first attempt, or
+// the same plan plus a prior receipt for a replay-only verifier. No grants
+// ship with the repository.
+var sealedReleaseSHA256, sealedReceiptSHA256 string
+
 const sealedLimit = 32 << 20
 
 func (r sealedRule) qualify(plan []byte, planPin, tapePin string, tape io.Reader, reserve func(string) bool) QualificationReceipt {
@@ -175,7 +182,18 @@ func (r sealedRule) qualify(plan []byte, planPin, tapePin string, tape io.Reader
 	if !ok || initial < fundedEntryUnits || planPin != q.PlanSHA256 || !r.valid(p, tapePin) || tape == nil {
 		return q
 	}
-	if reserve != nil && !reserve(p.HoldoutSHA256) {
+	q.Reason = "independent_release_required"
+	if planPin != sealedReleaseSHA256 {
+		return q
+	}
+	// A replay build cannot originate a new attempt. The pure library
+	// entry point can verify a prior result, never spend a CLI grant.
+	if sealedReceiptSHA256 != "" || reserve == nil {
+		if !sealedPin.MatchString(sealedReceiptSHA256) {
+			q.Reason = "prior_receipt_required"
+			return q
+		}
+	} else if !reserve(p.HoldoutSHA256) {
 		q.Reason = "unavailable_or_consumed_holdout"
 		return q
 	}
@@ -203,7 +221,12 @@ func (r sealedRule) qualify(plan []byte, planPin, tapePin string, tape io.Reader
 	q.Source = "COINBASE_EXCHANGE"
 	q.Pair = strings.Join(r.symbols, ",")
 	q.Alias = strings.ReplaceAll(q.Pair, "/", "")
-	return r.score(q, p, frames, int(w.Start.Sub(start)/r.step), initial)
+	result := r.score(q, p, frames, int(w.Start.Sub(start)/r.step), initial)
+	if sealedReceiptSHA256 != "" && factoryDigest(result) != sealedReceiptSHA256 {
+		q.Reason = "prior_receipt_mismatch"
+		return q
+	}
+	return result
 }
 
 type sealedTape struct {

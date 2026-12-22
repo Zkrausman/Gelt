@@ -135,6 +135,8 @@ func TestSealedCosts(t *testing.T) {
 }
 
 func TestSealedAdmission(t *testing.T) {
+	original := sealedReleaseSHA256
+	t.Cleanup(func() { sealedReleaseSHA256 = original })
 	for _, packet := range []string{strings.ReplaceAll(hourlyMechanics, "1h", "1d"), strings.ReplaceAll(hourlyMechanics, "zero", "dated"), strings.ReplaceAll(allocationMechanics, "BTC", "DOGE"), strings.ReplaceAll(allocationMechanics, "1d", "1m")} {
 		if _, ok := compileSealed([]byte(packet)); ok {
 			t.Fatal(packet)
@@ -172,6 +174,11 @@ func TestSealedAdmission(t *testing.T) {
 			}
 		}
 		raw := fixtureJSON(t, p)
+		// Simulate only a commitment to a rejection. No object pin is replaced.
+		sealedReleaseSHA256 = qualificationDigest(raw)
+		if got := Qualify([]byte(packet), raw, qualificationDigest(raw), pin, bytes.NewReader(tape)); got.Reason != "prior_receipt_required" {
+			t.Fatal(got)
+		}
 		root, err := os.OpenRoot(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -186,7 +193,7 @@ func TestSealedAdmission(t *testing.T) {
 		if err := root.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if got := Qualify([]byte(packet), raw, qualificationDigest(raw), pin, strings.NewReader("changed")); got.Reason != "changed_dataset" {
+		if got := qualify([]byte(packet), raw, qualificationDigest(raw), pin, strings.NewReader("changed"), func(string) bool { return true }); got.Reason != "changed_dataset" {
 			t.Fatal(got)
 		}
 		if matchesObject([]byte("[]"), factoryObjects["BTC/USD:"+r.frame]) {
@@ -228,9 +235,13 @@ func TestSealedDossier(t *testing.T) {
 	q := QualificationReceipt{ConfigSHA256: r.digest, PlanSHA256: qualificationDigest(raw), DatasetSHA256: p.DatasetSHA256, Sealed: &SealedResult{FamilySHA256: p.FamilySHA256, HoldoutSHA256: p.HoldoutSHA256}}
 	files := map[string][]byte{"packet": packet, "plan": raw, "sealed-tape": tape, "qualification": fixtureJSON(t, q), "replay": fixtureJSON(t, q)}
 	d := ReadDossier(dossierRoot(t, m, files))
-	if d.Status != dossierMissing || d.Checks[0].Reason != "invalid_native_tape" {
+	if d.Status != dossierMissing || d.Checks[0].Reason != "independent release and prior receipt required" {
 		t.Fatal(d)
 	}
+	oldPlan, oldReceipt := sealedReleaseSHA256, sealedReceiptSHA256
+	t.Cleanup(func() { sealedReleaseSHA256, sealedReceiptSHA256 = oldPlan, oldReceipt })
+	sealedReleaseSHA256, sealedReceiptSHA256 = qualificationDigest(raw), factoryDigest(q)
+	files["qualification"] = append(files["qualification"], '\n')
 	files["replay"] = json.RawMessage("{}")
 	if got := ReadDossier(dossierRoot(t, m, files)); got.Status != dossierFail {
 		t.Fatal(got)
@@ -267,5 +278,24 @@ func TestSealedNoFillsAndReceiptDrift(t *testing.T) {
 	q = r.score(QualificationReceipt{Status: "NOT_PROVED"}, p, frames, 30, 10000000000)
 	if q.Status != "NOT_PROVED" || q.Reason != "no_strategy_fills" {
 		t.Fatal(q)
+	}
+}
+
+func TestSealedWitnessRequired(t *testing.T) {
+	r, _ := compileSealed([]byte(hourlyMechanics))
+	tape := []byte(`{"Synthetic":true}`)
+	pin := qualificationDigest(tape)
+	p := mechanicsPlan(r, pin)
+	raw := fixtureJSON(t, p)
+	buf := bytes.NewReader(tape)
+	got := Qualify([]byte(hourlyMechanics), raw, qualificationDigest(raw), pin, buf)
+	if got.Status != "NOT_PROVED" || buf.Len() != len(tape) {
+		t.Errorf("unwitnessed tape read, remaining=%d reason=%s", buf.Len(), got.Reason)
+	}
+	q := r.score(QualificationReceipt{Status: "NOT_PROVED"}, p, mechanicsFrames(r), 30, 10000000000)
+	d := Dossier{Status: dossierPass}
+	d.sealedFolds([]byte("{}"), fixtureJSON(t, q), q, p)
+	if d.Status != dossierFail || len(d.Folds) != 0 {
+		t.Errorf("mismatched receipt exposed %d folds", len(d.Folds))
 	}
 }

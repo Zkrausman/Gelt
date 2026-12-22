@@ -53,7 +53,7 @@ func TestQualifyEdges(t *testing.T) {
 			t.Fatalf("unexpected receipt %s", out)
 		}
 	})
-	t.Run("sealed factory admission consumes a local attempt", func(t *testing.T) {
+	t.Run("sealed factory requires independent commitment", func(t *testing.T) {
 		// Independently published factory packet, family and split. Empty stdin
 		// can never be native evidence. No historical objects are opened.
 		write("packet.json", `{"schema":"crypto-rules/v5.1","venue":"alpaca","symbols":["BTC/USD"],"timeframe":"1d","position":"LONG","cash":"zero","feature":"bollinger_reversion","window":20,"band_mult_bps":20000,"top_k":0,"sizing":"rv20","target_vol_bps":100,"stop":"atr_trail","atr_period":14,"atr_mult_bps":30000}`)
@@ -69,10 +69,10 @@ func TestQualifyEdges(t *testing.T) {
  "6d5ee366c9ec3fff133ff3f9fb25b7eec8493d9e5c69a3eb74cd7e6bd420e3bf",
  "e061d11bd6b934c9877127fada2b8ea429c700a8c7da06041648e0c124b9dbee"],
  "ConfigSHA256":"e061d11bd6b934c9877127fada2b8ea429c700a8c7da06041648e0c124b9dbee"}`)
-		for _, reason := range []string{"invalid_native_tape", "unavailable_or_consumed_holdout"} {
+		for range 2 {
 			out := runCLI(t, 1, "", "packet.json", "sealed.json", planPin, tapePin)
 			var receipt backtest.QualificationReceipt
-			if json.Unmarshal(out, &receipt) != nil || receipt.Status != "NOT_PROVED" || receipt.Reason != reason {
+			if json.Unmarshal(out, &receipt) != nil || receipt.Status != "NOT_PROVED" || receipt.Reason != "independent_release_required" {
 				t.Fatal(string(out))
 			}
 		}

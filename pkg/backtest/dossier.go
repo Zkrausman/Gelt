@@ -286,9 +286,13 @@ func (d *Dossier) readSealed(root *os.Root, m dossierManifest) {
 	if qualification == nil || replay == nil {
 		return
 	}
+	if m.Pins["plan.json"] != sealedReleaseSHA256 || !sealedPin.MatchString(sealedReceiptSHA256) {
+		d.add("identity", dossierMissing, "independent release and prior receipt required")
+		return
+	}
 	for _, raw := range [][]byte{qualification, replay} {
 		var recorded QualificationReceipt
-		if !strictDossierJSON(raw, &recorded) || recorded.Sealed == nil || recorded.ConfigSHA256 != r.digest || recorded.PlanSHA256 != m.Pins["plan.json"] || recorded.DatasetSHA256 != pin ||
+		if qualificationDigest(raw) != sealedReceiptSHA256 || !strictDossierJSON(raw, &recorded) || recorded.Sealed == nil || recorded.ConfigSHA256 != r.digest || recorded.PlanSHA256 != m.Pins["plan.json"] || recorded.DatasetSHA256 != pin ||
 			recorded.Sealed.FamilySHA256 != p.FamilySHA256 || recorded.Sealed.HoldoutSHA256 != p.HoldoutSHA256 {
 			d.add("identity", dossierFail, "unbound sealed receipt")
 			return
@@ -303,12 +307,16 @@ func (d *Dossier) readSealed(root *os.Root, m dossierManifest) {
 		d.add("native replay", dossierMissing, q.Reason)
 		return
 	}
-	d.receipt("qualification", qualification, q)
-	d.receipt("replay", replay, q)
-	if !d.addFold(p.Window, q.ScoredBars, q.Sealed.Scenarios[0].Strategy.NetUnits) {
+	if !d.sealedFolds(qualification, replay, q, p) {
 		return
 	}
 	if raw := read("decay"); raw != nil {
 		d.decay(raw, m, p.Window.End)
 	}
+}
+
+func (d *Dossier) sealedFolds(qualification, replay []byte, q QualificationReceipt, p SealedPlan) bool {
+	d.receipt("qualification", qualification, q)
+	d.receipt("replay", replay, q)
+	return d.Status == dossierPass && d.addFold(p.Window, q.ScoredBars, q.Sealed.Scenarios[0].Strategy.NetUnits)
 }
