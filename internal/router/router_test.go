@@ -95,7 +95,7 @@ func TestHoldAndCommittedDemotion(t *testing.T) {
 	for _, old := range []bool{true, false} {
 		sim := simulation()
 		if old {
-			sim.PriorSeq = 2
+			sim.Committed = []lifecycle.Receipt{sim.Latest["a"], sim.Latest["b"]}
 		} else {
 			for id, r := range sim.Latest {
 				r.From, r.Reason = r.To, "HOLD"
@@ -158,5 +158,78 @@ func TestWholeBatchBeyondRecentWindow(t *testing.T) {
 	plan, err := execute(sim, raw)
 	if err != nil || len(plan.Sleeves) != 30 || plan.Inventory["BTC"].String() != OwnerBTCFloor {
 		t.Fatal(plan, err)
+	}
+}
+
+func TestOutstandingFlattenSurvivesStageChanges(t *testing.T) {
+	for _, stage := range []string{"paused", "shadow_active", "paper_allocated"} {
+		t.Run(stage, func(t *testing.T) {
+			sim := simulation()
+			demotion := sim.Latest["a"]
+			sim.Committed = []lifecycle.Receipt{demotion, sim.Latest["b"]}
+			// Push the original safety decision out of the recent window.
+			for i := range 21 {
+				hold := demotion
+				hold.Seq, hold.From, hold.Reason, hold.Key = i+3, "demoted", "COOLDOWN", fmt.Sprint(i)
+				sim.Committed = append(sim.Committed, hold)
+			}
+			r := demotion
+			r.From, r.To, r.Reason, r.Key = "demoted", stage, "HALTED", "pause"
+			if stage != "paused" {
+				r.To, r.Reason, r.Key = "shadow_active", "COOLDOWN_COMPLETE", "shadow"
+			}
+			r.Seq = len(sim.Committed) + 1
+			if stage == "paper_allocated" {
+				sim.Committed = append(sim.Committed, r)
+				r.Seq++
+				r.From, r.To, r.Reason, r.Key = "shadow_active", stage, "POLICY_PASSED", "reentry"
+				sim.Snapshot.Allocations["a"] = money.MustParse("0.45")
+			}
+			sim.Latest["a"], sim.Snapshot.Stages["a"] = r, stage
+			sim.Snapshot.Recent = sim.Committed[len(sim.Committed)-20:]
+			check := func(raw string, want string) Sleeve {
+				t.Helper()
+				plan, err := execute(sim, []byte(raw))
+				if err != nil {
+					t.Fatal(err)
+				}
+				a, b := plan.Sleeves["a"], plan.Sleeves["b"]
+				if a.Action != want || b.Action != "HOLD" || b.Positions["BTC"].String() != "0.2" || b.Positions["ETH"].String() != "0.75" {
+					t.Fatal(a, b)
+				}
+				if want != "PROMOTE" && (!a.Halt || a.Route != ShadowOnly || !a.Weight.IsZero()) {
+					t.Fatal(a)
+				}
+				if want == "DEMOTE" && (a.ReceiptKey != demotion.Key || a.ZeroBefore != "" || len(a.Positions) != 0 || a.Flattened["BTC"].String() != "0.1" || plan.Inventory["BTC"].Sub(b.Positions["BTC"]).String() != OwnerBTCFloor || plan.Inventory["ETH"] != b.Positions["ETH"]) {
+					t.Fatal(plan)
+				}
+				return a
+			}
+			check(fixture, "DEMOTE")
+			zero := strings.NewReplacer("0.300207247", "0.200207247", `"ETH":"2"`, `"ETH":"0.75"`, `"BTC":"0.1","ETH":"1.25"`, "").Replace(fixture)
+			want := "HOLD"
+			if stage == "paper_allocated" {
+				want = "PROMOTE"
+			}
+			cleared := check(zero, want)
+			if cleared.Flattened != nil || check(zero, want).ZeroBefore != cleared.ZeroBefore {
+				t.Fatal(cleared)
+			}
+			sim.Committed = append(sim.Committed, r)
+			check(fixture, "DEMOTE")
+			check(zero, "HOLD")
+			if stage == "paper_allocated" {
+				if cleared.ZeroBefore != r.Key || cleared.Halt || cleared.Route != Paper {
+					t.Fatal(cleared)
+				}
+				withConfirmation := func(key string) string {
+					return strings.Replace(fixture, `"a":{`, `"a":{"zero_before":"`+key+`",`, 1)
+				}
+				check(withConfirmation(demotion.Key), "DEMOTE")
+				if a := check(withConfirmation(cleared.ZeroBefore), "HOLD"); a.Positions["BTC"].String() != "0.1" || a.Flattened != nil {
+					t.Fatal(a)
+				}
+			}
+		})
 	}
 }

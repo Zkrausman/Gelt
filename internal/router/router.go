@@ -28,8 +28,9 @@ type ExecutionTarget interface {
 type units map[string]money.Decimal
 
 type position struct {
-	Digest string `json:"rule_digest"`
-	Units  units  `json:"units"`
+	Digest     string `json:"rule_digest"`
+	Units      units  `json:"units"`
+	ZeroBefore string `json:"zero_before,omitempty"`
 }
 
 type portfolio struct {
@@ -46,6 +47,7 @@ type Sleeve struct {
 	Flattened  units         `json:"flattened,omitempty"`
 	ReceiptKey string        `json:"receipt_key,omitempty"`
 	Reason     string        `json:"reason_code,omitempty"`
+	ZeroBefore string        `json:"zero_before,omitempty"`
 }
 
 type Plan struct {
@@ -101,7 +103,7 @@ func newLedger(raw []byte, sim lifecycle.Simulation) (*ledger, error) {
 				return nil, errors.New("sleeve exceeds unreserved inventory")
 			}
 		}
-		l.Sleeves[id] = Sleeve{Action: "HOLD", Route: ShadowOnly, Halt: true, Positions: pos.Units}
+		l.Sleeves[id] = Sleeve{Action: "HOLD", Route: ShadowOnly, Halt: true, Positions: pos.Units, ZeroBefore: pos.ZeroBefore}
 	}
 	return l, nil
 }
@@ -170,6 +172,29 @@ func Simulate(dir string, policy, fleet, evidence []byte, at time.Time, position
 	return execute(sim, positions)
 }
 
+// Stage changes record decisions, never execution. Keep the last demotion
+// across cooldown, pauses and re-entry, even outside Snapshot.Recent.
+type recovery struct {
+	demotion lifecycle.Receipt
+	reentry  string
+}
+
+func recoveries(committed []lifecycle.Receipt) map[string]recovery {
+	out := map[string]recovery{}
+	for _, r := range committed {
+		switch {
+		case r.To == "demoted" && r.From != "demoted":
+			out[r.ID] = recovery{demotion: r}
+		case r.From == "shadow_active" && r.To == "paper_allocated":
+			if prior, ok := out[r.ID]; ok {
+				prior.reentry = r.Key
+				out[r.ID] = prior
+			}
+		}
+	}
+	return out
+}
+
 func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 	snap := sim.Snapshot
 	if !snap.Locked {
@@ -182,6 +207,7 @@ func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
+	history := recoveries(sim.Committed)
 	for _, id := range slices.Sorted(maps.Keys(snap.Stages)) {
 		r := sim.Latest[id]
 		if r.To == "live_allocated" || snap.Stages[id] == "live_allocated" {
@@ -191,16 +217,29 @@ func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 			return Plan{}, errors.New("unbound lifecycle decision")
 		}
 		s := l.Sleeves[id]
-		// Lifecycle commits record decisions only. Reconcile a demoted
-		// sleeve until the supplied ledger confirms it has no units.
-		reconcile := r.To == "demoted" && s.funded()
-		if !reconcile && (r.Seq <= sim.PriorSeq || r.From == "demoted" && r.To == "demoted") {
+		prior, hadDemotion := history[id]
+		// Only a ledger that observed zero before this already committed
+		// paper spell can attribute funded positions to the new allocation.
+		if r.To != "paper_allocated" || s.ZeroBefore != prior.reentry {
+			s.ZeroBefore = ""
+		}
+		l.Sleeves[id] = s
+		fresh := r.Seq > len(sim.Committed)
+		newDemotion := fresh && r.To == "demoted" && r.From != "demoted"
+		funded := s.funded()
+		if hadDemotion && funded && s.ZeroBefore == "" && !newDemotion {
+			r = prior.demotion
+		} else if !fresh || r.From == "demoted" && r.To == "demoted" && !funded {
 			continue
 		}
 		s.ReceiptKey, s.Reason = r.Key, r.Reason
 		l.Sleeves[id] = s
 		if err := dispatch(l, r, snap.Allocations[id]); err != nil {
 			return Plan{}, err
+		}
+		if s = l.Sleeves[id]; hadDemotion && !funded && s.Action == "PROMOTE" {
+			s.ZeroBefore = r.Key
+			l.Sleeves[id] = s
 		}
 	}
 	return l.Plan, nil

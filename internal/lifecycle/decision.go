@@ -262,11 +262,11 @@ func forwardGate(s shadowfleet.State, e evidence, prior Receipt, from string, m 
 
 // Simulation describes a single read-only evaluation. Latest includes all
 // strategies, even when the snapshot's 20-receipt display window truncates a
-// batch. Only sequence numbers above PriorSeq belong to this evaluation.
+// batch. Committed is the full verified prefix before this evaluation.
 type Simulation struct {
-	Snapshot Snapshot
-	Latest   map[string]Receipt
-	PriorSeq int
+	Snapshot  Snapshot
+	Latest    map[string]Receipt
+	Committed []Receipt
 }
 
 // Preview evaluates a synthetic replay against an optional, already committed
@@ -314,7 +314,7 @@ func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Sim
 	if err != nil {
 		return result, err
 	}
-	result.PriorSeq = len(h.rows)
+	result.Committed = h.rows[:len(h.rows):len(h.rows)]
 	result.Snapshot, err = h.evaluate(f, rows, p, at.UTC(), &pin)
 	if err != nil {
 		return Simulation{}, err

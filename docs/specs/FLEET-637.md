@@ -69,9 +69,18 @@ A fresh, positively weighted shadow promotion permits simulated entries.
 Holds, shadow observations and previously committed transitions halt
 entries. A demotion halts entries and removes only that sleeve's units
 from simulated inventory. Committing a lifecycle decision leaves the
-ledger untouched. A demoted sleeve with residual units still flattens
-on replay or during cooldown. A reconciled sleeve stays at zero.
-A batch uses every latest receipt, including strategies outside the snapshot's 20-receipt display window.
+ledger untouched. The router reconstructs each sleeve's last demotion
+from the full verified journal, including decisions outside the snapshot's
+20-receipt window. Residual units still flatten against that receipt after
+a pause, cooldown, shadow re-entry or a later recorded promotion. An
+empty ledger discharges the obligation without another flatten.
+
+On a fresh re-promotion from zero, the plan returns `zero_before` with
+the new promotion receipt key. Carry this field in the synthetic sleeve
+when attributing new units to that allocation. It is a ledger assertion
+for that specific committed paper spell. Missing or stale attribution
+leaves residual units subject to flattening. It cannot authorize a fresh
+promotion with holdings. A new demotion invalidates the previous key.
 
 ## Files and verification
 

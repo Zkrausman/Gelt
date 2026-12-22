@@ -303,4 +303,33 @@ func TestRoutePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	runPlan(args, "")
+
+	// Reopen the committed history at each stage. A lifecycle transition
+	// alone cannot clear units or authorize entries on a funded sleeve.
+	for _, halt := range []bool{true, false} {
+		history := t.TempDir()
+		for _, date := range []string{"07", "08", "09", "10", "11"} {
+			bar := strings.Replace(at, "-07T", "-"+date+"T", 1)
+			export := strings.Replace(fleet, at, bar, 1)
+			if date == "08" {
+				export = strings.Replace(export, `"Drawdown":"0"`, `"Drawdown":"0.30"`, 1)
+			} else if halt && date == "09" {
+				export = strings.Replace(export, "current", "halted", 1)
+			}
+			write("fleet", export)
+			write("evidence", strings.Replace(evidence, at, bar, 1))
+			commit := append(slices.Clone(base), "-state", history)
+			commit[slices.Index(commit, at)] = bar
+			preview := append(slices.Clone(commit), "-route-plan", "-positions", inventory)
+			if date >= "09" {
+				runPlan(preview, "DEMOTE")
+			}
+			if n, err := execute(commit, io.Discard); err != nil || n != 1 {
+				t.Fatal(date, n, err)
+			}
+			if date >= "08" {
+				runPlan(preview, "DEMOTE")
+			}
+		}
+	}
 }
