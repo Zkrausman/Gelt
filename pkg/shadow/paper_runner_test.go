@@ -144,7 +144,7 @@ func TestEvaluatePaperRunnerGateAllowsExactRiskLimitBoundaries(t *testing.T) {
 			if !got.Allowed || got.RiskStatus != "within_limits" || got.CircuitBreakerStatus != "clear" || got.LockoutStatus != "clear" {
 				t.Fatalf("exact inclusive risk boundary was blocked: %+v", got)
 			}
-			if got.DailyLossUSD != money.Ratio(test.wantDailyLoss) || got.DrawdownPercent != test.wantDrawdown || got.ProjectedPositionRiskUSD != money.Ratio(test.wantPositionRisk) {
+			if got.DailyLossUSD != money.Ratio(test.wantDailyLoss) || got.DrawdownPercent != money.Ratio(test.wantDrawdown) || got.ProjectedPositionRiskUSD != money.Ratio(test.wantPositionRisk) {
 				t.Fatalf("reported boundary metrics = daily loss %g, drawdown %g, position risk %g; want %g, %g, %g",
 					got.DailyLossUSD, got.DrawdownPercent, got.ProjectedPositionRiskUSD,
 					test.wantDailyLoss, test.wantDrawdown, test.wantPositionRisk)

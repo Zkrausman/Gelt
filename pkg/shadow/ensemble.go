@@ -143,7 +143,7 @@ func (t *ShadowTrade) markAt(price money.Decimal) {
 	delta := price.Sub(t.EntryPrice)
 	t.PnLUSD = delta.Mul(t.Quantity)
 	if t.EntryPrice.Sign() > 0 {
-		t.PnLPct = delta.Mul(money.Int(100)).Quo(t.EntryPrice).Float64()
+		t.PnLPct = delta.Mul(money.Int(100)).Quo(t.EntryPrice)
 	}
 }
 
@@ -156,7 +156,7 @@ func (t *ShadowTrade) closeAt(market, slippage money.Decimal, now time.Time) {
 }
 
 func (e *EnsembleEngine) alert(t ShadowTrade, eventType string) {
-	e.sendTradeAlert(t.PlanName, t.Symbol, t.Side, eventType, t.EntryPrice.Float64(), t.ExitPrice.Float64(), t.PnLUSD.Float64(), t.PnLPct)
+	e.sendTradeAlert(t.PlanName, t.Symbol, t.Side, eventType, t.EntryPrice.Float64(), t.ExitPrice.Float64(), t.PnLUSD.Float64(), t.PnLPct.Float64())
 }
 
 func (e *EnsembleEngine) verbose(format string, args ...any) {
@@ -766,7 +766,6 @@ func (e *EnsembleEngine) RunSession(ctx context.Context, onCycle func(EnsembleRe
 							FillPrice:    fillPrice,
 							Quantity:     qty,
 							AmountUSD:    s.AllocatedUSD,
-							PnLPct:       0,
 							StopLossPct:  s.StopLossPct,
 							TargetPct:    s.TargetPct,
 							SlippagePct:  slippagePct,

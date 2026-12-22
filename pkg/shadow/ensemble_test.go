@@ -188,7 +188,7 @@ func TestEnsembleEngine_SellSignalExit(t *testing.T) {
 				tr.ExitTime = now
 				tr.PnLUSD = sig.LastPrice.Sub(tr.EntryPrice).Mul(tr.Quantity)
 				if tr.EntryPrice.Sign() > 0 {
-					tr.PnLPct = sig.LastPrice.Sub(tr.EntryPrice).Quo(tr.EntryPrice).Float64() * 100.0
+					tr.PnLPct = sig.LastPrice.Sub(tr.EntryPrice).Quo(tr.EntryPrice).Mul(money.Int(100))
 				}
 				toUpdate = append(toUpdate, tr)
 			}

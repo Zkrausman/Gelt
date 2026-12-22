@@ -1,6 +1,7 @@
 package books
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"gelt/internal/brk150"
 	"gelt/internal/brk150/inventory"
+	"gelt/internal/money"
 	"gelt/pkg/rules"
 	"gelt/pkg/strategies"
 )
@@ -129,10 +131,42 @@ type Feed struct {
 	Bars []rules.Bar
 }
 
-func matches(d rules.Definition, x float64) bool {
+// The feed digest and compiled conditions use JSON numbers. Consume their
+// canonical decimal spelling before computing returns or comparing thresholds.
+func barClose(b rules.Bar) (money.Decimal, bool) {
+	raw, err := json.Marshal(b.Close)
+	var price money.Decimal
+	if err != nil || price.UnmarshalJSON(raw) != nil || price.Sign() <= 0 {
+		return money.Decimal{}, false
+	}
+	return price, true
+}
+
+func matches(d rules.Definition, x money.Decimal) bool {
 	anyMatch := d.LogicalOp == strategies.LogOpOr
 	for _, c := range d.Conditions {
-		if c.Matches(x) == anyMatch {
+		raw, err := json.Marshal(c.Threshold)
+		var threshold money.Decimal
+		if err != nil || threshold.UnmarshalJSON(raw) != nil {
+			return false
+		}
+		cmp := x.Cmp(threshold)
+		var match bool
+		switch c.Operator {
+		case strategies.OpGreaterThan:
+			match = cmp > 0
+		case strategies.OpLessThan:
+			match = cmp < 0
+		case strategies.OpEquals:
+			match = cmp == 0
+		case strategies.OpGreaterThanOrEqual:
+			match = cmp >= 0
+		case strategies.OpLessThanOrEqual:
+			match = cmp <= 0
+		case strategies.OpNotEquals:
+			match = cmp != 0
+		}
+		if match == anyMatch {
 			return anyMatch
 		}
 	}
@@ -166,8 +200,19 @@ func signal(a Approval, f Feed, slot, at time.Time) string {
 	if len(f.Bars) < n || !at.Before(c.ExpiresAt) {
 		return "GAP"
 	}
-	v, ok := c.Feature.AsOf(f.Bars[len(f.Bars)-n:], at)
-	if !ok {
+	window := f.Bars[len(f.Bars)-n:]
+	// Retain the shared finality, time and gap checks. The statistical
+	// return from AsOf is not suitable for exact boundary decisions.
+	if _, ok := c.Feature.AsOf(window, at); !ok {
+		return "GAP"
+	}
+	first, okFirst := barClose(window[0])
+	last, okLast := barClose(window[n-1])
+	if !okFirst || !okLast {
+		return "GAP"
+	}
+	v := last.Sub(first).Quo(first)
+	if !v.Valid() {
 		return "GAP"
 	}
 	if matches(c.Exit, v) {
