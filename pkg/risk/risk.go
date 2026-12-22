@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/config"
 	"gelt/pkg/notify"
 	"gelt/pkg/options"
@@ -217,9 +218,11 @@ func (r RiskLimits) ValidateTrade(symbol string, amountUsd float64, portfolioTot
 	}
 
 	if portfolioTotalUsd > 0 {
-		positionPct := (amountUsd / portfolioTotalUsd) * 100.0
-		if positionPct > r.MaxPositionPct {
-			errMsg := fmt.Sprintf("proposed position size %.2f%% for %s exceeds max limit of %.2f%%", positionPct, symbol, r.MaxPositionPct)
+		// Divide by the exact dollar value of one percentage point.
+		onePercent := money.Ratio(portfolioTotalUsd).Quo(money.Int(100))
+		positionPct := money.Ratio(amountUsd).Quo(onePercent)
+		if money.Ratio(r.MaxPositionPct).Cmp(positionPct) < 0 {
+			errMsg := fmt.Sprintf("proposed position size %s%% for %s exceeds max limit of %.2f%%", positionPct.Fixed(2), symbol, r.MaxPositionPct)
 			notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 			return fmt.Errorf("%s", errMsg)
 		}
@@ -251,98 +254,29 @@ type AssetRiskProfile struct {
 // - Mega-Cap Equities (AAPL, MSFT, GOOGL, AMZN): 1.00% trailing stop, 2.00% profit target
 // - High-Beta Equities (NVDA, TSLA, AMD): 1.50% trailing stop, 3.00% profit target
 func GetAdaptiveRiskGuardrails(symbol string, cfg *config.AppConfig) AssetRiskProfile {
+	var profile AssetRiskProfile
 	switch symbol {
 	case "SPY", "VOO":
-		profile := AssetRiskProfile{
-			StopLossPct:     0.35,
-			TargetProfitPct: 0.70,
-			AssetClass:      "S&P 500 ETF (Micro-Intraday)",
-		}
-
-		if cfg != nil {
-			overridden := false
-			if cfg.Risk.PerSymbolStopLoss != nil {
-				if stop, ok := cfg.Risk.PerSymbolStopLoss[symbol]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				} else if stop, ok := cfg.Risk.PerSymbolStopLoss[profile.AssetClass]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				}
-			}
-			if !overridden && cfg.Risk.DefaultStopLossPct > 0 {
-				profile.StopLossPct = cfg.Risk.DefaultStopLossPct
-			}
-		}
-		return profile
+		profile = AssetRiskProfile{0.35, 0.70, "S&P 500 ETF (Micro-Intraday)"}
 	case "QQQ", "IWM", "DIA":
-		profile := AssetRiskProfile{
-			StopLossPct:     0.50,
-			TargetProfitPct: 1.00,
-			AssetClass:      "Index ETF (Intraday)",
-		}
-
-		if cfg != nil {
-			overridden := false
-			if cfg.Risk.PerSymbolStopLoss != nil {
-				if stop, ok := cfg.Risk.PerSymbolStopLoss[symbol]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				} else if stop, ok := cfg.Risk.PerSymbolStopLoss[profile.AssetClass]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				}
-			}
-			if !overridden && cfg.Risk.DefaultStopLossPct > 0 {
-				profile.StopLossPct = cfg.Risk.DefaultStopLossPct
-			}
-		}
-		return profile
+		profile = AssetRiskProfile{0.50, 1.00, "Index ETF (Intraday)"}
 	case "AAPL", "MSFT", "GOOGL", "AMZN":
-		profile := AssetRiskProfile{
-			StopLossPct:     1.00,
-			TargetProfitPct: 2.00,
-			AssetClass:      "Mega-Cap Tech",
-		}
-
-		if cfg != nil {
-			overridden := false
-			if cfg.Risk.PerSymbolStopLoss != nil {
-				if stop, ok := cfg.Risk.PerSymbolStopLoss[symbol]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				} else if stop, ok := cfg.Risk.PerSymbolStopLoss[profile.AssetClass]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				}
-			}
-			if !overridden && cfg.Risk.DefaultStopLossPct > 0 {
-				profile.StopLossPct = cfg.Risk.DefaultStopLossPct
-			}
-		}
-		return profile
-	default: // NVDA, TSLA, AMD, etc.
-		profile := AssetRiskProfile{
-			StopLossPct:     1.50,
-			TargetProfitPct: 3.00,
-			AssetClass:      "High-Beta Equity",
-		}
-
-		if cfg != nil {
-			overridden := false
-			if cfg.Risk.PerSymbolStopLoss != nil {
-				if stop, ok := cfg.Risk.PerSymbolStopLoss[symbol]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				} else if stop, ok := cfg.Risk.PerSymbolStopLoss[profile.AssetClass]; ok && stop > 0 {
-					profile.StopLossPct = stop
-					overridden = true
-				}
-			}
-			if !overridden && cfg.Risk.DefaultStopLossPct > 0 {
-				profile.StopLossPct = cfg.Risk.DefaultStopLossPct
-			}
-		}
-		return profile
+		profile = AssetRiskProfile{1.00, 2.00, "Mega-Cap Tech"}
+	default:
+		profile = AssetRiskProfile{1.50, 3.00, "High-Beta Equity"}
 	}
+	if cfg != nil {
+		stops := cfg.Risk.PerSymbolStopLoss
+		for _, stop := range []float64{stops[symbol], stops[profile.AssetClass], cfg.Risk.DefaultStopLossPct} {
+			if positiveRiskInput(stop) {
+				profile.StopLossPct = stop
+				break
+			}
+		}
+	}
+	return profile
+}
+
+func positiveRiskInput(value float64) bool {
+	return finiteRiskValue(value) && money.Ratio(value).Sign() > 0
 }

@@ -4,8 +4,6 @@ import (
 	"gelt/pkg/config"
 	"gelt/pkg/notify"
 	"math"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -13,8 +11,7 @@ import (
 )
 
 func TestValidateTrade(t *testing.T) {
-	cfg, _ := config.LoadAppConfig()
-	limits := DefaultRiskLimits(cfg)
+	limits := DefaultRiskLimits(nil)
 
 	// Test valid trade
 	err := limits.ValidateTrade("AAPL", 100.0, 5000.0)
@@ -36,18 +33,17 @@ func TestValidateTrade(t *testing.T) {
 }
 
 func TestGetAdaptiveRiskGuardrails(t *testing.T) {
-	cfg, _ := config.LoadAppConfig()
-	spy := GetAdaptiveRiskGuardrails("SPY", cfg)
+	spy := GetAdaptiveRiskGuardrails("SPY", nil)
 	if spy.StopLossPct != 0.35 || spy.TargetProfitPct != 0.70 {
 		t.Errorf("expected 0.35%% stop and 0.70%% target for SPY, got %.2f%% / %.2f%%", spy.StopLossPct, spy.TargetProfitPct)
 	}
 
-	qqq := GetAdaptiveRiskGuardrails("QQQ", cfg)
+	qqq := GetAdaptiveRiskGuardrails("QQQ", nil)
 	if qqq.StopLossPct != 0.50 || qqq.TargetProfitPct != 1.00 {
 		t.Errorf("expected 0.50%% stop and 1.00%% target for QQQ, got %.2f%% / %.2f%%", qqq.StopLossPct, qqq.TargetProfitPct)
 	}
 
-	equity := GetAdaptiveRiskGuardrails("NVDA", cfg)
+	equity := GetAdaptiveRiskGuardrails("NVDA", nil)
 	if equity.StopLossPct != 1.50 || equity.TargetProfitPct != 3.00 {
 		t.Errorf("expected 1.50%% stop and 3.00%% target for NVDA, got %.2f%% / %.2f%%", equity.StopLossPct, equity.TargetProfitPct)
 	}
@@ -152,17 +148,14 @@ func BenchmarkIsPreCloseWindow(b *testing.B) {
 }
 
 func init() {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	notify.DefaultDispatcher.SetEndpoint(ts.URL)
+	// Disable delivery and ambient webhook lookup. Risk tests need no socket.
+	notify.DefaultDispatcher.SetEndpoint("")
 }
-
 
 func TestTestAccountRiskLimitsClamping(t *testing.T) {
 	cfg := &config.AppConfig{
 		Risk: config.RiskConfig{
-			MaxPositionPct: 30.0, // Should clamp to 20.0
+			MaxPositionPct:     30.0, // Should clamp to 20.0
 			DefaultStopLossPct: 4.0,
 		},
 	}
@@ -190,9 +183,9 @@ func TestGetAdaptiveRiskGuardrailsValidation(t *testing.T) {
 		Risk: config.RiskConfig{
 			DefaultStopLossPct: 3.5,
 			PerSymbolStopLoss: map[string]float64{
-				"SPY": -1.0, // Should be rejected, fallback to DefaultStopLossPct
-				"QQQ": 0.0,  // Should be rejected, fallback to DefaultStopLossPct
-				"AAPL": 1.5, // Should be accepted
+				"SPY":  -1.0, // Should be rejected, fallback to DefaultStopLossPct
+				"QQQ":  0.0,  // Should be rejected, fallback to DefaultStopLossPct
+				"AAPL": 1.5,  // Should be accepted
 			},
 		},
 	}
@@ -218,7 +211,6 @@ func TestGetAdaptiveRiskGuardrailsValidation(t *testing.T) {
 	}
 }
 
-
 func TestBacktestRepeatabilityIndependentOfConfig(t *testing.T) {
 	// Verify that calling TestAccountRiskLimits(nil) is fully deterministic
 	// and doesn't read from the global environment.
@@ -230,5 +222,44 @@ func TestBacktestRepeatabilityIndependentOfConfig(t *testing.T) {
 	}
 	if limits1.MaxPositionPct != 20.0 {
 		t.Fatalf("expected deterministic MaxPositionPct to be 20.0, got %f", limits1.MaxPositionPct)
+	}
+}
+
+func TestTradeExactPositionBoundary(t *testing.T) {
+	limits := RiskLimits{MaxTradeUsd: 10, MaxPositionPct: 7}
+	if err := limits.ValidateTrade("fixture", 0.07, 1); err != nil {
+		t.Fatalf("equal position limit: %v", err)
+	}
+	if err := limits.ValidateTrade("fixture", math.Nextafter(0.07, 1), 1); err == nil {
+		t.Fatal("above position limit accepted")
+	}
+	if err := limits.ValidateTrade("fixture", 10, 0); err != nil {
+		t.Fatalf("zero portfolio policy: %v", err)
+	}
+	limits.MaxPositionPct = 0
+	if err := limits.ValidateTrade("fixture", math.SmallestNonzeroFloat64, math.MaxFloat64); err == nil {
+		t.Fatal("positive position rounded to zero")
+	}
+}
+
+func TestAdaptiveStopPrecedence(t *testing.T) {
+	for _, symbol := range []string{"SPY", "QQQ", "AAPL", "NVDA"} {
+		defaults := GetAdaptiveRiskGuardrails(symbol, nil)
+		stops := map[string]float64{symbol: 0.125, defaults.AssetClass: 0.25}
+		cfg := &config.AppConfig{Risk: config.RiskConfig{PerSymbolStopLoss: stops, DefaultStopLossPct: 0.5}}
+		check := func(want float64) {
+			t.Helper()
+			got := GetAdaptiveRiskGuardrails(symbol, cfg)
+			if got.StopLossPct != want || got.TargetProfitPct != defaults.TargetProfitPct || got.AssetClass != defaults.AssetClass {
+				t.Fatalf("%s: got %+v, want stop %v", symbol, got, want)
+			}
+		}
+		check(0.125)
+		stops[symbol] = math.Inf(1)
+		check(0.25)
+		stops[defaults.AssetClass] = math.NaN()
+		check(0.5)
+		cfg.Risk.DefaultStopLossPct = -1
+		check(defaults.StopLossPct)
 	}
 }
