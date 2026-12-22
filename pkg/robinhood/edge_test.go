@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"gelt/internal/money"
 	"gelt/pkg/store"
 )
 
@@ -20,17 +21,25 @@ func TestEdgeSandboxOrder(t *testing.T) {
 		}
 	})
 	cfg := &MCPConfig{IsSandbox: true}
-	if r, err := ExecuteSandboxOrder(nil, "TEST", 1, 10, "BUY", journal); err == nil || r != nil {
+	if r, err := ExecuteSandboxOrder(nil, "TEST", money.Int(1), money.Int(10), "BUY", journal); err == nil || r != nil {
 		t.Fatal("missing config", r, err)
 	}
-	if r, err := ExecuteSandboxOrder(cfg, "TEST", 1, 10, "BUY", nil); err == nil || r != nil {
+	if r, err := ExecuteSandboxOrder(cfg, "TEST", money.Int(1), money.Int(10), "BUY", nil); err == nil || r != nil {
 		t.Fatal("missing journal", r, err)
 	}
-	if r, err := ExecuteSandboxOrder(cfg, "TEST", 0.25, 10, "BUY", journal); err != nil || r == nil || r.Status != "FILLED" || r.FillPrice != 40 || r.Quantity != 0.25 {
+	if r, err := ExecuteSandboxOrder(cfg, "TEST", money.MustParse("0.25"), money.Int(10), "BUY", journal); err != nil || r == nil || r.Status != "FILLED" || r.FillPrice != 40 || r.Quantity != 0.25 {
 		t.Fatal(r, err)
 	}
+	// Valid inputs can still produce a quotient outside the journal bounds.
+	if r, err := ExecuteSandboxOrder(cfg, "TEST", money.MustParse("1e-309"), money.Int(1), "BUY", journal); err == nil || r != nil {
+		t.Fatal("out-of-range fill price", r, err)
+	}
+	oversized := money.MustParse("1e308").Mul(money.Int(2))
+	if r, err := ExecuteSandboxOrder(cfg, "TEST", oversized, money.Int(1), "BUY", journal); err == nil || r != nil {
+		t.Fatal("out-of-range quantity", r, err)
+	}
 	// Characterize the current dry-run simulator's missing quantity guard.
-	if r, err := ExecuteSandboxOrder(cfg, "TEST", 0, 10, "BUY", journal); err != nil || r == nil || r.Status != "FILLED" || r.FillPrice != 0 || r.Quantity != 0 {
+	if r, err := ExecuteSandboxOrder(cfg, "TEST", money.Int(0), money.Int(10), "BUY", journal); err != nil || r == nil || r.Status != "FILLED" || r.FillPrice != 0 || r.Quantity != 0 {
 		t.Fatal(r, err)
 	}
 }

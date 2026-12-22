@@ -5,19 +5,26 @@ import (
 	"math/rand"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/store"
 )
 
 // ExecuteSandboxOrder simulates the execution of an order in a sandbox environment.
 // It bypasses the live MCP tool invocation and logs the simulated trade execution to the local journal.
-func ExecuteSandboxOrder(cfg *MCPConfig, symbol string, quantity float64, amountUSD float64, side string, journal *store.Store) (*OrderResult, error) {
+func ExecuteSandboxOrder(cfg *MCPConfig, symbol string, quantity, amountUSD money.Decimal, side string, journal *store.Store) (*OrderResult, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("sandbox order requires MCPConfig")
 	}
 
-	fillPrice := 0.0
-	if quantity > 0 {
-		fillPrice = amountUSD / quantity
+	if !quantity.Valid() || !amountUSD.Valid() {
+		return nil, fmt.Errorf("invalid sandbox quantity or amount")
+	}
+	fillPrice := money.Int(0)
+	if quantity.Sign() > 0 {
+		fillPrice = amountUSD.Quo(quantity)
+		if !fillPrice.Valid() {
+			return nil, fmt.Errorf("sandbox fill price out of range")
+		}
 	}
 
 	// Generate a simulated order ID
@@ -26,10 +33,10 @@ func ExecuteSandboxOrder(cfg *MCPConfig, symbol string, quantity float64, amount
 	result := &OrderResult{
 		OrderID:   orderID,
 		Symbol:    symbol,
-		Quantity:  quantity,
+		Quantity:  quantity.Float64(),
 		Side:      side,
 		Status:    "FILLED",
-		FillPrice: fillPrice,
+		FillPrice: fillPrice.Float64(),
 	}
 
 	// Write dry-run payload to gelt_journal.db (or the provided store)
@@ -40,7 +47,7 @@ func ExecuteSandboxOrder(cfg *MCPConfig, symbol string, quantity float64, amount
 			Side:           side,
 			Quantity:       quantity,
 			ExecutionPrice: fillPrice,
-			RealizedPnL:    0.0,
+			RealizedPnL:    money.Int(0),
 			ActivePlan:     "sandbox-dry-run",
 			MacroRegime:    "sandbox-regime",
 		}
