@@ -8,6 +8,7 @@ import unittest
 
 GUARD = Path(__file__).with_name("diff_guard.py").resolve()
 LIVE = "https://" + "api" + ".alpaca.markets"
+SKIPPED_TEST = 'package demo\nfunc TestCase(t *testing.T) { t.Skip("fixture") }\n'
 MOD = "module demo\nrequire example.org/old v1.0.0\n"
 
 
@@ -94,10 +95,34 @@ class Guard(unittest.TestCase):
         self.verify({"one_test.go": None, "two_test.go": None, "test/one_test.go": text}, "delete")
         self.verify({"test/one_test.go": None, "left_test.go": text, "right_test.go": text}, "delete")
 
-    def test_relocation_keeps_skip_check(self):
-        text = 'package demo\nfunc TestCase(t *testing.T) { t.Skip("fixture") }\n'
-        self.commit({"case_test.go": text})
-        self.verify({"case_test.go": None, "test/case_test.go": text}, "skip")
+    def test_intact_relocation_preserves_existing_skip(self):
+        self.commit({"case_test.go": SKIPPED_TEST})
+        self.verify({"case_test.go": None, "test/case_test.go": SKIPPED_TEST})
+
+    def test_relocation_with_new_or_edited_skip(self):
+        for name, prior in (("added", SKIPPED_TEST.replace('t.Skip("fixture")', '')),
+                            ("edited", SKIPPED_TEST.replace("fixture", "old"))):
+            with self.subTest(name=name):
+                src = name + "_test.go"
+                self.commit({src: prior})
+                self.verify({src: None, "test/" + src: SKIPPED_TEST}, "skip")
+
+    def test_new_and_modified_test_skip(self):
+        self.verify({"new_test.go": SKIPPED_TEST}, "skip")
+        self.verify({"a_test.go": SKIPPED_TEST}, "skip")
+
+    def test_ambiguous_move_keeps_skip_check(self):
+        self.commit({"case_test.go": SKIPPED_TEST})
+        self.verify({"case_test.go": None, "one_test.go": SKIPPED_TEST, "two_test.go": SKIPPED_TEST}, "skip")
+
+    def test_nonstandard_go_suite_keeps_skip_check(self):
+        self.commit({"case.test.go": SKIPPED_TEST})
+        self.verify({"case.test.go": None, "test/case.test.go": SKIPPED_TEST}, "skip")
+
+    def test_intact_move_keeps_destination_checks(self):
+        text = 'package demo\nvar price float64\n'
+        self.commit({"price_test.go": text})
+        self.verify({"price_test.go": None, "cmd/gelt-btc-paper/price_test.go": text}, "btc-float64")
 
     def test_btc_precision(self):
         path = "cmd/gelt-btc-paper/price.go"

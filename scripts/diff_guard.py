@@ -187,7 +187,7 @@ def go_platform(path):
 
 def intact_test_moves(changes):
     # Pair only unique deletions and additions of the very same Git blob.
-    # Keep both raw entries so all checks on added content still run.
+    # Keep both raw entries for destination checks.
     deleted = Counter(old for _, _, old, _, status, _ in changes if status == "D")
     added = {}
     for _, mode, _, blob, status, path in changes:
@@ -208,7 +208,7 @@ def intact_test_moves(changes):
             continue
         if kind == "go" and go_platform(path) != go_platform(dest):
             continue
-        yield path
+        yield path, dest
 
 
 def check(base, head):
@@ -228,10 +228,12 @@ def check(base, head):
     raw = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head)
     entries = iter(raw.rstrip(b"\0").split(b"\0") if raw else [])
     changes = [(*info.decode().removeprefix(":").split(), next(entries).decode()) for info in entries]
-    moved = set(intact_test_moves(changes))
+    pairs = list(intact_test_moves(changes))
+    moved_src = {p for p, _ in pairs}
+    moved_dest = {d for _, d in pairs}
     for before, after, old, new, status, path in changes:
         name = PurePosixPath(path).name
-        if test_kind(path) and status in ("D", "T") and path not in moved:
+        if test_kind(path) and status in ("D", "T") and path not in moved_src:
             flag("delete")
         if status == "D" or after == "160000":
             continue
@@ -257,7 +259,8 @@ def check(base, head):
             for line in patch.partition(b"\n@@")[2].split(b"\n"):
                 if line.startswith(b"+") and re.search(rb"\bmoney\.Decimal\b", line):
                     flag("wire-decimal")
-        if name.endswith(".go") and added_skip(read(head, path), patch):
+        intact_go_test = name.endswith("_test.go") and path in moved_dest
+        if name.endswith(".go") and not intact_go_test and added_skip(read(head, path), patch):
             flag("skip")
     return sorted(set(failures))
 
