@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -58,13 +59,21 @@ func TestSpineCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture := "../../test/shadow_e2e/testdata/"
+	sentinel := t.TempDir()
+	marker := filepath.Join(sentinel, "marker")
+	if err := os.WriteFile(marker, []byte("untouched"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	run := func(args ...string) ([]byte, error) {
 		flags := []string{"-test.run=^TestReplayCLI$", "--", "-spine", "-state", dir, "-tape", fixture + "bars.json", "-manifests", fixture + "manifests"}
 		cmd := exec.Command(exe, append(flags, args...)...) // #nosec G204 -- this test binary
-		cmd.Env = append(os.Environ(), "GELT_FLEET_TEST_CHILD=1")
+		cmd.Env = []string{"GELT_FLEET_TEST_CHILD=1", "GELT_TELEMETRY_BACKEND=thneed", "GELT_TELEMETRY_THNEED=true",
+			"GELT_THNEED_BRAIN_PATH=" + sentinel, "GELT_BEADS_BRAIN_PATH=" + sentinel}
 		return cmd.Output()
 	}
-	for _, args := range [][]string{{"-mode", "live-forward"}, {"-sha256", "wrong"}} {
+	for _, args := range [][]string{{"-mode", "live-forward"}, {"-sha256", "wrong"},
+		{"-spine=false", "-spine-summary"}, {"-spine=false", "-spine-summary", "-mode", "live-forward"},
+		{"-spine-summary", "-mode", "live-forward"}, {"-spine-summary", "-sha256", "wrong"}} {
 		if _, err = run(args...); err == nil {
 			t.Fatalf("accepted %v", args)
 		}
@@ -78,5 +87,37 @@ func TestSpineCLI(t *testing.T) {
 	}
 	if err != nil || json.Unmarshal(data, &view) != nil || len(view.Fleet) != 2 || view.Fleet[0].Equity != "11408.00" || !view.Lifecycle.Locked {
 		t.Fatalf("%v %s", err, data)
+	}
+	// A state alias is supported, but the spine child itself must be fresh.
+	second, alias := filepath.Join(dir, "second"), filepath.Join(dir, "alias")
+	if err := os.Mkdir(second, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("second", alias); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := run("-spine-summary", "-state", alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{dir, second} {
+		raw, err := os.ReadFile(filepath.Join(root, "spine", "reports", "shadow-status.json")) // #nosec G304 -- private replay output
+		if err != nil || !json.Valid(summary) || !bytes.Equal(raw, summary) {
+			t.Fatalf("summary mismatch: %v %s", err, summary)
+		}
+	}
+	blocked := t.TempDir()
+	if err := os.Symlink(sentinel, filepath.Join(blocked, "spine")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("-spine-summary", "-state", blocked); err == nil {
+		t.Fatal("accepted existing spine symlink")
+	}
+	entries, err := os.ReadDir(sentinel)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "marker" {
+		t.Fatalf("unexpected legacy writes: %v %v", entries, err)
+	}
+	if raw, err := os.ReadFile(marker); err != nil || string(raw) != "untouched" { // #nosec G304 -- temporary sentinel
+		t.Fatalf("sentinel changed: %v %s", err, raw)
 	}
 }

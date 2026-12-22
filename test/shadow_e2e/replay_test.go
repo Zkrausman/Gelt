@@ -241,8 +241,11 @@ func TestFailClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 		result, err := wiring.Replay(t.Context(), o)
-		if err == nil || !strings.Contains(err.Error(), tc.reason) || result.Console != nil {
+		if err == nil || !strings.Contains(err.Error(), tc.reason) || result.Console != nil || result.Summary != nil {
 			t.Fatalf("%s: %v", tc.reason, err)
+		}
+		if _, statErr := os.Stat(filepath.Join(o.Dir, "spine", "reports")); !os.IsNotExist(statErr) {
+			t.Fatalf("rejected replay published reports: %v", statErr)
 		}
 		verifyRejectedTick(t, filepath.Join(o.Dir, "spine"), tc.days, tc.reason == "TRIP_BREAKER")
 	}
