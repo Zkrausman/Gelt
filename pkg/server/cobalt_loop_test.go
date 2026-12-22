@@ -115,7 +115,9 @@ root = Path(sys.stdin.read())
 lake = root / "lake"
 batch = list(gen.grammar())
 batch[0]["requires"] = ["private-gap", "other-gap"]
-batch[1]["rationale"] = "private-prompt <&>"
+separators = "\u2028\u2029" + r"\u2028\u2029" + "\\" + "\u2028"
+batch[1]["rationale"] = "private-prompt <&>" + separators
+batch[0]["citations"] = ["private-citation" + separators]
 proposals = root / "input"
 proposals.write_bytes(b"".join(map(encode, batch)))
 with patch.object(socket, "socket", side_effect=AssertionError("offline")):
@@ -151,6 +153,12 @@ with patch.object(socket, "socket", side_effect=AssertionError("offline")):
 
 func TestCobaltFactory(t *testing.T) {
 	dir, ledger, receipts := factoryFixture(t)
+	// The writer must preserve real separators, literal escape text, and
+	// a separator immediately following an escaped backslash.
+	const encoded = "\u2028\u2029" + `\\u2028\\u2029\\` + "\u2028"
+	if !strings.Contains(ledger, encoded) || !strings.Contains(receipts, encoded) {
+		t.Fatal("missing separator fixture")
+	}
 	t.Setenv("GELT_COBALT_FACTORY_DIR", dir)
 	snap := loopFixture()
 	snap.Stages["eligible"] = "qualified"
@@ -213,6 +221,9 @@ func TestCobaltFactory(t *testing.T) {
 		{strings.Replace(ledger, "private-prompt", "tampered", 1), receipts},
 		{strings.Replace(ledger, `"event":`, `"event":"REGISTER","event":`, 1), receipts},
 		{ledger + ledger, receipts + receipts},
+		{strings.Replace(ledger, "\u2028", `\u2028`, 1), receipts},
+		{strings.Replace(ledger, `\\u2029`, "\u2029", 1), receipts},
+		{ledger, strings.Replace(receipts, "\u2029", `\u2029`, 1)},
 		{ledger, strings.Replace(receipts, "private-gap", "unknown", 1)},
 	} {
 		if decodeFactory([]byte(tc.ledger), []byte(tc.receipts)) != nil {

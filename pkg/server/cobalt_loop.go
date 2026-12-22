@@ -124,6 +124,14 @@ type factoryView struct {
 
 type factoryObject = map[string]any
 
+// Go escapes these separators even with HTML escaping disabled. Consume
+// escaped backslashes in pairs first so literal escape text stays literal.
+var factorySeparators = strings.NewReplacer(
+	`\\`, `\\`,
+	`\u2028`, "\u2028",
+	`\u2029`, "\u2029",
+)
+
 // Match research.factory.ledger.encode, including LF. UseNumber keeps the
 // producer's float spelling intact when checking RESULT hashes.
 func factoryBytes(v any) []byte {
@@ -132,6 +140,9 @@ func factoryBytes(v any) []byte {
 	enc.SetEscapeHTML(false)
 	if enc.Encode(v) != nil {
 		return nil
+	}
+	if bytes.Contains(b.Bytes(), []byte(`\u202`)) {
+		return []byte(factorySeparators.Replace(b.String()))
 	}
 	return b.Bytes()
 }
