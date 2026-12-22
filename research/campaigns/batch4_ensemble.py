@@ -1,6 +1,6 @@
-"""Batch 4 preregistration. Synthetic diagnostics only, never market evidence."""
+"""Batch 4 preregistration. Synthetic diagnostics and retrospective public-lake replay."""
 import argparse
-from datetime import timedelta
+from datetime import datetime, timedelta
 import math
 from pathlib import Path
 import random
@@ -93,7 +93,7 @@ def daily(paths, start):
     return result
 
 
-def hourly_book(bars, slip):
+def hourly_book(bars, slip, fee=rotation.FEE):
     """One v5 vote. Observe prior close before each fill, carry the warmup latch."""
     vote = PROTOCOL["hourly"]["signals"][0]
     n, m = vote["n"], vote["m"]
@@ -112,10 +112,10 @@ def hourly_book(bars, slip):
             continue
         o, _, _, c = bars[i]
         if long and not units:
-            units, cash = cash*(1-rotation.FEE)/(o*(1+slip)), 0.
+            units, cash = cash*(1-fee)/(o*(1+slip)), 0.
             trades += 1
         elif not long and units:
-            cash, units = units*o*(1-slip)*(1-rotation.FEE), 0.
+            cash, units = units*o*(1-slip)*(1-fee), 0.
             trades += 1
         if i % 24 == 23:
             nav = cash + units*c
@@ -378,14 +378,224 @@ def document(scored, stress_results):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--release", action="store_true", help="reserve and score once")
+    real_arguments(cli)
     args = cli.parse_args(argv)
-    if args.release:
+    if real_requested(args):
+        if args.release:
+            cli.error("synthetic release and real replay are exclusive")
+        run_real(args, "batch4-real-ensemble-report", WINDOW, real_ensemble)
+    elif args.release:
         try:
             release()
         except FileExistsError:
             cli.error("existing report or reservation, refusing repeat evaluation")
     else:
         print(lake.encode(PROTOCOL).decode(), end="")
+
+
+COINBASE_PIN = "84d6fa5c36614e1998e87ae9d4e3116ad6a889d543f67a90ecc17c321ece4761"
+ALPACA_PIN = "28ac3f3623ed141dd5f89a3ab3c1389f26679d32c78d113cdc08955eb816b5d7"
+PLAN_COMMIT = "455ca044b331ae10e6f7781d8517774a1d2ca954"
+COSTS = {s: 30 if s in ("BTC/USD", "ETH/USD") else 55 for s in lake.SYMBOLS}
+WINDOW = ("2024-05-26", "2024-10-25", "2025-10-25")
+
+
+def real_arguments(cli):
+    cli.add_argument("--lake", type=Path)
+    cli.add_argument("--manifest-sha256")
+    cli.add_argument("--out-dir", type=Path)
+
+
+def real_requested(args):
+    return any(v is not None for v in (args.lake, args.manifest_sha256, args.out_dir))
+
+
+def verified(root, pin, provider):
+    entries = lake.catalog(root)
+    if digest(dict(schema_version=1, series=entries)) != pin:
+        raise ValueError("unverified catalog")
+    if set(entries) != {s+":"+f for s in lake.SYMBOLS for f in lake.STEPS}:
+        raise ValueError("incomplete catalog")
+    if lake.provenance(entries) != lake.PROVIDERS[provider]:
+        raise ValueError("wrong provider")
+    allowed = {"PASS"} if provider == "coinbase" else {"PASS", "GAP"}
+    for key, audit in lake.audit(root, entries, datetime.now(lake.UTC)).items():
+        if audit["status"] not in allowed:
+            raise ValueError("invalid history: " + key)
+    return entries
+
+
+def concordance(rows, reference, threshold):
+    # Iterate consecutive Coinbase slots. Never bridge an absent Alpaca close.
+    other = {r["t"]: r["c"] for r in reference}
+    differences, left, right = [], [], []
+    prior = None
+    for row in rows:
+        a, b = row["c"], other.get(row["t"])
+        if b is None:
+            prior = None
+            continue
+        differences.append(abs(a/b-1)*10000)
+        if prior:
+            left.append(a/prior[0]-1)
+            right.append(b/prior[1]-1)
+        prior = a, b
+    median = statistics.median(differences) if differences else None
+    corr = correlation(left, right) if len(left) >= 2 else None
+    ok = (len(differences) == len(rows) and corr is not None and corr >= .95
+          and median <= threshold)
+    return dict(matched=len(differences), expected=len(rows), pairs=len(left),
+                median_bps=median, correlation=corr, passed=ok)
+
+
+def inputs(root, window, frames):
+    entries = verified(root, COINBASE_PIN, "coinbase")
+    ref = root.parent / "real-lake"
+    reference = verified(ref, ALPACA_PIN, "alpaca") if (ref/"manifest.json").exists() else {}
+    data, checks = {}, {}
+    start, end = (window[i]+"T00:00:00Z" for i in (0, 2))
+    for frame in frames:
+        data[frame] = {}
+        count = (lake.parse(end)-lake.parse(start)) // lake.STEPS[frame]
+        for symbol in lake.SYMBOLS:
+            key = symbol+":"+frame
+            rows = [r for r in lake.read(root, entries[key]) if start <= r["t"] < end]
+            if len(rows) != count:
+                raise ValueError("incomplete fixed window")
+            data[frame][symbol] = rows
+            other = lake.read(ref, reference[key]) if reference else []
+            checks[key] = concordance(rows, other, COSTS[symbol])
+    if "1Hour" in frames:
+        # Also check the actual aggregated candles used for rotation and AB.
+        paths = {s: [tuple(r[k] for k in "ohlc") for r in rows]
+                 for s, rows in data["1Hour"].items()}
+        for symbol, rows in daily(paths, start).items():
+            other = lake.read(ref, reference[symbol+":1Day"]) if reference else []
+            checks[symbol+":derived-day"] = concordance(rows, other, COSTS[symbol])
+    return data, checks
+
+
+def run_real(args, name, window, evaluate):
+    if args.lake is None or args.out_dir is None or args.manifest_sha256 != COINBASE_PIN:
+        raise ValueError("require frozen Coinbase pin, lake and output directory")
+    if digest(PROTOCOL) != PROTOCOL_SHA256:
+        raise ValueError("changed registration")
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    target = args.out_dir / (name+".json")
+    doc = target.with_suffix(".md")
+    if doc.exists() or doc.is_symlink():
+        raise FileExistsError(doc)
+    frames = ("1Day", "1Hour") if window == WINDOW else ("1Day",)
+    data, checks = inputs(args.lake, window, frames)
+    with target.open("xb") as stream:
+        stream.write(lake.encode({"status": "RESERVED"}))
+    result, lines = evaluate(data)
+    passed = all(c["passed"] for c in checks.values())
+    report = dict(schema="gelt."+name+".v1", evidence="RETROSPECTIVE", tier3_locked=True,
+                  manifest_sha256=COINBASE_PIN, alpaca_sha256=ALPACA_PIN if any(
+                      c["matched"] for c in checks.values()) else None,
+                  freeze_commit=PLAN_COMMIT, window_utc=window, base_bps=COSTS,
+                  concordance=checks, concordant=passed, qualification="NONE_QUALIFIED",
+                  results=result)
+    lines += ["", "## Venue agreement", "",
+              "Matched UTC closes only. Missing observations break return pairs. "
+              "Pass requires full coverage, correlation ≥0.95 and median absolute difference "
+              "within the base cost. A dash means unavailable.", "",
+              "| Series | Matched / expected | Return pairs | Correlation | Median bp | Pass |",
+              "|---|---:|---:|---:|---:|---|"]
+    def fmt(x):
+        return "—" if x is None else f"{x:.5f}"
+
+    for key, c in checks.items():
+        lines.append(f"| {key} | {c['matched']} / {c['expected']} | {c['pairs']} | "
+                     f"{fmt(c['correlation'])} | {fmt(c['median_bps'])} | {c['passed']} |")
+    lines += ["", "Coinbase catalog `"+COINBASE_PIN+"`.",
+              "Alpaca catalog `"+(report["alpaca_sha256"] or "unavailable")+"`.",
+              "One-way model at 1× is 30 bp BTC/ETH and 55 bp elsewhere. Stresses multiply "
+              "the entire charge. These are assumptions, not observed fills.",
+              "Retrospective only. NONE_QUALIFIED. Tier 3 locked.", ""]
+    with doc.open("x", encoding="utf-8") as stream:
+        stream.write("\n".join(lines))
+    lake.write(target, lake.encode(report))
+    print(name, report["qualification"], digest(report))
+
+
+def tiered_book(prices, method, multiple):
+    # Same independent slots and decision dates as rotation._simulate.
+    # A switch pays the outgoing asset's rate and the incoming asset's rate.
+    dates, opens, closes = prices
+    cfg = PROTOCOL["rotation"]
+    held = [None, None]
+    capital = [.5, .5]
+    nav, trades, returns = 1., 0, []
+    for day in range(PREFIX, len(dates)):
+        target = held
+        if method == "ab":
+            target = rotation._ab(closes, day)
+        elif (day-PREFIX) % cfg["period_days"] == 0:
+            ranking = rotation.rank(closes, day, cfg["method"])
+            target = rotation._slots(held, rotation.select(ranking, held, cfg["k"], cfg["buffer"]))
+        for i, (old, new) in enumerate(zip(held, target, strict=True)):
+            if old == new:
+                continue
+            if old:
+                capital[i] *= opens[old][day]*(1-COSTS[old]*multiple/10000)
+                trades += 1
+            if new:
+                capital[i] *= (1-COSTS[new]*multiple/10000)/opens[new][day]
+                trades += 1
+        held = target
+        previous = nav
+        nav = math.fsum(q*closes[s][day] if s else q for q, s in zip(capital, held))
+        returns.append((nav-previous)/previous)
+    return dict(returns=returns, trades=trades)
+
+
+def real_ensemble(data):
+    from research.campaigns.batch3_cross_asset import v4_gate
+    paths = {s: [tuple(r[k] for k in "ohlc") for r in rows]
+             for s, rows in data["1Hour"].items()}
+    prices = rotation._prices(daily(paths, WINDOW[0]+"T00:00:00Z"))
+    runs = {}
+    lines = ["# Batch 4 · Historical ensemble", "",
+             "Warmup began 2024-05-26. Scored 365 days from 2024-10-25 through 2025-10-24 UTC. "
+             "341 days overlap Batch 3 validation and none overlap its holdout. "
+             "Daily decisions use complete UTC days aggregated from hourly candles.", "",
+             "| Stress | Book | Net | Sharpe | Max DD | Sides | DSR | Adjusted p |",
+             "|---|---|---:|---:|---:|---:|---:|---:|"]
+    def fmt(x):
+        return "—" if x is None else f"{x:.4f}"
+
+    for m in (1, 2, 3):
+        books = {"hourly": hourly_book(paths[BTC], 0, COSTS[BTC]*m/10000),
+                 "ab": tiered_book(prices, "ab", m), "rotation": tiered_book(prices, "raw", m)}
+        for name in ("mix", "overlay"):
+            books[name] = blend(books, TRIALS[name])
+        summary = comparison(books)
+        tests = infer(books, summary)
+        hurdle = v4_gate.hurdle([v4_gate.sharpe(books[k]["returns"]) for k in TRIALS], 365)
+        for name, row in summary.items():
+            if name in TRIALS:
+                row["dsr"], row["adjusted_p"] = v4_gate.inference(books[name]["returns"], hurdle, 4)
+
+            lines.append(f"| {m}× | {name} | {row['net']:.2%} | {fmt(row['sharpe'])} | "
+                         f"{row['max_dd']:.2%} | {row['trades']} | {fmt(row.get('dsr'))} | "
+                         f"{fmt(row.get('adjusted_p'))} |")
+        o = summary["overlay"]
+        passed = (tests["passed"] and o["dsr"] is not None and o["dsr"] >= .95
+                  and o["adjusted_p"] is not None and o["adjusted_p"] <= .05)
+        runs[str(m)] = dict(summary=summary, tests=tests, hurdle=hurdle, statistical_pass=passed,
+                            returns_sha256=digest({k: b["returns"] for k, b in books.items()}))
+    lines += ["", "## Overlay tests", "",
+              "Each row reports family PBO, then SPA and White reality check versus AB. "
+              "The overlay must also improve Sharpe and drawdown at every cost.", ""]
+    for m, run in runs.items():
+        t = run["tests"]
+        def pair(value):
+            return value if isinstance(value, str) else f"{value['spa']:.4f} / {value['reality_check']:.4f}"
+        lines.append(f"- {m}× PBO {t['pbo']}, family {pair(t['family'])}, overlay {pair(t['overlay'])}. "
+                     f"Statistical pass {run['statistical_pass']}.")
+    return runs, lines
 
 
 if __name__ == "__main__":
