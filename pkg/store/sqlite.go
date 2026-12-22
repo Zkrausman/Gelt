@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"gelt/internal/money"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -16,17 +18,18 @@ type TradeRecord struct {
 	Timestamp      time.Time
 	Symbol         string
 	Side           string
-	Quantity       float64
-	ExecutionPrice float64
-	RealizedPnL    float64
+	Quantity       money.Decimal
+	ExecutionPrice money.Decimal
+	RealizedPnL    money.Decimal
 	ActivePlan     string
 	MacroRegime    string
 }
 
 // Store manages database connections and asynchronous writes.
 type Store struct {
-	db *sql.DB
-	wg sync.WaitGroup
+	db         *sql.DB
+	wg         sync.WaitGroup
+	legacyReal bool
 }
 
 // NewStore initializes the SQLite database, provisions the file, and runs migrations.
@@ -68,9 +71,9 @@ func (s *Store) migrate() error {
 		timestamp DATETIME NOT NULL,
 		symbol TEXT NOT NULL,
 		side TEXT NOT NULL,
-		quantity REAL NOT NULL,
-		execution_price REAL NOT NULL,
-		realized_pnl REAL NOT NULL,
+		quantity TEXT NOT NULL,
+		execution_price TEXT NOT NULL,
+		realized_pnl TEXT NOT NULL,
 		active_plan TEXT NOT NULL,
 		macro_regime TEXT NOT NULL
 	);
@@ -99,13 +102,33 @@ func (s *Store) migrate() error {
 		created_at DATETIME
 	);
 	`
-	_, err := s.db.Exec(query)
-	return err
+	if _, err := s.db.Exec(query); err != nil {
+		return err
+	}
+	return s.db.QueryRow(`SELECT EXISTS (
+		SELECT 1 FROM pragma_table_info('trades')
+		WHERE name IN ('quantity', 'execution_price', 'realized_pnl')
+		  AND upper(type) = 'REAL'
+	)`).Scan(&s.legacyReal)
+}
+
+// Legacy REAL affinity silently rounds numeric strings. Bind canonical UTF-8
+// bytes there to avoid coercion without rewriting existing rows. Both forms
+// scan into strings. The legacy SUM reads finite decimal PnL in either form.
+func (s *Store) tradeValue(d money.Decimal) any {
+	if s.legacyReal {
+		return []byte(d.String())
+	}
+	return d.String()
 }
 
 // InsertTrade asynchronously logs a completed trade into the database.
 // It is thread-safe.
 func (s *Store) InsertTrade(trade TradeRecord) {
+	if !trade.Quantity.Valid() || !trade.ExecutionPrice.Valid() || !trade.RealizedPnL.Valid() {
+		log.Print("failed to insert trade: invalid decimal")
+		return
+	}
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
@@ -120,9 +143,9 @@ func (s *Store) InsertTrade(trade TradeRecord) {
 			trade.Timestamp,
 			trade.Symbol,
 			trade.Side,
-			trade.Quantity,
-			trade.ExecutionPrice,
-			trade.RealizedPnL,
+			s.tradeValue(trade.Quantity),
+			s.tradeValue(trade.ExecutionPrice),
+			s.tradeValue(trade.RealizedPnL),
 			trade.ActivePlan,
 			trade.MacroRegime,
 		)

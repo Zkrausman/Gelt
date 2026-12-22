@@ -2,79 +2,69 @@ package robinhood
 
 import (
 	"database/sql"
-	"gelt/pkg/store"
+	"path/filepath"
 	"testing"
-	"time"
+
+	"gelt/internal/money"
+	"gelt/pkg/store"
 )
 
 func TestExecuteSandboxOrder(t *testing.T) {
-	// Initialize an in-memory SQLite store for testing
-	journal, err := store.NewStore("file::memory:?cache=shared")
-	if err != nil {
-		t.Fatalf("failed to create memory store: %v", err)
-	}
-	defer func() {
-		if err := journal.Close(); err != nil {
-			t.Errorf("failed to close memory store: %v", err)
-		}
-	}()
-	testDB, err := sql.Open("sqlite", "file::memory:?cache=shared")
-	if err != nil {
-		t.Fatalf("open sandbox test database: %v", err)
-	}
-	testDB.SetMaxOpenConns(1)
-	t.Cleanup(func() {
-		if err := testDB.Close(); err != nil {
-			t.Errorf("close sandbox test database: %v", err)
-		}
-	})
-
-	cfg := &MCPConfig{
-		ServerURL: "https://agent.robinhood.com/mcp/trading",
-		IsSandbox: true,
-	}
-
-	result, err := ExecuteSandboxOrder(cfg, "AAPL", 10.0, 1500.0, "BUY", journal)
-	if err != nil {
-		t.Fatalf("ExecuteSandboxOrder failed: %v", err)
-	}
-
-	if result.Status != "FILLED" {
-		t.Errorf("expected status 'FILLED', got %s", result.Status)
-	}
-
-	if result.FillPrice != 150.0 {
-		t.Errorf("expected fill price 150.0, got %f", result.FillPrice)
-	}
-
-	// Wait a tiny bit for the async write to complete
-	time.Sleep(50 * time.Millisecond)
-
-	// Query the DB directly to verify the payload was written
-	rows, err := testDB.Query("SELECT symbol, side, quantity, execution_price FROM trades")
-	if err != nil {
-		t.Fatalf("failed to query trades: %v", err)
-	}
-	defer func() {
-		if err := rows.Close(); err != nil {
-			t.Errorf("failed to close trade rows: %v", err)
-		}
-	}()
-
-	var count int
-	for rows.Next() {
-		count++
-		var sym, side string
-		var qty, price float64
-		if err := rows.Scan(&sym, &side, &qty, &price); err != nil {
-			t.Errorf("failed to scan row: %v", err)
-		}
-		if sym != "AAPL" || side != "BUY" || qty != 10.0 || price != 150.0 {
-			t.Errorf("unexpected trade record: sym=%s, side=%s, qty=%f, price=%f", sym, side, qty, price)
-		}
-	}
-
-	if count != 1 {
-		t.Errorf("expected 1 trade record, got %d", count)
+	for _, tc := range []struct {
+		name, quantity, amount, price string
+	}{
+		{"whole", "10", "1500", "150"},
+		{"fractional", "0.100000000000000001", "0.300000000000000003", "3"},
+		{"recurring", "3", "1", "1/3"},
+		{"nonpositive", "-3", "1", "0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "sandbox.db")
+			journal, err := store.NewStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := &MCPConfig{IsSandbox: true}
+			quantity, amount := money.MustParse(tc.quantity), money.MustParse(tc.amount)
+			result, orderErr := ExecuteSandboxOrder(cfg, "AAPL", quantity, amount, "BUY", journal)
+			// Close drains the asynchronous writer before opening the independent reader.
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if orderErr != nil {
+				t.Fatal(orderErr)
+			}
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			db.SetMaxOpenConns(1)
+			defer func() {
+				if err := db.Close(); err != nil {
+					t.Error(err)
+				}
+			}()
+			var count int
+			if err := db.QueryRow("SELECT COUNT(*) FROM trades").Scan(&count); err != nil || count != 1 {
+				t.Fatalf("trade count %d: %v", count, err)
+			}
+			var symbol, side, qty, price, pnl string
+			if err := db.QueryRow("SELECT symbol, side, quantity, execution_price, realized_pnl FROM trades").Scan(&symbol, &side, &qty, &price, &pnl); err != nil {
+				t.Fatal(err)
+			}
+			if symbol != "AAPL" || side != "BUY" || qty != tc.quantity || price != tc.price || pnl != "0" {
+				t.Fatalf("unexpected trade: %s %s %s %s %s", symbol, side, qty, price, pnl)
+			}
+			var fill money.Decimal
+			if err := fill.UnmarshalJSON([]byte(`"` + price + `"`)); err != nil {
+				t.Fatal(err)
+			}
+			if quantity.Sign() > 0 && fill.Mul(money.MustParse(qty)) != amount {
+				t.Fatal("journal did not conserve notional")
+			}
+			if result == nil || result.Status != "FILLED" || result.Quantity != quantity.Float64() || result.FillPrice != fill.Float64() {
+				t.Fatalf("unexpected display: %+v", result)
+			}
+		})
 	}
 }

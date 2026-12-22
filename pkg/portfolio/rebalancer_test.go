@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
 	"gelt/pkg/store"
 	"gelt/pkg/strategies"
 )
@@ -60,9 +61,9 @@ func TestRebalancer_ConcurrentUpdates(t *testing.T) {
 				Timestamp:      time.Now(),
 				Symbol:         "AAPL",
 				Side:           "SELL",
-				Quantity:       1.0,
-				ExecutionPrice: 150.0,
-				RealizedPnL:    50.0, // Should incrementally increase weight
+				Quantity:       money.Int(1),
+				ExecutionPrice: money.Int(150),
+				RealizedPnL:    money.Int(50), // Should incrementally increase weight
 				ActivePlan:     "Strat1",
 				MacroRegime:    "BULL",
 			})
@@ -121,14 +122,14 @@ func TestRebalancerUpdateWeightsUsesRealizedPnLAndFloor(t *testing.T) {
 	testDB := openRebalancerTestDB(t)
 	for _, row := range []struct {
 		plan string
-		pnl  float64
+		pnl  money.Decimal
 	}{
-		{plan: "Profitable", pnl: 500},
-		{plan: "LossFloor", pnl: -2000},
+		{plan: "Profitable", pnl: money.Int(500)},
+		{plan: "LossFloor", pnl: money.Int(-2000)},
 	} {
 		if _, err := testDB.Exec(`INSERT INTO trades (
 			timestamp, symbol, side, quantity, execution_price, realized_pnl, active_plan, macro_regime
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, time.Date(2026, time.January, 2, 15, 0, 0, 0, time.UTC), "AAPL", "SELL", 1.0, 150.0, row.pnl, row.plan, "BULL"); err != nil {
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, time.Date(2026, time.January, 2, 15, 0, 0, 0, time.UTC), "AAPL", "SELL", "1", "150", row.pnl.String(), row.plan, "BULL"); err != nil {
 			t.Fatalf("insert %s trade: %v", row.plan, err)
 		}
 	}
