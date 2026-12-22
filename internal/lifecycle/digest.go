@@ -150,7 +150,7 @@ func (d *DigestReport) lifecycleSummary(raw []byte) (DigestSection, error) {
 	}
 	counts := map[string]int{"strategies": len(s.Stages), "paused": 0, "demoted": 0, "recent_receipts_in_window": 0, "recent_transitions_in_window": 0}
 	for id, stage := range s.Stages {
-		if id == "" || (next[stage] == "" && stage != retired) {
+		if id == "" || stage == live || (next[stage] == "" && stage != retired) {
 			return DigestSection{}, errExport
 		}
 		if stage == paused || stage == demoted {
@@ -159,7 +159,7 @@ func (d *DigestReport) lifecycleSummary(raw []byte) (DigestSection, error) {
 	}
 	// The snapshot holds only the last 20 receipts. Never claim complete history.
 	for _, r := range s.Recent {
-		if r.Schema != receiptSchema || r.Mode != s.Mode || r.At.IsZero() || r.At.After(s.Generated) || s.Stages[r.ID] == "" || r.From == "" || r.To == "" {
+		if r.Schema != receiptSchema || r.Mode != s.Mode || r.At.IsZero() || r.At.After(s.Generated) || s.Stages[r.ID] == "" || r.From == "" || r.To == "" || r.From == live && (r.To != demoted || r.Mode != "replay") {
 			return DigestSection{}, errExport
 		}
 		if d.inWindow(r.At) {

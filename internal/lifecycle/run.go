@@ -39,7 +39,7 @@ func (r Receipt) safetyChange(prior Receipt) bool {
 	if r.From == demoted && r.To == paused && r.Reason == "HALTED" {
 		return prior.Metrics["halted"] != "1"
 	}
-	return r.From == paper && r.To == demoted || r.Reason == "SAFETY_REQUEST" && (r.From == demoted && r.To == paused || r.From == paused && r.To == retired)
+	return (r.From == paper || r.From == live) && r.To == demoted || r.Reason == "SAFETY_REQUEST" && (r.From == demoted && r.To == paused || r.From == paused && r.To == retired)
 }
 
 func restore(data []byte, mode string, p policy) (history, error) {
@@ -61,7 +61,10 @@ func restore(data []byte, mode string, p policy) (history, error) {
 			return h, errors.New("invalid receipt identity")
 		}
 		if prior.ID == "" {
-			if r.From != "proposed" && r.From != "compiled" && r.From != "qualified" && r.From != shadow {
+			if r.From == live && (mode != "replay" || r.To != demoted) {
+				return h, ErrTier3
+			}
+			if r.From != live && r.From != "proposed" && r.From != "compiled" && r.From != "qualified" && r.From != shadow {
 				return h, errors.New("invalid origin")
 			}
 		} else if prior.Digest != r.Digest || prior.To != r.From || bar.Before(last) || r.At.Before(prior.At) || bar.Equal(last) && !r.safetyChange(prior) {

@@ -54,24 +54,25 @@ type export struct {
 
 // Evidence is supplied per observed bar. Nil observations are never zeroes.
 type evidence struct {
-	ID          string    `json:"strategy_id"`
-	Mode        string    `json:"mode"`
-	Config      string    `json:"rule_digest"`
-	Bar         time.Time `json:"bar_ts"`
-	Start       string    `json:"initial_stage,omitempty"`
-	Target      string    `json:"target_stage,omitempty"`
-	Days        *int      `json:"oos_days"`
-	Trades      *int      `json:"closed_trades"`
-	Expectancy  *decimal  `json:"net_expectancy_bps_2x"`
-	Correlation *decimal  `json:"max_pairwise_corr"`
-	Realized    *decimal  `json:"realized_slippage_bps"`
-	Modeled     *decimal  `json:"modeled_slippage_bps"`
-	Vol         *decimal  `json:"volatility"`
+	ID          string         `json:"strategy_id"`
+	Mode        string         `json:"mode"`
+	Config      string         `json:"rule_digest"`
+	Bar         time.Time      `json:"bar_ts"`
+	Start       string         `json:"initial_stage,omitempty"`
+	Target      string         `json:"target_stage,omitempty"`
+	Days        *int           `json:"oos_days"`
+	Trades      *int           `json:"closed_trades"`
+	Expectancy  *decimal       `json:"net_expectancy_bps_2x"`
+	Correlation *decimal       `json:"max_pairwise_corr"`
+	Realized    *decimal       `json:"realized_slippage_bps"`
+	Modeled     *decimal       `json:"modeled_slippage_bps"`
+	Vol         *decimal       `json:"volatility"`
+	Decay       *decayEvidence `json:"decay,omitempty"`
 }
 
 // Reject repeated fields (including case aliases) before encoding/json can
 // silently replace a lock, digest or measurement with a later value.
-func checkValue(d *json.Decoder, field string) error {
+func checkValue(d *json.Decoder, field, origin string) error {
 	token, err := d.Token()
 	if err != nil {
 		return err
@@ -92,7 +93,7 @@ func checkValue(d *json.Decoder, field string) error {
 				key = strings.ToLower(k.(string))
 			}
 			// Inspect the value first so a repeated unlock still returns ErrTier3.
-			if err := checkValue(d, key); err != nil {
+			if err := checkValue(d, key, origin); err != nil {
 				return err
 			}
 			if token == json.Delim('{') {
@@ -103,8 +104,10 @@ func checkValue(d *json.Decoder, field string) error {
 			}
 		}
 		_, err = d.Token()
-	case "live_allocated":
-		return ErrTier3
+	case live:
+		if origin == "" || field != origin {
+			return ErrTier3
+		}
 	}
 	return err
 }
@@ -112,7 +115,16 @@ func checkValue(d *json.Decoder, field string) error {
 func decode(raw []byte, dst any, strict bool) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
-	if err := checkValue(d, ""); err != nil {
+	// Only the offline evidence and receipt validators can consume a
+	// modeled live origin. Never allow a live target or snapshot stage.
+	var origin string
+	switch dst.(type) {
+	case *[]evidence:
+		origin = "initial_stage"
+	case *Receipt, *Snapshot:
+		origin = "from_stage"
+	}
+	if err := checkValue(d, "", origin); err != nil {
 		return err
 	}
 	if _, err := d.Token(); err != io.EOF {
