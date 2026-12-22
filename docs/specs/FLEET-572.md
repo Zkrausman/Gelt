@@ -30,7 +30,8 @@ returns nonzero after the other checks finish. Invalid options return 2.
 
 The diff guard compares committed HEAD with its local merge base. Tests use
 the checkout. Each check inherits a socket-blocking Linux seccomp filter,
-an allowlisted environment, temporary HOME and fixture space under `/tmp`. Compiler scratch stays on disk.
+an allowlisted environment, temporary HOME, DB_PATH and fixtures under `/tmp`.
+Compiler scratch stays on disk.
 Local Go build caches may warm. The runner disables module, checksum,
 toolchain and Git downloads. No installs, provider calls, runtime checks,
 operator configuration reads or service actions are part of the plan.
@@ -46,12 +47,15 @@ reviewed repository code, not a filesystem sandbox for arbitrary source.
   TestCobaltOpsStream and intake's test_loopback require sockets.
   The risk package runs by file because `risk_test.go` starts an HTTP
   server in init even when individual tests are filtered. That whole file
-  is excluded. Playwright's opt-in Cobalt test also needs loopback HTTP.
+  is excluded. The opt-in Cobalt pixel test also needs loopback HTTP.
+  When Chrome, Node and the local Playwright package are installed, the
+  runner checks the eight dashboard IDs in all four themes in a sandboxed
+  offline page with scripts disabled. It starts no HTTP server.
 - Python unittest covers datalake, intake, stats, corpus, evals, monitor,
   stress, rotation, sandbox and campaigns. Paper2Agent has pytest-only
   modules with scientific dependencies. An inline stdlib unittest checks
   its existing delivery file manifest, immutable pins and artifact JSON.
-  Scientific parity, MCP execution and browser behavior remain unverified.
+  Scientific parity, MCP execution and interactive behavior remain unverified.
 
 ## Local evidence
 

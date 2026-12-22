@@ -15,7 +15,7 @@ rows=()
 # Fail closed before starting a check. Linux libseccomp applies to the whole
 # process tree, including tools launched by unittest and the wiring guard.
 offline() {
-    env -i PATH="$PATH" HOME="$work" TMPDIR="$work" LANG=C.UTF-8 \
+    env -i PATH="$PATH" HOME="$work" TMPDIR="$work" DB_PATH="$work/test.db" LANG=C.UTF-8 \
         GOCACHE="${GOCACHE:-$HOME/.cache/go-build}" \
         GOMODCACHE="${GOMODCACHE:-${GOPATH%%:*}/pkg/mod}" \
         GOFLAGS=-buildvcs=false GOTMPDIR="$GOTMPDIR" GOMAXPROCS=2 \
@@ -109,7 +109,29 @@ done
 if [[ ! -x /opt/google/chrome/chrome || ! -d tests/research-browser/node_modules/@playwright/test ]] || ! command -v node >/dev/null; then
     skip Playwright 'Chrome, Node or local Playwright absent'
 else
-    skip Playwright 'cobalt_pixels requires loopback HTTP'
+    # Exercise the embedded dashboard contract without a server, scripts or subresources.
+    check Playwright node - <<'JS'
+const { chromium } = require("./tests/research-browser/node_modules/@playwright/test");
+const { readFileSync } = require("node:fs");
+const assert = require("node:assert/strict");
+(async () => {
+    const browser = await chromium.launch({channel: "chrome", chromiumSandbox: true});
+    try {
+        const page = await browser.newPage({javaScriptEnabled: false, offline: true, serviceWorkers: "block"});
+        await page.route("**/*", route => route.abort());
+        for (const theme of ["blueprint", "cyberpunk", "glass", "retro"]) {
+            const html = readFileSync(`pkg/server/web/theme_${theme}.html`, "utf8");
+            await page.setContent(html);
+            for (const id of ["broker-status", "buying-power", "latency", "vix-level",
+                              "regime-status", "daily-cap", "shadow-pnl", "shadow-winrate"]) {
+                assert.equal(await page.locator("#" + id).count(), 1, theme + " " + id);
+            }
+        }
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+JS
 fi
 
 for suite in datalake intake paper2agent stats corpus evals monitor stress rotation sandbox campaigns; do
