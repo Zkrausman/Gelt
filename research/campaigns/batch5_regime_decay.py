@@ -153,4 +153,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    # An embedded runpy invocation inherits the host interpreter’s arguments.
+    main([] if sys.argv[0] == "-c" else None)

@@ -45,3 +45,14 @@ class RealDecay(unittest.TestCase):
                 for row in outcomes.values():
                     self.assertEqual(row["forward_start"], bars[160]["t"])
                     self.assertEqual(row["forward_days"], 160)
+
+    def test_frozen_receipt(self):
+        path = Path(__file__).resolve().parents[2]/"docs/research/batch5-real-regime-report.json"
+        raw = path.read_bytes()
+        self.assertEqual(b.lake.digest(raw), "48c60596b8fce254022a5391297ad016bc8c38492e70e3caf0b3d58e7f032874")
+        report = json.loads(raw)
+        self.assertEqual(report["window_utc"], list(b.WINDOW))
+        self.assertTrue(report["concordant"])
+        self.assertEqual(report["qualification"], "NONE_QUALIFIED")
+        for result in report["results"].values():
+            self.assertTrue(all(r["forward"]["net"] < 0 for r in result.values()))

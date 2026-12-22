@@ -61,3 +61,14 @@ class RealEnsemble(unittest.TestCase):
             self.assertEqual(set(run["summary"]), {*b.TRIALS, "ab"})
             self.assertEqual(run["summary"]["overlay"]["days"], 365)
             self.assertFalse(run["statistical_pass"])
+
+    def test_frozen_receipt(self):
+        path = Path(__file__).resolve().parents[2]/"docs/research/batch4-real-ensemble-report.json"
+        raw = path.read_bytes()
+        self.assertEqual(b.lake.digest(raw), "317c87f4a8879f3d48d5d8154d990d36d0ba094d4b7d6df070972a7199ff3af6")
+        report = json.loads(raw)
+        self.assertEqual(report["manifest_sha256"], b.COINBASE_PIN)
+        self.assertEqual(report["alpaca_sha256"], b.ALPACA_PIN)
+        self.assertFalse(report["concordant"])
+        self.assertEqual(report["window_utc"], list(b.WINDOW))
+        self.assertTrue(all(not run["statistical_pass"] for run in report["results"].values()))
