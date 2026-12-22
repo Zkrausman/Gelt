@@ -176,6 +176,7 @@ type transitionView struct {
 	To   string    `json:"to_stage"`
 }
 type allocationView struct {
+	Loop    *loopView
 	Mode    string
 	Locked  bool `json:"tier3_locked"`
 	Weights map[string]money.WireDecimal
@@ -229,6 +230,7 @@ func decodeAllocation(raw []byte) *allocationView {
 			return nil
 		}
 	}
+	v.Loop = decodeLoop(raw)
 	sort.SliceStable(v.Recent, func(i, j int) bool { return v.Recent[i].At.Before(v.Recent[j].At) })
 	return &v
 }

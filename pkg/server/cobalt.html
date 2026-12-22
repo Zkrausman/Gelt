@@ -230,6 +230,43 @@ polyline+polyline{stroke:#ffad78}
 .matrix table{width:auto}
 .matrix td{text-align:center;min-width:65px}
 .pos{background:#145047}.neg{background:#5e3230}
+#loop{grid-column:1/-1;background:linear-gradient(115deg,#10243e,#0d192a 62%);border-color:#365477}
+#loop h2{margin:0;font-size:20px}
+#loop h2:before{content:none}
+#loop .row{margin:0}
+.steps,.tracks{display:grid;gap:10px;margin:16px 0}
+.steps{grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+.step{padding:10px 14px;background:#152d49;border-top:3px solid #70aefc}
+.step:first-child{border-radius:6px 0 0 6px}
+.step:last-child{border-radius:0 6px 6px 0}
+.step:nth-child(4){border-color:#57d8bc}
+.step:last-child{border-color:#f9b765}
+.step span{display:block;color:#c3d6ed;font-size:13px;font-weight:600}
+.step strong{font:24px/1.45 ui-monospace,monospace}
+#loop .absent{font:12px/2 ui-monospace,monospace;color:#a9bed6}
+.tracks{grid-template-columns:repeat(3,minmax(0,1fr))}
+.track{background:#0a1627;border:1px solid #293f5d;border-radius:8px;padding:12px 15px}
+.track h3{color:#9bc7ff;font-size:14px;margin-bottom:4px}
+.track:nth-child(2) h3{color:#76ebc4}
+.track:last-child h3,.trigger{color:#ffca88}
+.track .sample{padding-top:8px;border-top:1px solid #263b56;margin-top:8px}
+.track b{display:block;font-weight:600}
+.track small,#loop .note{font:12px/1.6 system-ui,sans-serif;color:#aec3dd}
+.track progress{display:block;margin:5px 0;height:6px}
+#loop .note{display:grid;gap:3px;border-top:1px solid #304966;padding-top:10px}
+@media(max-width:760px){
+ #loop h2{font-size:17px}
+ #loop .note b{font-size:12px}
+ .steps{grid-template-columns:repeat(6,minmax(0,1fr));margin:10px 0}
+ .step{grid-column:span 2;padding:6px 8px}
+ .step:nth-child(-n+2){grid-column:span 3}
+ .step span{font-size:11px}
+ .step strong{font-size:19px}
+ .tracks{grid-template-columns:1fr;gap:6px;margin:10px 0}
+ .track{padding:8px 10px}
+ .track .sample{padding-top:4px;margin-top:4px}
+ #loop .note{padding-top:6px}
+}
 #status{color:#89c1ff}
 #fleet a{color:#93c8ff;font-weight:600;display:block;margin-top:12px}
 #strategy-filter{background:#081221;color:white;border:1px solid #45658a;padding:9px 12px;border-radius:6px;width:min(100%,320px);font-size:16px}
@@ -238,6 +275,7 @@ polyline+polyline{stroke:#ffad78}
 <body>
 <header><strong>Gelt <b>/ Terminal Cobalt</b></strong><span class="badge">Read-only</span><small id="status" role="status">Connecting…</small></header>
 <main>
+<section id="loop" aria-label="Strategy lifecycle"><div>Unavailable</div></section>
 <section id="fleet"><h2 data-index="01">Shadow Fleet</h2><input type="search" id="strategy-filter" aria-label="Filter strategies" placeholder="Filter strategies or symbols    /"><div>Unavailable</div></section>
 <section id="allocation"><h2 data-index="02">Lifecycle &amp; Allocator</h2><div>Unavailable</div></section>
 <section id="research"><h2 data-index="03">Research Funnel</h2><div>Unavailable</div></section>
@@ -319,6 +357,50 @@ function fleet(rows){
  }
  filterStrategies();
  add(p,"small","Fleet equity and drawdown curves · Unavailable in terminal snapshots");
+}
+function lifecycleLoop(view){
+ const root=panel("loop"), missing="UNAVAILABLE";
+ const head=add(root,"div",null,"row");
+ add(head,"h2","Strategy lifecycle");
+ add(head,"span",view?"Simulated · Replay":"No snapshot","badge"+(view?"":" warn"));
+ add(root,"small",view?stamp(view.At)+" · Current stages":"Locked v2 replay export required");
+ const steps=add(root,"div",null,"steps");
+ for(const [label,value] of [["Hypotheses tested",null],["Qualified",view?.Qualified],["Shadow active",view?.Shadow],["Paper allocated",view?.Paper],["Demoted",view?.Demoted]]){
+  const cell=add(steps,"div",null,"step");
+  add(cell,"span",label);
+  add(cell,"strong",value??missing,value==null?"absent":"");
+ }
+ const tracks=add(root,"div",null,"tracks");
+ const digits=(v,suffix="")=>v==null?missing:v+suffix;
+ for(const [stage,title] of [["shadow_active","Shadow burn-in"],["paper_allocated","Paper simulation"],["demoted","Demotion & cooldown"]]){
+  const group=add(tracks,"div",null,"track");
+  add(group,"h3",title);
+  const rows=(view?.Rows||[]).filter(r=>r.Stage===stage);
+  if(!rows.length)add(group,"small",view?"No strategies in this stage":missing);
+  for(const r of rows){
+   const s=add(group,"div",null,"sample");
+   add(s,"b",r.ID);
+   if(stage==="shadow_active"){
+    add(s,"small",digits(r.Days," days")+" · "+digits(r.Trades," trades"));
+    if(r.Days!=null&&r.Trades!=null){
+     const meter=add(s,"progress");
+     meter.max=1;meter.value=Math.min(r.Days/7,r.Trades/15,1);
+     meter.setAttribute("aria-label","Progress toward seven days and fifteen trades");
+    }
+    add(s,"small","Reference · 7–14 days and 15+ trades");
+   }else if(stage==="paper_allocated"){
+    add(s,"small",digits(r.PaperDays," days")+" · Drift "+digits(r.Drift," bps"));
+    add(s,"div","CUSUM loss "+digits(r.Slow),"muted");
+    add(s,"small","Fast ↑ "+digits(r.Up)+"  ↓ "+digits(r.Down));
+   }else{
+    add(s,"b",r.Trigger||missing,"trigger");
+    add(s,"small","Clean bars · "+digits(r.Clean));
+   }
+  }
+ }
+ const note=add(root,"div",null,"note");
+ add(note,"b","Sim vs Paper slippage (bps) · "+missing);
+ add(note,"span","No matched Paper fills or test totals. Drift compares replay slippage with its model.");
 }
 function allocation(a){
  const p=panel("allocation");
@@ -416,10 +498,10 @@ async function refresh(){
   if(!response.ok)throw Error();
   const s=await response.json();
   if(current!==request)return;
-  fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
+  lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
   statusNode.textContent=(polling?"Polling":"Snapshot")+" · "+new Date().toISOString().slice(11,19)+" UTC";
  }catch{
-  if(current===request){statusNode.textContent="Refresh unavailable · retrying";fallback()}
+  if(current===request){lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
  }
 }
 function fallback(){
