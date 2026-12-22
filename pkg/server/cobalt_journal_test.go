@@ -172,3 +172,31 @@ func TestJournalExpiredBeforeFirstSample(t *testing.T) {
 		}
 	}
 }
+
+func TestJournalDirectoryIdentity(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, name := range []string{"first", "second"} {
+		if err := root.Mkdir(name, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expected, err := root.Lstat("first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := openJournalChild(root, "first", expected)
+	if child == nil {
+		t.Fatal("matching directory refused")
+	}
+	if err := child.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if other := openJournalChild(root, "second", expected); other != nil {
+		_ = other.Close()
+		t.Fatal("different directory accepted")
+	}
+}

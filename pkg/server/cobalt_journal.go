@@ -79,8 +79,21 @@ func (dir journalDir) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Walk one directory at a time so even an intermediate symlink is
-// rejected before following its target. Only absolute exports are allowed.
+// Verify each opened directory before reading anything below it.
+func openJournalChild(parent *os.Root, name string, expected os.FileInfo) *os.Root {
+	child, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil
+	}
+	opened, err := child.Stat(".")
+	if err != nil || !os.SameFile(expected, opened) {
+		_ = child.Close()
+		return nil
+	}
+	return child
+}
+
+// Walk one directory at a time, rejecting links and changed identities.
 func (dir journalDir) open() *os.Root {
 	if dir == "" {
 		return nil
@@ -97,9 +110,9 @@ func (dir journalDir) open() *os.Root {
 			_ = root.Close()
 			return nil
 		}
-		child, err := root.OpenRoot(part)
+		child := openJournalChild(root, part, info)
 		_ = root.Close()
-		if err != nil {
+		if child == nil {
 			return nil
 		}
 		root = child
