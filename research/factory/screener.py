@@ -1,0 +1,210 @@
+"""Closed-frame decisions, next-open validation returns, joint family inference."""
+from decimal import localcontext
+from fractions import Fraction as F
+from pathlib import Path
+from statistics import correlation, fmean, StatisticsError
+import math
+import sys
+
+from research.intake import v5_1
+from research.stats.pbo import pbo
+from research.stats.spa import spa
+from .generator import V5, cost, symbols
+from .ledger import encode
+from .projection import DAY, STEP
+
+# Existing independent vote and DSR oracles use sibling imports.
+with localcontext():
+    original = sys.path[:]
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "intake"))
+        import v4_gate
+        import v4_math
+    finally:
+        sys.path[:] = original
+
+
+def hourly(p, bars):
+    """v5 ShadowSignal: hourly latches, prior ATR, strict majority, session and trail."""
+    opens, highs, lows, closes = ([F(b[k]) for b in bars] for k in "ohlc")
+    period = p["atr_period"]
+    ready = period
+    votes, breakouts = [], {}
+    for s in p["signals"]:
+        kind, n, m = s["kind"], s["n"], s["m"]
+        if kind == "atr_breakout":
+            breakouts[n, m] = False
+        else:
+            if kind == "donchian_channel":
+                s = dict(s, kind="channel")
+            votes.append(v4_math.votes(s, closes, highs, lows))
+        ready = max(ready, 15 if kind == "rsi14" else
+                    m+1 if kind in ("sma_cross", "ema_cross") else n+1)
+        if kind == "atr_breakout":
+            ready = max(ready, period+1)
+    start, end = p["session_utc_start"], p["session_utc_end"]
+    atr = F(0)
+    entry = exit_at = peak = stop = None
+    yield [0]
+    for i in range(1, len(bars)):
+        j = i-1
+        c = closes[j]
+        count = sum(next(v) for v in votes)
+        for n, m in breakouts:
+            if j >= max(period, n):
+                if breakouts[n, m]:
+                    breakouts[n, m] = c >= min(lows[j-n:j])
+                else:
+                    breakouts[n, m] = c > max(highs[j-n:j]) + atr*m/10000
+                count += breakouts[n, m]
+        if period:
+            last = closes[j-1] if j else c
+            tr = max(highs[j], last) - min(lows[j], last)
+            atr += (tr-atr)/min(period, i)
+        signal = i >= ready and 2*count > len(p["signals"])
+        hour = bars[i]["ts"] // 3600 % 24
+        session = start <= hour < end if start < end else hour >= start or hour < end
+        if entry is not None:
+            if p["atr_trail_mult_bps"]:
+                peak = max(peak, highs[j])
+                level = peak-atr*p["atr_trail_mult_bps"]/10000
+                stop = level if stop is None else max(stop, level)
+            if (stop is not None and c <= stop) or (not signal and i-entry >= p["min_hold_hours"]):
+                entry, exit_at = None, i
+        elif signal and session and (exit_at is None or i-exit_at >= p["cooldown_hours"]):
+            entry, peak, stop = i, opens[i], None
+        yield [10000 if entry is not None else 0]
+
+
+def targets(packet, panel):
+    keys = symbols(packet)
+    if packet["schema"] == V5:
+        yield from hourly(packet, panel[keys[0]])
+        return
+    yield [0]*len(keys)
+    frames = ((rows[0]["known"], list(rows)) for rows in zip(*(panel[k][:-1] for k in keys), strict=True))
+    for allocation in v5_1.evaluate(encode(packet), frames):
+        yield [a["weight_bps"] for a in allocation]
+
+
+def replay(packet, panel, validation):
+    """Train warms latches. Start validation flat and liquidate at its last close."""
+    keys = symbols(packet)
+    bars = panel[keys[0]]
+    interval = STEP[packet["timeframe"]]
+    first = (validation-bars[0]["ts"])//interval
+    warmup = max(21, packet.get("window", 0), packet["atr_period"])
+    for vote in packet.get("signals", []):
+        n, m = vote["n"], vote["m"]
+        warmup = max(warmup, 15 if vote["kind"] == "rsi14" else
+                     m+1 if vote["kind"].endswith("_cross") else n+1)
+    if first < warmup:
+        raise ValueError("insufficient warmup")
+    days, signals = [], []
+    drift = [F(0)] * len(keys)
+    daily = [F(1)]*3
+    sides = 0
+    for i, weights in enumerate(targets(packet, panel)):
+        if i < first:
+            continue
+        target = [F(w, 10000) for w in weights]
+        signals.append(tuple(w > 0 for w in weights))
+        turnover = sum(abs(w-d)*cost(k)/10000 for w, d, k in zip(target, drift, keys))
+        sides += sum(w != d for w, d in zip(target, drift))
+        marked = []
+        final = i == len(bars)-1
+        for k, w in zip(keys, target):
+            rows = panel[k]
+            mark = rows[i]["c"] if final else rows[i+1]["o"]
+            marked.append(w*F(mark)/F(rows[i]["o"]))
+        gross = 1-sum(target)+sum(marked)
+        drift = [x/gross for x in marked]
+        liquidation = sum(w*cost(k)/10000 for k, w in zip(keys, drift)) if final else 0
+        if final:
+            sides += sum(w > 0 for w in drift)
+        for stress in (1, 2, 3):
+            daily[stress-1] *= (1-turnover*stress)*gross*(1-liquidation*stress)
+        if bars[i]["known"] % DAY == 0:
+            days.append(tuple(float(v-1) for v in daily))
+            daily = [F(1)]*3
+    if not days or len(days)*DAY != interval*len(signals):
+        raise ValueError("incomplete validation")
+    return dict(days=days, signals=signals, sides=sides)
+
+
+def corr(a, b):
+    try:
+        value = correlation(a, b)
+        return value if math.isfinite(value) else None
+    except StatisticsError:
+        return None
+
+
+def concordance(primary, overlap):
+    # Count only active signals. Shared cash days cannot manufacture agreement.
+    a, b = primary["signals"], overlap["signals"]
+    if len(a) != len(b) or len(primary["days"]) != len(overlap["days"]):
+        raise ValueError("unaligned overlap")
+    union = sum(any(x) or any(y) for x, y in zip(a, b))
+    matched = sum(x == y and any(x) for x, y in zip(a, b))
+    agreement = matched/union if union else None
+    r = corr([d[0] for d in primary["days"]], [d[0] for d in overlap["days"]])
+    means = list(map(fmean, zip(*overlap["days"])))
+    proved = (len(overlap["days"]) >= 160 and overlap["sides"] >= 15 and
+              agreement is not None and agreement >= .8 and r is not None and r >= .8
+              and min(means) > 0)
+    return dict(signal_agreement=agreement, net_correlation=r, overlap_days=len(overlap["days"]),
+                overlap_sides=overlap["sides"], overlap_expectancies=means, concordant=proved)
+
+
+def metrics(paths, trials):
+    """Only infer on the full registered family, never the profitable subset."""
+    series = [[d[0] for d in p["days"]] for p in paths]
+    matrix = list(zip(*series, strict=True))
+    if len(paths) != trials or len(matrix) < 160:
+        return {"limitation": "INCOMPLETE_FAMILY_OR_SAMPLE"}, [(None, None)]*len(paths)
+    sharpes = [v4_gate.sharpe(x) for x in series]
+    if None in sharpes:
+        return {"limitation": "ZERO_VARIANCE"}, [(None, None)]*len(paths)
+    hurdle = v4_gate.hurdle(sharpes, len(matrix))
+    inference = [v4_gate.inference(x, hurdle, trials) for x in series]
+    overfit = pbo(matrix)
+    tests = spa(matrix, n_trades=[p["sides"] for p in paths])
+    family = dict(pbo=overfit, **(tests if isinstance(tests, dict) else {"limitation": tests}))
+    return family, inference
+
+
+def gates(row, family):
+    checks = {"dsr": (row["dsr"], lambda x: x >= .95),
+              "bonferroni": (row["bonferroni"], lambda x: x <= .05),
+              "pbo": (family.get("pbo"), lambda x: x < .50),
+              "spa": (family.get("spa"), lambda x: x <= .05),
+              "reality_check": (family.get("reality_check"), lambda x: x <= .05),
+              "sides": (row["sides"], lambda x: x >= 15),
+              "roster": (row["max_abs_roster_corr"], lambda x: x < .50)}
+    reasons = [k for k, (v, test) in checks.items()
+               if type(v) not in (float, int) or not math.isfinite(v) or not test(v)]
+    if len(row["expectancies"]) != 3 or not all(math.isfinite(x) and x > 0 for x in row["expectancies"]):
+        reasons.append("cost_stress")
+    if not row["overlap"].get("concordant"):
+        reasons.append("venue_concordance")
+    return reasons
+
+
+def screen(candidates, trials, primary, overlap, validation, roster=None):
+    paths = [replay(c["packet"], primary, validation) for c in candidates]
+    family, inference = metrics(paths, trials)
+    rows = []
+    for c, path, (dsr, adj) in zip(candidates, paths, inference):
+        comparison = {"limitation": "OVERLAP_UNAVAILABLE"}
+        if overlap is not None:
+            comparison = concordance(path, replay(c["packet"], overlap, validation))
+        returns = [d[0] for d in path["days"]]
+        correlations = [corr(returns, ref) for ref in roster or []]
+        maximum = max(map(abs, correlations)) if correlations and None not in correlations else None
+        row = dict(sha256=c["sha256"], dsr=dsr, bonferroni=adj, sides=path["sides"],
+                   days=len(returns), expectancies=list(map(fmean, zip(*path["days"]))),
+                   overlap=comparison, max_abs_roster_corr=maximum)
+        row["failed_or_unproved"] = gates(row, family)
+        rows.append(row)
+    return dict(family=family, candidates=rows)
