@@ -157,6 +157,40 @@ def wiring(base, head):
         yield "wiring-stale-debt", name
 
 
+def test_kind(path):
+    name = PurePosixPath(path).name
+    if name.endswith("_test.go"):
+        return "go"
+    if name.endswith("_test.py") or (name.startswith("test_") and name.endswith(".py")):
+        return "python"
+    match = re.search(r"\.(?:test|spec)\.(.+)\Z", name)
+    return "suite:" + match[1] if match else None
+
+
+def intact_test_moves(changes):
+    # Pair only unique deletions and additions of the very same Git blob.
+    # Keep both raw entries so all checks on added content still run.
+    deleted = Counter(old for _, _, old, _, status, _ in changes if status == "D")
+    added = {}
+    for _, mode, _, blob, status, path in changes:
+        if status == "A":
+            added[blob] = None if blob in added else (mode, path)
+
+    for mode, _, blob, _, status, path in changes:
+        if status != "D" or deleted[blob] != 1 or not added.get(blob):
+            continue
+        new_mode, dest = added[blob]
+        kind = test_kind(path)
+        if not kind or kind != test_kind(dest) or mode != new_mode or mode not in ("100644", "100755"):
+            continue
+        parts = PurePosixPath(dest).parts
+        if any(part.startswith(".") for part in parts):
+            continue
+        if kind == "go" and any(part.startswith("_") or part in ("vendor", "testdata") for part in parts):
+            continue
+        yield path
+
+
 def check(base, head):
     def read(rev, path):
         return git("show", f"{rev}:{path}")
@@ -173,12 +207,11 @@ def check(base, head):
 
     raw = git("diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, head)
     entries = iter(raw.rstrip(b"\0").split(b"\0") if raw else [])
-    for info in entries:
-        before, after, old, new, status = info.decode().split()
-        path = next(entries).decode()
+    changes = [(*info.decode().removeprefix(":").split(), next(entries).decode()) for info in entries]
+    moved = set(intact_test_moves(changes))
+    for before, after, old, new, status, path in changes:
         name = PurePosixPath(path).name
-        test = re.search(r"(_test\.go|\.test\.[jt]sx?|\.spec\.[jt]sx?|_test\.py)$|^test_.*\.py$", name)
-        if test and status in ("D", "T"):
+        if test_kind(path) and status in ("D", "T") and path not in moved:
             flag("delete")
         if status == "D" or after == "160000":
             continue
