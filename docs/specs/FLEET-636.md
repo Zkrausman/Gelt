@@ -33,8 +33,10 @@ mode, rule digest and bar, and supplies `modeled_slippage_bps`.
 The caller supplies a frozen mean and positive sample standard deviation
 in daily return units from at least 160 backtest days. These are inputs,
 not independently verified estimates. The backtest must end before the
-first forward bar. Supply at least five contiguous UTC midnight observations
-ending on the current bar. Each return must be at least -1. The detector
+first forward bar. Supply contiguous UTC midnight observations ending on the current bar.
+Both `Z` and `+00:00` represent UTC. One to four observations establish a
+pinned warm-up prefix with no verdict or clean-bar credit. Safety exits
+remain available. Diagnostics begin with the fifth observation. Each return must be at least -1. The detector
 replays this prefix in order. A numeric SHA-256 fingerprint in the receipt
 binds the moments, modeled cost and committed prefix across restarts.
 No historical observations or fitted moments may be revised.

@@ -68,15 +68,16 @@ func TestDecayDriftWindow(t *testing.T) {
 
 func TestRejectNoncausalDecay(t *testing.T) {
 	for name, mutate := range map[string]func(*decayEvidence){
-		"short":        func(d *decayEvidence) { d.Days = 159 },
-		"overlap":      func(d *decayEvidence) { d.End = start },
-		"flat":         func(d *decayEvidence) { d.Sigma = point("0") },
-		"missing":      func(d *decayEvidence) { d.Forward[2].Return = nil },
-		"gap":          func(d *decayEvidence) { d.Forward[2].Bar = d.Forward[1].Bar },
-		"future":       func(d *decayEvidence) { d.Forward = pathEvidence(6, "0", "2").Decay.Forward },
-		"short window": func(d *decayEvidence) { d.Forward = d.Forward[1:] },
-		"loss":         func(d *decayEvidence) { d.Forward[0].Return = point("-1.00000000000000001") },
-		"overflow":     func(d *decayEvidence) { d.Sigma = point("1e-500") },
+		"short":          func(d *decayEvidence) { d.Days = 159 },
+		"overlap":        func(d *decayEvidence) { d.End = start },
+		"flat":           func(d *decayEvidence) { d.Sigma = point("0") },
+		"missing":        func(d *decayEvidence) { d.Forward[2].Return = nil },
+		"gap":            func(d *decayEvidence) { d.Forward[2].Bar = d.Forward[1].Bar },
+		"future":         func(d *decayEvidence) { d.Forward = pathEvidence(6, "0", "2").Decay.Forward },
+		"empty window":   func(d *decayEvidence) { d.Forward = nil },
+		"nonzero offset": func(d *decayEvidence) { d.Forward[0].Bar = start.In(time.FixedZone("east", 3600)) },
+		"loss":           func(d *decayEvidence) { d.Forward[0].Return = point("-1.00000000000000001") },
+		"overflow":       func(d *decayEvidence) { d.Sigma = point("1e-500") },
 	} {
 		e := pathEvidence(5, "0.01", "2")
 		mutate(e.Decay)
@@ -98,6 +99,10 @@ func decayRun(t *testing.T, dir string, d *decayEvidence, origin, target string,
 	extra, err := json.Marshal(rows)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// MarshalJSON emits Z even for a named zero-offset location.
+	if d.End.Location() != time.UTC {
+		extra = bytes.ReplaceAll(extra, []byte(`T00:00:00Z`), []byte(`T00:00:00+00:00`))
 	}
 	n, err := Run(dir, example(t), f, extra, at)
 	if err != nil || n != want {
@@ -226,6 +231,52 @@ func TestLockedDirectDecision(t *testing.T) {
 		r, err := decide(export.Fleet[0], entry, Receipt{To: stage}, at, time.Time{}, p)
 		if err != nil || r.To != demoted || r.Reason != "SAFETY_REQUEST" {
 			t.Fatal(r, err)
+		}
+	}
+}
+
+func TestWarmupSafetyExit(t *testing.T) {
+	for _, origin := range []string{paper, live} {
+		dir := t.TempDir()
+		initial := live
+		if origin == paper {
+			tick(t, dir, 2, "0", "current", "5", 0, 1)
+			initial = ""
+		}
+		d := pathEvidence(4, "-0.1", "5").Decay
+		s := decayRun(t, dir, d, initial, demoted, 1)
+		r := s.Recent[len(s.Recent)-1]
+		if r.From != origin || r.To != demoted || r.Reason != "SAFETY_REQUEST" || r.Metrics["decay_days"] != "4" || r.Metrics["slow_loss"] != "" {
+			t.Fatal(r)
+		}
+		decayRun(t, dir, d, initial, demoted, 0)
+	}
+}
+
+func TestDecayWarmupAndUTCEquivalence(t *testing.T) {
+	dir := t.TempDir()
+	for n := 1; n <= 5; n++ {
+		d := pathEvidence(n, "0.037", "5").Decay
+		if n%2 == 0 {
+			zone := time.FixedZone("offset", 0)
+			d.End = d.End.In(zone)
+			for i := range d.Forward {
+				d.Forward[i].Bar = d.Forward[i].Bar.In(zone)
+			}
+			if !decayMidnight(d.End) || !decayMidnight(d.Forward[0].Bar) {
+				t.Fatal("zero offset rejected")
+			}
+		}
+		s := decayRun(t, dir, d, "", "", 1)
+		r := s.Recent[n-1]
+		if r.To != shadow || r.Metrics["decay_prefix"] == "" {
+			t.Fatal(r)
+		}
+		if n < 5 && (r.Reason != "INSUFFICIENT_EVIDENCE" || r.Metrics["fast_up"] != "") {
+			t.Fatal(r)
+		}
+		if n == 5 && (r.Reason != "FAST_BREAK" || r.Metrics["fast_up"] != "11") {
+			t.Fatal(r)
 		}
 	}
 }

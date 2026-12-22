@@ -44,6 +44,11 @@ func (d decayEvidence) fingerprint(modeled decimal) (string, error) {
 	return new(big.Int).SetBytes(sum[:]).String(), nil
 }
 
+func decayMidnight(t time.Time) bool {
+	_, offset := t.Zone()
+	return !t.IsZero() && offset == 0 && t.Equal(t.UTC().Truncate(24*time.Hour))
+}
+
 func decaySignal(e evidence, prior Receipt, bar time.Time, m map[string]string, p policy) (string, error) {
 	pin := prior.Metrics["decay_prefix"]
 	if e.Decay == nil {
@@ -55,14 +60,14 @@ func decaySignal(e evidence, prior Receipt, bar time.Time, m map[string]string, 
 	}
 	d := *e.Decay
 	n := len(d.Forward)
-	if d.Days < 160 || d.End.IsZero() || d.End != d.End.UTC().Truncate(24*time.Hour) ||
+	if d.Days < 160 || !decayMidnight(d.End) ||
 		d.Mean == nil || d.Mean.Cmp(money.Int(-1)) < 0 || d.Sigma == nil || d.Sigma.Sign() <= 0 || e.Modeled == nil ||
-		n < slipDays || !d.End.Before(d.Forward[0].Bar) || !d.Forward[n-1].Bar.Equal(bar) {
+		n == 0 || !d.End.Before(d.Forward[0].Bar) || !d.Forward[n-1].Bar.Equal(bar) {
 		return "", errors.New("invalid decay baseline or horizon")
 	}
 	if pin != "" {
 		count, err := strconv.Atoi(prior.Metrics["decay_days"])
-		if err != nil || count < slipDays || count > n {
+		if err != nil || count < 1 || count > n {
 			return "", errors.New("invalid decay prefix length")
 		}
 		old := d
@@ -76,10 +81,13 @@ func decaySignal(e evidence, prior Receipt, bar time.Time, m map[string]string, 
 	var slow, down, up, z, cost decimal
 	slowAllowance, fastAllowance := money.MustParse("0.35"), money.MustParse("1.5")
 	for i, row := range d.Forward {
-		if row.Bar.IsZero() || row.Bar != row.Bar.UTC().Truncate(24*time.Hour) ||
+		if !decayMidnight(row.Bar) ||
 			i > 0 && !row.Bar.Equal(d.Forward[i-1].Bar.AddDate(0, 0, 1)) ||
 			row.Return == nil || row.Return.Cmp(money.Int(-1)) < 0 || row.Slip == nil {
 			return "", errors.New("invalid daily decay observation")
+		}
+		if n < slipDays {
+			continue
 		}
 		z = row.Return.Sub(*d.Mean).Quo(*d.Sigma)
 		slow = positive(slow.Sub(z).Sub(slowAllowance))
@@ -92,6 +100,16 @@ func decaySignal(e evidence, prior Receipt, bar time.Time, m map[string]string, 
 			return "", errors.New("decay arithmetic out of range")
 		}
 	}
+	key, err := d.fingerprint(*e.Modeled)
+	if err != nil {
+		return "", err
+	}
+	m["decay_prefix"], m["decay_days"] = key, strconv.Itoa(n)
+	// Pin short prefixes without treating a partial window as clean
+	// evidence or blocking an explicit safety exit.
+	if n < slipDays {
+		return "INSUFFICIENT_EVIDENCE", nil
+	}
 	realized := cost.Quo(money.Int(slipDays))
 	drift := realized.Sub(*e.Modeled)
 	limit := e.Modeled.Abs().Mul(money.MustParse("0.75"))
@@ -101,11 +119,6 @@ func decaySignal(e evidence, prior Receipt, bar time.Time, m map[string]string, 
 	if !realized.Valid() || !drift.Valid() || !limit.Valid() {
 		return "", errors.New("decay slippage out of range")
 	}
-	key, err := d.fingerprint(*e.Modeled)
-	if err != nil {
-		return "", err
-	}
-	m["decay_prefix"], m["decay_days"] = key, strconv.Itoa(n)
 	m["return_z"], m["slow_loss"], m["fast_down"], m["fast_up"] = z.String(), slow.String(), down.String(), up.String()
 	m["decay_realized_slippage_bps"], m["decay_slippage_drift_bps"], m["slippage_threshold_bps"] = realized.String(), drift.String(), limit.String()
 	if drift.Cmp(limit) >= 0 {
