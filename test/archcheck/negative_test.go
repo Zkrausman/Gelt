@@ -19,8 +19,8 @@ func check(limit Limit, exact m.Decimal, observed float64) int {
 func build(exact m.Decimal, observed float64) Signal {
 	return Signal{TargetPct: exact}
 }`
-	const retry = `import ("context"; "log"; "net/http"; "time")
-func send(backoff func(int, string) time.Duration) {
+	const retry = `import ("context"; "log"; "net/http"; "time"; "fmt"; audit "log/slog"; n "gelt/pkg/notify")
+func send(backoff func(int, string) time.Duration, accessToken, clientSecret string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	key := "fixture-key"
@@ -68,20 +68,51 @@ func send(backoff func(int, string) time.Duration) {
 		})
 	}
 
-	// Even with a raw log present, the finding must point at the
-	// unproven send. A log finding alone cannot satisfy that regression.
-	t.Run("17/unprovenSendWithRawLog", func(t *testing.T) {
-		raw := strings.Replace(retry, `log.Print("[redacted]")`, `log.Print(resp.Header.Get("X-Fixture-Marker"))`, 1)
-		if raw == retry {
-			t.Fatal("missing log marker")
-		}
-		unproven := strings.Replace(raw, `"fixture-key"`, `""`, 1)
-		got := fixture(t, general, unproven)
-		for _, f := range got {
-			if f.rule == "17" && f.detail == "unproven mutating retry" && f.source == "http.DefaultClient.Do(req)" {
-				return
+	const marker = `log.Print("[redacted]")`
+	const rawLog = `log.Print(resp.Header.Get("Authorization"))`
+	for _, tc := range []struct{ name, setup, log, clean string }{
+		{"stableKeyRawHeader", "", rawLog, marker},
+		{"headerAlias", `const field = "x-Fixture-Key"; value := req.Header.Get(field); `,
+			`log.Printf("value=%s", value)`, `log.Printf("value=%s", n.Redact(value))`},
+		{"structured", "", `audit.Warn("retry", audit.String("value", req.Header.Get("APCA-API-Key-ID")))`,
+			`audit.Warn("retry", audit.String("value", n.Redact(req.Header.Get("APCA-API-Key-ID"))))`},
+		{"token", "", `fmt.Println(accessToken)`, `fmt.Println(n.Redact(accessToken))`},
+		{"secret", "", `audit.Error("retry", "detail", clientSecret)`, `audit.Error("retry", "detail", "[redacted]")`},
+		{"headerIndex", "", `fmt.Printf("%v", req.Header["X-Example-Key"])`, `fmt.Printf("%v", req.Header["Retry-After"])`},
+		{"localRedaction", `safeToken := n.Redact(accessToken); secret := "[redacted]"; `,
+			`audit.Default().Info("retry", "value", accessToken)`, `audit.Default().Info("retry", "value", safeToken, "other", secret)`},
+		{"mixed", "", `log.Print(n.Redact(accessToken), clientSecret)`, `log.Print(n.Redact(accessToken), resp.Header.Get("Retry-After"))`},
+	} {
+		t.Run("17/"+tc.name, func(t *testing.T) {
+			source := func(line string) string { return strings.Replace(retry, marker, tc.setup+line, 1) }
+			got := fixture(t, general, source(tc.log))
+			if len(got) != 1 || got[0].rule != "17" || got[0].detail != "unredacted sensitive retry log" || got[0].source != tc.log {
+				t.Fatalf("expected one log finding, got %+v", got)
 			}
+			if clean := fixture(t, general, source(tc.clean)); len(clean) != 0 {
+				t.Fatalf("clean control: %+v", clean)
+			}
+		})
+	}
+	t.Run("17/outsideRetry", func(t *testing.T) {
+		source := strings.Replace(retry, "defer cancel()", `defer cancel()
+        for _, item := range []string{"fixture"} { log.Print(item, accessToken) }`, 1)
+		if got := fixture(t, general, source); len(got) != 0 {
+			t.Fatalf("unrelated loop: %+v", got)
 		}
-		t.Fatalf("missing rule 17 finding at the send: %+v", got)
+	})
+	t.Run("17/unprovenSendWithRawLog", func(t *testing.T) {
+		raw := strings.Replace(retry, marker, rawLog, 1)
+		got := fixture(t, general, strings.Replace(raw, `"fixture-key"`, `""`, 1))
+		want := map[string]string{"unproven mutating retry": "http.DefaultClient.Do(req)", "unredacted sensitive retry log": rawLog}
+		for _, f := range got {
+			if f.rule != "17" || want[f.detail] != f.source {
+				t.Fatalf("unexpected finding: %+v", f)
+			}
+			delete(want, f.detail)
+		}
+		if len(want) != 0 {
+			t.Fatalf("missing findings: %v", want)
+		}
 	})
 }
