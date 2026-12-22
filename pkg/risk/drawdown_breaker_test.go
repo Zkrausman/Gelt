@@ -147,3 +147,32 @@ func TestIntradayDrawdownMonitor_NilDemoterDoesNotPanic(t *testing.T) {
 		})
 	}
 }
+
+func TestIntradayDrawdownMonitorExactLimit(t *testing.T) {
+	for _, limit := range []float64{1.5, -1.5} {
+		d := &MockDemoter{}
+		m := NewIntradayDrawdownMonitor(d, limit, "cash")
+		m.UpdateEquity(20)
+		m.UpdateEquity(19.7)
+		if m.IsTripped() || d.Locked {
+			t.Fatalf("limit %v: exactly 1.5%% must not demote", limit)
+		}
+		m.UpdateEquity(math.Nextafter(19.7, 0))
+		if !m.IsTripped() || d.ActivePlan != "cash" {
+			t.Fatalf("limit %v: one step below the boundary must demote", limit)
+		}
+		d.Locked = false
+		m.UpdateEquity(21)
+		if !m.IsTripped() || d.Locked {
+			t.Fatal("recovery must leave the latch set without another demotion")
+		}
+		m.Reset(-1)
+		if !m.IsTripped() || !d.Locked {
+			t.Fatal("negative reset equity must trip and demote")
+		}
+		m.Reset(20)
+		if m.IsTripped() {
+			t.Fatal("valid reset must clear the latch")
+		}
+	}
+}

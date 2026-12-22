@@ -93,3 +93,20 @@ func TestNewEquityCurveMonitorWithNonfiniteInitialEquityStartsHalted(t *testing.
 		})
 	}
 }
+
+func TestEquityCurveMonitorExactLimit(t *testing.T) {
+	m := NewEquityCurveMonitor(20)
+	m.CheckDrawdown(19.7, 1.5)
+	if m.IsHalted() {
+		t.Fatal("exactly 1.5% must not halt")
+	}
+	m.CheckDrawdown(math.Nextafter(19.7, 0), 1.5)
+	if !m.IsHalted() {
+		t.Fatal("one step below the equity boundary must halt")
+	}
+	m.ResetHalt(20)
+	m.CheckDrawdown(20, -1.5)
+	if !m.IsHalted() {
+		t.Fatal("zero drawdown exceeds a negative global limit")
+	}
+}

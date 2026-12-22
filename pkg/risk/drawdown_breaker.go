@@ -5,6 +5,8 @@ import (
 	"math"
 	"reflect"
 	"sync"
+
+	"gelt/internal/money"
 )
 
 // PlanRegistryDemoter is an interface abstracting the DemotePlan method of plans.PlanRegistry
@@ -49,31 +51,20 @@ func (m *IntradayDrawdownMonitor) UpdateEquity(currentEquity float64) {
 		return // Already demoted
 	}
 
-	if !finiteDrawdownValue(currentEquity) || !finiteDrawdownValue(m.peakEquity) || !finiteDrawdownValue(m.drawdownPct) || currentEquity < 0 {
+	if !finiteDrawdownValue(currentEquity) || !finiteDrawdownValue(m.peakEquity) || !finiteDrawdownValue(m.drawdownPct) || money.Ratio(currentEquity).Sign() < 0 {
 		m.tripped = true
 		m.killSwitchNoLock()
 		return
 	}
 
-	if currentEquity > m.peakEquity {
+	limit := money.Ratio(m.drawdownPct).Abs().Quo(money.Int(100))
+	newPeak, exceeded := checkDrawdown(m.peakEquity, currentEquity, limit)
+	if newPeak {
 		m.peakEquity = currentEquity
-		return
 	}
-
-	if m.peakEquity > 0 {
-		currentDrawdownPct := ((m.peakEquity - currentEquity) / m.peakEquity) * 100.0
-
-		// Check against max allowed drawdown (e.g., -1.5%).
-		// If provided as negative (e.g. -1.5), flip it to compare.
-		limit := m.drawdownPct
-		if limit < 0 {
-			limit = -limit
-		}
-
-		if currentDrawdownPct > limit {
-			m.tripped = true
-			m.killSwitchNoLock()
-		}
+	if exceeded {
+		m.tripped = true
+		m.killSwitchNoLock()
 	}
 }
 
@@ -110,7 +101,7 @@ func (m *IntradayDrawdownMonitor) Reset(initialEquity float64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.peakEquity = initialEquity
-	m.tripped = !finiteDrawdownValue(initialEquity) || initialEquity < 0 || !finiteDrawdownValue(m.drawdownPct)
+	m.tripped = !finiteDrawdownValue(initialEquity) || money.Ratio(initialEquity).Sign() < 0 || !finiteDrawdownValue(m.drawdownPct)
 	if m.tripped {
 		m.killSwitchNoLock()
 	}
