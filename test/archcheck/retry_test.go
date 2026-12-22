@@ -376,7 +376,10 @@ func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
 			v != nil && v.Kind() == constant.String && strings.EqualFold(constant.StringVal(v), "[redacted]") {
 			// A nested conditional assignment may never run. Only clear
 			// a previous read on a direct write in the declaring block.
-			if s.Defs[name] != nil || block != nil && obj.Parent() != nil && obj.Parent().Pos() == block.Pos() {
+			scope := obj.Parent()
+			// go/types starts a function body scope at the func keyword.
+			if s.Defs[name] != nil || block != nil && scope != nil &&
+				(scope.Pos() == block.Pos() || block == f.Body && scope.Pos() == f.Type.Pos()) {
 				aliases[obj] = false
 			}
 		} else if sensitiveName(name.Name) || s.rawRetryValue(rhs, aliases) {

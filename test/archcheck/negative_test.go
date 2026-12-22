@@ -100,6 +100,15 @@ func send(backoff func(int, string) time.Duration, accessToken, clientSecret str
 			}
 		})
 	}
+	t.Run("17/functionBlockRedaction", func(t *testing.T) {
+		source := strings.Replace(retry, "defer cancel()", `defer cancel()
+        value := accessToken
+        value = "[redacted]"`, 1)
+		source = strings.Replace(source, marker, `log.Print(value)`, 1)
+		if got := fixture(t, general, source); len(got) != 0 {
+			t.Fatalf("function block overwrite: %+v", got)
+		}
+	})
 	t.Run("17/outsideRetry", func(t *testing.T) {
 		source := strings.Replace(retry, "defer cancel()", `defer cancel()
         for _, item := range []string{"fixture"} { log.Print(item, accessToken) }`, 1)
