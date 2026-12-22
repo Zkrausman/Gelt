@@ -243,7 +243,7 @@ func TestForwardSimulatedHotScanAndRiskIsolation(t *testing.T) {
 			t.Fatal("peer masked a loss or inherited another book's halt")
 		}
 	}
-	if f.books["alpha"].state.Bars != 5 || !f.books["alpha"].halted || f.books["alpha"].trades != 1 || f.books["peer"].state.Bars != 4 || f.books["peer"].trades == 0 || f.plan.Inventory["BTC"] != ownerFloor {
+	if f.books["alpha"].state.Bars != 5 || !f.books["alpha"].halted || f.books["alpha"].trades != 2 || f.books["alpha"].state.Legs[0].Qty.Sign() != 0 || f.books["peer"].state.Bars != 4 || f.books["peer"].trades == 0 || f.plan.Inventory["BTC"] != ownerFloor {
 		t.Fatal("unexpected halt, warmup, fill or owner inventory")
 	}
 }
@@ -350,5 +350,64 @@ func TestForwardReservedBTCDoesNotMaskPreTradeLoss(t *testing.T) {
 				t.Fatalf("sold=%d bought=%d halted=%t, want halt=%t", sold, bought, b.halted, tc.halt)
 			}
 		})
+	}
+}
+
+func TestForwardHaltObservesAndFlattens(t *testing.T) {
+	o := forwardFixture(t)
+	addBook(t, o, "rotate", forwardRotate)
+	f := forward{}
+	if _, err := f.scan(t.Context(), o.Manifests); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	b, err := newForwardBook(f.registry.Snapshot()[0], start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 25 {
+		open, closePrice := 100+i, 100+i
+		if i == 21 {
+			closePrice = 100
+		}
+		if i == 22 {
+			open = 100
+		}
+		at := start.Add(time.Duration(i) * time.Hour)
+		frame := map[string]shadowfleet.Bar{}
+		for _, symbol := range b.handle.Symbols() {
+			frame[symbol] = shadowfleet.Bar{Symbol: symbol, T: at, O: fmt.Sprint(open), H: fmt.Sprint(max(open, closePrice)), L: fmt.Sprint(min(open, closePrice)), C: fmt.Sprint(closePrice), V: "1"}
+		}
+		var rows batch
+		if err := b.advance(frame, at.Add(time.Hour), &rows); err != nil {
+			t.Fatal(err)
+		}
+		if i < 21 {
+			continue
+		}
+		if !b.halted || b.state.Freshness != "halted" {
+			t.Fatal("lost drawdown halt", i)
+		}
+		weight := 0
+		for _, target := range b.targets {
+			weight += target.Weight
+		}
+		if i == 21 {
+			if strings.Count(rows.String(), `"side":"buy"`) != 2 || weight != 0 {
+				t.Fatal("expected invested drawdown and zero next target")
+			}
+			continue
+		}
+		if i == 22 && (strings.Count(rows.String(), `"side":"sell"`) != 2 || weight == 0) {
+			t.Fatal("expected liquidation and a fresh positive signal")
+		}
+		if strings.Contains(rows.String(), `"side":"buy"`) {
+			t.Fatal("reentered after halt")
+		}
+		for _, leg := range b.state.Legs {
+			if leg.Qty.Sign() != 0 {
+				t.Fatal("retained exposure")
+			}
+		}
 	}
 }

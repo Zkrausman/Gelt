@@ -692,7 +692,7 @@ func (b *forwardBook) rebalance(bars []shadowfleet.Bar, rows *batch) error {
 	}
 	for _, side := range []string{"sell", "buy"} {
 		for i, target := range b.targets {
-			if b.halted {
+			if b.halted && side == "buy" {
 				return nil
 			}
 			p := b.state.Legs[i]
@@ -742,35 +742,33 @@ func (b *forwardBook) advance(frame map[string]shadowfleet.Bar, at time.Time, ro
 	}
 	b.barIndex++
 	b.marks(bars, bars[0].T, false)
-	if !b.halted {
-		if err := b.rebalance(bars, rows); err != nil {
-			return err
-		}
+	if err := b.rebalance(bars, rows); err != nil {
+		return err
 	}
-	if !b.halted {
-		next, err := b.handle.Observe(bars, at)
-		if err != nil {
+	next, err := b.handle.Observe(bars, at)
+	if err != nil {
+		return err
+	}
+	b.targets = next.Targets
+	if next.Event != nil {
+		var ev entry
+		if err = json.Unmarshal(next.Event, &ev); err != nil {
 			return err
 		}
-		b.targets = next.Targets
-		if next.Event != nil {
-			var ev entry
-			if err = json.Unmarshal(next.Event, &ev); err != nil {
-				return err
+		for _, x := range ev.Fills {
+			i := slices.Index(b.handle.Symbols(), x.Symbol)
+			// The legacy observer maintains its own hypothetical book.
+			// Ignore entries and later exits of those suppressed entries.
+			if b.halted && (x.Side == "buy" || x.Side == "sell" && i >= 0 && s.Legs[i].Qty.Sign() == 0) {
+				continue
 			}
-			for _, x := range ev.Fills {
-				if b.halted {
-					break
-				}
-				i := slices.Index(b.handle.Symbols(), x.Symbol)
-				var dust money.Decimal
-				fill := store.FleetFill{Side: x.Side}
-				if i < 0 || exact(map[*money.Decimal]*big.Rat{&fill.Qty: x.Qty, &fill.Price: x.Price, &fill.FeeUSD: x.FeeUSD, &fill.SlippageUSD: x.SlippageUSD, &dust: x.DustUSD}) != nil {
-					return errors.New("invalid legacy simulated fill")
-				}
-				if err = b.execute(bars, i, fill, dust, false, rows); err != nil {
-					return err
-				}
+			var dust money.Decimal
+			fill := store.FleetFill{Side: x.Side}
+			if i < 0 || exact(map[*money.Decimal]*big.Rat{&fill.Qty: x.Qty, &fill.Price: x.Price, &fill.FeeUSD: x.FeeUSD, &fill.SlippageUSD: x.SlippageUSD, &dust: x.DustUSD}) != nil {
+				return errors.New("invalid legacy simulated fill")
+			}
+			if err = b.execute(bars, i, fill, dust, false, rows); err != nil {
+				return err
 			}
 		}
 	}
