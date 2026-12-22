@@ -79,7 +79,10 @@ func pinned(root *os.Root, name, pin string) ([]byte, string) {
 	if err != nil {
 		return nil, dossierMissing
 	}
-	const limit = 16 << 20
+	limit := int64(16 << 20)
+	if name == "sealed-tape.json" {
+		limit = sealedLimit
+	}
 	if !st.Mode().IsRegular() || st.Size() > limit {
 		return nil, dossierFail
 	}
@@ -92,7 +95,7 @@ func pinned(root *os.Root, name, pin string) ([]byte, string) {
 	if err != nil {
 		return nil, dossierMissing
 	}
-	if len(data) > limit || qualificationDigest(data) != pin || !rules.UnambiguousJSON(data) {
+	if int64(len(data)) > limit || qualificationDigest(data) != pin || !rules.UnambiguousJSON(data) {
 		return nil, dossierFail
 	}
 	return data, dossierPass
@@ -118,10 +121,14 @@ func ReadDossier(root *os.Root, pin string) (d Dossier) {
 	}
 	d.Manifest = pin
 	var m dossierManifest
-	if !strictDossierJSON(raw, &m) || m.Schema != "gelt.dossier.v1" || m.Origin != "authorized_local" ||
+	if !strictDossierJSON(raw, &m) || (m.Schema != "gelt.dossier.v1" && m.Schema != "gelt.dossier.v2") || m.Origin != "authorized_local" ||
 		strings.TrimSpace(m.Source) == "" || syntheticSource.MatchString(m.Source) || !dossierDay(m.AsOf) ||
 		len(m.Pins) > 8 {
 		d.add("manifest", dossierFail, "invalid or non-native provenance")
+		return
+	}
+	if m.Schema == "gelt.dossier.v2" {
+		d.readSealed(root, m)
 		return
 	}
 	files := map[string][]byte{}
@@ -175,13 +182,9 @@ func ReadDossier(root *os.Root, pin string) (d Dossier) {
 		d.add("native replay", dossierFail, q.Reason)
 	}
 	for _, fold := range q.Folds {
-		n, err := money.Parse(fold.Strategy.NetAccountingPnLUnits)
-		net, e := money.NewWireDecimal(n.Quo(money.Int(100000000)), 8)
-		if err != nil || e != nil {
-			d.add("fold", dossierFail, "invalid net amount")
+		if !d.addFold(fold.Window, fold.ScoredBars, fold.Strategy.NetAccountingPnLUnits) {
 			return
 		}
-		d.Folds = append(d.Folds, DossierFold{fold.Window, fold.ScoredBars, net})
 	}
 	d.receipt("qualification", files["qualification"], q)
 	d.receipt("replay", files["replay"], q)
@@ -199,6 +202,17 @@ func ReadDossier(root *os.Root, pin string) (d Dossier) {
 	return
 }
 
+func (d *Dossier) addFold(window QualificationWindow, bars int, units string) bool {
+	n, err := money.Parse(units)
+	net, e := money.NewWireDecimal(n.Quo(money.Int(100000000)), 8)
+	if err != nil || e != nil {
+		d.add("fold", dossierFail, "invalid net amount")
+		return false
+	}
+	d.Folds = append(d.Folds, DossierFold{window, bars, net})
+	return true
+}
+
 // Require the entire deterministic qualifier output, including all decisions,
 // controls, source identity, counted bars and exact per-fold windows.
 func (d *Dossier) receipt(name string, raw []byte, q QualificationReceipt) {
@@ -214,6 +228,8 @@ func (d *Dossier) receipt(name string, raw []byte, q QualificationReceipt) {
 		d.add(name, dossierFail, q.Reason)
 	case q.Status == "NOT_PROVED":
 		d.add(name, dossierMissing, q.Reason)
+	case q.Sealed != nil:
+		d.add(name, dossierPass, "reproduced base, 2x and 3x with strategy fills")
 	default:
 		for _, fold := range q.Folds {
 			if len(fold.Fills) > 0 {
@@ -237,4 +253,70 @@ func adverse(p, s QualificationPlan) bool {
 	s.Costs.BuyAdverseBps = p.Costs.BuyAdverseBps
 	s.Costs.SellAdverseBps = p.Costs.SellAdverseBps
 	return reflect.DeepEqual(p, s)
+}
+
+// The v2 receipt contains all stress runs, so no independently mutable
+// stress plan is admitted. Check plan and recorded identities before tape I/O.
+func (d *Dossier) readSealed(root *os.Root, m dossierManifest) {
+	if m.Source != "COINBASE_EXCHANGE" || len(m.Pins) > 6 {
+		d.add("identity", dossierFail, "invalid sealed source or file set")
+		return
+	}
+	read := func(key string) []byte {
+		raw, status := pinned(root, key+".json", m.Pins[key+".json"])
+		if status != dossierPass {
+			d.add(key, status, "unavailable file or invalid JSON or pin")
+		}
+		return raw
+	}
+	packet, plan := read("packet"), read("plan")
+	if packet == nil || plan == nil {
+		return
+	}
+	r, ok := compileSealed(packet)
+	var p SealedPlan
+	pin := m.Pins["sealed-tape.json"]
+	if !ok || m.ConfigSHA256 != r.digest || m.StrategyID != "factory-"+r.digest[:32] ||
+		!strictDossierJSON(plan, &p) || !r.valid(p, pin) || m.AsOf.Before(p.Window.End) {
+		d.add("identity", dossierFail, "invalid sealed packet, family, window or plan")
+		return
+	}
+	d.Strategy, d.Config = m.StrategyID, m.ConfigSHA256
+	qualification, replay := read("qualification"), read("replay")
+	if qualification == nil || replay == nil {
+		return
+	}
+	if m.Pins["plan.json"] != sealedReleaseSHA256 || !sealedPin.MatchString(sealedReceiptSHA256) {
+		d.add("identity", dossierMissing, "independent release and prior receipt required")
+		return
+	}
+	for _, raw := range [][]byte{qualification, replay} {
+		var recorded QualificationReceipt
+		if qualificationDigest(raw) != sealedReceiptSHA256 || !strictDossierJSON(raw, &recorded) || recorded.Sealed == nil || recorded.ConfigSHA256 != r.digest || recorded.PlanSHA256 != m.Pins["plan.json"] || recorded.DatasetSHA256 != pin ||
+			recorded.Sealed.FamilySHA256 != p.FamilySHA256 || recorded.Sealed.HoldoutSHA256 != p.HoldoutSHA256 {
+			d.add("identity", dossierFail, "unbound sealed receipt")
+			return
+		}
+	}
+	tape := read("sealed-tape")
+	if tape == nil {
+		return
+	}
+	q := Qualify(packet, plan, m.Pins["plan.json"], pin, bytes.NewReader(tape))
+	if q.Sealed == nil {
+		d.add("native replay", dossierMissing, q.Reason)
+		return
+	}
+	if !d.sealedFolds(qualification, replay, q, p) {
+		return
+	}
+	if raw := read("decay"); raw != nil {
+		d.decay(raw, m, p.Window.End)
+	}
+}
+
+func (d *Dossier) sealedFolds(qualification, replay []byte, q QualificationReceipt, p SealedPlan) bool {
+	d.receipt("qualification", qualification, q)
+	d.receipt("replay", replay, q)
+	return d.Status == dossierPass && d.addFold(p.Window, q.ScoredBars, q.Sealed.Scenarios[0].Strategy.NetUnits)
 }

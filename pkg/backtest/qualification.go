@@ -53,6 +53,7 @@ type QualificationReceipt struct {
 	Pair, Alias, Source                                     string
 	ScoredBars                                              int
 	Folds                                                   []QualificationFold
+	Sealed                                                  *SealedResult `json:",omitempty"`
 }
 
 func qualificationDigest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
@@ -87,6 +88,13 @@ func (p QualificationPlan) valid(c *rules.Config) bool {
 // Qualify reads the holdout only after validating the independently committed plan.
 // Digests pin exact file bytes except for the compiler's canonical config digest.
 func Qualify(packet, plan []byte, planPin, tapePin string, tape io.Reader) QualificationReceipt {
+	return qualify(packet, plan, planPin, tapePin, tape, nil)
+}
+
+func qualify(packet, plan []byte, planPin, tapePin string, tape io.Reader, reserve func(string) bool) QualificationReceipt {
+	if rule, ok := compileSealed(packet); ok {
+		return rule.qualify(plan, planPin, tapePin, tape, reserve)
+	}
 	compiled := new(rules.Registry).Compile(packet)
 	r := QualificationReceipt{Status: "NOT_PROVED", ConfigSHA256: compiled.Digest, PlanSHA256: qualificationDigest(plan)}
 	stop := func(reason string) QualificationReceipt { r.Reason = reason; return r }

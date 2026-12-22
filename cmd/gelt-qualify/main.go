@@ -23,11 +23,15 @@ func main() {
 	}
 	packet, e1 := root.ReadFile(os.Args[1])
 	plan, e2 := root.ReadFile(os.Args[2])
-	if root.Close() != nil || e1 != nil || e2 != nil {
+	if e1 != nil || e2 != nil {
+		_ = root.Close()
 		fmt.Fprintln(os.Stderr, "cannot read packet or plan")
 		os.Exit(2)
 	}
-	r := backtest.Qualify(packet, plan, os.Args[3], os.Args[4], os.Stdin)
+	r := backtest.QualifyOnce(root, packet, plan, os.Args[3], os.Args[4], os.Stdin)
+	if root.Close() != nil {
+		os.Exit(2)
+	}
 	if json.NewEncoder(os.Stdout).Encode(r) != nil {
 		os.Exit(2)
 	}
