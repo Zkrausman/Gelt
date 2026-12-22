@@ -133,7 +133,30 @@ Net return · {{.Status}}
 </section>
 <section id="safety" hidden>
 <h1>Safety &amp; health</h1>
-<p>Policy and saved snapshots only · Current operational state unavailable</p>
+<p>Saved evidence · Daemon status unverified</p>
+<article id="paper-journal" aria-labelledby="journal-heading">
+<div class="line"><h2 id="journal-heading">Paper Journal</h2><code>BRK150</code></div>
+{{with .Journal.Evidence}}
+<div class="cards">
+<div>
+<h3>Pair coverage</h3>
+<div class="headline">{{with .Coverage}}{{.}}%{{else}}—{{end}} <small>BTC + ETH</small></div>
+<div class="line">Accepted pairs<b>{{.Pairs}}</b></div>
+<div class="line">Gaps<b class="gold">{{.Gaps}}{{with .GapRate}} · {{.}}%{{end}}</b></div>
+</div>
+<div>
+<h3>Window evidence</h3>
+<div class="line">Slot · UTC<b>{{.Slot}}</b></div>
+<div class="line">Receipt<b>{{.State}}</b></div>
+<div class="line">Decision<b>{{.Decision}}</b></div>
+</div>
+</div>
+<p>Last pair · {{with .LastSample}}{{.Format "02 Jan 2006 · 15:04:05 UTC"}}{{else}}Unavailable{{end}}</p>
+{{else}}
+<h3 class="gold">UNAVAILABLE</h3>
+<p>No valid receipt is available. Pair counts, gaps and the daily decision are unknown.</p>
+{{end}}
+</article>
 <div class="cards">
 <article><h2>Policy limits</h2>
 <div class="line">Tier 3<b>Locked</b></div>

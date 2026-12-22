@@ -21,9 +21,15 @@ func TestCobaltPixels(t *testing.T) {
 	t.Log("Inspect screenshots in", dir)
 	srv := httptest.NewServer(NewCobaltConsole(cobaltDrillFixture(t)))
 	defer srv.Close()
+	export := t.TempDir()
+	journalFile(t, export, "terminal", journalFixture)
+	loaded := httptest.NewServer(journalTerminal(t, export))
+	defer loaded.Close()
+	unavailable := httptest.NewServer(journalTerminal(t, ""))
+	defer unavailable.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "-e", cobaltPixels, srv.URL, dir) // #nosec G204 -- fixed script with test-generated loopback URL and temporary directory.
+	cmd := exec.CommandContext(ctx, "node", "-e", cobaltPixels, srv.URL, dir, loaded.URL, unavailable.URL) // #nosec G204 -- fixed script with test-generated loopback URL and temporary directory.
 	cmd.Dir = "../../tests/research-browser"
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -36,11 +42,45 @@ const cobaltPixels = `
 const assert = require("node:assert/strict");
 const {chromium} = require("@playwright/test");
 assert.equal(require("@playwright/test/package.json").version,"1.56.1");
-const [base, dir] = process.argv.slice(1);
+const [base, dir, loaded, unavailable] = process.argv.slice(1);
 (async()=>{
  const browser = await chromium.launch({channel:"chrome"});
  try {
   for(const [width,height] of [[1366,768],[390,844]]) {
+   for (const [state,origin] of [["populated",loaded],["unavailable",unavailable]]) {
+    const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1,serviceWorkers:"block"});
+    const errors=[];
+    page.on("pageerror",e=>errors.push(e.message));
+    page.on("console",m=>{if(["warning","error"].includes(m.type())) errors.push(m.text())});
+    await page.route("**/*",route=>{
+     const req=route.request(), url=new URL(req.url());
+     console.log(state,req.method(),url.pathname);
+     if(url.origin!==origin || req.method()!=="GET" || !["/","/cobalt/terminal.js","/cobalt/terminal.css","/cobalt/jetbrains-mono.woff2"].includes(url.pathname)){
+      errors.push("Unexpected request");return route.abort();
+     }
+     return route.continue();
+    });
+    await page.goto(origin);
+    await page.getByRole("link",{name:"Safety & health"}).click();
+    await page.mouse.move(0,0);
+    const panel=page.locator("#paper-journal");
+    await panel.waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    const body=await panel.innerText();
+    assert.doesNotMatch(body,/private-marker|NaN|undefined|Infinity/);
+    if(state==="populated"){
+     for(const value of ["98.26%","283","1.74%","CASH","2026-05-09","11:55:43 UTC"]) assert.ok(body.includes(value),body);
+    } else {
+     assert.match(body,/UNAVAILABLE/);
+     assert.doesNotMatch(body,/CASH|[0-9]%/);
+    }
+    assert.equal(await panel.locator("button,input,form,select,textarea").count(),0);
+    assert.ok(await panel.evaluate(p=>document.documentElement.scrollWidth<=innerWidth &&
+     p.getBoundingClientRect().bottom<=(innerWidth<850?document.querySelector("nav").getBoundingClientRect().top:innerHeight)));
+    await page.screenshot({path:dir+"/journal-"+state+"-"+width+"x"+height+".png"});
+    assert.deepEqual(errors,[]);
+    await page.close();
+   }
    const page=await browser.newPage({viewport:{width,height},deviceScaleFactor:1,serviceWorkers:"block"});
    const errors=[];
    page.on("pageerror",e=>errors.push(e.message));
