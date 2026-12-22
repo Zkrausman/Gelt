@@ -35,9 +35,11 @@ The server and shadow end-to-end tests pass. Synthetic Cobalt home, state,
 strategy, replay and terminal responses match the base after normalizing
 nonces, including fixtures with `50/3` and `-50/3`.
 
-## Compatibility hold
+## Legacy themes
 
-The four legacy themes call `data.daily_cap.toFixed(2)` in
-`web/static/app.js`. Replaying the risk response through `fetchRisk`
-shows that the new string throws and leaves both cap and positions stale.
-The consumer is outside the approved paths. Hold delivery until corrected.
+Replaying the handler response through `fetchRisk` reproduced a stale cap
+and stale positions when the client called `toFixed` on the new string.
+`web/static/app.js` now uses the existing validated display formatter.
+`node --test pkg/server/wire_contracts_test.js` checks exact decimal text,
+finite legacy numbers and position updates even when a missing, null,
+fractional or malformed cap displays as `--`.

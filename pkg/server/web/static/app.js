@@ -54,7 +54,8 @@ async function fetchRisk() {
         const data = await res.json();
 
         const elCap = document.getElementById('daily-cap');
-        if (elCap && data.daily_cap !== undefined) elCap.textContent = '-$' + data.daily_cap.toFixed(2);
+        // Show the cap as a loss, preserving validated wire text and the unavailable marker.
+        if (elCap) elCap.textContent = displayPnL(data.daily_cap).replace(/^\+/, '-');
 
         const elPositions = document.getElementById('positions-body');
         if (elPositions && data.active_positions) {
