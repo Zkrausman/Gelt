@@ -30,7 +30,10 @@ verify threshold policy, or establish runtime availability. It opens no socket.
 python3 -m unittest ops/monitoring/test_verify_alerts.py && python3 ops/monitoring/verify_alerts.py
 ```
 
-Six tests passed, exit 0. The same checks passed without site packages.
+Seven tests passed, exit 0. The same checks passed without site packages.
+Review of `9384626` found that wrapping a write in `if false` still counted it.
+The regression reproduced before the fix. The verifier now rejects unknown
+statements in the rendering block, including that unreachable branch.
 
 ```text
 OK: 9 alerts, 8 referenced Gelt metrics, 8 emitted

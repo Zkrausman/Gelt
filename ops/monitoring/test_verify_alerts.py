@@ -32,8 +32,15 @@ class AlertTests(unittest.TestCase):
     def test_metadata_comments_and_strings_are_not_samples(self):
         write = next(line for line in self.source.splitlines() if '"gelt_feed_gap_total{' in line)
         for decoy in ['// ' + write, '/*\n' + write + '\n*/', '_ = `\n' + write + '\n`']:
-            with self.assertRaisesRegex(ValueError, "metric missing"):
+            expected = "unsupported sample" if decoy.startswith("_ =") else "metric missing"
+            with self.assertRaisesRegex(ValueError, expected):
                 alerts.verify(self.rules, self.source.replace(write, decoy))
+
+    def test_unreachable_write_rejected(self):
+        write = next(line for line in self.source.splitlines() if '"gelt_feed_gap_total{' in line)
+        unreachable = '\tif false {\n' + write + '\n\t}'
+        with self.assertRaisesRegex(ValueError, "unsupported sample"):
+            alerts.verify(self.rules, self.source.replace(write, unreachable))
 
     def test_severity_per_rule(self):
         label = '        labels: {severity: critical}\n'

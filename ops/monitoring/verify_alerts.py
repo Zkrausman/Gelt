@@ -39,15 +39,24 @@ def emitted(source):
     if code.count(start) != 1:
         raise ValueError("unsupported exporter")
     body, end, _ = code.split(start)[1].partition('\n}')
-    if not end or 'e.body = out.String()' not in body:
+    _, builder, rendering = body.partition('var out strings.Builder')
+    publication = 'e.mu.Lock()\n\te.body = out.String()\n\te.mu.Unlock()\n\treturn nil'
+    if not end or not builder or not rendering.endswith(publication):
         raise ValueError("unsupported publication")
+    # An unfamiliar branch could hide a write in unreachable code. Accept
+    # only the exporter's current rendering constructs after builder creation.
+    statements = {
+        '', 'header := func(name, kind, help string) {',
+        r'fmt.Fprintf(&out, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, kind)',
+        'for i, f := range feeds {', 'if f != nil {',
+        'for slot, b := range books {', 'if b != nil {',
+        'if s.CircuitBreakerOpen {', '} else {', '}',
+    }
     names = set()
-    for line in body.splitlines():
+    for line in rendering.removesuffix(publication).splitlines():
         line = line.strip()
-        if not re.search(r'\bout\b', line) or line in {
-            'var out strings.Builder', 'e.body = out.String()',
-            r'fmt.Fprintf(&out, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, kind)',
-        }:
+        if line in statements or re.fullmatch(
+                rf'header\("{METRIC}", "(?:counter|gauge)", "[^"]+"\)', line):
             continue
         sample = re.fullmatch(
             rf'fmt.Fprintf\(&out, "({METRIC})(?:\{{feed=%q\}}|\{{book=\\"%02d\\"\}})? %[dgs]\\n", [A-Za-z0-9., \[\]]+\)'
