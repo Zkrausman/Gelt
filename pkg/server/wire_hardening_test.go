@@ -22,13 +22,24 @@ func TestRiskDailyCapWire(t *testing.T) {
 	}
 }
 
+func TestReplayBalanceRetainsMissingKeys(t *testing.T) {
+	var b replayBalance
+	if err := json.Unmarshal([]byte(`{"Cash":"50/3"}`), &b); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(b)
+	if err != nil || string(raw) != `{"BTCFees":"","Basis":"","Cash":"16.67","Fees":"","Initial":"","Qty":"","Realized":""}` {
+		t.Fatal(string(raw), err)
+	}
+}
+
 func TestExactReportWire(t *testing.T) {
 	var b replayBalance
 	if err := json.Unmarshal([]byte(`{"Cash":"50/3","Qty":9007199254740993,"realized":"-50/3","Fees":0,"BTCFees":"0.000207247"}`), &b); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(b)
-	if err != nil || string(raw) != `{"Cash":"16.67","Qty":"9007199254740993.000000000","Realized":"-16.67","Fees":"0.00","BTCFees":"0.000207247"}` || b.Cash != "50/3" || b.Cash.Display() != "16.67" || b.Initial.Display() != "Unavailable" {
+	if err != nil || string(raw) != `{"BTCFees":"0.000207247","Basis":"","Cash":"16.67","Fees":"0.00","Initial":"","Qty":"9007199254740993.000000000","Realized":"-16.67"}` || b.Cash != "50/3" || b.Cash.Display() != "16.67" || b.Initial.Display() != "Unavailable" {
 		t.Fatal(string(raw), b, err)
 	}
 	var point benchmarkPoint

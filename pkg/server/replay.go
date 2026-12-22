@@ -11,8 +11,6 @@ import (
 	"os"
 	"regexp"
 	"unicode/utf8"
-
-	"gelt/internal/money"
 )
 
 const replayLimit = 4 << 20
@@ -63,25 +61,26 @@ func (b *replayBalance) UnmarshalJSON(raw []byte) error {
 }
 
 func (b replayBalance) MarshalJSON() ([]byte, error) {
-	var out struct {
-		Initial, Cash, Qty, Basis, Realized, Fees, BTCFees *money.WireDecimal `json:",omitempty"`
-	}
+	// Keep every legacy key. An empty string denotes an unavailable
+	// balance and must remain distinct from a checked zero.
+	out := make(map[string]any, 7)
 	for _, field := range []struct {
+		key   string
 		token replayAmount
 		scale int
-		dst   **money.WireDecimal
 	}{
-		{b.Initial, 2, &out.Initial}, {b.Cash, 2, &out.Cash}, {b.Qty, 9, &out.Qty},
-		{b.Basis, 2, &out.Basis}, {b.Realized, 2, &out.Realized}, {b.Fees, 2, &out.Fees}, {b.BTCFees, 9, &out.BTCFees},
+		{"Initial", b.Initial, 2}, {"Cash", b.Cash, 2}, {"Qty", b.Qty, 9},
+		{"Basis", b.Basis, 2}, {"Realized", b.Realized, 2}, {"Fees", b.Fees, 2}, {"BTCFees", b.BTCFees, 9},
 	} {
 		if field.token == "" {
+			out[field.key] = ""
 			continue
 		}
 		wire, err := fleetNumber(string(field.token), field.scale)
 		if err != nil {
 			return nil, err
 		}
-		*field.dst = &wire
+		out[field.key] = wire
 	}
 	return json.Marshal(out)
 }
