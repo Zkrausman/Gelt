@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"gelt/internal/lifecycle"
+	"gelt/internal/money"
 	"gelt/internal/router"
 	"gelt/internal/shadowfleet"
+	"gelt/pkg/rules"
 	"gelt/pkg/store"
 )
 
@@ -288,5 +290,65 @@ func TestForwardRecoverInterruptedPublish(t *testing.T) {
 	}
 	if _, err := play633(t, o, frames[3:]); err == nil {
 		t.Fatal("accepted unrelated SQLite content")
+	}
+}
+
+func TestForwardReservedBTCDoesNotMaskPreTradeLoss(t *testing.T) {
+	o := forwardFixture(t)
+	addBook(t, o, "rotate", forwardRotate)
+	f := forward{}
+	if _, err := f.scan(t.Context(), o.Manifests); err != nil {
+		t.Fatal(err)
+	}
+	h := f.registry.Snapshot()[0]
+	at := time.Date(2025, 1, 2, 1, 0, 0, 0, time.UTC)
+	// The strategy owns $5,000 in BTC at this open. The independent
+	// protected lot marks at $10,362.35 and cannot absorb any loss.
+	for _, tc := range []struct {
+		name          string
+		cash, dayOpen int64
+		halt          bool
+	}{
+		{"daily at 5 percent", 4500, 10000, false},
+		{"daily 6 percent", 4400, 10000, true},
+		{"rolling at 15 percent", 3500, 8500, false},
+		{"rolling 16 percent", 3400, 8400, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := newForwardBook(h, at.Add(-time.Hour))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.dayOpen, b.barIndex = money.Int(tc.dayOpen), 2
+			var bars []shadowfleet.Bar
+			for i, symbol := range h.Symbols() {
+				p := &b.state.Legs[i]
+				p.Cash = rat(money.Int(tc.cash).Quo(money.Int(6)))
+				price, weight := "100", 0
+				switch symbol {
+				case "BTC/USD":
+					p.Qty = rat(money.MustParse("0.0001"))
+					p.Basis = rat(money.Int(10000 - tc.cash))
+					price, weight = "50000000", 5000
+				case "ETH/USD":
+					weight = 5000
+				}
+				bars = append(bars, shadowfleet.Bar{Symbol: symbol, T: at, O: price, H: price, L: price, C: price, V: "1"})
+				b.targets = append(b.targets, rules.AllocationV51{Symbol: symbol, Weight: weight})
+			}
+			var rows batch
+			if err = b.rebalance(bars, &rows); err != nil {
+				t.Fatal(err)
+			}
+			sold := strings.Count(rows.String(), `"side":"sell"`)
+			bought := strings.Count(rows.String(), `"side":"buy"`)
+			wantBuys := 1
+			if tc.halt {
+				wantBuys = 0
+			}
+			if sold != 1 || bought != wantBuys || b.halted != tc.halt {
+				t.Fatalf("sold=%d bought=%d halted=%t, want halt=%t", sold, bought, b.halted, tc.halt)
+			}
+		})
 	}
 }

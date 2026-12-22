@@ -581,7 +581,7 @@ func newForwardBook(h *shadowfleet.ManifestBook, start time.Time) (*forwardBook,
 	return b, nil
 }
 
-func (b *forwardBook) marks(bars []shadowfleet.Bar, at time.Time, closing bool) risk.GovernorSnapshot {
+func (b *forwardBook) marks(bars []shadowfleet.Bar, at time.Time, closing bool) (risk.GovernorSnapshot, bool) {
 	s := risk.GovernorSnapshot{AsOf: at, Bar: b.barIndex, Positions: map[string]risk.SpotMark{}}
 	for i, p := range b.state.Legs {
 		price := bars[i].O
@@ -602,27 +602,32 @@ func (b *forwardBook) marks(bars []shadowfleet.Bar, at time.Time, closing bool) 
 		b.peak = s.Equity
 	}
 	s.DayOpenEquity, s.RollingPeakEquity = b.dayOpen, b.peak
-	// The protected lot is separate from each book's loss limits and cash.
+	// Measure loss against the strategy alone before including the owner's
+	// lot for the governor's fully funded inventory and floor checks.
+	loss := func(base money.Decimal, bps int64) bool {
+		return base.Sub(s.Equity).Mul(money.Int(10000)).Cmp(base.Mul(money.Int(bps))) > 0
+	}
+	breached := loss(b.dayOpen, dailyLossBPS) || loss(b.peak, rollingDrawdownBPS)
 	if btc, ok := s.Positions["BTC/USD"]; ok {
 		lot := ownerFloor.Mul(btc.Price)
 		s.Equity = s.Equity.Add(lot)
 		s.RollingPeakEquity = s.RollingPeakEquity.Add(lot)
 		s.DayOpenEquity = s.DayOpenEquity.Add(lot)
 	}
-	return s
+	return s, breached
 }
 
 func (b *forwardBook) execute(bars []shadowfleet.Bar, i int, fill store.FleetFill, dust money.Decimal, pooled bool, rows *batch) error {
 	p := &b.state.Legs[i]
 	bar := bars[i]
 	open := money.MustParse(bar.O)
-	before := b.marks(bars, bar.T, false)
+	before, breached := b.marks(bars, bar.T, false)
 	side := fill.Side
 	if fill.Qty.Sign() <= 0 || fill.FeeUSD.Sign() < 0 || dust.Sign() < 0 || side == "sell" && fill.Qty.Cmp(b.decimal(p.Qty)) > 0 {
 		return errors.New("invalid simulated quantity or cost")
 	}
 	decision := b.gov.PreTrade(bar.T, before, risk.SpotProposal{Symbol: p.Symbol, Side: strings.ToUpper(side), Qty: fill.Qty})
-	if decision.Action == risk.TripBreaker {
+	if decision.Action == risk.TripBreaker || side == "buy" && breached {
 		b.halted = true
 		return nil
 	}
@@ -700,7 +705,8 @@ func (b *forwardBook) rebalance(bars []shadowfleet.Bar, rows *batch) error {
 			}
 			if side == "buy" {
 				price = open.Add(spread)
-				cash := b.marks(bars, bars[i].T, false).Cash
+				openMark, _ := b.marks(bars, bars[i].T, false)
+				cash := openMark.Cash
 				if delta.Cmp(cash) > 0 {
 					delta = cash
 				}
@@ -769,7 +775,7 @@ func (b *forwardBook) advance(frame map[string]shadowfleet.Bar, at time.Time, ro
 		}
 	}
 	end := at.Add(-time.Nanosecond)
-	closing := b.marks(bars, end, true)
+	closing, breached := b.marks(bars, end, true)
 	d := b.gov.PostClose(end, closing)
 	s.Equity = new(big.Rat)
 	check := new(big.Rat)
@@ -791,10 +797,7 @@ func (b *forwardBook) advance(frame map[string]shadowfleet.Bar, at time.Time, ro
 	if dd.Quo(dd, s.Peak).Cmp(s.Drawdown) > 0 {
 		s.Drawdown = dd
 	}
-	loss := func(base money.Decimal, bps int64) bool {
-		return base.Sub(b.decimal(s.Equity)).Mul(money.Int(10000)).Cmp(base.Mul(money.Int(bps))) > 0
-	}
-	if b.halted || d.Action != risk.Allow || loss(b.dayOpen, dailyLossBPS) || loss(b.peak, rollingDrawdownBPS) {
+	if b.halted || d.Action != risk.Allow || breached {
 		b.halted = true
 		s.Freshness = "halted"
 	}
