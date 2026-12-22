@@ -164,3 +164,49 @@ class LakeTest(unittest.TestCase):
         connect.assert_called_once_with("data.alpaca.markets", timeout=15)
         connect.return_value.request.assert_called_once_with(
             "GET", "/v1beta3/crypto/us/bars?symbols=BTC%2FUSD")
+
+    def test_coinbase_catalog_isolation(self):
+        args = ["lake", *SYNC, "--dir", str(self.root), "--provider", "coinbase"]
+        end = START + 5 * DAY
+        with patch("socket.socket", side_effect=AssertionError("offline")), \
+                patch.object(cli, "datetime") as clock, patch.object(sys, "argv", args), \
+                patch.object(lake.coinbase, "bars", return_value=self.rows) as source, \
+                redirect_stdout(io.StringIO()):
+            clock.now.return_value = end
+            self.assertEqual(cli.main(), 0)
+            source.assert_called_once_with("BTC/USD", "1Day", START, end)
+            self.assertEqual(cli.main(), 0)
+            self.assertEqual(source.call_count, 1)
+        exported = json.loads(self.command("export-manifest"))
+        entries = exported["series"]
+        entry = entries["BTC/USD:1Day"]
+        self.assertEqual((entry["source"], entry["feed"]), (lake.coinbase.SOURCE, "exchange"))
+        for symbol in ("BTC/USD", "ETH/USD"):
+            with self.assertRaises(ValueError):
+                lake.sync(self.root, entries, symbol, "1Day", START, end)
+        entries["ETH/USD:1Day"] = dict(entry, symbol="ETH/USD", source=alpaca.SOURCE, feed="us")
+        lake.publish(self.root, entries)
+        self.command("export-manifest", "ERROR")
+
+    def test_coinbase_gap_remains_unscorable(self):
+        entries = {}
+        with patch.object(lake.coinbase, "bars", return_value=self.rows[1:]):
+            lake.sync(self.root, entries, "BTC/USD", "1Day", START, START+5*DAY, "coinbase")
+        lake.publish(self.root, entries)
+        report = json.loads(self.command("export-manifest", "GAP"))
+        self.assertEqual(report["series"]["BTC/USD:1Day"]["gaps"],
+                         [[lake.stamp(START), lake.stamp(START+DAY)]])
+
+    def test_common_days_excludes_partial_and_overlapping_gaps(self):
+        entries = {k: dict(start=lake.stamp(START), end=lake.stamp(START+10*DAY))
+                   for k in ("a", "b")}
+        def report(a, b):
+            return dict(status="GAP", gaps=[[lake.stamp(START+a*DAY), lake.stamp(START+b*DAY)]])
+        reports = {"a": report(1, 2.5), "b": report(2, 3.25)}
+        self.assertEqual(lake.common_days(entries, reports), (START+4*DAY, START+10*DAY))
+        reports["b"] = report(0, 10)
+        with self.assertRaises(ValueError):
+            lake.common_days(entries, reports)
+        reports["b"] = dict(status="CHECKSUM")
+        with self.assertRaises(ValueError):
+            lake.common_days(entries, reports)

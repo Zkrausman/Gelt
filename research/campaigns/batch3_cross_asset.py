@@ -52,6 +52,7 @@ def history(root, pin, now):
             raise ValueError
         actual = None
         if entries:
+            provider = lake.provenance(entries)
             payload = json.loads((root/"manifest.json").read_bytes())["manifest"]
             if (type(payload["schema_version"]) is not int or payload["schema_version"] != 1
                     or lake.encode(payload["series"]) != lake.encode(entries)):
@@ -70,8 +71,8 @@ def history(root, pin, now):
             continue
         entry = entries[key]
         try:
-            if (entry["symbol"] != s or entry["timeframe"] != "1Day" or entry["feed"] != "us"
-                    or entry["source"] != lake.alpaca.SOURCE
+            if (entry["symbol"] != s or entry["timeframe"] != "1Day"
+                    or (entry["source"], entry["feed"]) != provider
                     or not re.fullmatch("[0-9a-f]{64}", entry["sha256"])):
                 raise ValueError
             start, end, fetched = (lake.parse(entry[k]) for k in ("start", "end", "fetched_at"))
