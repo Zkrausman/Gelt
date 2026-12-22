@@ -40,3 +40,18 @@ reported M1=0, W=0 and 17=0. Reachability stayed at 35/47 packages,
 with 12 existing islands and zero new ones. The production Go sources
 on origin/master at `e4e62e8a571eb898eabcf0f70611aad99d42989e` matched
 the pinned base. Only tests and specs differed.
+
+## Owner-authorized assignment correction
+
+The follow-up to `6bc67e2318efd596d897d0b8ba71c380587c2f02` associates
+each local with its declaration block by AST identity. A nested conditional
+write cannot clear an outer classification. A compound assignment retains
+the previous contribution. Parallel assignments read all source
+classifications before applying destination updates.
+
+Eight additional `TestRetryAssignmentState` cases use only parsed variables
+and an observation point. Four failed on the previous checker. All eight
+and the 15 existing Rule 17 subtests passed after correction.
+`go test -p 2 -v -count=1 ./test/archcheck/...` reported 0.300 s package
+time, M1=0, W=0, 17=0 and zero new islands. The package race run, vet and
+new-issue lint passed. No runtime or production changes were required.

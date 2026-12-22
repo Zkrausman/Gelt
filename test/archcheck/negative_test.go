@@ -1,6 +1,7 @@
 package archcheck
 
 import (
+	"go/ast"
 	"strings"
 	"testing"
 )
@@ -130,4 +131,34 @@ func send(backoff func(int, string) time.Duration, accessToken, clientSecret str
 			t.Fatalf("missing findings: %v", want)
 		}
 	})
+}
+
+// Observe classifications directly, without a transport or a logging API.
+func TestRetryAssignmentState(t *testing.T) {
+	const path = "pkg/extra/state.go"
+	for _, tc := range []struct {
+		name, statements, observe string
+		marked                    bool
+	}{
+		{"outerVar", `var a string; a = sampleToken; a = "[redacted]"`, "a", false},
+		{"outerConditional", `a := sampleToken; if flag { a = "[redacted]" }`, "a", true},
+		{"shadow", `a := sampleToken; if flag { a := "[redacted]"; _ = a }`, "a", true},
+		{"append", `a := sampleToken; a += "[redacted]"`, "a", true},
+		{"appendInput", `a := ""; a += sampleToken`, "a", true},
+		{"parallelOldMarked", `a, b := sampleToken, ""; a, b = "[redacted]", a`, "b", true},
+		{"parallelOldClean", `a, b := "", ""; a, b = sampleToken, a`, "b", false},
+		{"parallelDefine", `a := sampleToken; a, b := "[redacted]", a`, "b", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := "package state\nfunc classify(sampleToken string, flag bool) { " + tc.statements + "; observe(" + tc.observe + ") }\nfunc observe(string) {}"
+			g := parseTree(t, sources{path: []byte(src)}, 0)
+			s := scan{tree: g, Info: resolve(g), name: path}
+			f := g.files[path].Decls[0].(*ast.FuncDecl)
+			probe := f.Body.List[len(f.Body.List)-1].(*ast.ExprStmt).X.(*ast.CallExpr)
+			s.checkRetryLogs(f, map[*ast.CallExpr]bool{probe: true})
+			if (len(s.hits) != 0) != tc.marked {
+				t.Fatalf("classification for %s: got %v, want marked=%t", tc.observe, s.hits, tc.marked)
+			}
+		})
+	}
 }

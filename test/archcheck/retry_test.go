@@ -360,13 +360,20 @@ func (s *scan) rawRetryValue(e ast.Expr, aliases map[types.Object]bool) bool {
 // bindings with the same spelling do not inherit a sensitive header read.
 func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
 	aliases := map[types.Object]bool{}
-	record := func(lhs, rhs ast.Expr, block *ast.BlockStmt) {
-		name, ok := lhs.(*ast.Ident)
+	declared := map[types.Object]*ast.BlockStmt{}
+	record := func(lhs, rhs ast.Expr, block *ast.BlockStmt, replace, raw bool) {
+		name, ok := ast.Unparen(lhs).(*ast.Ident)
 		if !ok || name.Name == "_" {
 			return
 		}
 		obj := s.ObjectOf(name)
 		if obj == nil {
+			return
+		}
+		if s.Defs[name] != nil {
+			declared[obj] = block
+		}
+		if rhs == nil {
 			return
 		}
 		// Only an explicit redaction or marker overrides a sensitive name.
@@ -376,13 +383,10 @@ func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
 			v != nil && v.Kind() == constant.String && strings.EqualFold(constant.StringVal(v), "[redacted]") {
 			// A nested conditional assignment may never run. Only clear
 			// a previous read on a direct write in the declaring block.
-			scope := obj.Parent()
-			// go/types starts a function body scope at the func keyword.
-			if s.Defs[name] != nil || block != nil && scope != nil &&
-				(scope.Pos() == block.Pos() || block == f.Body && scope.Pos() == f.Type.Pos()) {
+			if replace && (s.Defs[name] != nil || block != nil && declared[obj] == block) {
 				aliases[obj] = false
 			}
-		} else if sensitiveName(name.Name) || s.rawRetryValue(rhs, aliases) {
+		} else if raw || sensitiveName(name.Name) {
 			aliases[obj] = true
 		}
 	}
@@ -390,15 +394,32 @@ func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
 		switch x := n.(type) {
 		case *ast.AssignStmt:
 			block, _ := stack[len(stack)-1].(*ast.BlockStmt)
+			replace := x.Tok == token.ASSIGN || x.Tok == token.DEFINE
 			if len(x.Lhs) == len(x.Rhs) {
+				// Go evaluates all RHS expressions before the first write.
+				raw := make([]bool, len(x.Rhs))
+				for i, rhs := range x.Rhs {
+					raw[i] = s.rawRetryValue(rhs, aliases)
+				}
 				for i, lhs := range x.Lhs {
-					record(lhs, x.Rhs[i], block)
+					record(lhs, x.Rhs[i], block, replace, raw[i])
+				}
+			} else if x.Tok == token.DEFINE {
+				for _, lhs := range x.Lhs {
+					record(lhs, nil, block, false, false)
 				}
 			}
 		case *ast.ValueSpec:
-			if len(x.Names) == len(x.Values) {
-				for i, lhs := range x.Names {
-					record(lhs, x.Values[i], nil)
+			// Local var specs sit under a GenDecl and a DeclStmt.
+			var block *ast.BlockStmt
+			if len(stack) >= 3 {
+				block, _ = stack[len(stack)-3].(*ast.BlockStmt)
+			}
+			for i, lhs := range x.Names {
+				if len(x.Names) == len(x.Values) {
+					record(lhs, x.Values[i], block, true, s.rawRetryValue(x.Values[i], aliases))
+				} else {
+					record(lhs, nil, block, false, false)
 				}
 			}
 		case *ast.CallExpr:
