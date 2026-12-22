@@ -1,0 +1,134 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"gelt/internal/lifecycle"
+	"gelt/internal/shadowfleet"
+	"gelt/internal/wiring"
+	"gelt/pkg/backtest"
+)
+
+// Inspect the whole invocation before legacy parsing can consume -op as a
+// value or stop at a positional argument and enter live-forward.
+func operatorRequested(args []string) bool {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "-op" || name == "--op" {
+			return true
+		}
+	}
+	return false
+}
+
+var errOperator = errors.New("invalid offline operator arguments")
+
+func operator(args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("offline operator", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	compact := fs.Bool("json", false, "compact JSON")
+	values := map[string]string{}
+	for _, name := range []string{"op", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir"} {
+		fs.Func(name, "", func(v string) error {
+			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
+				return errOperator
+			}
+			values[name] = v
+			return nil
+		})
+	}
+	if fs.Parse(args) != nil || fs.NArg() != 0 {
+		return errOperator
+	}
+	op := values["op"]
+	delete(values, "op")
+	enc := json.NewEncoder(out)
+	if !*compact {
+		enc.SetIndent("", "  ")
+	}
+	switch op {
+	case "status", "verify-invariants":
+		if len(values) != 3 || values["tape"] == "" || values["manifests"] == "" || values["sha256"] == "" {
+			return errOperator
+		}
+		data, err := operatorReplay(op, shadowfleet.Options{Mode: "replay", Tape: values["tape"], Manifests: values["manifests"], SHA256: values["sha256"]})
+		if err != nil {
+			return err
+		}
+		return enc.Encode(data)
+	case "digest":
+		at, err := time.Parse(time.RFC3339, values["as-of"])
+		if err != nil || values["tape"] != "" || values["manifests"] != "" || values["sha256"] != "" || values["dir"] != "" || len(values) < 3 {
+			return errOperator
+		}
+		d, err := lifecycle.Digest(lifecycle.DigestInputs{Fleet: values["fleet"], Lifecycle: values["lifecycle"], Store: values["store"], Research: values["research"]}, values["period"], at)
+		if err != nil {
+			return err
+		}
+		if !*compact {
+			_, err = fmt.Fprint(out, d.Markdown)
+			return err
+		}
+		return enc.Encode(d)
+	case "dossier":
+		if len(values) != 2 || values["dir"] == "" || values["sha256"] == "" {
+			return errOperator
+		}
+		root, openErr := os.OpenRoot(values["dir"])
+		if openErr == nil {
+			defer func() { _ = root.Close() }()
+		}
+		// ReadDossier explicitly supports a nil root for MISSING_EVIDENCE.
+		// Keep its structured report even when the directory cannot be opened.
+		d := backtest.ReadDossier(root, values["sha256"])
+		var err error
+		if *compact {
+			err = enc.Encode(d)
+		} else {
+			_, err = fmt.Fprint(out, d.Markdown)
+		}
+		if err == nil && openErr != nil {
+			return errors.New("offline dossier directory unavailable")
+		}
+		if err == nil && d.Status != "PASS" {
+			return errors.New("offline dossier did not pass")
+		}
+		return err
+	default:
+		return errOperator
+	}
+}
+
+// Replay checks integrity and reconciles the books before returning. Never
+// reuse a fleet directory or publish the scratch database and reports.
+func operatorReplay(op string, opts shadowfleet.Options) (data json.RawMessage, err error) {
+	info, err := os.Lstat(opts.Tape)
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("expected regular replay tape")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	opts.Dir, err = os.MkdirTemp("", "gelt-operator-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(opts.Dir)) }()
+	result, err := wiring.Replay(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	if op == "verify-invariants" {
+		return result.Summary, nil
+	}
+	return cobaltSnapshot(ctx, result)
+}

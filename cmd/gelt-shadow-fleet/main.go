@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +17,19 @@ import (
 )
 
 func main() {
+	if operatorRequested(os.Args[1:]) {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
+		if err := operator(os.Args[1:], os.Stdout); err != nil {
+			slog.Error("offline operator stopped", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	flag.Usage = func() {
+		flag.PrintDefaults()
+		_, _ = os.Stderr.WriteString("Offline: -op status|verify-invariants|digest|dossier [--json] (see docs/specs/FLEET-571.md)\n")
+	}
 	var o shadowfleet.Options
 	flag.StringVar(&o.Mode, "mode", "replay", "replay or live-forward")
 	flag.StringVar(&o.Dir, "state", "", "private state directory")
@@ -44,12 +56,10 @@ func main() {
 		if err == nil && *summary {
 			_, err = os.Stdout.Write(result.Summary)
 		} else if err == nil {
-			out := httptest.NewRecorder()
-			result.Console.ServeHTTP(out, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/state", nil))
-			if out.Code != http.StatusOK || !json.Valid(out.Body.Bytes()) {
-				err = errors.New("invalid Cobalt snapshot")
-			} else {
-				_, err = io.Copy(os.Stdout, out.Body)
+			var snapshot []byte
+			snapshot, err = cobaltSnapshot(ctx, result)
+			if err == nil {
+				_, err = os.Stdout.Write(snapshot)
 			}
 		}
 	} else {
@@ -62,4 +72,13 @@ func main() {
 		slog.Error("fleet stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+func cobaltSnapshot(ctx context.Context, result wiring.Result) ([]byte, error) {
+	out := httptest.NewRecorder()
+	result.Console.ServeHTTP(out, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/state", nil))
+	if out.Code != http.StatusOK || !json.Valid(out.Body.Bytes()) {
+		return nil, errors.New("invalid Cobalt snapshot")
+	}
+	return out.Body.Bytes(), nil
 }
