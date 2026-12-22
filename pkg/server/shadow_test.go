@@ -56,7 +56,9 @@ const riskFixtureURL = "https://risk-fixture.invalid/telemetry"
 
 func (riskPositionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Body != nil {
-		defer req.Body.Close()
+		if err := req.Body.Close(); err != nil {
+			return nil, err
+		}
 	}
 	if req.Method != http.MethodPost || req.URL.String() != riskFixtureURL {
 		return nil, errors.New("unexpected risk fixture request")
