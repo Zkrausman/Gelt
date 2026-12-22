@@ -18,7 +18,7 @@ a test sentinel boundary; it is not a market freshness rule.
 Run the suite offline from the repository root:
 
 ```sh
-/usr/bin/go test ./pkg/options/replay
+/usr/bin/go test ./test/options_replay
 ```
 
 An optional local-only recorded capture can be checked separately by setting
