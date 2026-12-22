@@ -54,6 +54,7 @@ func (c VenueCapabilities) MarshalJSON() ([]byte, error) {
 }
 
 var (
+	ErrVenueUnavailable = errors.New("venue fixture unavailable")
 	ErrVenueMissing     = errors.New("missing venue observation")
 	ErrVenueInvalid     = errors.New("invalid venue observation")
 	ErrVenueUnsupported = errors.New("unsupported venue instrument or currency")
@@ -63,8 +64,27 @@ var (
 // Alpaca observations. It retains neither account identifiers nor clients.
 type AlpacaVenue struct{ venueSnapshot }
 
-func NewAlpacaVenue(pair string, bar CryptoBar, bid, ask json.Number, account PaperAccountSnapshot) AlpacaVenue {
-	return AlpacaVenue{venueSnapshot{pair, "BTC/USD", bar.Close.String(), bid.String(), ask.String(), account.Currency, account.Cash}}
+type AlpacaFixture struct {
+	Pair     string
+	Bar      CryptoBar
+	Bid, Ask json.Number
+	Account  PaperAccountSnapshot
+}
+
+// NewAlpacaVenue reads once from an in-memory fixture transport. Discard
+// partial observations and do not propagate transport error text.
+func NewAlpacaVenue(read func() (AlpacaFixture, error)) (AlpacaVenue, error) {
+	if read == nil {
+		return AlpacaVenue{}, ErrVenueUnavailable
+	}
+	f, err := read()
+	if err != nil {
+		return AlpacaVenue{}, ErrVenueUnavailable
+	}
+	return AlpacaVenue{venueSnapshot{
+		product: f.Pair, expected: "BTC/USD", close: f.Bar.Close.String(),
+		bid: f.Bid.String(), ask: f.Ask.String(), currency: f.Account.Currency, cash: f.Account.Cash,
+	}}, nil
 }
 
 // CoinbaseFixture is a synthetic product ticker and available balance.
@@ -75,8 +95,19 @@ type CoinbaseFixture struct {
 
 type MockCoinbaseVenue struct{ venueSnapshot }
 
-func NewMockCoinbaseVenue(f CoinbaseFixture) MockCoinbaseVenue {
-	return MockCoinbaseVenue{venueSnapshot{f.ProductID, "BTC-USD", f.Close, f.BestBid, f.BestAsk, f.Currency, f.AvailableBalance}}
+// NewMockCoinbaseVenue reads once from an in-memory fixture transport.
+func NewMockCoinbaseVenue(read func() (CoinbaseFixture, error)) (MockCoinbaseVenue, error) {
+	if read == nil {
+		return MockCoinbaseVenue{}, ErrVenueUnavailable
+	}
+	f, err := read()
+	if err != nil {
+		return MockCoinbaseVenue{}, ErrVenueUnavailable
+	}
+	return MockCoinbaseVenue{venueSnapshot{
+		product: f.ProductID, expected: "BTC-USD", close: f.Close,
+		bid: f.BestBid, ask: f.BestAsk, currency: f.Currency, cash: f.AvailableBalance,
+	}}, nil
 }
 
 func (AlpacaVenue) Capabilities() VenueCapabilities {

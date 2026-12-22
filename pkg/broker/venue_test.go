@@ -23,22 +23,43 @@ func TestVenueCompliance(t *testing.T) {
 	for _, tc := range []struct {
 		name, product string
 		profile       VenueCapabilities
-		wrap          func(CoinbaseFixture) readVenue
+		wrap          func(CoinbaseFixture, error) (readVenue, error)
 	}{
 		{"alpaca", "BTC/USD", VenueCapabilities{
 			SupportsCryptoSpot: true, MakerTakerFeesBPS: VenueFees{Maker: money.Int(15), Taker: money.Int(25)},
 			MinOrderNotional: money.Int(10), LotStepSize: money.MustParse("0.000000001"), RateLimitRPM: 200,
-		}, func(f CoinbaseFixture) readVenue {
-			return NewAlpacaVenue(f.ProductID, CryptoBar{Close: json.Number(f.Close)}, json.Number(f.BestBid), json.Number(f.BestAsk), PaperAccountSnapshot{Currency: f.Currency, Cash: f.AvailableBalance})
+		}, func(f CoinbaseFixture, failure error) (readVenue, error) {
+			return NewAlpacaVenue(func() (AlpacaFixture, error) {
+				return AlpacaFixture{
+					Pair: f.ProductID, Bar: CryptoBar{Close: json.Number(f.Close)},
+					Bid: json.Number(f.BestBid), Ask: json.Number(f.BestAsk),
+					Account: PaperAccountSnapshot{Currency: f.Currency, Cash: f.AvailableBalance},
+				}, failure
+			})
 		}},
 		{"coinbase", "BTC-USD", VenueCapabilities{
 			SupportsCryptoSpot: true, MakerTakerFeesBPS: VenueFees{Maker: money.Int(20), Taker: money.Int(40)},
 			MinOrderNotional: money.Int(1), LotStepSize: money.MustParse("0.00000001"), RateLimitRPM: 100,
-		}, func(f CoinbaseFixture) readVenue { return NewMockCoinbaseVenue(f) }},
+		}, func(f CoinbaseFixture, failure error) (readVenue, error) {
+			return NewMockCoinbaseVenue(func() (CoinbaseFixture, error) { return f, failure })
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := CoinbaseFixture{ProductID: tc.product, Close: bid + "0", BestBid: bid, BestAsk: ask, Currency: "USD", AvailableBalance: cash}
-			v := tc.wrap(f)
+			failed, failure := tc.wrap(f, errors.New("synthetic transport failure"))
+			if failure != ErrVenueUnavailable {
+				t.Fatalf("transport error = %v", failure)
+			}
+			checkVenueErrors(t, failed, ErrVenueMissing)
+			wrap := func(f CoinbaseFixture) readVenue {
+				t.Helper()
+				v, err := tc.wrap(f, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return v
+			}
+			v := wrap(f)
 			// Include pointer receivers so an added write method cannot hide behind the interfaces.
 			if reflect.PointerTo(reflect.TypeOf(v)).NumMethod() != reflect.TypeFor[readVenue]().NumMethod() {
 				t.Fatal("unexpected exported adapter method")
@@ -87,21 +108,21 @@ func TestVenueCompliance(t *testing.T) {
 			} {
 				b := f
 				b.Close, b.BestAsk, b.AvailableBalance = bad.value, bad.value, bad.value
-				checkVenueErrors(t, tc.wrap(b), bad.want)
+				checkVenueErrors(t, wrap(b), bad.want)
 			}
 			b := f
 			b.ProductID, b.Currency = "ETH/USD", "EUR"
-			checkVenueErrors(t, tc.wrap(b), ErrVenueUnsupported)
+			checkVenueErrors(t, wrap(b), ErrVenueUnsupported)
 			b = f
 			b.BestBid, b.BestAsk = ask, bid
-			if quote, e := tc.wrap(b).ReadQuote(); !errors.Is(e, ErrVenueInvalid) || quote != (VenueQuote{}) {
+			if quote, e := wrap(b).ReadQuote(); !errors.Is(e, ErrVenueInvalid) || quote != (VenueQuote{}) {
 				t.Fatal(quote, e)
 			}
 			b.Close, b.AvailableBalance = "0", "0"
-			if _, e := tc.wrap(b).ReadMarketData(); !errors.Is(e, ErrVenueInvalid) {
+			if _, e := wrap(b).ReadMarketData(); !errors.Is(e, ErrVenueInvalid) {
 				t.Fatal(e)
 			}
-			if account, e := tc.wrap(b).ReadAccount(); e != nil || !account.Cash.IsZero() {
+			if account, e := wrap(b).ReadAccount(); e != nil || !account.Cash.IsZero() {
 				t.Fatal(account, e)
 			}
 		})
