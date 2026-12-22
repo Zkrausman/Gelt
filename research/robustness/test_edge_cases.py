@@ -38,6 +38,14 @@ class RobustnessEdges(unittest.TestCase):
             else:
                 self.assertEqual((cash, units, turnover), (0, F("9.975"), 1))
 
+    def test_sale_minimum_after_extreme_slippage(self):
+        # One basis point on 10000 units at price 1 changes proceeds by 1.
+        def sell(bp):
+            return run.b.trade(F(0), F(10000), F(1), F(0), F(bp, 10000))
+
+        self.assertEqual(sell(9991), (0, 10000, 0))  # Gross 9, retain all units.
+        self.assertEqual(sell(9990), (F("9.975"), 0, F(1, 1000)))  # Gross 10.
+
     def test_empty_and_short_return_spreads(self):
         with self.assertRaises(ValueError):
             run.spread([])

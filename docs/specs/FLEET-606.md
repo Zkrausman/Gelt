@@ -6,11 +6,14 @@ base: 8b71c7b9eda1073883590f5f48cf86066a8fcaf7
 
 # Research edge cases
 
-- `research/robustness/test_edge_cases.py` adds five tests. A one-day
+- `research/robustness/test_edge_cases.py` adds six tests. A one-day
   round trip checks exact proceeds at 0 and 9950 basis points of slippage
   using a temporary test cost grid. The scorer fixes fees at 25 basis
   points, so the tests check that fee on both legs and compare sizing
-  immediately below and at the minimum notional. Empty and short return
+  immediately below and at the minimum notional. Review of `915dd34`
+  identified missing sell-side coverage. At 9991 basis points of slippage
+  the sale retains all units. At 9990 it grosses 10 and nets 9.975.
+  Empty and short return
   samples exercise the spread function. Missing price history raises
   KeyError. Reordered inputs preserve exact cost results.
 - `research/rotation/test_edge_cases.py` adds three tests. Empty, single
@@ -30,5 +33,5 @@ base: 8b71c7b9eda1073883590f5f48cf86066a8fcaf7
 python3 -m unittest research/robustness/test_edge_cases.py research/rotation/test_edge_cases.py research/monitor/test_edge_cases.py
 ```
 
-All 12 tests passed with sockets disabled, exit 0. Repeating the command
-with `python3 -S` also passed all 12 tests without site packages.
+All 13 tests passed with sockets disabled, exit 0. Repeating the command
+with `python3 -S` also passed all 13 tests without site packages.
