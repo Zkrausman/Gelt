@@ -34,13 +34,13 @@ func main() {
 	flag.StringVar(&o.Mode, "mode", "replay", "replay or live-forward")
 	flag.StringVar(&o.Dir, "state", "", "private state directory")
 	flag.StringVar(&o.Manifests, "manifests", "cmd/gelt-shadow-fleet/manifests", "manifest directory")
-	flag.StringVar(&o.Tape, "tape", "", "daily JSON or CSV")
+	flag.StringVar(&o.Tape, "tape", "", "local tape (forward spine requires a JSON array of completed fixture frames)")
 	flag.StringVar(&o.SHA256, "sha256", "", "expected replay tape digest")
-	spine := flag.Bool("spine", false, "offline integrated replay of 1-20 paired daily JSON bars with two single-leg manifests")
+	spine := flag.Bool("spine", false, "offline integrated replay or incremental simulated forward ticks")
 	summary := flag.Bool("spine-summary", false, "with -spine, print the synthetic replay report instead of the Cobalt view")
 	flag.Parse()
 	logs := os.Stdout
-	if o.Mode == "replay" || *summary {
+	if o.Mode == "replay" || *spine || *summary {
 		logs = os.Stderr
 	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(logs, nil)))
@@ -52,7 +52,21 @@ func main() {
 		err = errors.New("-spine-summary requires -spine")
 	} else if *spine {
 		var result wiring.Result
-		result, err = wiring.Replay(ctx, o)
+		if o.Mode == "live-forward" {
+			explicit := false
+			flag.Visit(func(f *flag.Flag) {
+				if f.Name == "manifests" {
+					explicit = true
+				}
+			})
+			if !explicit || *summary || flag.NArg() != 0 {
+				err = errors.New("simulated forward spine requires explicit -manifests and does not accept replay summaries or positional arguments")
+			} else {
+				result, err = wiring.Forward(ctx, o)
+			}
+		} else {
+			result, err = wiring.Replay(ctx, o)
+		}
 		if err == nil && *summary {
 			_, err = os.Stdout.Write(result.Summary)
 		} else if err == nil {

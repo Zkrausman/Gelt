@@ -5,10 +5,16 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
+
+	"gelt/pkg/store"
 )
 
 func TestReplayCLI(t *testing.T) {
@@ -119,5 +125,141 @@ func TestSpineCLI(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(marker); err != nil || string(raw) != "untouched" { // #nosec G304 -- temporary sentinel
 		t.Fatalf("sentinel changed: %v %s", err, raw)
+	}
+}
+
+// Each invocation enters main in a fresh process. No registry, latches,
+// cached grant or in-memory cursor can survive the split run.
+func TestForwardSpineProcessRestart(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	inbox := t.TempDir()
+	const manifest = `{"version":1,"strategy_id":"alpha","fee_bps":25,"slippage_bps":5,"starting_cash":"10000","rules":[{"schema":"crypto-rules/v5","venue":"alpaca","symbol":"ETH/USD","timeframe":"1h","position":"LONG","cash":"zero","min_hold_hours":0,"cooldown_hours":0,"session_utc_start":0,"session_utc_end":0,"atr_period":0,"atr_trail_mult_bps":0,"signals":[{"kind":"donchian_channel","n":1,"m":1}]}]}`
+	if err = os.WriteFile(filepath.Join(inbox, "alpha.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var frames []json.RawMessage
+	start := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := range 24 {
+		at := start.Add(time.Duration(i+1) * time.Hour)
+		price := 100 + i
+		frames = append(frames, fmt.Appendf(nil, `{"as_of":"%s","bars":[{"Symbol":"ETH/USD","T":"%s","O":"%d","H":"%d","L":"%d","C":"%d","V":"1","Timeframe":"1Hour","Closed":true}]}`,
+			at.Format(time.RFC3339), at.Add(-time.Hour).Format(time.RFC3339), price, price, price, price))
+	}
+	run := func(state string, frames []json.RawMessage) *exec.Cmd {
+		t.Helper()
+		path := filepath.Join(dir, "input.json")
+		raw, e := json.Marshal(frames)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = os.WriteFile(path, raw, 0600); e != nil {
+			t.Fatal(e)
+		}
+		cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestReplayCLI$", "--", "-spine", "-mode", "live-forward", "-state", state, "-manifests", inbox, "-tape", path) // #nosec G204 -- this test binary with private synthetic fixtures
+		cmd.Env = []string{"GELT_FLEET_TEST_CHILD=1", "GORACE=atexit_sleep_ms=0", "GOMAXPROCS=2"}
+		return cmd
+	}
+	play := func(state string, frames []json.RawMessage) []byte {
+		t.Helper()
+		raw, e := run(state, frames).CombinedOutput()
+		var view struct {
+			Fleet     []struct{ At time.Time }
+			Lifecycle struct {
+				Locked bool `json:"tier3_locked"`
+			}
+		}
+		var last struct {
+			At time.Time `json:"as_of"`
+		}
+		if e != nil || json.Unmarshal(frames[len(frames)-1], &last) != nil || json.Unmarshal(raw, &view) != nil || !view.Lifecycle.Locked || len(view.Fleet) != 1 || !view.Fleet[0].At.Add(time.Hour).Equal(last.At) {
+			t.Fatalf("invalid CLI output %v %s", e, raw)
+		}
+		return raw
+	}
+	transcript := func(state string) []byte {
+		t.Helper()
+		dsn := url.URL{Scheme: "file", Path: filepath.Join(state, "forward", "fleet.db"), RawQuery: "mode=ro"}
+		db, e := store.OpenFleetStore(dsn.String())
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer func() {
+			if e := db.Close(); e != nil {
+				t.Error(e)
+			}
+		}()
+		var buf bytes.Buffer
+		if e = db.ExportJSONL(t.Context(), &buf); e != nil {
+			t.Fatal(e)
+		}
+		for _, file := range []string{"fleet.export.json", "snapshot.json", "routes.json"} {
+			data, e := os.ReadFile(filepath.Clean(filepath.Join(state, "forward", "current", file)))
+			if e != nil {
+				t.Fatal(e)
+			}
+			buf.Write(data)
+		}
+		return buf.Bytes()
+	}
+	whole, split := t.TempDir(), t.TempDir()
+	want := play(whole, frames)
+	all := transcript(whole)
+	if bytes.Count(all, []byte(`"table":"fills"`)) != 1 || bytes.Count(all, []byte(`"table":"lifecycle_receipts"`)) != len(frames) {
+		t.Fatal("unexpected fill or receipt count")
+	}
+	first := play(split, frames[:4])
+	before := transcript(split)
+	if bytes.Count(before, []byte(`"table":"fills"`)) != 1 {
+		t.Fatal("no fill before checkpoint")
+	}
+	if got := play(split, frames[3:4]); !bytes.Equal(first, got) || !bytes.Equal(before, transcript(split)) {
+		t.Fatal("same bar mutated transcript")
+	}
+	if got := play(split, frames[4:]); !bytes.Equal(want, got) || !bytes.Equal(all, transcript(split)) {
+		t.Fatal("fresh process diverged from uninterrupted run")
+	}
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		state := t.TempDir()
+		cmd := run(state, frames)
+		if err = cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		deadline := time.After(10 * time.Second)
+		for {
+			if _, e := os.Readlink(filepath.Join(state, "forward", "current")); e == nil {
+				break
+			}
+			select {
+			case e := <-done:
+				t.Fatalf("exited before drain: %v", e)
+			case <-deadline:
+				t.Fatal("no committed bar before signal")
+			case <-time.After(time.Millisecond):
+			}
+		}
+		if err = cmd.Process.Signal(sig); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case e := <-done:
+			if e != nil {
+				t.Fatal(e)
+			}
+		case <-deadline:
+			t.Fatal("drain blocked")
+		}
+		n := bytes.Count(transcript(state), []byte(`"table":"lifecycle_receipts"`))
+		if n < 1 || n >= len(frames) {
+			t.Fatalf("signal did not stop at a bar boundary: %d", n)
+		}
+		if got := play(state, frames); !bytes.Equal(want, got) || !bytes.Equal(all, transcript(state)) {
+			t.Fatal("signal restart divergence")
+		}
 	}
 }
