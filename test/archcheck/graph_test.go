@@ -1,0 +1,328 @@
+// Package archcheck checks repository source without running product programs.
+package archcheck
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+type sources map[string][]byte
+type set map[string]bool
+
+var roots = set{
+	"gelt/cmd/gelt-attended": true, "gelt/cmd/gelt-books-fixture": true,
+	"gelt/cmd/gelt-execsim": true, "gelt/cmd/gelt-lifecycle": true,
+	"gelt/cmd/gelt-qualify": true, "gelt/cmd/gelt-shadow-fleet": true,
+	"gelt/cmd/gelt-btc-paper": true, "gelt/cmd/gelt-openai-costs": true,
+}
+
+func git(t *testing.T, args ...string) []byte {
+	t.Helper()
+	cmd := exec.Command("git", args...) // #nosec G204 -- fixed subcommands and validated object IDs.
+	cmd.Dir = "../.."
+	b, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("git %s: %v", args[0], err)
+	}
+	return b
+}
+
+func baseRevision(t *testing.T) string {
+	left, right := "origin/master", "HEAD"
+	// checkout@v5 checks out a synthetic merge on PRs. Do not compare
+	// HEAD to itself on a push to master.
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		switch os.Getenv("GITHUB_EVENT_NAME") {
+		case "pull_request":
+			left, right = "HEAD^1", "HEAD^2"
+		case "push":
+			var event struct{ Before string }
+			data, err := os.ReadFile(os.Getenv("GITHUB_EVENT_PATH")) // #nosec G304 G703 -- Read-only GitHub-provided event payload path on Actions.
+			if err != nil || json.Unmarshal(data, &event) != nil || !regexp.MustCompile("^[0-9a-f]{40}$").MatchString(event.Before) {
+				t.Fatal("missing push base")
+			}
+			left = event.Before
+		}
+	}
+	return strings.TrimSpace(string(git(t, "merge-base", left, right)))
+}
+
+func accepted(p string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if part == "testdata" || part == "vendor" || strings.HasPrefix(part, ".") || strings.HasPrefix(part, "_") {
+			return false
+		}
+	}
+	return strings.HasSuffix(p, ".go")
+}
+
+func readSources(t *testing.T, archive []byte) sources {
+	src := sources{}
+	if archive != nil {
+		ar := tar.NewReader(bytes.NewReader(archive))
+		for {
+			h, err := ar.Next()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !accepted(h.Name) {
+				continue
+			}
+			raw, err := io.ReadAll(ar)
+			if err != nil {
+				t.Fatal(err)
+			}
+			src[h.Name] = raw
+		}
+		return src
+	}
+	root := os.DirFS("../..")
+	for _, tree := range []string{"cmd", "internal", "pkg"} {
+		err := fs.WalkDir(root, tree, func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() || !accepted(p) {
+				return err
+			}
+			b, err := fs.ReadFile(root, p)
+			src[p] = b
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return src
+}
+
+type graph struct {
+	edges map[string]set
+	main  set
+}
+type tree struct {
+	files map[string]*ast.File
+	src   sources
+	pos   *token.FileSet
+	graph
+}
+
+func parseTree(t *testing.T, src sources, mode parser.Mode) *tree {
+	g := &tree{map[string]*ast.File{}, src, token.NewFileSet(), graph{map[string]set{}, set{}}}
+	ctx := build.Default
+	ctx.BuildTags = []string{"gelt_btc_paper", "gelt_openai_costs"}
+	ctx.OpenFile = func(name string) (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(src[filepath.ToSlash(name)])), nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(src)) {
+		dir := path.Dir(name)
+		active, err := ctx.MatchFile(dir, path.Base(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := "gelt/" + dir
+		if active && g.edges[p] == nil {
+			g.edges[p] = set{}
+		}
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(g.pos, name, src[name], mode|parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.files[name] = f
+		if !active {
+			continue
+		}
+		if f.Name.Name == "main" {
+			g.main[p] = true
+		}
+		for _, imp := range f.Imports {
+			dep, _ := strconv.Unquote(imp.Path.Value)
+			if strings.HasPrefix(dep, "gelt/") {
+				g.edges[p][dep] = true
+			}
+		}
+	}
+	return g
+}
+
+func (g graph) islands() (set, int, error) {
+	if !maps.Equal(g.main, roots) {
+		return nil, 0, fmt.Errorf("unexpected or missing command roots: %v", slices.Sorted(maps.Keys(g.main)))
+	}
+	reached := set{}
+	var visit func(string)
+	visit = func(p string) {
+		if reached[p] {
+			return
+		}
+		reached[p] = true
+		for dep := range g.edges[p] {
+			visit(dep)
+		}
+	}
+	for r := range roots {
+		visit(r)
+	}
+	islands := set{}
+	total := 0
+	for p := range g.edges {
+		if strings.HasPrefix(p, "gelt/cmd/") {
+			continue
+		}
+		total++
+		if !reached[p] {
+			islands[p] = true
+		}
+	}
+	return islands, total, nil
+}
+
+func newIslands(base, head set) []string {
+	var diff []string
+	for p := range head {
+		if !base[p] {
+			diff = append(diff, p)
+		}
+	}
+	slices.Sort(diff)
+	return diff
+}
+
+var ticket = regexp.MustCompile(`^FLEET-[1-9][0-9]*$`)
+
+func checkManifest(data string, islands set, now time.Time) error {
+	seen := set{}
+	for i, line := range strings.Split(data, "\n") {
+		line, _, _ = strings.Cut(line, "#")
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) != 3 || !islands[fields[0]] || seen[fields[0]] || !ticket.MatchString(fields[1]) || len(seen) >= 3 {
+			return fmt.Errorf("invalid, stale, duplicate or over-cap wiring debt row %d", i+1)
+		}
+		until, err := time.Parse(time.DateOnly, fields[2])
+		if err != nil || !now.Before(until) {
+			return fmt.Errorf("invalid or expired wiring debt row %d", i+1)
+		}
+		seen[fields[0]] = true
+	}
+	return nil
+}
+
+func analyze(g *tree) []finding {
+	s := scan{tree: g, Info: resolve(g)}
+	return s.check()
+}
+
+func TestArchitecture(t *testing.T) {
+	base := baseRevision(t)
+	// Overlap local parsing and Git object reads. Join before comparing.
+	var archive bytes.Buffer
+	cmd := exec.Command("git", "archive", "--format=tar", base, "--", "cmd/*.go", "internal/*.go", "pkg/*.go") // #nosec G204 -- base is git merge-base output.
+	cmd.Dir = "../.."
+	cmd.Stdout = &archive
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	})
+	head := readSources(t, nil)
+	now := parseTree(t, head, 0)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	old := readSources(t, archive.Bytes())
+	prior := now
+	if !maps.EqualFunc(old, head, bytes.Equal) {
+		prior = parseTree(t, old, parser.ImportsOnly)
+	}
+	oldDebt, oldTotal, err := prior.islands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	debt, total, err := now.islands()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diff := newIslands(oldDebt, debt)
+	t.Logf("G base=%s reached=%d/%d pre-existing=%v current=%d/%d islands=%d new=%v", base, oldTotal-len(oldDebt), oldTotal, slices.Sorted(maps.Keys(oldDebt)), total-len(debt), total, len(debt), diff)
+	for _, p := range diff {
+		testOnly := true
+		for name := range now.files {
+			if "gelt/"+path.Dir(name) == p {
+				testOnly = false
+				break
+			}
+		}
+		t.Logf("G %s test-only=%t", p, testOnly)
+	}
+	if len(diff) > 0 {
+		t.Errorf("G new island(s): %v", diff)
+	}
+	manifest, err := os.ReadFile("../../testdata/wiring_debt.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkManifest(string(manifest), debt, time.Now().UTC()); err != nil {
+		t.Error(err)
+	}
+	current := analyze(now)
+	baseline := current
+	if !sameProduction(head, old) {
+		baseline = analyze(parseTree(t, old, 0))
+	}
+	counts := map[string]int{}
+	budget := map[string]int{}
+	for _, f := range baseline {
+		budget[f.key()]++
+	}
+	for _, f := range current {
+		counts[f.rule]++
+		budget[f.key()]--
+		if budget[f.key()] < 0 {
+			t.Errorf("NEW %s %s:%d %s %s", f.rule, f.file, f.line, f.scope, f.detail)
+		} else {
+			t.Logf("debt %s %s:%d %s %s", f.rule, f.file, f.line, f.scope, f.detail)
+		}
+	}
+	for _, r := range []string{"M1", "M2", "W", "17", "L"} {
+		t.Logf("%s findings=%d", r, counts[r])
+	}
+}
+
+func sameProduction(a, b sources) bool {
+	for _, pair := range [][2]sources{{a, b}, {b, a}} {
+		for p, raw := range pair[0] {
+			if !strings.HasSuffix(p, "_test.go") && !bytes.Equal(raw, pair[1][p]) {
+				return false
+			}
+		}
+	}
+	return true
+}
