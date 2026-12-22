@@ -1,6 +1,10 @@
 package risk
 
-import "sync"
+import (
+	"sync"
+
+	"gelt/internal/money"
+)
 
 // EquityCurveMonitor tracks the account's High-Water Mark (HWM) and current balance
 // to enforce a Global Drawdown Circuit Breaker.
@@ -32,21 +36,27 @@ func (e *EquityCurveMonitor) CheckDrawdown(currentEquity float64, maxDrawdownPer
 		return
 	}
 
-	// Update High-Water Mark
-	if currentEquity > e.hwm {
+	limit := money.Ratio(maxDrawdownPercent).Quo(money.Int(100))
+	newPeak, exceeded := checkDrawdown(e.hwm, currentEquity, limit)
+	if newPeak {
 		e.hwm = currentEquity
 	}
-
-	// Calculate current drawdown percentage
-	drawdownPercent := 0.0
-	if e.hwm > 0 {
-		drawdownPercent = ((e.hwm - currentEquity) / e.hwm) * 100.0
-	}
-
-	// Trigger halt state if drawdown exceeds threshold
-	if drawdownPercent > maxDrawdownPercent {
+	if exceeded {
 		e.haltState = true
 	}
+}
+
+// checkDrawdown takes finite equity observations and a signed loss fraction.
+// Scale both equities to cents without rounding away fractional cents.
+func checkDrawdown(peak, current float64, limit money.Decimal) (newPeak, exceeded bool) {
+	peakCents := money.Ratio(peak).Mul(money.Int(100))
+	currentCents := money.Ratio(current).Mul(money.Int(100))
+	newPeak = currentCents.Cmp(peakCents) > 0
+	if newPeak || peakCents.Sign() <= 0 {
+		// Zero drawdown still exceeds a negative global limit.
+		return newPeak, limit.Sign() < 0
+	}
+	return false, peakCents.Sub(currentCents).Cmp(peakCents.Mul(limit)) > 0
 }
 
 // IsHalted returns the current global HaltState.
