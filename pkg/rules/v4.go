@@ -60,8 +60,8 @@ func CompileV4(raw []byte) (V4, error) {
 	}
 	// Compare JSON objects after sorting keys. Reject null, unknown and missing fields.
 	canonical, _ := json.Marshal(p)
-	if !bytes.Equal(sortedJSON(raw), sortedJSON(canonical)) || p.Schema != "crypto-rules/v4" || p.Venue != "alpaca" || p.Frame != "1d" || p.Position != "LONG" ||
-		(p.Symbol != "BTC/USD" && p.Symbol != "ETH/USD") || (p.Cash != "zero" && p.Cash != "dated") || len(p.Signals) < 1 || len(p.Signals) > 32 ||
+	if !bytes.Equal(sortedJSON(raw), sortedJSON(canonical)) || p.Schema != "crypto-rules/v4" || p.Venue != "alpaca" || (p.Frame != "1d" && p.Frame != "1Day") || p.Position != "LONG" ||
+		!ShadowSymbol(p.Symbol) || (p.Cash != "zero" && p.Cash != "dated") || len(p.Signals) < 1 || len(p.Signals) > 32 ||
 		p.Stop < 0 || p.Stop >= 10000 || (p.Stop > 0 && (len(p.Signals) != 1 || p.Signals[0].Kind != "rsi14")) {
 		return V4{}, bad
 	}
@@ -309,4 +309,27 @@ func (r V4) Replay(b []DayV4, start, slipBP int, rates []CarryV4) ([]StepV4, err
 		steps = append(steps, step)
 	}
 	return steps, nil
+}
+
+// ShadowSymbol is the closed offline v4/v5 spot universe.
+func ShadowSymbol(symbol string) bool {
+	switch symbol {
+	case "BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LTC/USD", "LINK/USD":
+		return true
+	}
+	return false
+}
+
+// ShadowSignal adapts binary long/cash votes to all-in shadow books.
+// Carry, intrabar stops and fractional target weights require a different ledger.
+func (r V4) ShadowSignal() (func(DayV4) bool, error) {
+	if r.cash != "zero" || r.stop != 0 || len(r.signals) != 1 {
+		return nil, errors.New("shadow requires one binary v4 vote without carry or intrabar stop")
+	}
+	var s latch
+	var bars []DayV4
+	return func(closed DayV4) bool {
+		bars = append(bars[max(0, len(bars)-365):], closed)
+		return s.update(bars, r.signals[0]) && s.long
+	}, nil
 }

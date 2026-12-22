@@ -1,4 +1,4 @@
-// Package shadowfleet simulates isolated daily spot strategies on shared bars.
+// Package shadowfleet simulates isolated spot strategies on shared bars.
 package shadowfleet
 
 import (
@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"gelt/pkg/rules"
 	"gelt/pkg/strategies"
 )
 
@@ -39,14 +40,32 @@ func number(s string) *big.Rat {
 }
 
 type signal struct {
+	v4      func(rules.DayV4) bool
+	v5      func(rules.DayV4, time.Time, *big.Rat) bool
 	ma      *strategies.DailyState
 	daily   *strategies.DailyStateV3
 	history []Bar
 }
 
-func compile(raw json.RawMessage) (string, signal, error) {
+func compile(raw json.RawMessage, mode string) (string, signal, error) {
 	var r struct{ Symbol, Sizing, Schema string }
 	if json.Unmarshal(raw, &r) == nil {
+		if mode == "replay" && r.Schema == "crypto-rules/v5" {
+			rule, err := rules.CompileV5(raw)
+			if err != nil {
+				return "", signal{}, err
+			}
+			next, err := rule.ShadowSignal()
+			return r.Symbol, signal{v5: next}, err
+		}
+		if mode == "replay" && r.Schema == "crypto-rules/v4" {
+			rule, err := rules.CompileV4(raw)
+			if err != nil {
+				return "", signal{}, err
+			}
+			next, err := rule.ShadowSignal()
+			return r.Symbol, signal{v4: next}, err
+		}
 		if r.Schema == "crypto-rules/v2" {
 			rule, err := strategies.CompileDaily(raw)
 			if err == nil {
@@ -62,24 +81,34 @@ func compile(raw json.RawMessage) (string, signal, error) {
 	return "", signal{}, errors.New("unsupported daily rule")
 }
 
-// Retain D-62 through D-1. Only D-2 and earlier can affect D's open.
+// Daily decisions lag two bars. The hourly open uses only the prior closed hour.
 func (s *signal) observe(b Bar) (bool, string, error) {
 	h := s.history
 	s.history = append(h[max(0, len(h)-61):], b)
 	regime := "warming"
-	if len(h) < 2 {
+	lag := 2
+	if s.v5 != nil {
+		lag = 1
+	}
+	if len(h) < lag {
 		return false, regime, nil
 	}
-	prior := h[len(h)-2]
+	prior := h[len(h)-lag]
 	closePrice := number(prior.C)
-	if len(h) == 62 {
-		ratio := new(big.Rat).Quo(closePrice, number(h[0].C))
+	if len(h) >= 60+lag {
+		ratio := new(big.Rat).Quo(closePrice, number(h[len(h)-lag-60].C))
 		regime = "chop"
 		if ratio.Cmp(big.NewRat(115, 100)) > 0 {
 			regime = "bull"
 		} else if ratio.Cmp(big.NewRat(85, 100)) < 0 {
 			regime = "bear"
 		}
+	}
+	if s.v5 != nil {
+		return s.v5(candle(prior), b.T, number(b.O)), regime, nil
+	}
+	if s.v4 != nil {
+		return s.v4(candle(prior)), regime, nil
 	}
 	end := prior.T.Add(day)
 	known := end.Add(time.Minute)
@@ -117,8 +146,11 @@ func parse(raw []byte, mode string) (*book, error) {
 	}
 	b := &book{State: State{ID: m.ID, Mode: mode, Config: fmt.Sprintf("%x", sha256.Sum256(raw)), Initial: cash, Peak: cash, Equity: cash, Drawdown: new(big.Rat)}, fee: *m.Fee, slip: *m.Slip}
 	for _, r := range m.Rules {
-		symbol, s, err := compile(r)
-		if err != nil || len(b.Legs) > 0 && symbol == b.Legs[0].Symbol {
+		symbol, s, err := compile(r, mode)
+		if err != nil {
+			return nil, err
+		}
+		if len(b.Legs) > 0 && (symbol == b.Legs[0].Symbol || (s.v5 != nil) != (b.signals[0].v5 != nil)) {
 			return nil, invalid
 		}
 		amount := new(big.Rat).Quo(cash, big.NewRat(int64(len(m.Rules)), 1))

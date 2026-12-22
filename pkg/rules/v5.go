@@ -51,8 +51,8 @@ func CompileV5(raw []byte) (V5, error) {
 		return V5{}, bad
 	}
 	canonical, _ := json.Marshal(p)
-	if !bytes.Equal(sortedJSON(raw), sortedJSON(canonical)) || p.Schema != "crypto-rules/v5" || p.Venue != "alpaca" || p.Frame != "1h" || p.Position != "LONG" ||
-		(p.Symbol != "BTC/USD" && p.Symbol != "ETH/USD") || (p.Cash != "zero" && p.Cash != "dated") || p.Hold < 0 || p.Cooldown < 0 ||
+	if !bytes.Equal(sortedJSON(raw), sortedJSON(canonical)) || p.Schema != "crypto-rules/v5" || p.Venue != "alpaca" || (p.Frame != "1h" && p.Frame != "1Hour") || p.Position != "LONG" ||
+		!ShadowSymbol(p.Symbol) || (p.Cash != "zero" && p.Cash != "dated") || p.Hold < 0 || p.Cooldown < 0 ||
 		p.Start < 0 || p.Start > 23 || p.End < 0 || p.End > 23 || len(p.Signals) < 1 || len(p.Signals) > 8 ||
 		(p.ATR != 0 && (p.ATR < 7 || p.ATR > 72)) || (p.Trail != 0 && (p.ATR == 0 || p.Trail < 5000 || p.Trail > 100000)) {
 		return V5{}, bad
@@ -242,4 +242,37 @@ func (r V5) Replay(b []HourV5, start, slip int, rates []CarryV5, now time.Time) 
 		steps = append(steps, step)
 	}
 	return steps, nil
+}
+
+// ShadowSignal consumes one completed prior candle per open. It shares the
+// vote, ATR and trading latches with Replay, warming until all votes are ready.
+// The shadow ledger prices and charges the resulting trade from its manifest.
+func (r V5) ShadowSignal() (func(DayV4, time.Time, *big.Rat) bool, error) {
+	p := r.p
+	if p.Cash != "zero" {
+		return nil, errors.New("shadow has no dated carry tape")
+	}
+	states := make([]latch, len(p.Signals))
+	var history []DayV4
+	var index int
+	var book hourlyBook
+	var atr *big.Rat
+	return func(prior DayV4, at time.Time, open *big.Rat) bool {
+		index++
+		history = append(history[max(0, len(history)-365):], prior)
+		ready, count := len(history) >= p.ATR, 0
+		for j, v := range p.Signals {
+			if !hourlyVote(&states[j], history, v, atr, p.ATR) {
+				ready = false
+			}
+			if states[j].long {
+				count++
+			}
+		}
+		atr = updateATR(history, p.ATR, atr)
+		if !ready {
+			return false
+		}
+		return book.trade(p, index, HourV5{TS: at, Open: open}, prior, atr, count*2 > len(states), 0).Long
+	}, nil
 }

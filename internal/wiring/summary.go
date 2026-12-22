@@ -83,6 +83,7 @@ func (r *replay) summarize(ctx context.Context, log telemetry.TelemetryLogger) (
 	var snapshot metrics.Snapshot
 	var cash money.Decimal
 	var assets []drift.DriftAsset
+	index := map[string]int{}
 	for i, step := range r.final {
 		b := step.Book
 		row, err := r.history[b.StrategyID].reconcile(step, i+1)
@@ -91,8 +92,13 @@ func (r *replay) summarize(ctx context.Context, log telemetry.TelemetryLogger) (
 		}
 		s.Books = append(s.Books, row)
 		cash = cash.Add(b.Cash)
-		assets = append(assets, drift.DriftAsset{Symbol: step.Bar.Symbol, Quantity: b.Qty,
-			Price: step.Bar.Close, TargetWeight: money.MustParse("0.45"), BenefitRate: money.MustParse("0.01")})
+		k, ok := index[step.Bar.Symbol]
+		if !ok {
+			k = len(assets)
+			index[step.Bar.Symbol] = k
+			assets = append(assets, drift.DriftAsset{Symbol: step.Bar.Symbol, Price: step.Bar.Close, BenefitRate: money.MustParse("0.01")})
+		}
+		assets[k].Quantity = assets[k].Quantity.Add(b.Qty)
 		// The gauge describes current loss from peak, not the worst historical drawdown.
 		loss := b.PeakEquity.Sub(b.Equity).Mul(money.Int(10000)).Quo(b.PeakEquity)
 		snapshot.Books = append(snapshot.Books, metrics.Book{Slot: row.Slot,
@@ -104,6 +110,9 @@ func (r *replay) summarize(ctx context.Context, log telemetry.TelemetryLogger) (
 	}
 	// A separate hypothetical allocation of synthetic holdings only. Never
 	// add the governor's protected owner lot or feed decisions back as fills.
+	for i := range assets {
+		assets[i].TargetWeight = money.MustParse("0.9").Quo(money.Int(int64(len(assets))))
+	}
 	plan, err := drift.PlanDrift(cash, assets, drift.DriftPolicy{Band: money.MustParse("0.01"),
 		MinNotional: money.Int(10), FeeRate: money.MustParse("0.0025"), SlippageRate: money.MustParse("0.0005")})
 	if err != nil {

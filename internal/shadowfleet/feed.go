@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gelt/pkg/rules"
 )
 
 const day = 24 * time.Hour
@@ -28,9 +30,9 @@ type Bar struct {
 	O, H, L, C, V string
 }
 
-func (b Bar) valid() bool {
+func (b Bar) validFor(interval time.Duration) bool {
 	o, h, l, c, v := number(b.O), number(b.H), number(b.L), number(b.C), number(b.V)
-	return (b.Symbol == "BTC/USD" || b.Symbol == "ETH/USD") && !b.T.IsZero() && b.T.Location() == time.UTC && b.T.Equal(b.T.Truncate(day)) &&
+	return rules.ShadowSymbol(b.Symbol) && !b.T.IsZero() && b.T.Location() == time.UTC && b.T.Equal(b.T.Truncate(interval)) &&
 		o != nil && h != nil && l != nil && c != nil && v != nil && l.Sign() > 0 && l.Cmp(o) <= 0 && l.Cmp(c) <= 0 && h.Cmp(o) >= 0 && h.Cmp(c) >= 0
 }
 
@@ -49,6 +51,10 @@ func (t tape) read(_ context.Context, symbol string, _, _ time.Time) (series, er
 }
 
 func replay(path, pin string) (tape, error) {
+	return replayAt(path, pin, day)
+}
+
+func replayAt(path, pin string, interval time.Duration) (tape, error) {
 	var t tape
 	raw, err := os.ReadFile(path) // #nosec G304 -- operator-supplied offline tape
 	if err != nil {
@@ -71,12 +77,17 @@ func replay(path, pin string) (tape, error) {
 			}
 			bars = append(bars, Bar{r[0], stamp, r[2], r[3], r[4], r[5], r[6]})
 		}
-	} else if json.Unmarshal(raw, &bars) != nil || len(bars) == 0 {
-		return t, errors.New("invalid JSON tape")
+	} else {
+		var declared time.Duration
+		bars, declared, err = DecodeBars(raw)
+		if err != nil || declared != 0 && declared != interval {
+			return t, errors.New("invalid JSON tape")
+		}
 	}
+	now := time.Now()
 	t.data = map[string]series{}
 	for _, b := range bars {
-		if !b.valid() {
+		if !b.validFor(interval) || b.T.Add(interval).After(now) {
 			return t, errors.New("invalid OHLCV")
 		}
 		if t.data[b.Symbol] == nil {
@@ -196,7 +207,7 @@ func decode(raw []byte, symbol string, start, end time.Time) (series, error) {
 	out := series{}
 	for _, r := range page.Bars[symbol] {
 		b := Bar{symbol, r.T, r.O.String(), r.H.String(), r.L.String(), r.C.String(), r.V.String()}
-		if !b.valid() || b.T.Before(start) || b.T.After(end) {
+		if (b.Symbol != "BTC/USD" && b.Symbol != "ETH/USD") || !b.validFor(day) || b.T.Before(start) || b.T.After(end) {
 			return nil, errors.New("invalid provider bar")
 		}
 		if _, ok := out[b.T]; ok {
