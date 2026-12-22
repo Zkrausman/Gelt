@@ -2,8 +2,10 @@ package archcheck
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"strconv"
+	"strings"
 )
 
 func mutating(e ast.Expr) bool {
@@ -201,7 +203,17 @@ func (s *scan) proven(f *ast.FuncDecl, body *ast.BlockStmt, req, ctx string, sen
 	if conditional && !guard || key == "" || !deadline || !cancel || !waited {
 		return false
 	}
-	var before, mutated bool
+	var before, initialized, mutated bool
+	record := func(index int, values []ast.Expr) {
+		initialized = false
+		if index >= len(values) {
+			return
+		}
+		value := s.Types[values[index]].Value
+		if value != nil && value.Kind() == constant.String {
+			initialized = strings.TrimSpace(constant.StringVal(value)) != ""
+		}
+	}
 	ast.Inspect(f.Body, func(n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.Ident:
@@ -212,8 +224,19 @@ func (s *scan) proven(f *ast.FuncDecl, body *ast.BlockStmt, req, ctx string, sen
 					mutated = true
 				}
 			}
+		case *ast.ValueSpec:
+			if x.Pos() < body.Pos() {
+				for i, v := range x.Names {
+					if v.Name == key {
+						record(i, x.Values)
+					}
+				}
+			}
 		case *ast.AssignStmt:
-			for _, lhs := range x.Lhs {
+			for i, lhs := range x.Lhs {
+				if id(lhs) == key && x.Pos() < body.Pos() {
+					record(i, x.Rhs)
+				}
 				if idx, ok := lhs.(*ast.IndexExpr); ok {
 					lhs = idx.X
 				}
@@ -222,11 +245,15 @@ func (s *scan) proven(f *ast.FuncDecl, body *ast.BlockStmt, req, ctx string, sen
 				}
 			}
 		case *ast.CallExpr:
-			if id(x.Fun) == "Read" && x.Pos() >= body.Pos() && len(x.Args) > 0 && s.text(x.Args[0]) == key+"[:]" {
-				mutated = true
+			if id(x.Fun) == "Read" && len(x.Args) > 0 && s.text(x.Args[0]) == key+"[:]" {
+				if x.Pos() >= body.Pos() {
+					mutated = true
+				} else if s.sym(x.Fun) == "crypto/rand.Read" {
+					initialized = true
+				}
 			}
 		}
 		return true
 	})
-	return before && !mutated
+	return before && initialized && !mutated
 }

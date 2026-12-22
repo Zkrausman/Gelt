@@ -61,7 +61,7 @@ source matched the candidate. The scan returned these baseline counts.
 | --- | ---: | --- |
 | M1 | 13 | Float declarations, arithmetic and conversions in exact scopes |
 | M2 | 63 | Includes Decision.Close in Metrics.match at metrics_linux.go lines 41 and 47 |
-| W | 26 | Includes nine tracked #328 sites and conservative boundary candidates |
+| W | 29 | Includes nine tracked #328 sites and conservative boundary candidates |
 | 17 | 1 | Multi-turn POST loop in pkg/agent/antigravity.go line 57 |
 | L | 1 | Existing order route in cmd/gelt-btc-paper/market_linux.go line 21 |
 | G | 18 | 29 of 47 packages reachable at the base |
@@ -77,9 +77,18 @@ aistage1, bench, metrics, observer and proptest. Under `gelt/pkg/` they
 are agent, ai, options/replay, orchestrator, portfolio, reportdir,
 sentiment, server/auth, strategies/offlinefixture, telemetry and thesis.
 
-The focused fixture tests passed in 0.018 s and focused lint reported zero
-issues. The full focused command exited 1 in 0.475 s of package time.
+Seven negative fixtures reproduced the review findings before correction.
+They cover a float-derived exact return, nested external snapshots, an
+ignored error inside a fallthrough branch, empty and uninitialized retry
+keys, and both forbidden Robinhood execution calls in the broker package.
+The corrected checks also accept a recursive safe DTO and the existing
+Webhook.send retry pattern. Recursive field inspection adds three
+handleShadow candidates at server.go lines 207, 215 and 218 for embedded
+PlanPerformance values. The total_pnl_usd exception remains narrow.
+
+The focused fixture tests passed in 0.050 s and focused lint reported zero
+issues. The full focused command exited 1 in 0.792 s of package time.
 G reached 29 of 48 packages and rejected the sole new island,
 `gelt/internal/archcheck`, which is test-only. The canonical manifest
-remains unchanged. A separate compiled test run measured 0.59 s wall
-time and 89,788 KiB peak RSS with GNU time. The 400 ms target was missed.
+remains unchanged. A separate compiled test run measured 0.55 s wall
+time and 90,664 KiB peak RSS with GNU time. The 400 ms target was missed.

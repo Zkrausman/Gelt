@@ -265,6 +265,12 @@ func (s *scan) target(lhs ast.Expr, rhs ast.Expr) {
 }
 func (s *scan) m2(n ast.Node, risk bool) {
 	switch x := n.(type) {
+	case *ast.ReturnStmt:
+		for _, v := range x.Results {
+			if named(s.TypeOf(v)) == "gelt/internal/money.Decimal" && s.fromFloat(v) {
+				s.hit("M2", v, "float-derived exact return")
+			}
+		}
 	case *ast.AssignStmt:
 		for i, v := range x.Rhs {
 			if i < len(x.Lhs) {
@@ -340,21 +346,36 @@ func moneyScale(name string) int {
 	return 0
 }
 func unsafeWire(typ types.Type) bool {
+	return exposesExact(typ, map[types.Type]bool{})
+}
+func exposesExact(typ types.Type, seen map[types.Type]bool) bool {
+	if typ == nil || seen[typ] {
+		return false
+	}
+	seen[typ] = true
 	switch named(typ) {
 	case "gelt/internal/money.Decimal", "math/big.Rat":
 		return true
 	case "gelt/internal/money.WireDecimal":
 		return false
 	}
-	switch x := typ.(type) {
+	switch x := typ.Underlying().(type) {
 	case *types.Array:
-		return unsafeWire(x.Elem())
+		return exposesExact(x.Elem(), seen)
 	case *types.Slice:
-		return unsafeWire(x.Elem())
+		return exposesExact(x.Elem(), seen)
 	case *types.Map:
-		return unsafeWire(x.Elem())
+		return exposesExact(x.Elem(), seen)
 	case *types.Pointer:
-		return unsafeWire(x.Elem())
+		return exposesExact(x.Elem(), seen)
+	case *types.Struct:
+		for i := range x.NumFields() {
+			field := x.Field(i)
+			tag, _, _ := strings.Cut(reflect.StructTag(x.Tag(i)).Get("json"), ",")
+			if tag != "-" && (field.Exported() || field.Embedded()) && exposesExact(field.Type(), seen) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -534,7 +555,15 @@ func (s *scan) checked(err ast.Expr, after token.Pos) bool {
 			}
 		case *ast.IfStmt:
 			if cmp, ok := x.Cond.(*ast.BinaryExpr); ok && (cmp.Op == token.NEQ || cmp.Op == token.EQL) && len(x.Body.List) > 0 {
-				checked = same(cmp.X) && id(cmp.Y) == "nil" || same(cmp.Y) && id(cmp.X) == "nil"
+				if same(cmp.X) && id(cmp.Y) == "nil" || same(cmp.Y) && id(cmp.X) == "nil" {
+					failure := x.Body
+					if cmp.Op == token.EQL {
+						failure, _ = x.Else.(*ast.BlockStmt)
+					}
+					if failure != nil && len(failure.List) > 0 {
+						_, checked = failure.List[len(failure.List)-1].(*ast.ReturnStmt)
+					}
+				}
 			}
 		case *ast.ReturnStmt:
 			for _, v := range x.Results {
@@ -592,7 +621,9 @@ func (s *scan) lock(n ast.Node) {
 		}
 	case *ast.CallExpr:
 		switch id(x.Fun) {
-		case "Submit", "Cancel", "NewPaperOrderAdapter", "ExecuteMCPOrder", "ExecuteSandboxOrder", "NewExecutionClient", "NewOrderClient", "PlaceOrder", "SubmitOrder", "CancelOrder":
+		case "ExecuteMCPOrder", "ExecuteSandboxOrder":
+			s.hit("L", x, "execution call")
+		case "Submit", "Cancel", "NewPaperOrderAdapter", "NewExecutionClient", "NewOrderClient", "PlaceOrder", "SubmitOrder", "CancelOrder":
 			if path.Dir(s.name) != "pkg/broker" {
 				s.hit("L", x, "execution call")
 			}

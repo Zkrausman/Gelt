@@ -10,6 +10,7 @@ import (
 func fixture(t *testing.T, name, body string) []finding {
 	t.Helper()
 	src := sources{
+		"pkg/extra/snapshot.go": []byte(`package extra;import "gelt/internal/money";type Snapshot struct{Next *Snapshot; Cash money.Decimal};type Node struct{Next *Node; Amount money.WireDecimal}`),
 		"internal/money/decimal.go": []byte(`package money
  type Decimal struct{}; type WireDecimal struct{}
  func Ratio(v float64) Decimal {return Decimal{}}
@@ -35,7 +36,17 @@ func TestRules(t *testing.T) {
 	const m = `import m "gelt/internal/money";`
 	const h = `import h "net/http";`
 	const general = "pkg/extra/f.go"
+	const retry = h + `import("context";"time"); func f(){ctx,cancel:=context.WithTimeout(context.Background(),time.Second);defer cancel(); KEY;for i:=0;i<3;i++{r,_:=h.NewRequestWithContext(ctx,"POST","",nil);r.Header.Set("Idempotency-Key",key);resp,_:=h.DefaultClient.Do(r);header:=resp.Header.Get("Retry-After");delay:=backoff(i,header);select{case <-ctx.Done(): return;case <-time.After(delay):}}}`
 	cases := []struct{ rule, name, body string }{
+		{"M2", "pkg/risk/governor.go", m + `func floor() m.Decimal{return m.Ratio(0.1)};var cap m.Decimal=floor()`},
+		{"W", ui, `import("gelt/pkg/extra";"encoding/json");func f(s extra.Snapshot){_,_=json.Marshal(s)}`},
+		{"", ui, `import("gelt/pkg/extra";"encoding/json");func f(s extra.Node){_,_=json.Marshal(s)}`},
+		{"W", ui, m + `import "encoding/json";func f(d m.Decimal)([]byte,error){qty,err:=m.NewWireDecimal(d,9);if err!=nil{_=err};return json.Marshal(map[string]any{"qty":qty})}`},
+		{"17", general, strings.Replace(retry, "KEY", `key:=""`, 1)},
+		{"17", general, strings.Replace(retry, "KEY", `var key string`, 1)},
+		{"", general, strings.Replace(retry, "KEY", `key:="nonempty"`, 1)},
+		{"L", "pkg/broker/x.go", `import "gelt/pkg/robinhood";func f(){robinhood.ExecuteMCPOrder()}`},
+		{"L", "pkg/broker/x.go", `import r "gelt/pkg/robinhood";func f(){r.ExecuteSandboxOrder()}`},
 		{"M1", fee, `type Price = float64; type Book struct{ Fee Price }`},
 		{"M1", fee, m + `func f(q m.Decimal){value:=q.Float64();_=value}`},
 		{"M1", fee, `func f() float32 {return 0}`},
