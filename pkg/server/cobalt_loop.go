@@ -295,7 +295,7 @@ func (v *factoryView) result(result factoryObject, family string, pins []string,
 	}
 	scores, _ := rows.([]any)
 	metrics, _ := result["family"].(factoryObject)
-	if _, hasReason := result["reason"]; hasReason || !compatible || result["screening"] != "RETROSPECTIVE_TRAIN_VAL_ONLY" || len(metrics) == 0 || len(pins) == 0 || len(scores) != len(pins) {
+	if _, hasReason := result["reason"]; hasReason || !compatible || result["screening"] != "RETROSPECTIVE_TRAIN_VAL_ONLY" || !validFactoryMetrics(metrics) || len(pins) == 0 || len(scores) != len(pins) {
 		return false
 	}
 	for i, score := range scores {
@@ -320,4 +320,25 @@ func (v *factoryView) result(result factoryObject, family string, pins []string,
 	}
 	v.Screened += len(scores)
 	return true
+}
+
+// research/factory/screener.py metrics returns either an early limitation
+// or PBO together with both family tests (or their shared limitation).
+func validFactoryMetrics(m factoryObject) bool {
+	if len(m) == 1 {
+		return m["limitation"] == "INCOMPLETE_FAMILY_OR_SAMPLE" || m["limitation"] == "ZERO_VARIANCE"
+	}
+	probability := func(value any) bool {
+		n, ok := value.(json.Number)
+		x, err := n.Float64()
+		return ok && err == nil && x >= 0 && x <= 1
+	}
+	limited := func(value any) bool {
+		return value == "INSUFFICIENT_SAMPLES" || value == "ZERO_VARIANCE"
+	}
+	if !probability(m["pbo"]) && !limited(m["pbo"]) {
+		return false
+	}
+	return len(m) == 2 && limited(m["limitation"]) ||
+		len(m) == 3 && probability(m["spa"]) && probability(m["reality_check"])
 }

@@ -189,6 +189,7 @@ func TestCobaltFactory(t *testing.T) {
 	first := lines[0] + "\n"
 	receipt := strings.Split(receipts, "\n")[0] + "\n"
 	for _, change := range []func(factoryObject){
+		func(r factoryObject) { r["family"] = factoryObject{"bogus": true} },
 		func(r factoryObject) { r["missing_count"] = 0 },
 		func(r factoryObject) { r["status"] = "QUALIFIED" },
 		func(r factoryObject) { r["screening"] = "NOT_SCORED" },
@@ -230,6 +231,28 @@ func TestCobaltFactory(t *testing.T) {
 		}
 		if readFactory(tmp) != nil {
 			t.Fatal("accepted oversized", name)
+		}
+	}
+}
+
+func TestCobaltFactoryMetrics(t *testing.T) {
+	p := json.Number("0.125")
+	for _, m := range []factoryObject{
+		{"limitation": "ZERO_VARIANCE"},
+		{"pbo": p, "limitation": "INSUFFICIENT_SAMPLES"},
+		{"pbo": p, "spa": p, "reality_check": p},
+	} {
+		if !validFactoryMetrics(m) {
+			t.Fatal("rejected factory metrics")
+		}
+	}
+	for _, m := range []factoryObject{
+		{"limitation": "bogus"},
+		{"pbo": p, "spa": p},
+		{"pbo": p, "spa": json.Number("1.1"), "reality_check": p},
+	} {
+		if validFactoryMetrics(m) {
+			t.Fatal("accepted malformed family metrics")
 		}
 	}
 }
