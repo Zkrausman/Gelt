@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,14 +50,32 @@ func TestDashboardRecurringShadowPnL(t *testing.T) {
 	}
 }
 
+type riskPositionTransport struct{}
+
+const riskFixtureURL = "https://risk-fixture.invalid/telemetry"
+
+func (riskPositionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		if err := req.Body.Close(); err != nil {
+			return nil, err
+		}
+	}
+	if req.Method != http.MethodPost || req.URL.String() != riskFixtureURL {
+		return nil, errors.New("unexpected risk fixture request")
+	}
+	w := httptest.NewRecorder()
+	_, _ = w.Write([]byte(`{"result":{"positions":[{"symbol":"TEST","quantity":"0.0002072479","unrealized_pnl":"-50/3"},{"symbol":"ZERO","quantity":0,"unrealized_pnl":0}]}}`))
+	return w.Result(), nil
+}
+
 func TestRiskPositionWire(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"result":{"positions":[{"symbol":"TEST","quantity":"0.0002072479","unrealized_pnl":"-50/3"},{"symbol":"ZERO","quantity":0,"unrealized_pnl":0}]}}`))
-	}))
-	defer mock.Close()
+	// Keep this test serial. The telemetry client uses the default transport.
+	original := http.DefaultTransport
+	http.DefaultTransport = riskPositionTransport{}
+	t.Cleanup(func() { http.DefaultTransport = original })
 	dir := filepath.Join(home, ".gelt")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -65,7 +84,7 @@ func TestRiskPositionWire(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "mcp.json"), []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "gelt_mcp.json"), []byte(`{"server_url":"`+mock.URL+`"}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "gelt_mcp.json"), []byte(`{"server_url":"`+riskFixtureURL+`"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := &TelemetryServer{mux: http.NewServeMux()}

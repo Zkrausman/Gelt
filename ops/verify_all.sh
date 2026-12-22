@@ -81,7 +81,7 @@ check diff_guard bash -euc '
 
 go_test=(go test -mod=readonly -p 2 -count=1)
 for package in test/shadow_e2e internal/money pkg/notify pkg/risk pkg/portfolio \
-               internal/accounting internal/metrics pkg/server test/archcheck; do
+               internal/accounting internal/metrics pkg/server; do
     case "$package" in
         pkg/notify)
             skip 'notify HTTP fixtures' 'four loopback tests'
@@ -97,15 +97,15 @@ for package in test/shadow_e2e internal/money pkg/notify pkg/risk pkg/portfolio 
         pkg/server)
             skip TestCobaltOpsStream 'loopback HTTP'
             check "$package" "${go_test[@]}" -skip '^TestCobaltOpsStream$' "./$package" ;;
-        test/archcheck)
-            if [[ -d test/archcheck ]]; then
-                check "$package" "${go_test[@]}" "./$package"
-            else
-                skip "$package" 'directory absent'
-            fi ;;
         *) check "$package" "${go_test[@]}" "./$package" ;;
     esac
 done
+check test/archcheck "${go_test[@]}" ./test/archcheck/...
+# Use the runner's lock and offline filter for both suites and their children.
+check ops/security bash ops/security/test_security.sh
+skip govulncheck 'security fixtures disable the optional vulnerability database'
+check ops/fleet bash ops/fleet/test_fleet_ops.sh
+
 skip Playwright 'browser startup requires sockets'
 check 'dashboard HTML IDs' python3 -S - <<'PY'
 from collections import Counter
