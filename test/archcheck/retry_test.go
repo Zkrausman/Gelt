@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/constant"
 	"go/token"
+	"go/types"
 	"strconv"
 	"strings"
 )
@@ -96,6 +97,7 @@ func (s *scan) retries(f *ast.FuncDecl) {
 		}
 		return true
 	})
+	logs := map[*ast.CallExpr]bool{}
 	ast.Inspect(f.Body, func(n ast.Node) bool {
 		var loop *ast.ForStmt
 		var body *ast.BlockStmt
@@ -110,18 +112,25 @@ func (s *scan) retries(f *ast.FuncDecl) {
 		}
 		// Every direct POST helper creates its own request. It cannot carry
 		// a caller-bound idempotency header or a caller-bound context.
+		var candidates []*ast.CallExpr
+		sent := false
 		ast.Inspect(body, func(node ast.Node) bool {
 			call, ok := node.(*ast.CallExpr)
 			if !ok {
 				return true
 			}
+			if s.retryLog(call) {
+				candidates = append(candidates, call)
+			}
 			switch id(call.Fun) {
 			case "Post", "PostForm":
+				sent = true
 				s.hit("17", call, "unproven mutating retry")
 			case "Do", "RoundTrip":
 				if len(call.Args) == 0 {
 					return true
 				}
+				sent = true
 				req := id(call.Args[0])
 				ctx, ok := reqs[req]
 				if ok && (!bounded(loop) || ctx == "" || !deadlines[ctx] || !s.proven(f, body, req, ctx, call.Pos())) {
@@ -130,8 +139,16 @@ func (s *scan) retries(f *ast.FuncDecl) {
 			}
 			return true
 		})
+		if sent {
+			for _, call := range candidates {
+				logs[call] = true
+			}
+		}
 		return true
 	})
+	if len(logs) > 0 {
+		s.checkRetryLogs(f, logs)
+	}
 }
 
 // Check the evidence on the request being sent. Restrict the accepted
@@ -256,4 +273,165 @@ func (s *scan) proven(f *ast.FuncDecl, body *ast.BlockStmt, req, ctx string, sen
 		return true
 	})
 	return before && initialized && !mutated
+}
+
+func (s *scan) retryLog(call *ast.CallExpr) bool {
+	pkg, method, ok := strings.Cut(s.sym(call.Fun), ".")
+	if !ok {
+		if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+			if factory, ok := sel.X.(*ast.CallExpr); ok {
+				switch s.sym(factory.Fun) {
+				case "log.Default":
+					pkg = "log"
+				case "log/slog.Default":
+					pkg = "log/slog"
+				}
+				method = sel.Sel.Name
+			}
+		}
+	}
+	switch pkg {
+	case "fmt":
+		switch method {
+		case "Print", "Println", "Printf", "Fprint", "Fprintln", "Fprintf":
+			return true
+		}
+	case "log":
+		switch method {
+		case "Print", "Println", "Printf", "Fatal", "Fatalf", "Fatalln", "Panic", "Panicf", "Panicln", "Output":
+			return true
+		}
+	case "log/slog":
+		switch strings.TrimSuffix(method, "Context") {
+		case "Debug", "Info", "Warn", "Error", "Log", "LogAttrs":
+			return true
+		}
+	}
+	return false
+}
+
+func (s *scan) sensitiveHeader(e ast.Expr) bool {
+	v := s.Types[e].Value
+	if v == nil || v.Kind() != constant.String {
+		return false
+	}
+	h := strings.ToLower(constant.StringVal(v))
+	return h == "authorization" || h == "proxy-authorization" || strings.HasPrefix(h, "apca-api-") ||
+		strings.HasPrefix(h, "x-") && (strings.HasSuffix(h, "-key") || strings.HasSuffix(h, "-token") || strings.HasSuffix(h, "-secret"))
+}
+
+func sensitiveName(name string) bool {
+	name = strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	return strings.HasSuffix(name, "token") || strings.HasSuffix(name, "secret") || strings.HasSuffix(name, "apikey") ||
+		strings.HasSuffix(name, "secretkey") || strings.HasSuffix(name, "authorization") || name == "authheader" || name == "password"
+}
+
+// Inspect arguments, including formatting and structured attributes. Redact
+// protects its own subtree only, never a sibling in the same call.
+func (s *scan) rawRetryValue(e ast.Expr, aliases map[types.Object]bool) bool {
+	raw := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if raw {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.CallExpr:
+			if s.sym(x.Fun) == "gelt/pkg/notify.Redact" {
+				return false
+			}
+			if (id(x.Fun) == "Get" || id(x.Fun) == "Values") && len(x.Args) == 1 && s.sensitiveHeader(x.Args[0]) {
+				raw = true
+			}
+		case *ast.IndexExpr:
+			raw = s.sensitiveHeader(x.Index)
+		case *ast.Ident:
+			obj := s.ObjectOf(x)
+			if _, ok := obj.(*types.Const); !ok {
+				value, known := aliases[obj]
+				raw = value || !known && sensitiveName(x.Name)
+			}
+		}
+		return !raw
+	})
+	return raw
+}
+
+// Track local copies in source order using object identity so unrelated
+// bindings with the same spelling do not inherit a sensitive header read.
+func (s *scan) checkRetryLogs(f *ast.FuncDecl, logs map[*ast.CallExpr]bool) {
+	aliases := map[types.Object]bool{}
+	declared := map[types.Object]*ast.BlockStmt{}
+	record := func(lhs, rhs ast.Expr, block *ast.BlockStmt, replace, raw bool) {
+		name, ok := ast.Unparen(lhs).(*ast.Ident)
+		if !ok || name.Name == "_" {
+			return
+		}
+		obj := s.ObjectOf(name)
+		if obj == nil {
+			return
+		}
+		if s.Defs[name] != nil {
+			declared[obj] = block
+		}
+		if rhs == nil {
+			return
+		}
+		// Only an explicit redaction or marker overrides a sensitive name.
+		call, called := ast.Unparen(rhs).(*ast.CallExpr)
+		v := s.Types[rhs].Value
+		if called && s.sym(call.Fun) == "gelt/pkg/notify.Redact" ||
+			v != nil && v.Kind() == constant.String && strings.EqualFold(constant.StringVal(v), "[redacted]") {
+			// A nested conditional assignment may never run. Only clear
+			// a previous read on a direct write in the declaring block.
+			if replace && (s.Defs[name] != nil || block != nil && declared[obj] == block) {
+				aliases[obj] = false
+			}
+		} else if raw || sensitiveName(name.Name) {
+			aliases[obj] = true
+		}
+	}
+	ast.PreorderStack(f.Body, nil, func(n ast.Node, stack []ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			block, _ := stack[len(stack)-1].(*ast.BlockStmt)
+			replace := x.Tok == token.ASSIGN || x.Tok == token.DEFINE
+			if len(x.Lhs) == len(x.Rhs) {
+				// Go evaluates all RHS expressions before the first write.
+				raw := make([]bool, len(x.Rhs))
+				for i, rhs := range x.Rhs {
+					raw[i] = s.rawRetryValue(rhs, aliases)
+				}
+				for i, lhs := range x.Lhs {
+					record(lhs, x.Rhs[i], block, replace, raw[i])
+				}
+			} else if x.Tok == token.DEFINE {
+				for _, lhs := range x.Lhs {
+					record(lhs, nil, block, false, false)
+				}
+			}
+		case *ast.ValueSpec:
+			// Local var specs sit under a GenDecl and a DeclStmt.
+			var block *ast.BlockStmt
+			if len(stack) >= 3 {
+				block, _ = stack[len(stack)-3].(*ast.BlockStmt)
+			}
+			for i, lhs := range x.Names {
+				if len(x.Names) == len(x.Values) {
+					record(lhs, x.Values[i], block, true, s.rawRetryValue(x.Values[i], aliases))
+				} else {
+					record(lhs, nil, block, false, false)
+				}
+			}
+		case *ast.CallExpr:
+			if logs[x] {
+				for _, arg := range x.Args {
+					if s.rawRetryValue(arg, aliases) {
+						s.hit("17", x, "unredacted sensitive retry log")
+						break
+					}
+				}
+			}
+		}
+		return true
+	})
 }
