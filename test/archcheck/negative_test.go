@@ -68,30 +68,33 @@ func send(backoff func(int, string) time.Duration) {
 		})
 	}
 
-	// Compare identical raw logs with and without the retry proof. The
-	// current 17 diagnostic must be attributed to the send, not the log.
-	t.Run("17/retryWithRawLog", func(t *testing.T) {
+	// A retry finding at Do is not evidence that the log was checked.
+	// Keep this separate from the passing idempotency-key regression.
+	t.Run("17/unredactedLog", func(t *testing.T) {
 		raw := strings.Replace(retry, `log.Print("[redacted]")`, `log.Print(resp.Header.Get("X-Fixture-Marker"))`, 1)
 		if raw == retry {
 			t.Fatal("missing log marker")
 		}
 		logOnly := fixture(t, general, raw)
-		t.Logf("unredacted log with proven retry: %d findings", len(logOnly))
-		for _, f := range logOnly {
-			if f.rule != "17" || !strings.Contains(f.source, "X-Fixture-Marker") {
-				t.Fatalf("unexpected logging finding: %+v", f)
-			}
-		}
 		unproven := strings.Replace(raw, `"fixture-key"`, `""`, 1)
 		got := fixture(t, general, unproven)
 		if len(got) != len(logOnly)+1 {
 			t.Fatalf("expected one additional retry finding, got %+v", got)
 		}
+		var sendFound bool
 		for _, f := range got {
 			if f.rule == "17" && f.detail == "unproven mutating retry" && f.source == "http.DefaultClient.Do(req)" {
-				return
+				sendFound = true
 			}
 		}
-		t.Fatalf("missing retry finding: %+v", got)
+		if !sendFound {
+			t.Fatalf("missing retry finding: %+v", got)
+		}
+		if len(logOnly) == 0 {
+			t.Skip("FLEET-610 gap: rule 17 flagged the unproven send but did not detect the raw retry log")
+		}
+		if len(logOnly) != 1 || logOnly[0].rule != "17" || !strings.Contains(logOnly[0].source, "X-Fixture-Marker") {
+			t.Fatalf("expected a rule 17 finding at the log marker, got %+v", logOnly)
+		}
 	})
 }

@@ -31,15 +31,17 @@ The seventh subtest isolates logging. With the retry proof intact, logging
 the raw synthetic header produced **zero findings**. With the same log and
 an empty key, the scanner reported one unproven retry at the send call.
 `scan.retries` and `scan.proven` in `retry_test.go` check retry safeguards.
-They do not examine log redaction. The test reports the observation without
-requiring the checker to stay blind to raw logs. Unredacted logging detection
-remains unverified. Rule L likewise checks the order path independent of host.
+They do not examine log redaction. The logging subtest reports SKIP when
+no diagnostic is emitted for the raw header alone. It can pass only with
+a Rule 17 finding at that marker. Logging detection remains unsupported.
+Rule L checks the order path independent of host.
 
 ## Evidence
 
 On `4f4582e167a246fb8ea0c954a4df384985292749` with Go 1.26.12,
-`go test -p 2 -v -count=1 ./test/archcheck/...` passed in **0.82 s wall**
-with a warm build cache. Go reported **0.301 s** for the package.
-All seven new subtests passed across 14 snippet evaluations with no skips.
+`go test -p 2 -v -count=1 ./test/archcheck/...` passed in **0.80 s wall**
+with a warm build cache. Go reported **0.314 s** for the package.
+Across 14 snippet evaluations, six new subtests passed and one reported
+the logging gap as SKIP. All six clean controls returned zero findings.
 The production scan retained five M2 findings and one L finding, with zero
 M1, W or 17 findings. It reported 12 existing islands and zero new ones.
