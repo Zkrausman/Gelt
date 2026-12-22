@@ -3,11 +3,17 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"gelt/pkg/macro"
 )
@@ -110,5 +116,133 @@ func TestWriteRegimeMatrix(t *testing.T) {
 	}
 	if readMatrix.AssetBiases["BTC"] != 1.5 {
 		t.Errorf("Expected AssetBiases[\"BTC\"] to be 1.5, got %f", readMatrix.AssetBiases["BTC"])
+	}
+}
+
+func TestTurnKeysAndRetryPayloads(t *testing.T) {
+	type record struct{ key, body string }
+	calls := make(chan record, 16)
+	var count atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		calls <- record{r.Header.Get("Idempotency-Key"), string(body)}
+		switch count.Add(1) {
+		case 1, 3:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			_, _ = io.WriteString(w, `{"session_id":"second","tool_calls":[{"Name":"InertFixture"}]}`)
+		default:
+			_, _ = io.WriteString(w, `{"artifact":"complete"}`)
+		}
+	}))
+	defer server.Close()
+	c := NewIdempotentAntigravityAgentClient(Config{Endpoint: server.URL})
+	result, err := c.Dispatch(t.Context(), InteractionPayload{Prompt: "first"})
+	if err != nil || result.Artifact != "complete" || len(calls) != 4 {
+		t.Fatalf("result=%v err=%v calls=%d", result, err, len(calls))
+	}
+	a, b, d, e := <-calls, <-calls, <-calls, <-calls
+	if a.key == "" || d.key == "" || a.key == d.key || a != b || d != e || a.body == d.body || !strings.Contains(d.body, "Unknown tool: InertFixture") {
+		t.Fatal("expected two distinct turns, each retried byte-for-byte with its own key")
+	}
+}
+
+func TestAgentRetryPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		header   string
+		verified bool
+		attempts int
+	}{
+		{"rate limited", 429, "2", true, 3},
+		{"unavailable", 503, "date", true, 3},
+		{"unverified", 429, "2", false, 1},
+		{"unverified unavailable", 503, "2", false, 1},
+		{"permanent", 403, "", true, 1},
+		{"ambiguous", 502, "", true, 1},
+		{"beyond deadline", 503, "60", true, 1},
+		{"overflow", 503, "9999999999999999999999999", true, 1},
+		{"malformed", 503, "later", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := newClient(Config{Endpoint: "http://synthetic.test/?secret", APIKey: "secret"}, tc.verified)
+				var times []time.Time
+				c.httpClient.Transport = responseTransportFunc(func(r *http.Request) (*http.Response, error) {
+					deadline, ok := r.Context().Deadline()
+					if !ok || time.Until(deadline) > turnTimeout || r.GetBody != nil || r.Header.Get("Idempotency-Key") == "" {
+						t.Fatal("missing deadline/key or implicit replay enabled")
+					}
+					times = append(times, time.Now())
+					w := httptest.NewRecorder()
+					header := tc.header
+					if header == "date" {
+						header = time.Now().UTC().Add(2 * time.Second).Format(http.TimeFormat)
+					}
+					if header != "" {
+						w.Header().Set("Retry-After", header)
+					}
+					http.Error(w, "secret", tc.status)
+					return w.Result(), nil
+				})
+				_, err := c.Dispatch(t.Context(), InteractionPayload{})
+				if err == nil || strings.Contains(err.Error(), "secret") || len(times) != tc.attempts {
+					t.Fatalf("calls=%d error=%v", len(times), err)
+				}
+				for i := 1; i < len(times); i++ {
+					if times[i].Sub(times[i-1]) != 2*time.Second {
+						t.Fatalf("Retry-After ignored: %v", times)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestCancelAgentBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		c := newClient(Config{Endpoint: "http://synthetic.test"}, true)
+		calls := 0
+		c.httpClient.Transport = responseTransportFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			w := httptest.NewRecorder()
+			w.Header().Set("Retry-After", "10")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return w.Result(), nil
+		})
+		done := make(chan error, 1)
+		go func() { _, err := c.Dispatch(ctx, InteractionPayload{}); done <- err }()
+		synctest.Wait()
+		before := time.Now()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) || calls != 1 || time.Since(before) != 0 {
+			t.Fatalf("calls=%d err=%v", calls, err)
+		}
+	})
+}
+
+func TestAgentDoesNotReplayAmbiguousTransportOrRedirect(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
+	}))
+	defer server.Close()
+	c := newClient(Config{Endpoint: server.URL}, true)
+	if _, err := c.Dispatch(t.Context(), InteractionPayload{}); err == nil || calls.Load() != 1 {
+		t.Fatalf("redirect calls=%d err=%v", calls.Load(), err)
+	}
+	c.httpClient.Transport = responseTransportFunc(func(*http.Request) (*http.Response, error) {
+		calls.Add(1)
+		return nil, errors.New("secret")
+	})
+	if _, err := c.Dispatch(t.Context(), InteractionPayload{}); err == nil || strings.Contains(err.Error(), "secret") || calls.Load() != 2 {
+		t.Fatalf("transport calls=%d err=%v", calls.Load(), err)
 	}
 }
