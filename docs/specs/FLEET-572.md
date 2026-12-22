@@ -48,9 +48,11 @@ reviewed repository code, not a filesystem sandbox for arbitrary source.
   The risk package runs by file because `risk_test.go` starts an HTTP
   server in init even when individual tests are filtered. That whole file
   is excluded. The opt-in Cobalt pixel test also needs loopback HTTP.
-  When Chrome, Node and the local Playwright package are installed, the
-  runner checks the eight dashboard IDs in all four themes in a sandboxed
-  offline page with scripts disabled. It starts no HTTP server.
+  Chromium startup requires sockets, so Playwright is explicitly skipped
+  regardless of installation. Under the same socket filter, Python's stdlib
+  HTMLParser checks that each of the eight required dashboard IDs occurs
+  exactly once in each of the four theme files. This checks static markup
+  only. Browser rendering and interaction remain untested.
 - Python unittest covers datalake, intake, stats, corpus, evals, monitor,
   stress, rotation, sandbox and campaigns. Paper2Agent has pytest-only
   modules with scientific dependencies. An inline stdlib unittest checks

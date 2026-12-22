@@ -106,33 +106,31 @@ for package in test/shadow_e2e internal/money pkg/notify pkg/risk pkg/portfolio 
         *) check "$package" "${go_test[@]}" "./$package" ;;
     esac
 done
-if [[ ! -x /opt/google/chrome/chrome || ! -d tests/research-browser/node_modules/@playwright/test ]] || ! command -v node >/dev/null; then
-    skip Playwright 'Chrome, Node or local Playwright absent'
-else
-    # Exercise the embedded dashboard contract without a server, scripts or subresources.
-    check Playwright node - <<'JS'
-const { chromium } = require("./tests/research-browser/node_modules/@playwright/test");
-const { readFileSync } = require("node:fs");
-const assert = require("node:assert/strict");
-(async () => {
-    const browser = await chromium.launch({channel: "chrome", chromiumSandbox: true});
-    try {
-        const page = await browser.newPage({javaScriptEnabled: false, offline: true, serviceWorkers: "block"});
-        await page.route("**/*", route => route.abort());
-        for (const theme of ["blueprint", "cyberpunk", "glass", "retro"]) {
-            const html = readFileSync(`pkg/server/web/theme_${theme}.html`, "utf8");
-            await page.setContent(html);
-            for (const id of ["broker-status", "buying-power", "latency", "vix-level",
-                              "regime-status", "daily-cap", "shadow-pnl", "shadow-winrate"]) {
-                assert.equal(await page.locator("#" + id).count(), 1, theme + " " + id);
-            }
-        }
-    } finally {
-        await browser.close();
-    }
-})().catch(error => { console.error(error); process.exitCode = 1; });
-JS
-fi
+skip Playwright 'browser startup requires sockets'
+check 'dashboard HTML IDs' python3 -S - <<'PY'
+from collections import Counter
+from html.parser import HTMLParser
+from pathlib import Path
+
+class Dashboard(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = Counter()
+
+    def handle_starttag(self, tag, attrs):
+        self.ids.update(value for name, value in attrs if name == "id")
+
+required = ("broker-status", "buying-power", "latency", "vix-level",
+            "regime-status", "daily-cap", "shadow-pnl", "shadow-winrate")
+for theme in ("blueprint", "cyberpunk", "glass", "retro"):
+    path = Path(f"pkg/server/web/theme_{theme}.html")
+    page = Dashboard()
+    page.feed(path.read_text(encoding="utf-8"))
+    page.close()
+    for key in required:
+        if page.ids[key] != 1:
+            raise SystemExit(f"{path}: expected one #{key}, found {page.ids[key]}")
+PY
 
 for suite in datalake intake paper2agent stats corpus evals monitor stress rotation sandbox campaigns; do
     case "$suite" in
