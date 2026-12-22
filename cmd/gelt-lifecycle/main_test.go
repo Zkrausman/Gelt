@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"gelt/internal/router"
 	"gelt/internal/shadowfleet"
 )
 
@@ -178,4 +182,111 @@ func TestDigestParseErrorRedaction(t *testing.T) {
 			t.Fatal("digest parse error was not sanitized")
 		}
 	}
+}
+
+func TestRoutePlan(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	const digest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const at = "2026-01-07T00:00:00Z"
+	const fleet = `{"Schema":"gelt.synthetic.replay.v1","Source":{"Mode":"replay","SHA256":"` + digest + `"},
+	"Fleet":[{"strategy_id":"alpha","mode":"replay","bar_ts":"` + at + `","Config":"` + digest + `",
+	"trade_from":"2026-01-01T00:00:00Z","Initial":"100","Peak":"100","Equity":"100","Drawdown":"0","Bars":7,
+	"Legs":[{"Symbol":"BTC/USD","Fees":"0"}],"Freshness":"current"}]}`
+	const evidence = `[{"strategy_id":"alpha","mode":"replay","bar_ts":"` + at + `","rule_digest":"` + digest + `",
+	"shadow_forward_days":7,"shadow_trades":15,"oos_days":90,"closed_trades":12,"net_expectancy_bps_2x":"120",
+	"max_pairwise_corr":"0.19","realized_slippage_bps":"5","modeled_slippage_bps":"5"}]`
+	const pos = `{"inventory":{"BTC":"0.001207247"},"sleeves":{"alpha":{"rule_digest":"` + digest + `","units":{"BTC":"0.001"}}}}`
+	f := write("fleet", fleet)
+	e := write("evidence", evidence)
+	inventory := write("positions", pos)
+	base := []string{"-policy", "policy.simulated.json", "-fleet", f, "-evidence", e, "-as-of", at}
+	args := append(slices.Clone(base), "-route-plan", "-positions", inventory)
+	runPlan := func(args []string, want string) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		n, err := execute(args, &out)
+		if want == "" {
+			if err == nil || out.Len() != 0 {
+				t.Fatal("unsafe plan", err, out.String())
+			}
+			return nil
+		}
+		var plan router.Plan
+		if err != nil || n != 0 || json.Unmarshal(out.Bytes(), &plan) != nil || !plan.Locked || plan.Sleeves["alpha"].Action != want {
+			t.Fatal(want, err, out.String())
+		}
+		s := plan.Sleeves["alpha"]
+		if want == "PROMOTE" && (s.Halt || s.Weight.String() != "0.45" || s.Route != router.Paper) {
+			t.Fatal(s)
+		}
+		if want != "PROMOTE" && (!s.Halt || s.Route != router.ShadowOnly) {
+			t.Fatal(s)
+		}
+		if want == "DEMOTE" && (len(s.Positions) != 0 || plan.Inventory["BTC"].String() != router.OwnerBTCFloor) {
+			t.Fatal(plan)
+		}
+		return out.Bytes()
+	}
+	if !bytes.Equal(runPlan(args, "PROMOTE"), runPlan(args, "PROMOTE")) {
+		t.Fatal("nondeterministic route plan")
+	}
+	runPlan(append(slices.Clone(args), "-digest"), "")
+	runPlan(append(slices.Clone(base), "-route-plan"), "")
+	write("evidence", strings.Replace(evidence, `"shadow_trades":15`, `"shadow_trades":14`, 1))
+	runPlan(args, "HOLD")
+	write("evidence", strings.Replace(evidence, "[{", `[{"initial_stage":"live_allocated","target_stage":"demoted",`, 1))
+	runPlan(args, "DEMOTE")
+	write("evidence", evidence)
+	state := t.TempDir()
+	if n, err := execute(append(slices.Clone(base), "-state", state), io.Discard); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	args = append(args, "-state", state)
+	before := make(map[string][]byte)
+	for _, name := range []string{"snapshot.json", "receipts.jsonl", "binding.json", "alerts.jsonl"} {
+		raw, err := os.ReadFile(filepath.Join(state, name)) // #nosec G304 -- private test fixture
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = raw
+	}
+	runPlan(args, "HOLD")
+	write("evidence", strings.Replace(evidence, "[{", `[{"target_stage":"live_allocated",`, 1))
+	runPlan(args, "")
+	write("evidence", evidence)
+	write("fleet", strings.Replace(fleet, `"Drawdown":"0"`, `"Drawdown":"0.30"`, 1))
+	runPlan(args, "DEMOTE")
+	write("positions", strings.Replace(pos, "0.001207247", "0.001207246999", 1))
+	runPlan(args, "")
+	write("positions", pos)
+	write("fleet", strings.Replace(fleet, digest, strings.Repeat("b", 64), 1))
+	runPlan(args, "")
+	for name, raw := range before {
+		now, err := os.ReadFile(filepath.Join(state, name)) // #nosec G304 -- private test fixture
+		if err != nil || !bytes.Equal(raw, now) {
+			t.Fatal("route plan changed state", name, err)
+		}
+	}
+	write("fleet", fleet)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(before["binding.json"], &fields); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "CooldownResets")
+	checkpoint, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(state, "binding.json"), checkpoint, 0600); err != nil {
+		t.Fatal(err)
+	}
+	runPlan(args, "")
 }

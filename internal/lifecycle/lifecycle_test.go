@@ -330,3 +330,128 @@ func TestDuplicateUnlockSentinel(t *testing.T) {
 		}
 	}
 }
+
+func TestAsymmetricForwardGates(t *testing.T) {
+	raw := bytes.Replace(example(t), []byte("policy.v1"), []byte("policy.v2"), 1)
+	p, err := parsePolicy(raw)
+	if err != nil || p.MinShadowForwardDays != 7 || p.MinShadowTrades != 15 || p.MinPaperDays != 90 || !p.Locked {
+		t.Fatal(p, err)
+	}
+	unlock := bytes.Replace(raw, []byte(`"tier3_locked": true`), []byte(`"tier3_locked":false,"owner_grant_digest":"`+strings.Repeat("a", 64)+`"`), 1)
+	if _, err := parsePolicy(unlock); !errors.Is(err, ErrTier3) {
+		t.Fatal("grant cannot unlock Tier 3", err)
+	}
+	for _, patch := range []string{`"min_paper_days":89`, `"min_shadow_forward_days":0`, `"min_shadow_trades":null`, `"owner_grant_digest":"abc"`} {
+		if _, err := parsePolicy(bytes.Replace(raw, []byte("{"), []byte("{"+patch+","), 1)); err == nil {
+			t.Fatal(patch)
+		}
+	}
+	f, b, at := inputs(0, "0", "current", "5")
+	fleet, rows, err := parseInputs(f, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := fleet.Fleet[0]
+	e := rows[s.ID]
+	for _, tc := range []struct {
+		days, trades, oos int
+		want              string
+	}{
+		{6, 15, 90, shadow}, {7, 14, 90, shadow}, {7, 15, 89, shadow}, {7, 15, 90, paper},
+	} {
+		e.ShadowDays, e.ShadowTrades, e.Days = &tc.days, &tc.trades, &tc.oos
+		r, err := decide(s, e, Receipt{}, at, time.Time{}, p)
+		if err != nil || r.To != tc.want {
+			t.Fatal(tc, r, err)
+		}
+	}
+	s.TradeFrom = at.AddDate(0, 0, -5)
+	if r, err := decide(s, e, Receipt{}, at, time.Time{}, p); err != nil || r.To != shadow {
+		t.Fatal("inflated forward tenure", r, err)
+	}
+	s = fleet.Fleet[0]
+	prior, err := decide(s, e, Receipt{}, at, time.Time{}, p)
+	if err != nil || prior.To != paper {
+		t.Fatal(prior, err)
+	}
+	for day := 1; day <= 90; day++ {
+		s.Last = at.AddDate(0, 0, day)
+		e.Bar = s.Last
+		r, err := decide(s, e, prior, s.Last, time.Time{}, p)
+		if err != nil || r.To != paper || r.Metrics["paper_days"] != fmt.Sprint(day) || (r.Metrics["paper_age_met"] == "1") != (day >= 90) || r.Metrics["owner_gate_required"] != "1" {
+			t.Fatal(day, r, err)
+		}
+		e.Target = live
+		if _, err := decide(s, e, prior, s.Last, time.Time{}, p); !errors.Is(err, ErrTier3) {
+			t.Fatal(day, err)
+		}
+		e.Target = ""
+		prior = r
+	}
+	s.Last = s.Last.AddDate(0, 0, 2)
+	if r, err := decide(s, e, prior, s.Last, time.Time{}, p); err != nil || r.Metrics["paper_days"] != "0" {
+		t.Fatal("gap credited", r, err)
+	}
+}
+
+func TestV2ImmediateDemotionAndReentry(t *testing.T) {
+	policyJSON := read(t, "../../cmd/gelt-lifecycle/policy.simulated.json")
+	for _, cause := range []string{"DRAWDOWN_BREACH", "SLIPPAGE_DRIFT", "ALPHA_DECAY", "FAST_BREAK"} {
+		t.Run(cause, func(t *testing.T) {
+			dir := t.TempDir()
+			for i := 0; i < 2; i++ {
+				day := 9
+				dd, slip := "0", "5"
+				if i == 1 && cause == "DRAWDOWN_BREACH" {
+					dd = "0.26"
+				}
+				if i == 1 && cause == "SLIPPAGE_DRIFT" {
+					slip = "16"
+				}
+				f, e, at := inputs(day, dd, "current", slip)
+				var rows []evidence
+				if err := json.Unmarshal(e, &rows); err != nil {
+					t.Fatal(err)
+				}
+				if i == 0 {
+					days, trades := 10, 17
+					rows[0].ShadowDays, rows[0].ShadowTrades = &days, &trades
+				} else if cause == "ALPHA_DECAY" || cause == "FAST_BREAK" {
+					ret := "-0.0175"
+					if cause == "FAST_BREAK" {
+						ret = "0.037"
+					}
+					rows[0].Decay = pathEvidence(10, ret, "5").Decay
+				}
+				raw, err := json.Marshal(rows)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, err := Run(dir, policyJSON, f, raw, at); err != nil || n != 1 {
+					t.Fatal(n, err)
+				}
+			}
+			var snap Snapshot
+			if err := json.Unmarshal(read(t, filepath.Join(dir, "snapshot.json")), &snap); err != nil {
+				t.Fatal(err)
+			}
+			r := snap.Recent[1]
+			if r.From != paper || r.To != demoted || r.Reason != cause || !snap.Locked || r.Metrics["shadow_trades"] != "17" || snap.Cash != one {
+				t.Fatal(snap)
+			}
+			if cause != "SLIPPAGE_DRIFT" {
+				return
+			}
+			for i, stage := range []string{demoted, shadow, paper} {
+				f, e, at := inputs(10+i, "0", "current", "5")
+				e = bytes.Replace(e, []byte(`[{`), []byte(`[{"shadow_forward_days":10,"shadow_trades":17,`), 1)
+				if _, err := Run(dir, policyJSON, f, e, at); err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(read(t, filepath.Join(dir, "snapshot.json")), &snap); err != nil || snap.Stages["alpha"] != stage || snap.Recent[i+2].Metrics["shadow_forward_days"] != "10" {
+					t.Fatal(i, snap, err)
+				}
+			}
+		})
+	}
+}

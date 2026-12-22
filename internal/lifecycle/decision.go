@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gelt/internal/money"
@@ -180,6 +183,7 @@ func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.T
 	if failure == "" || (failure == "QUALIFICATION_FAILED" || failure == "INSUFFICIENT_EVIDENCE") && signal != "" && signal != "INSUFFICIENT_EVIDENCE" {
 		failure = signal
 	}
+	failure = forwardGate(s, e, prior, from, m, p, failure)
 	r := Receipt{Schema: receiptSchema, At: now, ID: s.ID, From: from, To: from, Digest: s.Config, Mode: s.Mode, Metrics: m, Policy: p.Schema, Reason: "HOLD"}
 	allocated := from == paper || from == live
 	if e.Target != "" && (e.Target != next[from] || (!allocated && from != demoted && from != paused)) {
@@ -214,6 +218,107 @@ func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.T
 	if from == live && r.To != demoted {
 		return Receipt{}, ErrTier3
 	}
+	if p.Schema == "lifecycle.policy.v2" && from == shadow && r.To == paper {
+		m["paper_days"] = "0"
+		m["owner_gate_required"] = "1"
+	}
 	r.Key = r.key(s.Last)
 	return r, nil
+}
+
+// forwardGate never grants a live transition. It records the tenure of
+// the current paper spell separately from cumulative shadow observations.
+func forwardGate(s shadowfleet.State, e evidence, prior Receipt, from string, m map[string]string, p Policy, failure string) string {
+	if p.Schema != "lifecycle.policy.v2" {
+		return failure
+	}
+	days, _ := strconv.Atoi(prior.Metrics["shadow_forward_days"])
+	trades, _ := strconv.Atoi(prior.Metrics["shadow_trades"])
+	current := from == shadow && m["stale"] == "" && e.ShadowDays != nil && e.ShadowTrades != nil &&
+		*e.ShadowDays >= days && *e.ShadowTrades >= trades &&
+		!s.TradeFrom.IsZero() && *e.ShadowDays <= s.Bars && *e.ShadowDays <= int(s.Last.Sub(s.TradeFrom)/(24*time.Hour))+1
+	if current {
+		days, trades = *e.ShadowDays, *e.ShadowTrades
+	}
+	m["shadow_forward_days"], m["shadow_trades"] = strconv.Itoa(days), strconv.Itoa(trades)
+	if from == paper {
+		age := 0
+		last, err := prior.bar()
+		if err == nil && s.Last.Equal(last.AddDate(0, 0, 1)) && failure == "" && m["stale"] == "" {
+			age, _ = strconv.Atoi(prior.Metrics["paper_days"])
+			age++
+		}
+		m["paper_days"] = strconv.Itoa(age)
+		if age >= p.MinPaperDays {
+			m["paper_age_met"] = "1"
+		}
+		m["owner_gate_required"] = "1"
+	}
+	if from == shadow && failure == "" && (!current || days < p.MinShadowForwardDays || trades < p.MinShadowTrades) {
+		return "SHADOW_BURN_IN"
+	}
+	return failure
+}
+
+// Simulation describes a single read-only evaluation. Latest includes all
+// strategies, even when the snapshot's 20-receipt display window truncates a
+// batch. Only sequence numbers above PriorSeq belong to this evaluation.
+type Simulation struct {
+	Snapshot Snapshot
+	Latest   map[string]Receipt
+	PriorSeq int
+}
+
+// Preview evaluates a synthetic replay against an optional, already committed
+// replay history. It never appends receipts or changes the checkpoint.
+func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Simulation, error) {
+	var result Simulation
+	p, err := parsePolicy(policyJSON)
+	if err != nil {
+		return result, err
+	}
+	f, rows, err := parseInputs(fleetJSON, extra)
+	if err != nil {
+		return result, err
+	}
+	if p.Schema != "lifecycle.policy.v2" || f.Source.Mode != "replay" || len(f.Fleet) == 0 || at.IsZero() {
+		return result, errors.New("simulation requires v2 policy, synthetic replay and timestamp")
+	}
+	var pin checkpoint
+	var data []byte
+	if dir == "" {
+		pin.Gaps = map[string]bool{}
+		pin.CooldownResets = map[string]string{}
+	} else {
+		lock, err := os.Open(dir) // #nosec G304 -- operator-specified offline replay directory
+		if err != nil {
+			return result, err
+		}
+		defer func() { _ = lock.Close() }()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+			return result, err
+		}
+		data, err = os.ReadFile(filepath.Join(dir, "receipts.jsonl")) // #nosec G304 -- fixed offline journal name
+		if err != nil {
+			return result, err
+		}
+		binding := fmt.Sprintf("replay:%s:%x", f.Source.SHA256, sha256.Sum256(policyJSON))
+		if err := verify(dir, binding, data, false, &pin); err != nil {
+			return result, err
+		}
+		if pin.Size != len(data) || pin.Gaps == nil {
+			return result, errors.New("incomplete simulation checkpoint")
+		}
+	}
+	h, err := restore(data, "replay", p)
+	if err != nil {
+		return result, err
+	}
+	result.PriorSeq = len(h.rows)
+	result.Snapshot, err = h.evaluate(f, rows, p, at.UTC(), &pin)
+	if err != nil {
+		return Simulation{}, err
+	}
+	result.Latest = h.latest
+	return result, nil
 }

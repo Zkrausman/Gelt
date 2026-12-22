@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gelt/internal/lifecycle"
+	"gelt/internal/router"
 )
 
 func run(args []string) (int, error) {
@@ -20,11 +21,13 @@ func run(args []string) (int, error) {
 
 func execute(args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
-	policy := flags.String("policy", "", "lifecycle.policy.v1 JSON")
+	policy := flags.String("policy", "", "offline lifecycle policy JSON")
 	fleet := flags.String("fleet", "", "shadow fleet export")
 	evidence := flags.String("evidence", "", "optional per-bar evidence JSON array")
 	state := flags.String("state", "", "private offline output directory")
 	asof := flags.String("as-of", "", "required RFC3339 simulation clock")
+	route := flags.Bool("route-plan", false, "print simulated routes without committing lifecycle state")
+	positions := flags.String("positions", "", "synthetic inventory and sleeve quantities for -route-plan")
 	digest := flags.Bool("digest", false, "summarize explicit offline exports without writing state")
 	period := flags.String("period", "", "digest window: daily or weekly")
 	format := flags.String("format", "", "digest output: json (includes Markdown) or markdown")
@@ -54,7 +57,7 @@ func execute(args []string, out io.Writer) (int, error) {
 	}
 	at, err := time.Parse(time.RFC3339, *asof)
 	if *digest {
-		if err != nil || flags.NArg() != 0 || *policy != "" || *evidence != "" || *state != "" || (*format != "" && *format != "json" && *format != "markdown") {
+		if *route || *positions != "" || err != nil || flags.NArg() != 0 || *policy != "" || *evidence != "" || *state != "" || (*format != "" && *format != "json" && *format != "markdown") {
 			return 0, errors.New("invalid digest arguments or missing RFC3339 as-of")
 		}
 		report, err := lifecycle.Digest(lifecycle.DigestInputs{Fleet: *fleet, Lifecycle: *snapshot, Store: *store, Research: *research}, *period, at)
@@ -66,6 +69,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, err
 		}
 		return 0, json.NewEncoder(out).Encode(report)
+	}
+	if *route && (*positions == "" || flags.NArg() != 0) || !*route && *positions != "" {
+		return 0, errors.New("route plan requires -positions and no positional arguments")
 	}
 	if *period != "" || *format != "" || *snapshot != "" || *store != "" || *research != "" {
 		return 0, errors.New("digest options require -digest")
@@ -87,6 +93,17 @@ func execute(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 0, err
 		}
+	}
+	if *route {
+		raw, err := os.ReadFile(*positions)
+		if err != nil {
+			return 0, err
+		}
+		plan, err := router.Simulate(*state, p, f, extra, at, raw)
+		if err != nil {
+			return 0, err
+		}
+		return 0, json.NewEncoder(out).Encode(plan)
 	}
 	n, err := lifecycle.Run(*state, p, f, extra, at)
 	if err == nil {
