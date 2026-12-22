@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,6 +36,11 @@ func TestLifecycleEdges(t *testing.T) {
 		}
 		return out
 	}
+	missing := filepath.Join(dir, "missing.json")
+	_, missingErr := os.ReadFile(missing)
+	if !errors.Is(missingErr, os.ErrNotExist) {
+		t.Fatalf("expected missing policy fixture, got %v", missingErr)
+	}
 	const at = "2025-01-08T00:00:00Z"
 	if err := os.WriteFile(filepath.Join(dir, "store.jsonl"), []byte("{"), 0600); err != nil {
 		t.Fatal(err)
@@ -45,7 +51,7 @@ func TestLifecycleEdges(t *testing.T) {
 	}{
 		{"unknown flag", "invalid digest options", []string{"-digest", "-unknown"}},
 		{"unknown period", "digest requires daily or weekly period and as-of", []string{"-digest", "-as-of", at, "-period", "monthly"}},
-		{"missing policy", "open missing.json: no such file or directory", []string{"-as-of", at, "-policy", "missing.json"}},
+		{"missing policy", missingErr.Error(), []string{"-as-of", at, "-policy", missing}},
 		{"corrupt store", "Store window: invalid offline digest export", []string{"-digest", "-as-of", at, "-period", "weekly", "-store", "store.jsonl"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
