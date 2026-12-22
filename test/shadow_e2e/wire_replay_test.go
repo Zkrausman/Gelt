@@ -76,7 +76,7 @@ func fixture(t *testing.T) oracle {
 func TestReplay(t *testing.T) {
 	f := fixture(t)
 	o := f.Replay
-	var baseline string
+	baseline, one := "", money.Int(1)
 	for mode, offset := range []int{0, -420, 330, 0, 0} {
 		path := filepath.Join(t.TempDir(), "fleet.db")
 		db, err := store.OpenFleetStore(path)
@@ -101,15 +101,15 @@ func TestReplay(t *testing.T) {
 				ticks = append(ticks, tick{o.T0.Add(time.Duration(i*o.Seconds) * time.Second).In(zone), k, i})
 			}
 		}
-		if mode == 1 {
+		switch mode {
+		case 1:
 			slices.Reverse(ticks)
-		} else if mode == 2 {
+		case 2:
 			rand.New(rand.NewPCG(o.Seed[0], o.Seed[1])).Shuffle(len(ticks), func(i, j int) { ticks[i], ticks[j] = ticks[j], ticks[i] }) // #nosec G404 -- reproducible fixture order
 		}
 		if mode != 4 { // Mode 4 preserves the generated BTC-first, then ETH schedule.
 			slices.SortFunc(ticks, func(a, b tick) int { return cmp.Or(a.at.Compare(b.at), a.asset-b.asset) })
 		}
-		one := money.Int(1)
 		for n := 0; n < len(ticks); n++ {
 			x := ticks[n]
 			s, p := f.Symbols[x.asset], o.Open
