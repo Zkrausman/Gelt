@@ -1,11 +1,15 @@
 """Check a committed Linux Git diff. Run from the repository root."""
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+import io
 import json
+import os
 import posixpath
 import re
 import subprocess
 import sys
+import tarfile
+import tempfile
 from pathlib import PurePosixPath
 
 
@@ -74,6 +78,85 @@ def dropped(source):
     return hits
 
 
+# Active Linux commands, including the two explicitly tagged tools. Listing
+# their dependencies never runs a command or imports test-only dependencies.
+ALLOWED_CMDS = (
+    "gelt-attended", "gelt-books-fixture", "gelt-btc-paper", "gelt-execsim",
+    "gelt-lifecycle", "gelt-openai-costs", "gelt-qualify", "gelt-shadow-fleet",
+)
+DEBT = "testdata/wiring_debt.txt"
+
+
+def wiring_islands(rev):
+    # PR checkout can be a merge ref. Each graph must resolve its own
+    # committed module files, local replacements and source dependencies.
+    with tempfile.TemporaryDirectory() as root:
+        archive = git("archive", "--format=tar", rev)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tree:
+            tree.extractall(root, filter="data")
+
+        def packages(*args):
+            return set(subprocess.check_output(
+                ["go", "list", "-mod=readonly", "-buildvcs=false",
+                 "-tags=gelt_btc_paper,gelt_openai_costs", *args],
+                env=dict(os.environ, GOWORK="off", GOFLAGS=""), cwd=root,
+                text=True).splitlines())
+
+        roots = ["./cmd/" + name for name in ALLOWED_CMDS]
+        commands = packages("-f", "{{.Name}} {{.ImportPath}}", *roots)
+        expected = {"main gelt/cmd/" + name for name in ALLOWED_CMDS}
+        if commands != expected:
+            raise ValueError(f"wiring-entrypoints: {sorted(commands ^ expected)}")
+        return packages("./internal/...", "./pkg/...") - packages("-deps", *roots)
+
+
+def wiring(base, head):
+    def exists(rev, path):
+        return bool(git("ls-tree", rev, path))
+
+    base = git("merge-base", base, head).decode().strip()
+    # The generic guard fixtures are independent miniature non-Gelt modules.
+    if not any(exists(rev, "cmd/gelt-shadow-fleet") or exists(rev, DEBT)
+               for rev in (base, head)):
+        return
+
+    def debt(rev):
+        lines = git("show", f"{rev}:{DEBT}").decode().splitlines()
+        return [s for line in lines if (s := line.partition("#")[0].strip())]
+
+    graphs = {}
+    for label, rev in (("base", base), ("head", head)):
+        try:
+            graphs[label] = wiring_islands(rev)
+        except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+            yield "wiring-graph-error", label, rev, str(error)
+            return
+        if label == "base":
+            for name in sorted(graphs["base"]):
+                print("wiring-base-island", base, name)
+
+    # A manifest entry can never excuse a newly disconnected package.
+    islands = graphs["head"]
+    new = islands - graphs["base"]
+    print(f"wiring-islands base={len(graphs['base'])} head={len(islands)} new={len(new)}")
+    for name in sorted(new):
+        yield "wiring-unreachable", name
+    if not exists(head, DEBT):
+        yield "wiring-debt-missing", DEBT
+        return
+    entries = debt(head)
+    listed = set(entries)
+    if len(entries) > 3:
+        yield "wiring-debt-cap", len(entries)
+    if len(listed) != len(entries):
+        yield "wiring-debt-duplicate", DEBT
+    if exists(base, DEBT):
+        for name in sorted(listed - set(debt(base))):
+            yield "wiring-debt-increase", name
+    for name in sorted(listed - islands):
+        yield "wiring-stale-debt", name
+
+
 def check(base, head):
     def read(rev, path):
         return git("show", f"{rev}:{path}")
@@ -81,6 +164,7 @@ def check(base, head):
     markers = ".github/diff-approvals"
     approvals = read(base, markers).splitlines() if git("ls-tree", base, markers) else []
     failures = [json.dumps(item) for item in guides(base, head)]
+    failures.extend(json.dumps(item) for item in wiring(base, head))
 
     def flag(rule, detail=""):
         marker = json.dumps([rule, path, old, new, detail])

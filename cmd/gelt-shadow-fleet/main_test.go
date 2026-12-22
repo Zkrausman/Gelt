@@ -42,3 +42,41 @@ func TestReplayCLI(t *testing.T) {
 		t.Fatal(err, string(raw))
 	}
 }
+
+func TestSpineCLI(t *testing.T) {
+	dir, err := os.MkdirTemp("", "spine-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	}()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := "../../test/shadow_e2e/testdata/"
+	run := func(args ...string) ([]byte, error) {
+		flags := []string{"-test.run=^TestReplayCLI$", "--", "-spine", "-state", dir, "-tape", fixture + "bars.json", "-manifests", fixture + "manifests"}
+		cmd := exec.Command(exe, append(flags, args...)...) // #nosec G204 -- this test binary
+		cmd.Env = append(os.Environ(), "GELT_FLEET_TEST_CHILD=1")
+		return cmd.Output()
+	}
+	for _, args := range [][]string{{"-mode", "live-forward"}, {"-sha256", "wrong"}} {
+		if _, err = run(args...); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	data, err := run()
+	var view struct {
+		Fleet     []struct{ Equity string }
+		Lifecycle struct {
+			Locked bool `json:"tier3_locked"`
+		}
+	}
+	if err != nil || json.Unmarshal(data, &view) != nil || len(view.Fleet) != 2 || view.Fleet[0].Equity != "11408.00" || !view.Lifecycle.Locked {
+		t.Fatalf("%v %s", err, data)
+	}
+}
