@@ -41,8 +41,8 @@ type PromotionGate struct {
 }
 
 type RiskConfig struct {
-	MaxPositionPct     float64            `json:"max_position_pct"`
-	DefaultStopLossPct float64            `json:"default_stop_loss_pct"`
+	MaxPositionPct     money.Decimal      `json:"max_position_pct"`
+	DefaultStopLossPct money.Decimal      `json:"default_stop_loss_pct"`
 	PerSymbolStopLoss  map[string]float64 `json:"per_symbol_stop_loss"`
 }
 
@@ -261,6 +261,10 @@ func LoadAppConfig() (*AppConfig, error) {
 		}
 	}
 
+	if cfg.Risk.MaxPositionPct.Sign() < 0 || cfg.Risk.DefaultStopLossPct.Sign() < 0 {
+		return nil, fmt.Errorf("risk percentages must be nonnegative")
+	}
+
 	if cfg.BuyThreshold < 0 || cfg.BuyThreshold > 100 || cfg.SellThreshold < 0 || cfg.SellThreshold > 100 {
 		return nil, fmt.Errorf("thresholds must be between 0 and 100")
 	}
@@ -353,8 +357,8 @@ strategies:
 			DemoteMaxDrawdown:   5.0,
 		},
 		Risk: RiskConfig{
-			MaxPositionPct:     20.0,
-			DefaultStopLossPct: 3.0,
+			MaxPositionPct:     money.Int(20),
+			DefaultStopLossPct: money.Int(3),
 			PerSymbolStopLoss: map[string]float64{
 				"SPY":  0.35,
 				"QQQ":  0.50,

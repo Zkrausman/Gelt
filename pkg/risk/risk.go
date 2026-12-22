@@ -148,12 +148,24 @@ type RiskLimits struct {
 	OptionsEnabled  bool    // Whether options trading is permitted under this risk profile
 }
 
-// configuredOverride preserves the legacy configuration boundary, including
-// propagation of +Inf in uncapped fields. In particular, silently replacing
-// an infinite position cap with the default would let ValidateTrade admit
-// trades it currently rejects. Validators require finite inputs separately.
-func configuredOverride(value float64) bool {
-	return math.IsInf(value, 1) || positiveRiskInput(value)
+// legacyPositionPct keeps the decimal cap conservative when ValidateTrade
+// reads the legacy float back through money.Ratio. The caller checks bounds.
+func legacyPositionPct(cap money.Decimal) float64 {
+	v := cap.Float64()
+	if money.Ratio(v).Cmp(cap) > 0 {
+		return math.Nextafter(v, 0)
+	}
+	return v
+}
+
+func legacyStopPct(stop money.Decimal, fallback float64) float64 {
+	if stop.Valid() && stop.Sign() > 0 {
+		// A positive decimal can underflow at the legacy boundary.
+		if v := stop.Float64(); positiveRiskInput(v) {
+			return v
+		}
+	}
+	return fallback
 }
 
 // DefaultRiskLimits returns sane default risk guardrails for a full-size account.
@@ -166,12 +178,14 @@ func DefaultRiskLimits(cfg *config.AppConfig) RiskLimits {
 		OptionsEnabled:  true,
 	}
 	if cfg != nil {
-		if configuredOverride(cfg.Risk.MaxPositionPct) {
-			limits.MaxPositionPct = cfg.Risk.MaxPositionPct
+		position := cfg.Risk.MaxPositionPct
+		if !position.Valid() {
+			// Preserve ValidateTrade rejection for nonfinite programmatic inputs.
+			limits.MaxPositionPct = -1
+		} else if position.Sign() > 0 {
+			limits.MaxPositionPct = legacyPositionPct(position)
 		}
-		if configuredOverride(cfg.Risk.DefaultStopLossPct) {
-			limits.StopLossPct = cfg.Risk.DefaultStopLossPct
-		}
+		limits.StopLossPct = legacyStopPct(cfg.Risk.DefaultStopLossPct, limits.StopLossPct)
 	}
 	return limits
 }
@@ -189,12 +203,11 @@ func TestAccountRiskLimits(cfg *config.AppConfig) RiskLimits {
 		OptionsEnabled:  false, // Equities only during test period
 	}
 	if cfg != nil {
-		if positiveRiskInput(cfg.Risk.MaxPositionPct) && money.Ratio(cfg.Risk.MaxPositionPct).Cmp(money.Int(20)) <= 0 {
-			limits.MaxPositionPct = cfg.Risk.MaxPositionPct
+		position := cfg.Risk.MaxPositionPct
+		if position.Valid() && position.Sign() > 0 && position.Cmp(money.Int(20)) <= 0 {
+			limits.MaxPositionPct = legacyPositionPct(position)
 		}
-		if configuredOverride(cfg.Risk.DefaultStopLossPct) {
-			limits.StopLossPct = cfg.Risk.DefaultStopLossPct
-		}
+		limits.StopLossPct = legacyStopPct(cfg.Risk.DefaultStopLossPct, limits.StopLossPct)
 	}
 	return limits
 }
@@ -276,12 +289,13 @@ func GetAdaptiveRiskGuardrails(symbol string, cfg *config.AppConfig) AssetRiskPr
 	}
 	if cfg != nil {
 		stops := cfg.Risk.PerSymbolStopLoss
-		for _, stop := range []float64{stops[symbol], stops[profile.AssetClass], cfg.Risk.DefaultStopLossPct} {
+		for _, stop := range []float64{stops[symbol], stops[profile.AssetClass]} {
 			if positiveRiskInput(stop) {
 				profile.StopLossPct = stop
-				break
+				return profile
 			}
 		}
+		profile.StopLossPct = legacyStopPct(cfg.Risk.DefaultStopLossPct, profile.StopLossPct)
 	}
 	return profile
 }
