@@ -3,29 +3,173 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
 
 	"gelt/pkg/macro"
 )
 
 type client struct {
-	config     Config
-	httpClient *http.Client
+	config       Config
+	httpClient   *http.Client
+	deduplicates bool
 }
 
 // NewAntigravityAgentClient creates a new AntigravityAgentClient.
 func NewAntigravityAgentClient(cfg Config) AntigravityAgentClient {
-	// The endpoint must be configured by the caller
+	return newClient(cfg, false)
+}
+
+// NewIdempotentAntigravityAgentClient requires a receiver verified to
+// deduplicate Idempotency-Key across the entire retry window, including
+// downstream effects. Use NewAntigravityAgentClient if that is unknown.
+func NewIdempotentAntigravityAgentClient(cfg Config) AntigravityAgentClient {
+	return newClient(cfg, true)
+}
+
+func newClient(cfg Config, deduplicates bool) *client {
 	return &client{
-		config:     cfg,
-		httpClient: &http.Client{},
+		config: cfg, deduplicates: deduplicates,
+		httpClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}},
 	}
+}
+
+const turnTimeout = 30 * time.Second
+
+func backoff(attempt int, header string, now time.Time) time.Duration {
+	base := 250 * time.Millisecond << attempt
+	jitter, err := rand.Int(rand.Reader, big.NewInt(int64(base)))
+	if err == nil {
+		base += time.Duration(jitter.Int64())
+	}
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return base
+	}
+	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil {
+		return max(base, time.Duration(min(seconds, 30))*time.Second)
+	}
+	if date, err := http.ParseTime(header); err == nil {
+		return max(base, date.Sub(now))
+	}
+	return turnTimeout // Invalid or overflowing advice cannot justify an early retry.
+}
+
+// Preserve errors.Is for body failures without displaying transport details.
+type bodyError struct{ cause error }
+
+func (bodyError) Error() string   { return "response body failure" }
+func (e bodyError) Unwrap() error { return e.cause }
+
+const errorExcerptLimit = 512
+
+// Only emit fixed labels. Even structured upstream messages may echo secrets.
+func errorExcerpt(body io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(body, errorExcerptLimit))
+	switch {
+	case err != nil:
+		return "unreadable", err
+	case len(data) == 0:
+		return "empty", nil
+	case len(data) == errorExcerptLimit:
+		return "redacted_at_limit", nil
+	default:
+		return "redacted", nil
+	}
+}
+
+// postTurn owns one immutable payload and key. Only the caller processes tools.
+func (c *client) postTurn(parent context.Context, data []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, turnTimeout)
+	defer cancel()
+	var key [16]byte
+	_, _ = rand.Read(key[:])
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.config.Endpoint, bytes.NewReader(data))
+		if err != nil {
+			return nil, errors.New("invalid agent request")
+		}
+		// The header alone can enable implicit net/http replays on reused connections.
+		req.GetBody = nil
+		req.Header.Set("Idempotency-Key", hex.EncodeToString(key[:]))
+		req.Header.Set("Content-Type", "application/json")
+		if c.config.APIKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
+		}
+		resp, err := c.httpClient.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, errors.New("agent transport failure")
+		}
+		if resp.StatusCode == http.StatusOK {
+			body, readErr := io.ReadAll(resp.Body)
+			closeErr := resp.Body.Close()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err := errors.Join(readErr, closeErr); err != nil {
+				return nil, bodyError{err}
+			}
+			return body, nil
+		}
+		statusErr := fmt.Errorf("agent HTTP %d on attempt %d", resp.StatusCode, attempt+1)
+		if !c.deduplicates || (resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
+			if err := resp.Body.Close(); err != nil {
+				return nil, fmt.Errorf("%w: %w", statusErr, bodyError{err})
+			}
+			return nil, statusErr
+		}
+		class := "rate_limited"
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			class = "unavailable"
+		}
+		excerpt, readErr := errorExcerpt(resp.Body)
+		closeErr := resp.Body.Close()
+		logFailure := func(action string) {
+			slog.WarnContext(ctx, "agent POST failed", "class", class, "status", resp.StatusCode, "attempt", attempt+1, "action", action, "excerpt", excerpt)
+		}
+		if ctx.Err() != nil {
+			logFailure("cancelled")
+			return nil, ctx.Err()
+		}
+		if err := errors.Join(readErr, closeErr); err != nil {
+			logFailure("exhausted")
+			return nil, fmt.Errorf("%w: %w", statusErr, bodyError{err})
+		}
+		retryAfter := resp.Header.Get("Retry-After")
+		delay := backoff(attempt, retryAfter, time.Now())
+		deadline, _ := ctx.Deadline()
+		if attempt == 2 || len(resp.Header.Values("Retry-After")) > 1 || delay >= time.Until(deadline) {
+			logFailure("exhausted")
+			return nil, statusErr
+		}
+		logFailure("retry")
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+	return nil, errors.New("agent attempts exhausted")
 }
 
 func (c *client) Dispatch(ctx context.Context, payload InteractionPayload) (*InteractionResponse, error) {
@@ -44,42 +188,19 @@ func (c *client) Dispatch(ctx context.Context, payload InteractionPayload) (*Int
 			return nil, fmt.Errorf("failed to marshal payload on turn %d: %w", turn, err)
 		}
 
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.config.Endpoint, bytes.NewBuffer(data))
+		body, err := c.postTurn(ctx, data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to create request on turn %d: %w", turn, err)
-		}
-
-		req.Header.Set("Content-Type", "application/json")
-		if c.config.APIKey != "" {
-			req.Header.Set("Authorization", "Bearer "+c.config.APIKey)
-		}
-
-		resp, err := c.httpClient.Do(req)
-		if err != nil {
-			return nil, fmt.Errorf("agent request failed on turn %d: %w", turn, err)
-		}
-
-		if resp.StatusCode != http.StatusOK {
-			if closeErr := resp.Body.Close(); closeErr != nil {
-				return nil, fmt.Errorf("unexpected status code on turn %d: %d; failed to close response body: %w", turn, resp.StatusCode, closeErr)
-			}
-			return nil, fmt.Errorf("unexpected status code on turn %d: %d", turn, resp.StatusCode)
-		}
-
-		body, readErr := io.ReadAll(resp.Body)
-		closeErr := resp.Body.Close()
-		if readErr != nil {
-			return nil, fmt.Errorf("failed to read response body on turn %d: %w", turn, errors.Join(readErr, closeErr))
-		}
-		if closeErr != nil {
-			return nil, fmt.Errorf("failed to close response body on turn %d: %w", turn, closeErr)
+			return nil, fmt.Errorf("agent turn %d: %w", turn, err)
 		}
 
 		var interactionResp InteractionResponse
 		if err := json.Unmarshal(body, &interactionResp); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal response on turn %d: %w", turn, err)
+			return nil, fmt.Errorf("invalid agent response on turn %d", turn)
 		}
 
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		finalResponse = &interactionResp
 
 		// Execution loop for tool calls
