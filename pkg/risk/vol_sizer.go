@@ -1,35 +1,37 @@
 package risk
 
-import "math"
+import (
+	"math"
+	"math/big"
 
-// CalculateVolAdjustedSize calculates a dynamic volatility-adjusted position size.
-// It scales the base size inversely to ATR expansion. If currentATR doubles relative to
-// baselineATR, the position size is cut by 50%.
-// It also ensures that the total risk (assuming loss = currentATR * size) never exceeds maxLossCap.
+	"gelt/internal/money"
+)
+
+// CalculateVolAdjustedSize floors min(baseSize * baselineATR, maxLossCap) / currentATR.
+// The public inputs retain their shortest round-trip decimal interpretation.
 func CalculateVolAdjustedSize(baseSize int, currentATR float64, baselineATR float64, maxLossCap float64) int {
-	if currentATR <= 0 || baselineATR <= 0 || maxLossCap <= 0 || baseSize <= 0 {
+	if baseSize <= 0 || !positiveRiskInput(currentATR) || !positiveRiskInput(baselineATR) || !positiveRiskInput(maxLossCap) {
 		return 0
 	}
 
-	// Calculate volatility ratio.
-	// E.g., if baseline is 1.0 and current is 2.0, the ratio is 0.5.
-	volRatio := baselineATR / currentATR
+	// Both budgets and the per-unit loss are in cents, without rounding subcent ATRs.
+	cents := money.Int(100)
+	unitLoss := money.Ratio(currentATR).Mul(cents)
+	budget := money.Ratio(baselineATR).Mul(cents).Mul(money.Int(int64(baseSize)))
+	capCents := money.Ratio(maxLossCap).Mul(cents)
+	if budget.Cmp(capCents) > 0 {
+		budget = capCents
+	}
 
-	// Scale base size based on volatility expansion.
-	adjustedSizeFloat := float64(baseSize) * volRatio
-
-	// Determine the maximum size allowed based on the risk limit.
-	// This ensures the size * currentATR never breaches maxLossCap.
-	maxAllowedSizeFloat := maxLossCap / currentATR
-
-	// The final size is the minimum of the volatility-adjusted size and the risk-capped size.
-	finalSizeFloat := math.Min(adjustedSizeFloat, maxAllowedSizeFloat)
-
-	// Round down to the nearest integer to ensure we do not exceed caps.
-	finalSize := int(math.Floor(finalSizeFloat))
-
-	if finalSize < 0 {
+	// Decimal.String preserves recurring quotients as fractions. Divide positive
+	// integers to floor exactly and reject sizes outside the platform int range.
+	ratio, ok := new(big.Rat).SetString(budget.Quo(unitLoss).String())
+	if !ok {
 		return 0
 	}
-	return finalSize
+	size := new(big.Int).Quo(ratio.Num(), ratio.Denom())
+	if !size.IsInt64() || size.Int64() > math.MaxInt {
+		return 0
+	}
+	return int(size.Int64())
 }

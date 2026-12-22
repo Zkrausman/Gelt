@@ -1,6 +1,9 @@
 package risk
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
 
 func TestCalculateVolAdjustedSize(t *testing.T) {
 	tests := []struct {
@@ -87,5 +90,34 @@ func TestCalculateVolAdjustedSize(t *testing.T) {
 					tc.baseSize, tc.currentATR, tc.baselineATR, tc.maxLossCap, got, tc.expected)
 			}
 		})
+	}
+}
+
+func TestVolSizeExactFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		base               int
+		atr, baseline, cap float64
+		want               int
+	}{
+		{"cap just below", 100, 0.12, 0.12, 4.4399999999999995, 36},
+		{"cap equal", 100, 0.12, 0.12, 4.44, 37},
+		{"scale just below", 1, 0.12, 4.4399999999999995, 100, 36},
+		{"scale equal", 1, 0.12, 4.44, 100, 37},
+		{"fraction below one", 1, 0.3, 0.2, 10, 0},
+		{"full integer precision", math.MaxInt, 1, 1, 1e20, math.MaxInt},
+		{"overflow", math.MaxInt, 1, 2, 1e20, 0},
+		{"smallest positive", 2, math.SmallestNonzeroFloat64, math.SmallestNonzeroFloat64, 1, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := CalculateVolAdjustedSize(tc.base, tc.atr, tc.baseline, tc.cap); got != tc.want {
+				t.Fatalf("got %d, want %d", got, tc.want)
+			}
+		})
+	}
+	for _, bad := range []float64{0, -1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if CalculateVolAdjustedSize(10, bad, 1, 10) != 0 || CalculateVolAdjustedSize(10, 1, bad, 10) != 0 || CalculateVolAdjustedSize(10, 1, 1, bad) != 0 {
+			t.Errorf("invalid input %v must yield zero", bad)
+		}
 	}
 }
