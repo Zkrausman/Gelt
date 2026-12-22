@@ -189,8 +189,33 @@ func (r transferRow) MarshalJSON() ([]byte, error) {
 
 type benchmarkPoint struct {
 	At               string
-	Equity, Drawdown benchmarkMetric
+	Equity, Drawdown benchmarkMetric `json:"-"`
 	instant          time.Time
+}
+
+// Chart coordinates and returns use the exact source metrics. Round only
+// when the underlying point itself is exported as JSON.
+func (p *benchmarkPoint) UnmarshalJSON(raw []byte) error {
+	*p = benchmarkPoint{}
+	return readSourceFields(raw, sourceField{"At", &p.At}, sourceField{"Equity", &p.Equity}, sourceField{"Drawdown", &p.Drawdown})
+}
+
+func (p benchmarkPoint) MarshalJSON() ([]byte, error) {
+	if p.Equity.value == nil || p.Drawdown.value == nil {
+		return nil, errors.New("incomplete benchmark point")
+	}
+	equity, err := fleetNumber(p.Equity.value.RatString(), 2)
+	if err != nil {
+		return nil, err
+	}
+	drawdown, err := fleetNumber(p.Drawdown.value.RatString(), 8)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		At               string
+		Equity, Drawdown money.WireDecimal
+	}{p.At, equity, drawdown})
 }
 
 var datasetDigest = regexp.MustCompile("^[0-9a-f]{64}$")

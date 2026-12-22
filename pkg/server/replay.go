@@ -24,7 +24,9 @@ var replayPage = template.Must(template.New("replay").Parse(replayHTML))
 // accepting exact quoted decimals and fractions without a float conversion.
 type replayAmount string
 
-var amountSyntax = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+|/[1-9][0-9]*)?$`)
+// Rat.SetString treats a leading zero in a fraction numerator as octal.
+// Keep legacy decimal inputs, but require canonical base-ten fractions.
+var amountSyntax = regexp.MustCompile(`^-?([0-9]+(\.[0-9]+)?|(0|[1-9][0-9]*)/[1-9][0-9]*)$`)
 
 func (a *replayAmount) UnmarshalJSON(raw []byte) error {
 	var s string
@@ -42,7 +44,47 @@ func (a *replayAmount) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
-type replayBalance struct{ Initial, Cash, Qty, Basis, Realized, Fees, BTCFees replayAmount }
+// Templates use the original fixed-unit tokens. JSON uses a separate
+// projection so a journal quotient cannot escape through an encoded book.
+type replayBalance struct {
+	Initial, Cash, Qty, Basis, Realized, Fees, BTCFees replayAmount `json:"-"`
+}
+
+func (b *replayBalance) UnmarshalJSON(raw []byte) error {
+	*b = replayBalance{}
+	if string(raw) == "null" {
+		return nil
+	}
+	return readSourceFields(raw, sourceField{"Initial", &b.Initial}, sourceField{"Cash", &b.Cash},
+		sourceField{"Qty", &b.Qty}, sourceField{"Basis", &b.Basis}, sourceField{"Realized", &b.Realized},
+		sourceField{"Fees", &b.Fees}, sourceField{"BTCFees", &b.BTCFees})
+}
+
+func (b replayBalance) MarshalJSON() ([]byte, error) {
+	// Keep every legacy key. An empty string denotes an unavailable
+	// balance and must remain distinct from a checked zero.
+	out := make(map[string]any, 7)
+	for _, field := range []struct {
+		key   string
+		token replayAmount
+		scale int
+	}{
+		{"Initial", b.Initial, 2}, {"Cash", b.Cash, 2}, {"Qty", b.Qty, 9},
+		{"Basis", b.Basis, 2}, {"Realized", b.Realized, 2}, {"Fees", b.Fees, 2}, {"BTCFees", b.BTCFees, 9},
+	} {
+		if field.token == "" {
+			out[field.key] = ""
+			continue
+		}
+		wire, err := fleetNumber(string(field.token), field.scale)
+		if err != nil {
+			return nil, err
+		}
+		out[field.key] = wire
+	}
+	return json.Marshal(out)
+}
+
 type replayBook struct {
 	Proof               struct{ Strategy, ConfigSHA256 string }
 	Virtual, Paper      replayBalance
