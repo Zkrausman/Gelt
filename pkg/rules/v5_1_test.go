@@ -186,13 +186,17 @@ func TestV51RotationTieAndPartialFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if r.Interval() != time.Hour {
+		t.Fatalf("hourly fixture compiled with interval %s", r.Interval())
+	}
 	s := r.NewState()
+	start := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	for i := range 21 {
-		at := time.Date(2020, 1, 1, i+1, 0, 0, 0, time.UTC)
+		at := start.Add(time.Duration(i+1) * r.Interval())
 		price := big.NewRat(int64(100+i), 1)
 		var bars []HourV5
 		for _, symbol := range p.Symbols {
-			bars = append(bars, HourV5{TS: at.Add(-time.Hour), Known: at, Symbol: symbol, Open: price, High: price, Low: price, Close: price})
+			bars = append(bars, HourV5{TS: at.Add(-r.Interval()), Known: at, Symbol: symbol, Open: price, High: price, Low: price, Close: price})
 		}
 		if _, err := s.Observe(bars[:5], at); err == nil {
 			t.Fatal("accepted partial universe")
