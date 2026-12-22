@@ -46,6 +46,59 @@ class Guard(unittest.TestCase):
         if rule:
             self.assertIn(json.dumps(rule), run.stdout)
 
+    def test_intact_test_relocations(self):
+        files = {"case_test.go": "package demo\nfunc TestCase(t *testing.T) {}\n",
+                 "test_left.py": "def test_left(): pass\n",
+                 "right_test.py": "def test_right(): pass\n",
+                 "unit.test.mjs": "test('one', () => {})\n",
+                 "unit.spec.ts": "it('two', () => {})\n"}
+        self.commit(files)
+        changes = dict.fromkeys(files)
+        changes.update({"test/moved cases/" + name: text for name, text in files.items()})
+        self.verify(changes)
+
+    def test_deleted_test_file(self):
+        self.commit({"test_sample.py": "def test_sample(): pass\n"})
+        self.verify({"test_sample.py": None}, "delete")
+
+    def test_changed_test_relocations(self):
+        for kind in ("Test", "Benchmark", "Fuzz"):
+            with self.subTest(kind=kind):
+                src, dst = kind + "_test.go", "test/" + kind + "_test.go"
+                keep = "package demo\nfunc TestKeep(t *testing.T) {}\n"
+                self.commit({src: keep + f"func {kind}Case(x *testing.{kind[0]}) {{}}\n"})
+                self.verify({src: None, dst: keep}, "delete")
+        self.commit({"test_original.py": "def test_one(): pass\ndef test_two(): pass\n"})
+        self.verify({"test_original.py": None, "test/new_test.py": "def test_one(): pass\n"}, "delete")
+
+    def test_changed_body_same_name(self):
+        self.commit({"sample.spec.mjs": "it('one', () => check())\n"})
+        self.verify({"sample.spec.mjs": None, "test/sample.spec.mjs": "it('one', () => {})\n"}, "delete")
+
+    def test_invalid_test_destinations(self):
+        for dst in ("test/plain.go", "test/wrong_test.py", "test/_ignored_test.go", "testdata/unit_test.go",
+                    "test/unit_windows_test.go", "test/unit_arm64_test.go"):
+            with self.subTest(dst=dst):
+                self.commit({"unit_test.go": "package demo\n"})
+                self.verify({"unit_test.go": None, dst: "package demo\n"}, "delete")
+
+    def test_matching_go_platform(self):
+        text = "package demo\n"
+        self.commit({"case_linux_amd64_test.go": text})
+        self.verify({"case_linux_amd64_test.go": None, "test/new_linux_amd64_test.go": text})
+        self.verify({"test/new_linux_amd64_test.go": None, "test/new_windows_amd64_test.go": text}, "delete")
+
+    def test_ambiguous_relocation(self):
+        text = "package demo\n"
+        self.commit({"one_test.go": text, "two_test.go": text})
+        self.verify({"one_test.go": None, "two_test.go": None, "test/one_test.go": text}, "delete")
+        self.verify({"test/one_test.go": None, "left_test.go": text, "right_test.go": text}, "delete")
+
+    def test_relocation_keeps_skip_check(self):
+        text = 'package demo\nfunc TestCase(t *testing.T) { t.Skip("fixture") }\n'
+        self.commit({"case_test.go": text})
+        self.verify({"case_test.go": None, "test/case_test.go": text}, "skip")
+
     def test_btc_precision(self):
         path = "cmd/gelt-btc-paper/price.go"
         self.verify({path: "package main\nvar price int64"})
