@@ -1099,3 +1099,96 @@ func TestEnsemble_FreshProviderProvenanceEvaluatesAndIsObservable(t *testing.T) 
 		t.Fatalf("fresh provenance was not observable: evaluations=%d trades=%d cycles=%d callbacks=%d", evaluations, len(trades), len(cycles), callbacks)
 	}
 }
+
+func TestExactIndicatorCeiling(t *testing.T) {
+	now := time.Date(2026, 8, 12, 15, 45, 0, 0, time.UTC)
+	ind := freshTestIndicators(now)
+	ind.LastPrice = money.Int(1_000_000_000)
+	ind.ATR = 1_000_000_000
+	if err := validateLiveIndicators(ind, now); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []money.Decimal{money.MustParse("1000000000.000000001"), money.Int(0), money.Int(-1), money.Ratio(math.NaN()), money.Ratio(math.Inf(1))} {
+		ind.LastPrice = v
+		if validateLiveIndicators(ind, now) == nil {
+			t.Fatalf("accepted quote %v", v)
+		}
+	}
+	ind.LastPrice = money.Int(1)
+	for _, v := range []float64{math.Nextafter(1e9, math.Inf(1)), 0, -1, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		ind.ATR = v
+		if validateLiveIndicators(ind, now) == nil {
+			t.Fatalf("accepted ATR %v", v)
+		}
+	}
+}
+
+type exitTestStrategy struct {
+	slippageInvariantStrategy
+	stop, target float64
+}
+
+func (s exitTestStrategy) Evaluate(ctx context.Context, at time.Time, symbol string, closes, volumes []float64) (strategies.StrategySignal, error) {
+	result, err := s.slippageInvariantStrategy.Evaluate(ctx, at, symbol, closes, volumes)
+	result.StopLossPct, result.TargetPct = s.stop, s.target
+	return result, err
+}
+
+func TestEnsembleExactExitPercentages(t *testing.T) {
+	now := time.Date(2026, 8, 12, 15, 45, 0, 0, time.UTC)
+	catalog := strategies.NewRegistry()
+	strategy := exitTestStrategy{slippageInvariantStrategy{signal: strategies.SignalBuy}, 0.1, math.Nextafter(2.5, 3)}
+	catalog.Register(strategy)
+	dir := t.TempDir()
+	store := NewStore(filepath.Join(dir, "journal.json"), filepath.Join(dir, "cycles.json"))
+	engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{strategy.Name()}, WatchSymbols: []string{"SPY"}, TotalCapitalUSD: money.Int(100), ScanIntervalMins: 1, DurationMode: "session", Catalog: catalog}, store)
+	engine.timeFunc = func() time.Time { return now }
+	engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
+	setTestProviderBars(engine)
+	engine.sendTradeAlert = func(string, string, string, string, float64, float64, float64, float64) {}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var result EnsembleResult
+	if err := engine.RunSession(ctx, func(r EnsembleResult) { result = r; cancel() }); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	trades, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop, target := money.MustParse("0.1"), money.MustParse("2.5000000000000004")
+	if len(result.Signals) != 1 || result.Signals[0].StopLossPct != stop || result.Signals[0].TargetPct != target ||
+		len(trades) != 1 || trades[0].StopLossPct != stop || trades[0].TargetPct != target {
+		t.Fatalf("signals %+v trades %+v", result.Signals, trades)
+	}
+}
+
+func TestEnsembleExitPercentageGuards(t *testing.T) {
+	now := time.Date(2026, 8, 12, 15, 45, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		side         strategies.SignalType
+		stop, target float64
+		want         string
+	}{
+		{strategies.SignalBuy, 0, -1, "BUY"},
+		{strategies.SignalBuy, math.NaN(), 2, "HOLD"},
+		{strategies.SignalBuy, 1, math.Inf(1), "HOLD"},
+		{strategies.SignalBuy, math.Inf(-1), 2, "HOLD"},
+		{strategies.SignalSell, math.NaN(), 2, "SELL"},
+	} {
+		catalog := strategies.NewRegistry()
+		strategy := exitTestStrategy{slippageInvariantStrategy{signal: tc.side}, tc.stop, tc.target}
+		catalog.Register(strategy)
+		engine := NewEnsembleEngine(EnsembleConfig{StrategyNames: []string{strategy.Name()}, Catalog: catalog}, nil)
+		engine.timeFunc = func() time.Time { return now }
+		engine.fetchIndicatorsOverride = func(string) (LiveIndicators, error) { return freshTestIndicators(now), nil }
+		setTestProviderBars(engine)
+		signals, err := engine.scanSymbol(t.Context(), "SPY", []money.Decimal{money.Int(100)})
+		if err != nil || len(signals) != 1 || signals[0].Signal != tc.want {
+			t.Fatalf("%+v: got %+v, %v", tc, signals, err)
+		}
+		if tc.want == "BUY" && (!signals[0].StopLossPct.IsZero() || signals[0].TargetPct != money.Int(-1)) {
+			t.Fatal(signals)
+		}
+	}
+}

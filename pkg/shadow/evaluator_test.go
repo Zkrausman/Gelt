@@ -189,3 +189,32 @@ func TestShadowPerformanceEvaluator(t *testing.T) {
 		}
 	})
 }
+
+func TestEvaluatePlanExactDrawdownLimit(t *testing.T) {
+	e := NewShadowPerformanceEvaluator(config.PromotionGate{MinTrades: 2, PromoteProfitFactor: 1.5, DemoteProfitFactor: 1})
+	for _, tc := range []struct {
+		limit float64
+		loss  string
+		want  EvaluationSignal
+	}{
+		{0.1, "-9.999999999999999999", PROMOTE},
+		{0.1, "-10", PROMOTE},
+		{0.1, "-10.000000000000000001", DEMOTE},
+		{math.Nextafter(0.1, 0), "-10", DEMOTE},
+		{math.Nextafter(0.1, 1), "-10", PROMOTE},
+		{0, "-10", DEMOTE},
+		{-1, "-10", DEMOTE},
+		{math.NaN(), "-10", HOLD},
+		{math.Inf(1), "-10", HOLD},
+		{math.Inf(-1), "-10", HOLD},
+	} {
+		e.Gate.DemoteMaxDrawdown = tc.limit
+		got, metrics := e.EvaluatePlan([]ShadowTrade{
+			{Status: "CLOSED", PnLUSD: money.Int(30)},
+			{Status: "CLOSED", PnLUSD: money.MustParse(tc.loss)},
+		})
+		if got != tc.want || got == HOLD && metrics != (StrategyMetrics{}) || got != HOLD && metrics.MaxDrawdown != 0.1 {
+			t.Fatalf("limit %v loss %s: got %v %+v, want %v", tc.limit, tc.loss, got, metrics, tc.want)
+		}
+	}
+}

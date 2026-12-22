@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -245,7 +246,7 @@ const (
 	providerSource        = "robinhood-mcp"
 	marketDataFreshness   = 10 * time.Minute
 	minimumEvaluationBars = 60
-	maximumMarketValue    = 1e9
+	maximumMarketValue    = 1_000_000_000
 )
 
 // LiveIndicators holds provider-computed values and their provider timestamp.
@@ -430,6 +431,21 @@ func (e *EnsembleEngine) fetchValidatedMarketData(symbol string) (LiveIndicators
 	return ind, bars, nil
 }
 
+// Decode the strategy API's shortest round-trip numeric tokens directly
+// into the signal's exact percentage fields. Zero and negative percentages
+// remain disabled by the existing exit checks.
+func (s *EnsembleSignal) setExitPercentages(stop, target float64) error {
+	var stopPct, targetPct money.Decimal
+	if err := stopPct.UnmarshalJSON(strconv.AppendFloat(nil, stop, 'g', -1, 64)); err != nil {
+		return fmt.Errorf("invalid strategy stop loss: %w", err)
+	}
+	if err := targetPct.UnmarshalJSON(strconv.AppendFloat(nil, target, 'g', -1, 64)); err != nil {
+		return fmt.Errorf("invalid strategy target: %w", err)
+	}
+	s.StopLossPct, s.TargetPct = stopPct, targetPct
+	return nil
+}
+
 // scanSymbol runs all strategies against a single symbol concurrently, returning signals.
 func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []money.Decimal) ([]EnsembleSignal, error) {
 	var mu sync.Mutex
@@ -491,8 +507,7 @@ func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []m
 					rationale = "AI bridge failed, holding"
 				}
 			}
-			mu.Lock()
-			results = append(results, EnsembleSignal{
+			result := EnsembleSignal{
 				LastPrice:      indics.LastPrice,
 				StrategyName:   stratName,
 				AssetClass:     aClass,
@@ -501,11 +516,14 @@ func (e *EnsembleEngine) scanSymbol(ctx context.Context, symbol string, caps []m
 				Score:          scoreForSignal(sig),
 				Rationale:      rationale,
 				AllocatedUSD:   budget,
-				StopLossPct:    money.Ratio(slPct),
-				TargetPct:      money.Ratio(tpPct),
 				EvalTime:       now,
 				IsIntradayOnly: isIntradayOnly,
-			})
+			}
+			if err := result.setExitPercentages(slPct, tpPct); err != nil && sig == "BUY" {
+				result.Signal, result.Score, result.Rationale = "HOLD", scoreForSignal("HOLD"), err.Error()
+			}
+			mu.Lock()
+			results = append(results, result)
 			mu.Unlock()
 		}(name, caps[i])
 	}

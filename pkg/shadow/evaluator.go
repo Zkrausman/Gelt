@@ -283,8 +283,8 @@ func (e *ShadowPerformanceEvaluator) EvaluatePlan(trades []ShadowTrade) (Evaluat
 		return HOLD, StrategyMetrics{}
 	}
 
-	drawdown := maxDD.Mul(money.Int(100)).Quo(initialBalance)
-	metrics.MaxDrawdown = drawdown.Float64()
+	drawdown := maxDD.Quo(initialBalance)
+	metrics.MaxDrawdown = drawdown.Mul(money.Int(100)).Float64()
 	if !isFinitePromotionValue(metrics.MaxDrawdown) {
 		return HOLD, StrategyMetrics{}
 	}
@@ -293,7 +293,8 @@ func (e *ShadowPerformanceEvaluator) EvaluatePlan(trades []ShadowTrade) (Evaluat
 		return HOLD, metrics
 	}
 
-	if metrics.ProfitFactor < e.Gate.DemoteProfitFactor || drawdown.Cmp(money.Ratio(e.Gate.DemoteMaxDrawdown)) > 0 {
+	limit := money.Ratio(e.Gate.DemoteMaxDrawdown).Quo(money.Int(100))
+	if metrics.ProfitFactor < e.Gate.DemoteProfitFactor || drawdown.Cmp(limit) > 0 {
 		return DEMOTE, metrics
 	}
 
