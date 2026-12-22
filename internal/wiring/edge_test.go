@@ -284,3 +284,27 @@ func TestSharedSymbolRiskAndHourlyDayOpen(t *testing.T) {
 		t.Fatal("hourly loss reset", err)
 	}
 }
+
+func TestOffsettingPeerCannotHideShadowLoss(t *testing.T) {
+	router, err := notify.NewRouter(notify.RouterConfig{AuditPath: filepath.Join(t.TempDir(), "alerts.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer router.Close()
+	r := replay{router: router, reports: json.NewEncoder(io.Discard), interval: time.Hour}
+	if err = r.risk.init("LINK/USD", "SOL/USD"); err != nil {
+		t.Fatal(err)
+	}
+	initial := money.Int(1000)
+	at := time.Date(2025, 1, 1, 2, 0, 0, 0, time.UTC)
+	var steps []store.BarStep
+	for i, symbol := range []string{"LINK/USD", "SOL/USD"} {
+		closePrice := money.Int(int64(110 - 20*i))
+		steps = append(steps, store.BarStep{Initial: &initial, Bar: store.MarketBar{Symbol: symbol, Timestamp: at, Open: money.Int(100), Close: closePrice},
+			Book:  store.VirtualBook{StrategyID: []string{"gain", "loss"}[i], Qty: money.Int(10), Basis: initial, Equity: closePrice.Mul(money.Int(10))},
+			Fills: []store.FleetFill{{Side: "buy", Qty: money.Int(10), Price: money.Int(100)}}})
+	}
+	if err = r.evaluate(steps); err == nil || err.Error() != "TRIP_BREAKER DAILY_LOSS" {
+		t.Fatal("peer gain masked 10% loss", err)
+	}
+}

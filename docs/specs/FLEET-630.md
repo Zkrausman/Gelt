@@ -72,3 +72,15 @@ package took 0.783s normally and 4.917s in an isolated race run, with
 These Linux race measurements exclude the race detector exit sleep.
 The five-second package target is sensitive to local runtime variance.
 All 16 strategy journals from a second hourly CLI run matched byte for byte.
+
+## Review correction
+
+At `18d01299ec4739f8ac5edba8f37e315a521f027b`, a synthetic SOL book fell
+from $1,000 to $900 while a LINK peer gained $100. Aggregate equity stayed
+flat and the CLI incorrectly accepted the third frame. The replay now also
+checks each strategy against its own UTC-day baseline and peak before
+storage, excluding other books and the protected lot. The regression failed
+before the correction and passed afterward. The CLI then stopped at tick 3
+with DAILY_LOSS attributed to the SOL strategy and two lines in each journal.
+All 16 successful hourly journals still matched. The corrected seven-package
+race run passed with shadow_e2e at 4.997s.
