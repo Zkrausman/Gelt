@@ -121,6 +121,10 @@ type ShadowTelemetryRecord struct {
 	AvgLoss      float64   `json:"-"`
 	MaxDrawdown  float64   `json:"-"`
 	Timestamp    time.Time `json:"timestamp"`
+
+	// Locally computed zeroes are real values. Only decoded records may
+	// have missing or null amounts, which must stay unavailable on export.
+	unavailable struct{ net, win, loss, drawdown bool }
 }
 
 type telemetryFields ShadowTelemetryRecord
@@ -135,16 +139,20 @@ type telemetryJSON[T any] struct {
 // Convert legacy statistics only for display. Use their shortest decimal
 // representation so half-cent ties agree with journal decimal rounding.
 func (s ShadowTelemetryRecord) MarshalJSON() ([]byte, error) {
-	v := telemetryJSON[money.WireDecimal]{telemetryFields: (*telemetryFields)(&s)}
+	v := telemetryJSON[*money.WireDecimal]{telemetryFields: (*telemetryFields)(&s)}
 	for _, field := range []struct {
-		amount float64
-		dest   *money.WireDecimal
+		amount  float64
+		missing bool
+		dest    **money.WireDecimal
 	}{
-		{s.NetPnLUSD, &v.NetPnLUSD},
-		{s.AvgWin, &v.AvgWin},
-		{s.AvgLoss, &v.AvgLoss},
-		{s.MaxDrawdown, &v.MaxDrawdown},
+		{s.NetPnLUSD, s.unavailable.net, &v.NetPnLUSD},
+		{s.AvgWin, s.unavailable.win, &v.AvgWin},
+		{s.AvgLoss, s.unavailable.loss, &v.AvgLoss},
+		{s.MaxDrawdown, s.unavailable.drawdown, &v.MaxDrawdown},
 	} {
+		if field.missing && field.amount == 0 {
+			continue
+		}
 		if !money.Ratio(field.amount).Valid() {
 			return nil, fmt.Errorf("invalid shadow telemetry amount")
 		}
@@ -152,7 +160,7 @@ func (s ShadowTelemetryRecord) MarshalJSON() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		*field.dest = wire
+		*field.dest = &wire
 	}
 	return json.Marshal(v)
 }
@@ -165,15 +173,18 @@ func (s *ShadowTelemetryRecord) UnmarshalJSON(raw []byte) error {
 		return err
 	}
 	for _, field := range []struct {
-		value json.Number
-		dest  *float64
+		value   json.Number
+		missing *bool
+		dest    *float64
 	}{
-		{v.NetPnLUSD, &s.NetPnLUSD},
-		{v.AvgWin, &s.AvgWin},
-		{v.AvgLoss, &s.AvgLoss},
-		{v.MaxDrawdown, &s.MaxDrawdown},
+		{v.NetPnLUSD, &s.unavailable.net, &s.NetPnLUSD},
+		{v.AvgWin, &s.unavailable.win, &s.AvgWin},
+		{v.AvgLoss, &s.unavailable.loss, &s.AvgLoss},
+		{v.MaxDrawdown, &s.unavailable.drawdown, &s.MaxDrawdown},
 	} {
-		if field.value == "" {
+		*field.missing = field.value == ""
+		if *field.missing {
+			*field.dest = 0
 			continue
 		}
 		n, err := field.value.Float64()

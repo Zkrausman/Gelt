@@ -161,3 +161,23 @@ func TestShadowTelemetryRecordWire(t *testing.T) {
 		t.Fatalf("round trip: %+v, %v", round, err)
 	}
 }
+
+func TestShadowTelemetryUnavailableAmounts(t *testing.T) {
+	var record ShadowTelemetryRecord
+	if err := json.Unmarshal([]byte(`{"net_pnl_usd":null,"avg_win":0,"max_drawdown":"0.00"}`), &record); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string]string{"net_pnl_usd": "null", "avg_loss": "null", "avg_win": `"0.00"`, "max_drawdown": `"0.00"`} {
+		if string(out[key]) != want {
+			t.Errorf("%s: got %s, want %s", key, out[key], want)
+		}
+	}
+}
