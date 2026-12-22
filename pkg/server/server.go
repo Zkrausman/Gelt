@@ -227,6 +227,11 @@ func (s *TelemetryServer) handleShadow(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *TelemetryServer) handleFeatures(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Only GET and HEAD are supported.", http.StatusMethodNotAllowed)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if s.featureRegistry == nil {
 		s.featureRegistry = data.NewFeatureRegistry()
@@ -252,6 +257,11 @@ func (s *TelemetryServer) handleFeatures(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *TelemetryServer) handleFeatureQuery(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Only GET and HEAD are supported.", http.StatusMethodNotAllowed)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if s.featureRegistry == nil {
 		s.featureRegistry = data.NewFeatureRegistry()
