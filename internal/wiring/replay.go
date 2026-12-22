@@ -65,10 +65,20 @@ func Replay(ctx context.Context, o shadowfleet.Options) (Result, error) {
 		return Result{}, errors.New("tape SHA-256 mismatch")
 	}
 	o.SHA256 = digest
-	r := replay{dir: filepath.Join(o.Dir, "spine"), source: digest, journal: map[string][]byte{}, history: map[string]fillHistory{}}
 	if err = os.MkdirAll(o.Dir, 0700); err != nil {
 		return Result{}, err
 	}
+	// Resolve only the caller's state root. The spine child must still be
+	// created exclusively, and reportdir must see a link-free absolute path.
+	root, err := filepath.Abs(o.Dir)
+	if err != nil {
+		return Result{}, err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return Result{}, err
+	}
+	r := replay{dir: filepath.Join(root, "spine"), source: digest, journal: map[string][]byte{}, history: map[string]fillHistory{}}
 	if err = os.Mkdir(r.dir, 0700); err != nil {
 		return Result{}, fmt.Errorf("need a fresh spine directory: %w", err)
 	}

@@ -140,11 +140,7 @@ func (r *replay) export(ctx context.Context) ([]byte, error) {
 	raw = append(raw, '\n')
 	// Stage the entire export before publishing. Only shadow-status.json
 	// enters the reportdir allowlist. Wall-clock diagnostics stay outside.
-	root, err := filepath.Abs(r.dir)
-	if err != nil {
-		return nil, err
-	}
-	stage, err := os.MkdirTemp(root, ".reports-")
+	stage, err := os.MkdirTemp(r.dir, ".reports-")
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +161,7 @@ func (r *replay) export(ctx context.Context) ([]byte, error) {
 	if err = ctx.Err(); err != nil {
 		return nil, err
 	}
-	if err = os.Rename(stage, filepath.Join(root, "reports")); err != nil {
+	if err = os.Rename(stage, filepath.Join(r.dir, "reports")); err != nil {
 		return nil, err
 	}
 	return raw, nil

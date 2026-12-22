@@ -88,15 +88,30 @@ func TestSpineCLI(t *testing.T) {
 	if err != nil || json.Unmarshal(data, &view) != nil || len(view.Fleet) != 2 || view.Fleet[0].Equity != "11408.00" || !view.Lifecycle.Locked {
 		t.Fatalf("%v %s", err, data)
 	}
-	summary, err := run("-spine-summary", "-state", filepath.Join(dir, "second"))
+	// A state alias is supported, but the spine child itself must be fresh.
+	second, alias := filepath.Join(dir, "second"), filepath.Join(dir, "alias")
+	if err := os.Mkdir(second, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("second", alias); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := run("-spine-summary", "-state", alias)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, root := range []string{dir, filepath.Join(dir, "second")} {
+	for _, root := range []string{dir, second} {
 		raw, err := os.ReadFile(filepath.Join(root, "spine", "reports", "shadow-status.json")) // #nosec G304 -- private replay output
 		if err != nil || !json.Valid(summary) || !bytes.Equal(raw, summary) {
 			t.Fatalf("summary mismatch: %v %s", err, summary)
 		}
+	}
+	blocked := t.TempDir()
+	if err := os.Symlink(sentinel, filepath.Join(blocked, "spine")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("-spine-summary", "-state", blocked); err == nil {
+		t.Fatal("accepted existing spine symlink")
 	}
 	entries, err := os.ReadDir(sentinel)
 	if err != nil || len(entries) != 1 || entries[0].Name() != "marker" {
