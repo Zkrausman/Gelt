@@ -34,9 +34,7 @@ func journalTerminal(t *testing.T, dir string) http.Handler {
 func TestJournalMethods(t *testing.T) {
 	dir := t.TempDir()
 	journalFile(t, dir, "terminal", journalFixture)
-	t.Setenv("GELT_PAPER_JOURNAL_DIR", dir)
-	h := configuredJournal()
-	page := journalTerminal(t, dir)
+	h := journalTerminal(t, dir)
 	t.Setenv("GELT_PAPER_JOURNAL_DIR", "")
 	const want = `{"status":"SNAPSHOT","evidence":{"slot":"2026-05-09","state":"expired","decision":"CASH","pairs":283,"gaps":5,"last_sample_utc":"2026-05-09T11:55:43Z","pair_coverage_pct":"98.26","gap_pct":"1.74"}}`
 	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
@@ -53,7 +51,9 @@ func TestJournalMethods(t *testing.T) {
 			t.Fatalf("%s: %d", method, w.Code)
 		}
 	}
-	html := opsRequest(t, page, "GET", "/?path=ignored", 200)
+	opsRequest(t, h, "GET", "/api/v1/paper-journal/terminal", 404)
+	opsRequest(t, h, "HEAD", "/", 405)
+	html := opsRequest(t, h, "GET", "/?path=ignored", 200)
 	if !strings.Contains(html, "98.26%") || strings.Contains(html, "private-marker") || strings.Contains(html, dir) {
 		t.Fatal("invalid terminal projection")
 	}
@@ -68,8 +68,7 @@ func TestJournalUnavailable(t *testing.T) {
 	const missing = `{"status":"UNAVAILABLE"}` + "\n"
 	check := func(dir string) {
 		t.Helper()
-		t.Setenv("GELT_PAPER_JOURNAL_DIR", dir)
-		if got := opsRequest(t, configuredJournal(), "GET", "/api/v1/paper-journal?dir=ignored", 200); got != missing {
+		if got := opsRequest(t, journalTerminal(t, dir), "GET", "/api/v1/paper-journal?dir=ignored", 200); got != missing {
 			t.Fatalf("expected unavailable, got %q", got)
 		}
 	}
@@ -117,8 +116,7 @@ func TestJournalUnavailable(t *testing.T) {
 
 func TestJournalCheckpoint(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("GELT_PAPER_JOURNAL_DIR", dir)
-	h := configuredJournal()
+	h := journalTerminal(t, dir)
 	get := func() string { return opsRequest(t, h, "GET", "/api/v1/paper-journal", 200) }
 	checkpoint := strings.NewReplacer("expired", "", "2026-05-09T12:00:01Z", "0001-01-01T00:00:00Z", "2026-05-09T11:55:43Z", "0001-01-01T00:00:00Z", "CASH", "NO_DECISION", "283", "0", `"Gaps":5`, `"Gaps":0`).Replace(journalFixture)
 	signed := fmt.Sprintf("%x%s", sha256.Sum256([]byte(checkpoint)), checkpoint)

@@ -22,6 +22,7 @@ func getFileSystem() http.FileSystem {
 
 func (s *TelemetryServer) serveStaticFiles() {
 	cobalt := cobaltViewer()
+	s.mux.Handle("/api/v1/paper-journal", configuredJournal())
 	// Custom handler for root to handle theme switching
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		root := r.URL.Path == "/" || r.URL.Path == "/index.html"
