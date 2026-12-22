@@ -50,10 +50,14 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 	var ev entry
 	p := s.Legs[0]
 	if json.Unmarshal(line, &ev) != nil || len(ev.Bars) != 1 || ev.Bars[0].Symbol != p.Symbol || !ev.Bars[0].T.Equal(s.Last) || len(ev.Fills) > 1 {
-		return step, errors.New("invalid daily ledger entry")
+		return step, errors.New("invalid replay ledger entry")
 	}
 	bar := ev.Bars[0]
-	step.Bar = store.MarketBar{Timestamp: s.Last, Symbol: p.Symbol, Timeframe: "1d", Source: "replay:" + r.source}
+	frame, layout := "1d", time.DateOnly
+	if r.interval == time.Hour {
+		frame, layout = "1h", time.RFC3339
+	}
+	step.Bar = store.MarketBar{Timestamp: s.Last, Symbol: p.Symbol, Timeframe: frame, Source: "replay:" + r.source}
 	b := &step.Bar
 	for dst, raw := range map[*money.Decimal]string{&b.Open: bar.O, &b.High: bar.H, &b.Low: bar.L, &b.Close: bar.C, &b.Volume: bar.V} {
 		d, err := money.Parse(raw)
@@ -74,7 +78,7 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 	}
 	for _, f := range ev.Fills {
 		var dust money.Decimal
-		fill := store.FleetFill{ID: s.Last.Format(time.DateOnly), Side: f.Side}
+		fill := store.FleetFill{ID: s.Last.Format(layout), Side: f.Side}
 		if err := exact(map[*money.Decimal]*big.Rat{&dust: f.DustUSD, &fill.Qty: f.Qty, &fill.Price: f.Price, &fill.FeeUSD: f.FeeUSD, &fill.SlippageUSD: f.SlippageUSD}); err != nil {
 			return step, err
 		}
@@ -94,8 +98,8 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 	return step, nil
 }
 
-// Drawdown is a storage column only. Check both books after the
-// governor has processed the close and before committing either book.
+// Drawdown is a storage column only. Check all books after the
+// governor has processed the close and before committing any book.
 func storageDrawdowns(states []shadowfleet.State, steps []store.BarStep) error {
 	for i, s := range states {
 		if err := exact(map[*money.Decimal]*big.Rat{&steps[i].Book.Drawdown: s.Drawdown}); err != nil {
@@ -143,7 +147,7 @@ func (r *replay) persist(ctx context.Context, states []shadowfleet.State, steps 
 	receipts := snap.Recent[len(snap.Recent)-len(states):]
 	for i, s := range states {
 		rec := receipts[i]
-		if rec.ID != s.ID || rec.Digest != s.Config || rec.From != "shadow_active" || rec.To != rec.From || !rec.At.Equal(s.Last.Add(24*time.Hour)) {
+		if rec.ID != s.ID || rec.Digest != s.Config || rec.From != "shadow_active" || rec.To != rec.From || !rec.At.Equal(s.Last.Add(r.interval)) {
 			return errors.New("unexpected lifecycle transition or identity")
 		}
 		if s.Bars == 1 {

@@ -195,3 +195,33 @@ func TestV5PriorATR(t *testing.T) {
 		}
 	}
 }
+
+func TestShadowSignalMatchesHourlyReplay(t *testing.T) {
+	bars, now := hourTapeV5()
+	for _, asset := range []string{"BTC", "ETH", "SOL", "AVAX", "LTC", "LINK"} {
+		for i := range bars {
+			bars[i].Symbol = asset + "/USD"
+		}
+		raw := strings.Replace(hourlyV5, "BTC", asset, 1)
+		r, err := CompileV5([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := r.ShadowSignal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// RSI needs 15 completed bars. Match the first fully warmed open.
+		steps, err := r.Replay(bars, 15, 5, nil, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i < len(bars); i++ {
+			b := bars[i-1]
+			long := next(DayV4{High: b.High, Low: b.Low, Close: b.Close}, bars[i].TS, bars[i].Open)
+			if i < 15 && long || i >= 15 && long != steps[i-15].Long {
+				t.Fatalf("%s hour %d position mismatch", asset, i)
+			}
+		}
+	}
+}

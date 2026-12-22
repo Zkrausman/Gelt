@@ -185,3 +185,39 @@ func TestGovernorRejectsOlderInventoryAfterFloorViolation(t *testing.T) {
 	sale := SpotProposal{"BTC/USD", "SELL", d("0.05")}
 	checkGovernor(t, g.PreTrade(latest.AsOf, prior, sale), Block, d("0"), "OUT_OF_ORDER_SNAPSHOT")
 }
+
+func TestShadowUniverseIsolation(t *testing.T) {
+	p, s := governorFixture()
+	s.Positions = map[string]SpotMark{"LINK/USD": {money.Int(1), money.MustParse("0.4")}}
+	checkGovernor(t, testGovernor(t, p).PostClose(s.AsOf, s), Block, money.Int(0), "INVALID_POSITION")
+	p.AllowedSymbols = []string{"LINK/USD"}
+	if _, err := NewGovernor(p); err == nil {
+		t.Fatal("ordinary governor accepted custom symbols")
+	}
+	g, err := NewShadowGovernor(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.AllowedSymbols[0] = "BTC/USD"
+	checkGovernor(t, g.PostClose(s.AsOf, s), Allow, money.Int(0), "")
+	if _, err = g.EvaluateStress(s.AsOf, s); err != nil {
+		t.Fatal(err)
+	}
+	p.AllowedSymbols = []string{"LINK/USD", "BTC/USD"}
+	g, err = NewShadowGovernor(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGovernor(t, g.PostClose(s.AsOf, s), Block, money.Int(0), "OWNER_BTC_FLOOR_PROTECTED")
+	p.OwnerBTCFloor = money.MustParse("0.000207246")
+	if _, err = NewShadowGovernor(p); err == nil {
+		t.Fatal("accepted reduced positive floor")
+	}
+	for _, bad := range [][]string{nil, {"BTC/USD", "BTC/USD"}, {"DOGE/USD"}} {
+		p.AllowedSymbols = bad
+		p.OwnerBTCFloor = money.Int(0)
+		if _, err = NewShadowGovernor(p); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}

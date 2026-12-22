@@ -121,6 +121,10 @@ func (b *book) commit(dir *os.Root, bars []Bar) error {
 	if err != nil {
 		return err
 	}
+	return b.appendRecord(dir, next, line)
+}
+
+func (b *book) appendRecord(dir *os.Root, next State, line []byte) error {
 	f, err := dir.OpenFile(b.ID+".jsonl", os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
 		return err

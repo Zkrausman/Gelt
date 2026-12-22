@@ -21,12 +21,13 @@ type source struct {
 }
 
 func pinSource(dir *os.Root, want source, books []*book) (source, error) {
+	interval := books[0].interval()
 	raw, err := dir.ReadFile("fleet.source.json")
 	var got source
 	if os.IsNotExist(err) {
 		got = want
 		got.Enrolled = map[string]time.Time{}
-	} else if err != nil || json.Unmarshal(raw, &got) != nil || got.Mode != want.Mode || got.SHA256 != want.SHA256 || got.Start.IsZero() || got.Start != got.Start.UTC().Truncate(day) || got.Start.After(want.Start) || got.Enrolled == nil {
+	} else if err != nil || json.Unmarshal(raw, &got) != nil || got.Mode != want.Mode || got.SHA256 != want.SHA256 || got.Start.IsZero() || got.Start != got.Start.UTC().Truncate(interval) || got.Start.After(want.Start) || got.Enrolled == nil {
 		return source{}, errors.New("source mismatch, use a separate state directory")
 	}
 	changed := os.IsNotExist(err)
@@ -42,7 +43,7 @@ func pinSource(dir *os.Root, want source, books []*book) (source, error) {
 			got.Enrolled[b.ID] = first
 			changed = true
 		}
-		if first.IsZero() || first != first.UTC().Truncate(day) {
+		if first.IsZero() || first != first.UTC().Truncate(interval) {
 			return source{}, errors.New("invalid enrollment")
 		}
 		b.TradeFrom = first
@@ -54,13 +55,23 @@ func pinSource(dir *os.Root, want source, books []*book) (source, error) {
 }
 
 func Run(ctx context.Context, o Options) ([]State, error) {
+	books, err := load(o.Manifests, o.Mode)
+	if err != nil {
+		return nil, err
+	}
+	interval := books[0].interval()
+	for _, b := range books {
+		if b.interval() != interval {
+			return nil, errors.New("mixed rule intervals")
+		}
+	}
 	var input feed
 	var src source
 	src.Mode = o.Mode
 	var end time.Time
 	switch o.Mode {
 	case "replay":
-		t, err := replay(o.Tape, o.SHA256)
+		t, err := replayAt(o.Tape, o.SHA256, interval)
 		if err != nil {
 			return nil, err
 		}
@@ -73,10 +84,6 @@ func Run(ctx context.Context, o Options) ([]State, error) {
 		input = &alpaca{client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, wait: sleep}
 	default:
 		return nil, errors.New("expected replay or live-forward")
-	}
-	books, err := load(o.Manifests, o.Mode)
-	if err != nil {
-		return nil, err
 	}
 	if err = os.MkdirAll(o.Dir, 0700); err != nil {
 		return nil, err
@@ -154,7 +161,7 @@ func (b *book) next() time.Time {
 		}
 		return b.TradeFrom
 	}
-	return b.Last.Add(day)
+	return b.Last.Add(b.interval())
 }
 
 type result struct {
@@ -246,7 +253,7 @@ func poll(ctx context.Context, dir *os.Root, input feed, books []*book, src sour
 }
 
 func (b *book) advance(ctx context.Context, dir *os.Root, data map[string]series, end time.Time) error {
-	for t := b.next(); !t.After(end); t = t.Add(day) {
+	for t := b.next(); !t.After(end); t = t.Add(b.interval()) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}

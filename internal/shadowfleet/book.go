@@ -128,7 +128,7 @@ func (b *book) step(bars []Bar) (State, []fill, error) {
 	var fills []fill
 	for i, bar := range bars {
 		p := &next.Legs[i]
-		if !bar.valid() || bar.Symbol != p.Symbol || !bar.T.Equal(next.Last) || !b.next().Equal(bar.T) {
+		if !bar.validFor(b.interval()) || bar.Symbol != p.Symbol || !bar.T.Equal(next.Last) || !b.next().Equal(bar.T) {
 			return State{}, nil, errors.New("invalid bar sequence")
 		}
 		long, regime, err := b.signals[i].observe(bar)
@@ -139,6 +139,11 @@ func (b *book) step(bars []Bar) (State, []fill, error) {
 		f, err := p.trade(long && !bar.T.Before(b.TradeFrom), number(bar.O), b.fee, b.slip)
 		if err != nil {
 			return State{}, nil, err
+		}
+		// A v5 entry/exit changes its hold and cooldown latches. Never
+		// continue with a simulated position that the ledger could not fill.
+		if b.signals[i].v5 != nil && long != (p.Qty.Sign() > 0) {
+			return State{}, nil, errors.New("hourly transition below execution minimum")
 		}
 		if f != nil {
 			fills = append(fills, *f)

@@ -2,6 +2,7 @@ package risk
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -10,6 +11,8 @@ import (
 
 // GovernorPolicy weights are equity fractions. Cash reserve is absolute USD.
 type GovernorPolicy struct {
+	// AllowedSymbols is opt-in for offline replay only, never configuration input.
+	AllowedSymbols        []string      `json:"-"`
 	MaxGrossExposure      money.Decimal `json:"max_gross_exposure"`
 	MaxAssetWeight        money.Decimal `json:"max_asset_weight"`
 	MaxClusterWeight      money.Decimal `json:"max_cluster_weight"`
@@ -67,7 +70,37 @@ type Governor struct {
 }
 
 func NewGovernor(p GovernorPolicy) (*Governor, error) {
+	if len(p.AllowedSymbols) != 0 {
+		return nil, errors.New("custom symbols require a shadow replay governor")
+	}
+	return newGovernor(p, false)
+}
+
+// NewShadowGovernor accepts only an explicit closed synthetic universe.
+// A zero floor is permitted only when BTC is excluded altogether.
+func NewShadowGovernor(p GovernorPolicy) (*Governor, error) {
+	if len(p.AllowedSymbols) == 0 || len(p.AllowedSymbols) > 6 {
+		return nil, errors.New("missing shadow universe")
+	}
+	p.AllowedSymbols = slices.Clone(p.AllowedSymbols)
+	for i, symbol := range p.AllowedSymbols {
+		switch symbol {
+		case "BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LTC/USD", "LINK/USD":
+		default:
+			return nil, errors.New("invalid shadow symbol")
+		}
+		if slices.Contains(p.AllowedSymbols[:i], symbol) {
+			return nil, errors.New("duplicate shadow symbol")
+		}
+	}
+	return newGovernor(p, !slices.Contains(p.AllowedSymbols, "BTC/USD"))
+}
+
+func newGovernor(p GovernorPolicy, withoutBTC bool) (*Governor, error) {
 	floor := money.MustParse("0.000207247")
+	if withoutBTC && p.OwnerBTCFloor.IsZero() {
+		floor = money.Int(0)
+	}
 	if p.OwnerBTCFloor.IsZero() {
 		p.OwnerBTCFloor = floor
 	}
@@ -110,7 +143,11 @@ func (p GovernorPolicy) inspect(now time.Time, s GovernorSnapshot) (envelope, st
 	}
 	assetOver := false
 	for symbol, m := range s.Positions {
-		if (symbol != "BTC/USD" && symbol != "ETH/USD" && symbol != "SOL/USD") || !m.Price.Valid() || m.Price.Sign() <= 0 || !m.Qty.Valid() || m.Qty.Sign() < 0 {
+		allowed := symbol == "BTC/USD" || symbol == "ETH/USD" || symbol == "SOL/USD"
+		if len(p.AllowedSymbols) > 0 {
+			allowed = slices.Contains(p.AllowedSymbols, symbol)
+		}
+		if !allowed || !m.Price.Valid() || m.Price.Sign() <= 0 || !m.Qty.Valid() || m.Qty.Sign() < 0 {
 			return e, "INVALID_POSITION"
 		}
 		value := m.Price.Mul(m.Qty)
@@ -122,7 +159,11 @@ func (p GovernorPolicy) inspect(now time.Time, s GovernorSnapshot) (envelope, st
 			assetOver = true
 		}
 	}
-	if s.Positions["BTC/USD"].Qty.Cmp(p.OwnerBTCFloor) < 0 {
+	btc, present := s.Positions["BTC/USD"]
+	if !present && p.OwnerBTCFloor.Sign() == 0 {
+		btc.Qty = money.Int(0)
+	}
+	if btc.Qty.Cmp(p.OwnerBTCFloor) < 0 {
 		return e, "OWNER_BTC_FLOOR_PROTECTED"
 	}
 	if !e.gross.Valid() || !e.cluster.Valid() || e.gross.Add(s.Cash).Cmp(s.Equity) != 0 {

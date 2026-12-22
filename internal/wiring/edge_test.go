@@ -58,7 +58,7 @@ func TestReplayInputEdges(t *testing.T) {
 				t.Fatalf("expected rejection without a result, got %+v, %v", result, err)
 			}
 			if missing == "" {
-				if err.Error() != "expected 1-20 paired daily JSON bars" {
+				if !errors.Is(err, errTape) {
 					t.Fatal(err)
 				}
 			} else {
@@ -123,7 +123,7 @@ func TestPortfolioEdges(t *testing.T) {
 			if err := r.evaluate([]store.BarStep{step}); err != nil {
 				t.Fatal(err)
 			}
-			if r.risk.previous != money.MustParse("100.0207247") || r.risk.books[symbol].Qty != one {
+			if r.risk.previous != money.MustParse("100.0207247") || r.risk.books[step.Book.StrategyID].Qty != one {
 				t.Fatal("owner lot must be marked exactly once, outside the strategy")
 			}
 			step.Bar.Timestamp = step.Bar.Timestamp.AddDate(0, 0, 1)
@@ -139,7 +139,7 @@ func TestPortfolioEdges(t *testing.T) {
 				if err == nil || err.Error() != tc.want {
 					t.Fatalf("got %v, want %s", err, tc.want)
 				}
-				if tc.sell != "" && r.risk.books[symbol].Qty != one {
+				if tc.sell != "" && r.risk.books[step.Book.StrategyID].Qty != one {
 					t.Fatal("rejected sale replaced strategy book")
 				}
 				return
@@ -148,7 +148,7 @@ func TestPortfolioEdges(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := step.Book.Equity.Add(money.MustParse("0.000207247").Mul(step.Bar.Close))
-			if r.risk.previous != want || r.risk.books[symbol] != step.Book {
+			if r.risk.previous != want || r.risk.books[step.Book.StrategyID] != step.Book {
 				t.Fatalf("close %v, want %v", r.risk.previous, want)
 			}
 		})
@@ -238,5 +238,49 @@ func TestReplaySummaryEdges(t *testing.T) {
 	}
 	if token := regexp.MustCompile(`[:,\["\s]-?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+\b`).Find(first); token != nil {
 		t.Fatalf("scientific notation: %s", token)
+	}
+}
+
+func TestSharedSymbolRiskAndHourlyDayOpen(t *testing.T) {
+	router, err := notify.NewRouter(notify.RouterConfig{AuditPath: filepath.Join(t.TempDir(), "alerts.jsonl")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer router.Close()
+	r := replay{router: router, reports: json.NewEncoder(io.Discard), interval: time.Hour}
+	if err = r.risk.init("BTC/USD"); err != nil {
+		t.Fatal(err)
+	}
+	initial := money.Int(100)
+	at := time.Date(2025, 1, 1, 11, 0, 0, 0, time.UTC)
+	var steps []store.BarStep
+	for _, id := range []string{"left", "right"} {
+		steps = append(steps, store.BarStep{Initial: &initial, Bar: store.MarketBar{Symbol: "BTC/USD", Timestamp: at, Open: initial, Close: initial},
+			Book:  store.VirtualBook{StrategyID: id, Qty: money.Int(1), Basis: initial, Equity: initial, PeakEquity: initial},
+			Fills: []store.FleetFill{{Side: "buy", Qty: money.Int(1), Price: initial}}})
+	}
+	if err = r.evaluate(steps); err != nil {
+		t.Fatal(err)
+	}
+	if r.risk.previous != money.MustParse("200.0207247") {
+		t.Fatal("owner lot duplicated or peer lost")
+	}
+	for i := range steps {
+		steps[i].Bar.Timestamp = at.Add(time.Hour)
+		steps[i].Bar.Close = money.Int(97)
+		steps[i].Book.Equity = money.Int(97)
+		steps[i].Fills = nil
+	}
+	if err = r.evaluate(steps); err != nil {
+		t.Fatal(err)
+	}
+	for i := range steps {
+		steps[i].Bar.Timestamp = at.Add(2 * time.Hour)
+		steps[i].Bar.Open = money.Int(97)
+		steps[i].Bar.Close = money.Int(94)
+		steps[i].Book.Equity = money.Int(94)
+	}
+	if err = r.evaluate(steps); err == nil || err.Error() != "TRIP_BREAKER DAILY_LOSS" {
+		t.Fatal("hourly loss reset", err)
 	}
 }
