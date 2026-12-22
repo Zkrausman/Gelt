@@ -95,11 +95,16 @@ func TestRedactGoldenContracts(t *testing.T) {
 	if err := json.Unmarshal(raw, &fx); err != nil {
 		t.Fatal(err)
 	}
+	if len(fx.Redaction) != 12 {
+		t.Fatal(len(fx.Redaction))
+	}
 	for _, tc := range fx.Redaction {
-		got := Redact(tc.Input)
-		isRedacted := got == "[redacted]"
-		if isRedacted != tc.Redact {
-			t.Fatalf("Redact(%q) = %q, want redacted=%v", tc.Input, got, tc.Redact)
+		want := tc.Input
+		if tc.Redact {
+			want = "[redacted]"
+		}
+		if got := Redact(tc.Input); got != want {
+			t.Fatalf("Redact(%q)=%q, want %q", tc.Input, got, want)
 		}
 	}
 }
