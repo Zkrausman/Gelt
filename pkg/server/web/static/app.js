@@ -35,6 +35,19 @@ async function fetchRegime() {
     } catch (e) { console.error('Error fetching regime:', e); }
 }
 
+// Display fixed-scale wire text directly, including values above 2^53.
+// Older servers sent finite JSON numbers.
+function displayPnL(value) {
+    if (Number.isFinite(value)) return (value < 0 ? '-$' : '+$') + Math.abs(value).toFixed(2);
+    if (typeof value !== 'string' || !/^-?(0|[1-9][0-9]*)\.[0-9]{2}$/.test(value)) return '--';
+    return value.startsWith('-') ? '-$' + value.slice(1) : '+$' + value;
+}
+
+function displayQuantity(value) {
+    if (Number.isFinite(value)) return value.toLocaleString(undefined, { maximumFractionDigits: 9 });
+    return typeof value === 'string' && /^-?(0|[1-9][0-9]*)\.[0-9]{9}$/.test(value) ? value : '--';
+}
+
 async function fetchRisk() {
     try {
         const res = await fetch(API_BASE + '/risk');
@@ -53,13 +66,14 @@ async function fetchRisk() {
                     const row = document.createElement('tr');
                     row.className = "border-b border-outline-variant hover:bg-surface-container-highest cursor-crosshair";
 
-                    const pnlClass = pos.unrealized_pnl >= 0 ? "text-primary-container" : "text-error";
-                    const pnlText = pos.unrealized_pnl >= 0 ? '+$' + pos.unrealized_pnl.toFixed(2) : '-$' + Math.abs(pos.unrealized_pnl).toFixed(2);
+                    const pnlText = displayPnL(pos.unrealized_pnl);
+                    const pnlClass = pnlText === '--' ? 'text-on-surface-variant'
+                        : pnlText.startsWith('-') ? 'text-error' : 'text-primary-container';
 
                     row.innerHTML = `
                         <td class="px-2 py-1.5 border-r border-outline-variant text-on-surface-variant text-center">${(index + 1).toString().padStart(3, '0')}</td>
                         <td class="px-3 py-1.5 border-r border-outline-variant text-on-surface">${pos.symbol}</td>
-                        <td class="px-3 py-1.5 border-r border-outline-variant text-right">${pos.qty.toLocaleString()}</td>
+                        <td class="px-3 py-1.5 border-r border-outline-variant text-right">${displayQuantity(pos.qty)}</td>
                         <td class="px-3 py-1.5 border-r border-outline-variant text-right text-on-surface-variant">--</td>
                         <td class="px-3 py-1.5 border-r border-outline-variant text-right">--</td>
                         <td class="px-3 py-1.5 border-r border-outline-variant text-right ${pnlClass}">${pnlText}</td>
@@ -83,19 +97,12 @@ async function fetchShadow() {
         const res = await fetch(API_BASE + '/shadow');
         const data = await res.json();
 
-        if (data && data.length > 0) {
-                const plan = data[0];
-                const elWr = document.getElementById('shadow-winrate');
-                if (elWr && plan.win_rate !== undefined) elWr.textContent = plan.win_rate.toFixed(1) + '%';
+        const plan = data?.[0];
+        const elWr = document.getElementById('shadow-winrate');
+        if (elWr && Number.isFinite(plan?.win_rate)) elWr.textContent = plan.win_rate.toFixed(1) + '%';
 
-                const elPnl = document.getElementById('shadow-pnl');
-                if (elPnl) {
-                    const pnl = plan.total_pnl_usd;
-                    elPnl.textContent = Number.isFinite(pnl)
-                        ? (pnl >= 0 ? '+$' : '-$') + Math.abs(pnl).toFixed(2)
-                        : '--';
-                }
-        }
+        const elPnl = document.getElementById('shadow-pnl');
+        if (elPnl) elPnl.textContent = displayPnL(plan?.total_pnl_usd);
     } catch (e) { console.error('Error fetching shadow:', e); }
 }
 

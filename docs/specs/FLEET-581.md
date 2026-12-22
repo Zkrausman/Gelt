@@ -21,6 +21,10 @@ journals, performance calculations and leaderboard percentage rendering exact.
 - `pkg/server/leaderboard.go` and `leaderboard_test.go` retain transfer fields,
   absent and null drawdown, explicit zero and exact ratios for rendering.
 
+- `pkg/server/web/static/app.js` and `pkg/server/wire_contracts_test.js`
+  display fixed-scale text directly, accept finite legacy numbers and
+  show unavailable values for missing, malformed or fractional strings.
+
 ## Evidence
 
 The landed FLEET-579 checker at `d3b0a6d` reported nine tracked #328
@@ -28,6 +32,3 @@ findings in `go test -v ./test/archcheck/...`. The patched tree reports
 zero. Total W findings fell from 29 to 17, including three additional
 shadow handler findings. The tests also cover the unpinned total P&L,
 net P&L and ATR stop. No checker or guard changes.
-
-The legacy dashboard JavaScript requires a coordinated parser update before
-release. It rejects string shadow P&L and calls toFixed on positive risk P&L.
