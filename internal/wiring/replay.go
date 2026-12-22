@@ -32,6 +32,7 @@ const policy = `{"schema":"lifecycle.policy.v1","min_oos_days":90,"min_closed_tr
 type Result struct {
 	States  []shadowfleet.State
 	Console http.Handler
+	Summary json.RawMessage
 }
 
 type replay struct {
@@ -43,6 +44,8 @@ type replay struct {
 	source    string
 	manifests map[string][]byte
 	journal   map[string][]byte
+	history   map[string]fillHistory
+	final     []store.BarStep
 }
 
 // Replay accepts a bounded paired JSON tape and two independent single-leg
@@ -62,7 +65,7 @@ func Replay(ctx context.Context, o shadowfleet.Options) (Result, error) {
 		return Result{}, errors.New("tape SHA-256 mismatch")
 	}
 	o.SHA256 = digest
-	r := replay{dir: filepath.Join(o.Dir, "spine"), source: digest, journal: map[string][]byte{}}
+	r := replay{dir: filepath.Join(o.Dir, "spine"), source: digest, journal: map[string][]byte{}, history: map[string]fillHistory{}}
 	if err = os.MkdirAll(o.Dir, 0700); err != nil {
 		return Result{}, err
 	}
@@ -92,7 +95,11 @@ func Replay(ctx context.Context, o shadowfleet.Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{States: states, Console: server.NewCobaltConsole(server.CobaltFiles{
+	summary, err := r.export(ctx)
+	if err != nil {
+		return Result{}, fmt.Errorf("export synthetic replay: %w", err)
+	}
+	return Result{States: states, Summary: summary, Console: server.NewCobaltConsole(server.CobaltFiles{
 		Fleet: filepath.Join(o.Dir, "fleet.export.json"), Lifecycle: filepath.Join(r.dir, "lifecycle", "snapshot.json"), Audit: audit,
 	})}, nil
 }
@@ -255,6 +262,9 @@ func (r *replay) tick(ctx context.Context, o shadowfleet.Options, bars []shadowf
 	}
 	if err = r.persist(ctx, states, steps, dir); err != nil {
 		return nil, err
+	}
+	if last {
+		r.final = steps
 	}
 	if !r.router.Publish(notify.Event{Type: notify.DailyDigest, Severity: notify.SeverityInfo, Message: "synthetic daily close " + at.Format(time.RFC3339)}) {
 		return nil, errors.New("local digest dropped")

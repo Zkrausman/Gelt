@@ -20,8 +20,8 @@ import (
 type entry struct {
 	Bars  []shadowfleet.Bar
 	Fills []struct {
-		Symbol, Side                    string
-		Price, Qty, FeeUSD, SlippageUSD *big.Rat
+		Symbol, Side                             string
+		Price, Qty, FeeUSD, SlippageUSD, DustUSD *big.Rat
 	}
 }
 
@@ -73,11 +73,12 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 		return step, err
 	}
 	for _, f := range ev.Fills {
+		var dust money.Decimal
 		fill := store.FleetFill{ID: s.Last.Format(time.DateOnly), Side: f.Side}
-		if err := exact(map[*money.Decimal]*big.Rat{&fill.Qty: f.Qty, &fill.Price: f.Price, &fill.FeeUSD: f.FeeUSD, &fill.SlippageUSD: f.SlippageUSD}); err != nil {
+		if err := exact(map[*money.Decimal]*big.Rat{&dust: f.DustUSD, &fill.Qty: f.Qty, &fill.Price: f.Price, &fill.FeeUSD: f.FeeUSD, &fill.SlippageUSD: f.SlippageUSD}); err != nil {
 			return step, err
 		}
-		if f.Symbol != p.Symbol || fill.Qty.Sign() <= 0 || fill.Price.Sign() <= 0 {
+		if f.Symbol != p.Symbol || dust.Sign() < 0 || fill.Qty.Sign() <= 0 || fill.Price.Sign() <= 0 {
 			return step, errors.New("invalid ledger fill")
 		}
 		sim, err := simulate(s.ID, r.manifests[s.Config], *b, fill)
@@ -88,6 +89,7 @@ func (r *replay) step(s shadowfleet.State, line []byte) (store.BarStep, error) {
 			return step, err
 		}
 		step.Fills = append(step.Fills, fill)
+		r.recordFill(step, fill, dust)
 	}
 	return step, nil
 }
