@@ -77,12 +77,12 @@ func TestReplay(t *testing.T) {
 	f := fixture(t)
 	o := f.Replay
 	var baseline string
-	for mode, offset := range []int{0, -420, 330, 0} {
+	for mode, offset := range []int{0, -420, 330, 0, 0} {
 		path := filepath.Join(t.TempDir(), "fleet.db")
 		db, err := store.OpenFleetStore(path)
 		check(t, err)
 		t.Cleanup(func() { check(t, db.Close()) })
-		ctx := t.Context()
+		ctx, zone := t.Context(), time.FixedZone("fixture", offset*60)
 		export := func() []byte {
 			var buf bytes.Buffer
 			check(t, db.ExportJSONL(ctx, &buf))
@@ -93,7 +93,6 @@ func TestReplay(t *testing.T) {
 			asset, i int
 		}
 		var ticks, held []tick
-		zone := time.FixedZone("fixture", offset*60)
 		for k, s := range f.Symbols {
 			st := o.Strategy
 			st.ID, st.Symbol, st.CreatedUTC = s, s, o.T0.In(zone)
@@ -104,11 +103,12 @@ func TestReplay(t *testing.T) {
 		}
 		if mode == 1 {
 			slices.Reverse(ticks)
-		}
-		if mode == 2 {
+		} else if mode == 2 {
 			rand.New(rand.NewPCG(o.Seed[0], o.Seed[1])).Shuffle(len(ticks), func(i, j int) { ticks[i], ticks[j] = ticks[j], ticks[i] }) // #nosec G404 -- reproducible fixture order
 		}
-		slices.SortFunc(ticks, func(a, b tick) int { return cmp.Or(a.at.Compare(b.at), a.asset-b.asset) })
+		if mode != 4 { // Mode 4 preserves the generated BTC-first, then ETH schedule.
+			slices.SortFunc(ticks, func(a, b tick) int { return cmp.Or(a.at.Compare(b.at), a.asset-b.asset) })
+		}
 		one := money.Int(1)
 		for n := 0; n < len(ticks); n++ {
 			x := ticks[n]

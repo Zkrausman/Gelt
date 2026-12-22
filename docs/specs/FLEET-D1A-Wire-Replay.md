@@ -43,13 +43,18 @@ governor cases exercise the exact owner floor and snapshot age bounds.
 A stopped journal remains unchanged after reopen and a refused tick. The
 unstopped control records both decisions.
 
-All four exports matched 17,356 bytes and SHA-256
+Review of `def9c6f` identified that sorting normalized the first three
+arrival orders and the gap run exercised only an ETH lead. The fifth
+schedule writes all 24 BTC bars before any ETH bar, preserving each
+symbol's chronology while testing a BTC lead through the same assertions.
+
+All five exports matched 17,356 bytes and SHA-256
 `ba1dd60d2d8497c1244297d1611d75f001e8d973bc9ec233f40cdf48992f9090`.
 Realized BTC and ETH PnL were 379/40 and -419/40 USD. The ordered lines
 hashed to `89f3103fd5b58c530a8ddbb3a255a450a6f5729127526b4628f185086d09d76b`.
 
 With Go 1.26.12, two workers, warm build cache and uncached tests the first
-command took 2.39 seconds with 246,096 KiB peak RSS locally. The remaining
+command took 2.41 seconds with 246,440 KiB peak RSS locally. The remaining
 focused checks passed, including two Python tests and the Node probe.
 The JavaScript probe requires an explicit Node invocation.
 
