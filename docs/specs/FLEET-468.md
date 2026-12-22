@@ -54,7 +54,7 @@ recorded slots only. A checkpoint has no implied running status.
 ## Pixel inspection
 
 `go test -p 2 -tags cobalt_pixels -v -run '^TestCobaltPixels$' -count=1 ./pkg/server`
-passed in 2.847s using pinned Playwright 1.56.1 from the existing local
+passed in 2.908s using pinned Playwright 1.56.1 from the existing local
 browser package via NODE_PATH. Journal requests were loopback GETs for
 the root, terminal CSS, JavaScript and font only. The separate strategy
 regression also used loopback state, events and strategy detail. No browser
@@ -67,21 +67,28 @@ The owner pixel gate is pending. Keep the PR in draft.
 
 | Viewport | Populated | Unavailable |
 | --- | --- | --- |
-| 1366×768 | `/tmp/cobalt-pixels-1719763930/journal-populated-1366x768.png` | `/tmp/cobalt-pixels-1719763930/journal-unavailable-1366x768.png` |
-| 390×844 | `/tmp/cobalt-pixels-1719763930/journal-populated-390x844.png` | `/tmp/cobalt-pixels-1719763930/journal-unavailable-390x844.png` |
+| 1366×768 | `/tmp/cobalt-pixels-2948517614/journal-populated-1366x768.png` | `/tmp/cobalt-pixels-2948517614/journal-unavailable-1366x768.png` |
+| 390×844 | `/tmp/cobalt-pixels-2948517614/journal-populated-390x844.png` | `/tmp/cobalt-pixels-2948517614/journal-unavailable-390x844.png` |
 
 ## Local verification
 
-On Go 1.26.12 at base `06b2ad7`, the three journal tests exercised the
+On Go 1.26.12 at base `06b2ad7`, the four journal tests exercised the
 production mux with synthetic exports. GET returned the exact allowlisted
 JSON and HEAD returned no body. POST, PUT, PATCH, DELETE and OPTIONS
 returned 405. The root still rejects HEAD and the terminal filename is
 unreachable as a child route.
 
-- `go test -p 2 -race -count=1 ./pkg/server/...` passed (server 5.606s,
-  auth 1.035s).
-- `go test -p 2 -v -count=1 ./test/archcheck/...` passed in 0.553s with
+- `go test -p 2 -race -count=1 ./pkg/server/...` passed (server 5.706s,
+  auth 1.039s).
+- `go test -p 2 -v -count=1 ./test/archcheck/...` passed in 0.670s with
   M1=0, W=0, 17=0, M2=5, L=1 and zero new islands.
 - New-findings lint, vet and build passed. Local govulncheck used a cached
   December 11 database. The full local Go suites use a temporary launcher
   setting TMPDIR to /tmp for shadow_e2e and GOTMPDIR otherwise.
+
+The one independent review identified a late-start case. The producer
+can first record Started at or after Expires, then immediately publish an
+expired terminal. The mux regression reproduced UNAVAILABLE at both
+boundaries. The correction accepts an expired receipt with no samples,
+gaps or decision in this case and still rejects an end before the start.
+All four journal tests and the pixel check passed after the correction.

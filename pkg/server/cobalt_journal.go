@@ -156,7 +156,12 @@ func decodeJournal(raw []byte, checkpoint bool) *journalEvidence {
 	) != nil || started == nil || expires == nil || last == nil || ended == nil || state == nil || decision == nil || pairs == nil || gaps == nil {
 		return nil
 	}
-	if started.IsZero() || !expires.After(*started) || expires.Sub(*started) > 24*time.Hour ||
+	// The supervisor records its first start before checking the prepared
+	// expiry. In that case only an empty expired terminal is consistent.
+	if !expires.After(*started) && (checkpoint || *state != "expired" || *decision != "NO_DECISION" || *pairs != 0 || *gaps != 0) {
+		return nil
+	}
+	if started.IsZero() || expires.IsZero() || expires.Sub(*started) > 24*time.Hour ||
 		*pairs < 0 || *pairs > maxJournalSlots || *gaps < 0 || *gaps > maxJournalSlots-*pairs || (*pairs == 0) != last.IsZero() ||
 		(!last.IsZero() && (last.Before(*started) || last.After(*expires))) {
 		return nil

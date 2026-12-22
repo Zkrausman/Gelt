@@ -145,3 +145,30 @@ func TestJournalCheckpoint(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestJournalExpiredBeforeFirstSample(t *testing.T) {
+	dir := t.TempDir()
+	h := journalTerminal(t, dir)
+	const empty = `{"State":"expired","Started":"2026-05-09T12:01:00Z","Ended":"2026-05-09T12:01:01Z","Expires":"2026-05-09T12:00:00Z","LastSample":"0001-01-01T00:00:00Z","Decision":"NO_DECISION","Pairs":0,"Gaps":0}`
+	read := func(raw string) string {
+		journalFile(t, dir, "terminal", raw)
+		return opsRequest(t, h, "GET", "/api/v1/paper-journal", 200)
+	}
+	const want = `{"status":"SNAPSHOT","evidence":{"slot":"2026-05-09","state":"expired","decision":"NO_DECISION","pairs":0,"gaps":0}}` + "\n"
+	for _, start := range []string{"12:00:00", "12:01:00"} {
+		if got := read(strings.Replace(empty, "12:01:00", start, 1)); got != want {
+			t.Errorf("start %s: got %s", start, got)
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(empty, "12:01:01", "12:00:59", 1),
+		strings.Replace(empty, "NO_DECISION", "LONG", 1),
+		strings.Replace(empty, `"Gaps":0`, `"Gaps":1`, 1),
+		strings.Replace(empty, "expired", "stopped", 1),
+		strings.Replace(empty, "2026-05-09T12:00:00Z", "0001-01-01T00:00:00Z", 1),
+	} {
+		if got := read(invalid); got != `{"status":"UNAVAILABLE"}`+"\n" {
+			t.Errorf("accepted inconsistent receipt: %s", got)
+		}
+	}
+}
