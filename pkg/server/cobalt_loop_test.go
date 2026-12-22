@@ -89,3 +89,12 @@ func TestCobaltLoopUnavailable(t *testing.T) {
 		}
 	}
 }
+
+func TestCobaltLoopSameBarRefresh(t *testing.T) {
+	s := loopFixture()
+	s.Generated = s.Generated.Add(time.Second)
+	v := decodeLoop([]byte(loopRaw(t, s)))
+	if v == nil || v.Rows[1].ReceiptAt == nil || !v.Rows[1].ReceiptAt.Equal(s.Recent[3].At) || v.Rows[1].Trigger != "ALPHA_DECAY" || v.Rows[1].Clean == nil || *v.Rows[1].Clean != 1 || v.Rows[2].Drift == nil {
+		t.Fatal("same-bar refresh lost committed evidence")
+	}
+}

@@ -21,8 +21,9 @@ auth path, user action, service, provider or broker is involved.
   neither cumulative throughput nor historical paper counts. Corpus
   research stays in its separate panel. The export has no tested-hypothesis
   total or matched simulated and actual Paper fills. Both stay unavailable.
-- Only current receipt metrics supply days, trades, drift, CUSUM loss,
-  fast up/down and clean bars. Drift is the replay realized-minus-modeled
+- The latest committed receipt metrics supply days, trades, drift, CUSUM loss,
+  fast up/down and clean bars. A same-bar retry can advance the snapshot
+  clock. The UI then labels the original receipt time. Drift is the replay realized-minus-modeled
   slippage in bps. Exact decimal inputs become four-place WireDecimal
   strings. Missing or malformed readings remain unavailable. A demotion
   reason requires a visible allocated-to-demoted transition in the
@@ -49,7 +50,7 @@ go vet -p 2 ./...
 golangci-lint run --new-from-rev=848e79453d3a4da857483292a9bd30688e1d979b
 ```
 
-The race suite took 24.115 seconds. Cached offline govulncheck passed.
+The race suite took 22.764 seconds. Cached offline govulncheck passed.
 Architecture M1, M2, W and 17 were zero, L was one and new islands were zero.
 
 ## Visual check

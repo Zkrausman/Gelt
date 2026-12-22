@@ -1,9 +1,9 @@
 package server
 
 import (
-	"encoding/json"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"gelt/internal/lifecycle"
@@ -18,6 +18,7 @@ type loopView struct {
 	Rows                              []loopRow
 }
 type loopRow struct {
+	ReceiptAt                      *time.Time
 	ID, Stage, Trigger             string
 	Days, Trades, PaperDays, Clean *int
 	Drift, Slow, Up, Down          *money.WireDecimal
@@ -33,12 +34,10 @@ func loopCount(s string) *int {
 }
 
 func loopMetric(s string, signed bool) *money.WireDecimal {
-	var d money.Decimal
-	raw, err := json.Marshal(s)
-	if err != nil || json.Unmarshal(raw, &d) != nil || !d.Valid() || (!signed && d.Sign() < 0) {
+	if !signed && strings.HasPrefix(s, "-") {
 		return nil
 	}
-	w, err := money.NewWireDecimal(d, 4)
+	w, err := fleetNumber(s, 4)
 	if err != nil {
 		return nil
 	}
@@ -97,7 +96,9 @@ func decodeLoop(raw []byte) *loopView {
 			return nil
 		}
 		row := loopRow{ID: id, Stage: stage}
-		if r.At.Equal(snap.Generated) {
+		// A same-bar retry can advance Generated without a new receipt.
+		if ok {
+			row.ReceiptAt = &r.At
 			row.Trigger = triggers[id]
 			m := r.Metrics
 			row.Days, row.Trades = loopCount(m["shadow_forward_days"]), loopCount(m["shadow_trades"])

@@ -380,6 +380,7 @@ function lifecycleLoop(view){
   for(const r of rows){
    const s=add(group,"div",null,"sample");
    add(s,"b",r.ID);
+   if(r.ReceiptAt && r.ReceiptAt!==view.At)add(s,"div","Last receipt · "+stamp(r.ReceiptAt),"muted");
    if(stage==="shadow_active"){
     add(s,"small",digits(r.Days," days")+" · "+digits(r.Trades," trades"));
     if(r.Days!=null&&r.Trades!=null){
