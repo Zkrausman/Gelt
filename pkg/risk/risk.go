@@ -48,31 +48,23 @@ func DefaultEquityRiskProfile() EquityRiskProfile {
 
 // ValidateEquityTrade evaluates a proposed equity order against EquityRiskProfile constraints.
 func (e EquityRiskProfile) ValidateEquityTrade(symbol string, amountUsd float64, portfolioTotalUsd float64) error {
-	if !finiteRiskValue(amountUsd) || amountUsd <= 0 {
+	if !positiveRiskInput(amountUsd) {
 		errMsg := fmt.Sprintf("trade amount must be positive, got $%.2f", amountUsd)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
-	if !finiteRiskValue(e.MaxTradeUsd) || e.MaxTradeUsd <= 0 || !finiteRiskValue(e.MaxPositionPct) || e.MaxPositionPct < 0 || !finiteRiskValue(portfolioTotalUsd) || portfolioTotalUsd < 0 {
+	if !positiveRiskInput(e.MaxTradeUsd) || !nonnegativeRiskInput(e.MaxPositionPct) || !nonnegativeRiskInput(portfolioTotalUsd) {
 		return fmt.Errorf("invalid equity risk profile or portfolio value")
 	}
 
-	if amountUsd > e.MaxTradeUsd {
+	amountCents := money.Ratio(amountUsd).Mul(money.Int(100))
+	if amountCents.Cmp(money.Ratio(e.MaxTradeUsd).Mul(money.Int(100))) > 0 {
 		errMsg := fmt.Sprintf("trade amount $%.2f exceeds maximum equity trade limit of $%.2f", amountUsd, e.MaxTradeUsd)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
 
-	if portfolioTotalUsd > 0 {
-		positionPct := (amountUsd / portfolioTotalUsd) * 100.0
-		if positionPct > e.MaxPositionPct {
-			errMsg := fmt.Sprintf("proposed position size %.2f%% for %s exceeds max limit of %.2f%%", positionPct, symbol, e.MaxPositionPct)
-			notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
-			return fmt.Errorf("%s", errMsg)
-		}
-	}
-
-	return nil
+	return validatePositionSize(symbol, amountCents, portfolioTotalUsd, e.MaxPositionPct)
 }
 
 // OptionsRiskProfile defines parameterized governance constraints for options contract orders.
@@ -96,7 +88,7 @@ func DefaultOptionsRiskProfile() OptionsRiskProfile {
 // ValidateOptionsTrade evaluates an options order against OptionsRiskProfile.
 // It computes dynamic nominal exposure (Premium * 100 * Quantity) and enforces percentage drawdown caps.
 func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract, quantity int, projectedLossUsd float64) (float64, error) {
-	if o.MaxContractsPerTrade <= 0 || o.MinDTE < 0 || !finiteRiskValue(o.MaxDailyLossPct) || o.MaxDailyLossPct < 0 || !finiteRiskValue(o.MaxImpliedVolPct) || o.MaxImpliedVolPct < 0 {
+	if o.MaxContractsPerTrade <= 0 || o.MinDTE < 0 || !nonnegativeRiskInput(o.MaxDailyLossPct) || !nonnegativeRiskInput(o.MaxImpliedVolPct) {
 		return 0.0, fmt.Errorf("invalid options risk profile")
 	}
 	if quantity <= 0 {
@@ -104,7 +96,7 @@ func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
 	}
-	if !finiteRiskValue(contract.Premium) || contract.Premium <= 0 || !finiteRiskValue(contract.ImpliedVolPct) || contract.ImpliedVolPct < 0 || contract.DaysToExpiry < 0 || !finiteRiskValue(projectedLossUsd) || projectedLossUsd < 0 {
+	if !positiveRiskInput(contract.Premium) || !nonnegativeRiskInput(contract.ImpliedVolPct) || contract.DaysToExpiry < 0 || !nonnegativeRiskInput(projectedLossUsd) {
 		return 0.0, fmt.Errorf("invalid option contract or projected loss value")
 	}
 
@@ -114,8 +106,8 @@ func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract
 		return 0.0, fmt.Errorf("%s", errMsg)
 	}
 
-	nominalExposure := contract.Premium * 100.0 * float64(quantity)
-	if !finiteRiskValue(nominalExposure) || nominalExposure <= 0 {
+	nominalExposure := money.Ratio(contract.Premium).Mul(money.Int(100)).Mul(money.Int(int64(quantity)))
+	if !nominalExposure.Valid() || nominalExposure.Sign() <= 0 {
 		errMsg := fmt.Sprintf("invalid option contract premium $%.2f", contract.Premium)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
@@ -127,21 +119,24 @@ func (o OptionsRiskProfile) ValidateOptionsTrade(contract options.OptionContract
 		return 0.0, fmt.Errorf("%s", errMsg)
 	}
 
-	if contract.ImpliedVolPct > o.MaxImpliedVolPct {
+	iv := money.Ratio(contract.ImpliedVolPct).Quo(money.Int(100))
+	maxIV := money.Ratio(o.MaxImpliedVolPct).Quo(money.Int(100))
+	if iv.Cmp(maxIV) > 0 {
 		errMsg := fmt.Sprintf("implied volatility %.1f%% exceeds maximum allowed IV of %.1f%%", contract.ImpliedVolPct, o.MaxImpliedVolPct)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
 	}
 
 	// Percentage-based daily loss cap on total contract premium cost
-	maxAllowedLoss := nominalExposure * (o.MaxDailyLossPct / 100.0)
-	if !finiteRiskValue(maxAllowedLoss) || projectedLossUsd > maxAllowedLoss {
-		errMsg := fmt.Sprintf("projected options loss $%.2f exceeds maximum allowed percentage loss cap of $%.2f (%.1f%% of premium)", projectedLossUsd, maxAllowedLoss, o.MaxDailyLossPct)
+	lossFraction := money.Ratio(o.MaxDailyLossPct).Quo(money.Int(100))
+	maxAllowedLoss := nominalExposure.Mul(lossFraction)
+	if !maxAllowedLoss.Valid() || money.Ratio(projectedLossUsd).Cmp(maxAllowedLoss) > 0 {
+		errMsg := fmt.Sprintf("projected options loss $%.2f exceeds maximum allowed percentage loss cap of $%s (%.1f%% of premium)", projectedLossUsd, maxAllowedLoss.Fixed(2), o.MaxDailyLossPct)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return 0.0, fmt.Errorf("%s", errMsg)
 	}
 
-	return nominalExposure, nil
+	return nominalExposure.Float64(), nil
 }
 
 // RiskLimits defines portfolio-wide risk governance constraints.
@@ -151,6 +146,14 @@ type RiskLimits struct {
 	StopLossPct     float64 // Default stop-loss percentage (e.g. 3.0%)
 	DailyLossCapUsd float64 // Maximum aggregate daily loss cap
 	OptionsEnabled  bool    // Whether options trading is permitted under this risk profile
+}
+
+// configuredOverride preserves the legacy configuration boundary, including
+// propagation of +Inf in uncapped fields. In particular, silently replacing
+// an infinite position cap with the default would let ValidateTrade admit
+// trades it currently rejects. Validators require finite inputs separately.
+func configuredOverride(value float64) bool {
+	return math.IsInf(value, 1) || positiveRiskInput(value)
 }
 
 // DefaultRiskLimits returns sane default risk guardrails for a full-size account.
@@ -163,10 +166,10 @@ func DefaultRiskLimits(cfg *config.AppConfig) RiskLimits {
 		OptionsEnabled:  true,
 	}
 	if cfg != nil {
-		if cfg.Risk.MaxPositionPct > 0 {
+		if configuredOverride(cfg.Risk.MaxPositionPct) {
 			limits.MaxPositionPct = cfg.Risk.MaxPositionPct
 		}
-		if cfg.Risk.DefaultStopLossPct > 0 {
+		if configuredOverride(cfg.Risk.DefaultStopLossPct) {
 			limits.StopLossPct = cfg.Risk.DefaultStopLossPct
 		}
 	}
@@ -186,14 +189,10 @@ func TestAccountRiskLimits(cfg *config.AppConfig) RiskLimits {
 		OptionsEnabled:  false, // Equities only during test period
 	}
 	if cfg != nil {
-		if cfg.Risk.MaxPositionPct > 0 {
-			if cfg.Risk.MaxPositionPct > 20.0 {
-				limits.MaxPositionPct = 20.0
-			} else {
-				limits.MaxPositionPct = cfg.Risk.MaxPositionPct
-			}
+		if positiveRiskInput(cfg.Risk.MaxPositionPct) && money.Ratio(cfg.Risk.MaxPositionPct).Cmp(money.Int(20)) <= 0 {
+			limits.MaxPositionPct = cfg.Risk.MaxPositionPct
 		}
-		if cfg.Risk.DefaultStopLossPct > 0 {
+		if configuredOverride(cfg.Risk.DefaultStopLossPct) {
 			limits.StopLossPct = cfg.Risk.DefaultStopLossPct
 		}
 	}
@@ -202,33 +201,43 @@ func TestAccountRiskLimits(cfg *config.AppConfig) RiskLimits {
 
 // ValidateTrade evaluates a proposed trade against configured risk governance rules.
 func (r RiskLimits) ValidateTrade(symbol string, amountUsd float64, portfolioTotalUsd float64) error {
-	if !finiteRiskValue(amountUsd) || amountUsd <= 0 {
+	if !positiveRiskInput(amountUsd) {
 		errMsg := fmt.Sprintf("trade amount must be positive, got $%.2f", amountUsd)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
-	if !finiteRiskValue(r.MaxTradeUsd) || r.MaxTradeUsd <= 0 || !finiteRiskValue(r.MaxPositionPct) || r.MaxPositionPct < 0 || !finiteRiskValue(portfolioTotalUsd) || portfolioTotalUsd < 0 {
+	if !positiveRiskInput(r.MaxTradeUsd) || !nonnegativeRiskInput(r.MaxPositionPct) || !nonnegativeRiskInput(portfolioTotalUsd) {
 		return fmt.Errorf("invalid risk limits or portfolio value")
 	}
 
-	if amountUsd > r.MaxTradeUsd {
+	amountCents := money.Ratio(amountUsd).Mul(money.Int(100))
+	if amountCents.Cmp(money.Ratio(r.MaxTradeUsd).Mul(money.Int(100))) > 0 {
 		errMsg := fmt.Sprintf("trade amount $%.2f exceeds maximum trade limit of $%.2f", amountUsd, r.MaxTradeUsd)
 		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
 		return fmt.Errorf("%s", errMsg)
 	}
 
-	if portfolioTotalUsd > 0 {
-		// Divide by the exact dollar value of one percentage point.
-		onePercent := money.Ratio(portfolioTotalUsd).Quo(money.Int(100))
-		positionPct := money.Ratio(amountUsd).Quo(onePercent)
-		if money.Ratio(r.MaxPositionPct).Cmp(positionPct) < 0 {
-			errMsg := fmt.Sprintf("proposed position size %s%% for %s exceeds max limit of %.2f%%", positionPct.Fixed(2), symbol, r.MaxPositionPct)
-			notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
-			return fmt.Errorf("%s", errMsg)
-		}
-	}
+	return validatePositionSize(symbol, amountCents, portfolioTotalUsd, r.MaxPositionPct)
+}
 
+// validatePositionSize takes validated finite inputs. Keep fractional
+// cents exact, even for values too small to survive a float division.
+func validatePositionSize(symbol string, amountCents money.Decimal, portfolioUSD, maxPct float64) error {
+	portfolioCents := money.Ratio(portfolioUSD).Mul(money.Int(100))
+	if portfolioCents.IsZero() {
+		return nil
+	}
+	positionPct := amountCents.Mul(money.Int(100)).Quo(portfolioCents)
+	if money.Ratio(maxPct).Cmp(positionPct) < 0 {
+		errMsg := fmt.Sprintf("proposed position size %s%% for %s exceeds max limit of %.2f%%", positionPct.Fixed(2), symbol, maxPct)
+		notify.DefaultDispatcher.Dispatch(notify.SeverityCritical, "RISK_VIOLATION", errMsg)
+		return fmt.Errorf("%s", errMsg)
+	}
 	return nil
+}
+
+func nonnegativeRiskInput(value float64) bool {
+	return finiteRiskValue(value) && money.Ratio(value).Sign() >= 0
 }
 
 func finiteRiskValue(value float64) bool {

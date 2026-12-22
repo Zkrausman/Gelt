@@ -263,3 +263,135 @@ func TestAdaptiveStopPrecedence(t *testing.T) {
 		check(defaults.StopLossPct)
 	}
 }
+
+func TestExactTradeLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		check func(maxTrade, maxPct, amount, portfolio float64) error
+	}{
+		{"equity", func(maxTrade, maxPct, amount, portfolio float64) error {
+			return (EquityRiskProfile{MaxTradeUsd: maxTrade, MaxPositionPct: maxPct}).ValidateEquityTrade("fixture", amount, portfolio)
+		}},
+		{"portfolio", func(maxTrade, maxPct, amount, portfolio float64) error {
+			return (RiskLimits{MaxTradeUsd: maxTrade, MaxPositionPct: maxPct}).ValidateTrade("fixture", amount, portfolio)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, test := range []struct {
+				maxTrade, maxPct, amount, portfolio float64
+				allow                               bool
+			}{
+				{1, 7, math.Nextafter(0.07, 0), 1, true},
+				{1, 7, 0.07, 1, true},
+				{1, 7, math.Nextafter(0.07, 1), 1, false},
+				{0.07, 0, 0.07, 0, true},
+				{0.07, 0, math.Nextafter(0.07, 1), 0, false},
+				{1, 0, math.SmallestNonzeroFloat64, math.MaxFloat64, false},
+				{math.MaxFloat64, 100, math.MaxFloat64, math.MaxFloat64, true},
+				{math.MaxFloat64, math.MaxFloat64, math.MaxFloat64, math.SmallestNonzeroFloat64, false},
+				{1, 10, 0, 1, false}, {0, 10, 1, 1, false},
+			} {
+				if err := tc.check(test.maxTrade, test.maxPct, test.amount, test.portfolio); (err == nil) != test.allow {
+					t.Errorf("%+v: %v", test, err)
+				}
+			}
+			for _, bad := range []float64{-1, math.NaN(), math.Inf(-1), math.Inf(1)} {
+				if tc.check(bad, 10, 1, 10) == nil || tc.check(1, bad, 1, 10) == nil || tc.check(1, 10, bad, 10) == nil || tc.check(1, 10, 1, bad) == nil {
+					t.Errorf("accepted invalid input %v", bad)
+				}
+			}
+		})
+	}
+}
+
+func TestExactOptionLimits(t *testing.T) {
+	profile := DefaultOptionsRiskProfile()
+	contract := options.OptionContract{Premium: 0.03, DaysToExpiry: profile.MinDTE, ImpliedVolPct: profile.MaxImpliedVolPct}
+	for _, tc := range []struct {
+		pct, loss float64
+		allow     bool
+	}{
+		{30, 0.9, true}, // Binary 3 * 0.3 rounds below the limit.
+		{7, math.Nextafter(0.21, 0), true}, {7, 0.21, true},
+		{7, math.Nextafter(0.21, 1), false}, // Binary 3 * 0.07 rounds up.
+		{0, 0, true}, {0, math.SmallestNonzeroFloat64, false},
+	} {
+		profile.MaxDailyLossPct = tc.pct
+		got, err := profile.ValidateOptionsTrade(contract, 1, tc.loss)
+		if tc.allow && (err != nil || got != 3) || !tc.allow && (err == nil || got != 0) {
+			t.Errorf("%+v: exposure %v, error %v", tc, got, err)
+		}
+	}
+	profile.MaxDailyLossPct = 20
+	profile.MaxContractsPerTrade = 3
+	contract.Premium = 0.29
+	if got, err := profile.ValidateOptionsTrade(contract, 3, 17.4); err != nil || got != 87 {
+		t.Errorf("multi-contract tie: %v %v", got, err)
+	}
+	reject := func(p OptionsRiskProfile, c options.OptionContract, q int, loss float64) {
+		t.Helper()
+		if got, err := p.ValidateOptionsTrade(c, q, loss); err == nil || got != 0 {
+			t.Errorf("accepted %+v %+v quantity %d loss %v: %v %v", p, c, q, loss, got, err)
+		}
+	}
+	reject(profile, contract, 0, 0)
+	reject(profile, contract, 4, 0)
+	// On 64-bit platforms the rounded public exposure must not inflate the cap.
+	if q := int64(1<<53 + 3); q <= math.MaxInt {
+		p, c := profile, contract
+		p.MaxContractsPerTrade = int(q)
+		p.MaxDailyLossPct = 100
+		c.Premium = 0.01
+		reject(p, c, int(q), 9007199254740996)
+		if got, err := p.ValidateOptionsTrade(c, int(q), 9007199254740994); err != nil || got != 9007199254740996 {
+			t.Errorf("large quantity: %v %v", got, err)
+		}
+	}
+	c := contract
+	c.DaysToExpiry--
+	reject(profile, c, 1, 0)
+	c = contract
+	c.ImpliedVolPct = math.Nextafter(profile.MaxImpliedVolPct, 100)
+	reject(profile, c, 1, 0)
+	for _, bad := range []float64{-1, math.NaN(), math.Inf(-1), math.Inf(1)} {
+		p := profile
+		p.MaxDailyLossPct = bad
+		reject(p, contract, 1, 0)
+		p = profile
+		p.MaxImpliedVolPct = bad
+		reject(p, contract, 1, 0)
+		c = contract
+		c.Premium = bad
+		reject(profile, c, 1, 0)
+		c = contract
+		c.ImpliedVolPct = bad
+		reject(profile, c, 1, 0)
+		reject(profile, contract, 1, bad)
+	}
+	c = contract
+	c.Premium = 0
+	reject(profile, c, 1, 0)
+	c.Premium = math.MaxFloat64
+	reject(profile, c, 1, 0)
+	c.Premium = 2
+	profile.MaxDailyLossPct = math.MaxFloat64
+	reject(profile, c, 1, 0)
+}
+
+func TestExactRiskOverrides(t *testing.T) {
+	for _, v := range []float64{math.NaN(), math.Inf(-1), math.Inf(1), -1, 0, math.SmallestNonzeroFloat64, math.Nextafter(20, 0), 20, math.Nextafter(20, 21)} {
+		cfg := &config.AppConfig{Risk: config.RiskConfig{MaxPositionPct: v, DefaultStopLossPct: v}}
+		full, small := DefaultRiskLimits(cfg), TestAccountRiskLimits(cfg)
+		if v > 0 {
+			if full.MaxPositionPct != v || small.MaxPositionPct != min(v, 20) || full.StopLossPct != v || small.StopLossPct != v {
+				t.Errorf("override %v: %+v %+v", v, full, small)
+			}
+		} else if full != DefaultRiskLimits(nil) || small != TestAccountRiskLimits(nil) {
+			t.Errorf("invalid override %v: %+v %+v", v, full, small)
+		}
+	}
+	cfg := &config.AppConfig{Risk: config.RiskConfig{MaxPositionPct: math.Inf(1)}}
+	if DefaultRiskLimits(cfg).ValidateTrade("fixture", 1, 100) == nil || TestAccountRiskLimits(cfg).MaxPositionPct != 20 {
+		t.Fatal("infinite position override changed admission")
+	}
+}
