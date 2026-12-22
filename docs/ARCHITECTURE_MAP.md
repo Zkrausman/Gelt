@@ -1,6 +1,6 @@
 # Gelt architecture map
 
-Linux snapshot at `a74835a` after Stage 2 pruning. Begin with [AGENTS.md](../AGENTS.md).
+Linux overview from `a74835a`. Reachability updated in [FLEET-590](specs/FLEET-590.md). Begin with [AGENTS.md](../AGENTS.md).
 For an offline trace, follow `cmd/gelt-shadow-fleet` with `-spine` into
 `internal/wiring` and compare the assertions in `test/shadow_e2e`.
 Import reachability measures source dependencies. It says nothing about
@@ -54,6 +54,9 @@ partial outputs. Use fresh state for each run. See [Wave 3](specs/Wave-3-Spine.m
 | Start here | What it checks or supplies |
 | --- | --- |
 | `test/shadow_e2e` | Daily integration plus separate five-minute wire, restart, gap, floor and Stop invariants. |
+| `test/bench` | Go benchmarks and performance budget checks. |
+| `test/proptest` | Money, rules and bar properties and fuzz seeds. |
+| `test/options_replay` | Synthetic option-chain pricing, risk and payoff regressions. |
 | `test/archcheck` | Merge-base comparison of exact-money, wire, retry, execution and import boundaries. |
 | `test/chaos_soak` | Synthetic crash, spread, stale observations, ledger restart and duplicate/conflict checks. |
 | `ops/verify_all.sh` | Offline verification runner. Follow its locking instructions. |
@@ -61,11 +64,12 @@ partial outputs. Use fresh state for each run. See [Wave 3](specs/Wave-3-Spine.m
 | `ops/fleet` | Archive drills and read-only forward health tooling. |
 | `ops/monitoring` | Example metrics and alert rules. No installed endpoint is implied. |
 
-## Unreached packages at the snapshot
+## Production import reachability
 
-The eight roots reach **29 of 47 packages (61.7%)** under `internal/` and
-`pkg/`. The remaining 18 include test-only packages. The table uses paths
-relative to module `gelt`. The labels are maintenance recommendations.
+The eight command roots reach **35/44 packages (79.5%)** under `internal/`
+and `pkg/`. Moving three test suites to `test/` left the same 35 packages
+reachable. The nine remaining islands are listed relative to module `gelt`.
+The labels are maintenance recommendations.
 
 - **WIRE_INTO_SPINE** marks a concrete integration opportunity with an
   existing fleet data type or operator boundary. It grants no authority.
@@ -74,28 +78,19 @@ relative to module `gelt`. The labels are maintenance recommendations.
 
 | Package | Classification | Evidence and disposition |
 | --- | --- | --- |
-| `internal/accounting` | WIRE_INTO_SPINE | Replay ordered fills for lot and book reconciliation after persistence. |
 | `internal/aismoke` | LEGACY_CANDIDATE | Exchange and reservation smoke runner with no production importer. |
 | `internal/aistage1` | LEGACY_CANDIDATE | One-shot Stage 1 evidence and preparation. Preserve history, never rerun. |
-| `internal/bench` | LEGACY_CANDIDATE | Test-only Go benchmarks. Keep performance budgets outside binaries. |
-| `internal/metrics` | WIRE_INTO_SPINE | Exporter accepts feed and book snapshots. Require a private access boundary before exposure. |
 | `internal/observer` | LEGACY_CANDIDATE | Isolated unexported publication fence. The attended command owns its own session. |
-| `internal/proptest` | LEGACY_CANDIDATE | Test-only fuzz properties for money, rules and bars. Keep as tests. |
 | `pkg/agent` | LEGACY_CANDIDATE | Antigravity client imported only by the unreached orchestrator in production. |
 | `pkg/ai` | LEGACY_CANDIDATE | Separate crypto shadow and budget machinery. Preserve ledger and recovery tests. |
-| `pkg/options/replay` | LEGACY_CANDIDATE | Test-only pricing and payoff regressions. Keep synthetic fixtures. |
 | `pkg/orchestrator` | LEGACY_CANDIDATE | Dispatcher depends on the agent client. No production caller imports it. |
-| `pkg/portfolio` | WIRE_INTO_SPINE | Evaluate only the exact PlanDrift dry-run API against marked holdings and reserve limits. |
-| `pkg/reportdir` | LEGACY_CANDIDATE | Saved report bundle loader. Cobalt consumes explicitly configured files. |
 | `pkg/sentiment` | LEGACY_CANDIDATE | Reddit provider and scorer have no production importer. |
 | `pkg/server/auth` | WIRE_INTO_SPINE | Standalone operator guard registers no routes. Consider before any separately approved operator surface. |
 | `pkg/strategies/offlinefixture` | LEGACY_CANDIDATE | Synthetic spot-bar validator used by property tests. Keep test-only use. |
-| `pkg/telemetry` | LEGACY_CANDIDATE | The Thneed backend imports thesis. No production importer. |
-| `pkg/thesis` | LEGACY_CANDIDATE | Journal imported only by unreached portfolio and telemetry in production. |
 
-The owner has authorized future FLEET-582 work separately. It contributes
-no edges to this baseline. Recount after changes land. Never add blank
-imports to mask gaps or use `testdata/wiring_debt.txt` to waive new ones.
+Recount with `go test -count=1 -v -run '^TestArchitecture$' ./test/archcheck`.
+Never add blank imports to mask gaps or use `testdata/wiring_debt.txt` to
+waive new ones.
 
 ## Owner and editing boundaries
 
