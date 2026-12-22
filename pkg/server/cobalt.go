@@ -180,6 +180,7 @@ func (c comparisons) For(r benchmarkRow) comparison { return c[key(r)] }
 func (t *transfer) Comparison(i int) comparison     { return t.Costs.For(t.Rows[i].benchmarkRow) }
 
 type terminal struct {
+	Journal   paperJournal
 	Board     *leaderboard
 	Replay    *replayExport
 	Transfers *transfer
@@ -223,6 +224,7 @@ func decodeReport[T any](valid func(*T) bool) func([]byte, *T) bool {
 }
 
 func cobaltViewer() http.HandlerFunc {
+	journal := configuredJournal()
 	board, replay := os.Getenv("GELT_LEADERBOARD_FILE"), os.Getenv("GELT_REPLAY_FILE")
 	daily, robust := os.Getenv("GELT_TRANSFER_FILE"), os.Getenv("GELT_ROBUSTNESS_FILE")
 	ledger, observer := os.Getenv("GELT_SWEEP_FILE"), os.Getenv("GELT_OBSERVER_STATUS_FILE")
@@ -233,7 +235,7 @@ func cobaltViewer() http.HandlerFunc {
 		b, status := readLeaderboard(board)
 		x, code := readReplay(replay)
 		sources := map[string]string{"Benchmark": sourceState(board, b != nil, status), "Replay": sourceState(replay, x != nil, code)}
-		v := terminal{Board: b, Replay: x, Sources: sources, Costs: comparisons{}}
+		v := terminal{Journal: journal.snapshot(), Board: b, Replay: x, Sources: sources, Costs: comparisons{}}
 		v.Transfers = optional(sources, "Transfers", daily, decodeReport((*transfer).valid))
 		v.Robust = optional(sources, "Robustness", robust, decodeReport((*robustness).valid))
 		v.Papers = optional(sources, "Papers", ledger, decodeSweep)
