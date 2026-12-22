@@ -24,7 +24,7 @@ with localcontext():
         sys.path[:] = original
 
 
-def hourly(p, bars):
+def hourly(p, bars, first=1):
     """v5 ShadowSignal: hourly latches, prior ATR, strict majority, session and trail."""
     opens, highs, lows, closes = ([F(b[k]) for b in bars] for k in "ohlc")
     period = p["atr_period"]
@@ -61,6 +61,10 @@ def hourly(p, bars):
             last = closes[j-1] if j else c
             tr = max(highs[j], last) - min(lows[j], last)
             atr += (tr-atr)/min(period, i)
+        # As in V5.Replay, warm votes and ATR without trading the training rows.
+        if i < first:
+            yield [0]
+            continue
         signal = i >= ready and 2*count > len(p["signals"])
         hour = bars[i]["ts"] // 3600 % 24
         session = start <= hour < end if start < end else hour >= start or hour < end
@@ -76,10 +80,10 @@ def hourly(p, bars):
         yield [10000 if entry is not None else 0]
 
 
-def targets(packet, panel):
+def targets(packet, panel, first=1):
     keys = symbols(packet)
     if packet["schema"] == V5:
-        yield from hourly(packet, panel[keys[0]])
+        yield from hourly(packet, panel[keys[0]], first)
         return
     yield [0]*len(keys)
     frames = ((rows[0]["known"], list(rows)) for rows in zip(*(panel[k][:-1] for k in keys), strict=True))
@@ -104,7 +108,7 @@ def replay(packet, panel, validation):
     drift = [F(0)] * len(keys)
     daily = [F(1)]*3
     sides = 0
-    for i, weights in enumerate(targets(packet, panel)):
+    for i, weights in enumerate(targets(packet, panel, first)):
         if i < first:
             continue
         target = [F(w, 10000) for w in weights]

@@ -114,7 +114,7 @@ Missing inputs cannot clear a gate. No gate grants trading authority.
 ## Verification
 
 With sockets disabled, `python3 -m unittest discover -s research/factory`
-passed 14 tests on Python 3.14.4 and 3.12.14. The same discovery command
+passed 15 tests on Python 3.14.4 and 3.12.14. The same discovery command
 passed 26 data-lake, 20 statistics and 31 campaign tests in their respective
 directories. Go vet, build, lint, cached govulncheck and 20 diff-guard
 tests passed. No raw data, ledger, SQLite file or generated manifest is

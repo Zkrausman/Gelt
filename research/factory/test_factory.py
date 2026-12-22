@@ -214,6 +214,23 @@ class Factory(unittest.TestCase):
         got = list(sc.hourly(gen.compile_rule(v5()), bars))
         self.assertEqual(got[16:], [[10000 if s["Long"] else 0] for s in v5_hourly.oracle(5)])
 
+    def test_hourly_validation_starts_flat(self):
+        p = gen.compile_rule(dict(v5(), signals=[dict(kind="donchian_channel", n=5, m=3)],
+                                  min_hold_hours=4, atr_trail_mult_bps=0))
+        bars = [dict(b, known=b["ts"]+3600, o="100", h="101", l="99", c="100")
+                for b in prices(48, 3600)]
+        # A breakout at close 22 would enter at open 23, before validation.
+        bars[22].update(h="110", c="110")
+        bars[23].update(l="90", c="90")
+        path = sc.replay(p, {"BTC/USD": bars}, bars[24]["ts"])
+        self.assertEqual(path["sides"], 0)
+        self.assertEqual(path["days"], [(0, 0, 0)])
+        # A still-active training vote should enter at the first validation open.
+        bars[23].update(l="99", c="100")
+        path = sc.replay(p, {"BTC/USD": bars}, bars[24]["ts"])
+        self.assertTrue(path["signals"][0][0])
+        self.assertEqual(path["sides"], 2)
+
     def test_costs_and_real_overlap_logic(self):
         meta = fixture(self.lake)
         other = self.root / "other"
