@@ -4,7 +4,6 @@ umask 077
 export LC_ALL=C TZ=UTC GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off
 export GOENV=off GOWORK=off GONOPROXY=none GOVCS='*:off' GIT_NO_LAZY_FETCH=1
 export GOFLAGS='-mod=readonly -buildvcs=false' GOMAXPROCS=2 CGO_ENABLED=0
-unset GITHUB_ACTIONS
 [[ $(git rev-parse --show-toplevel) == "$PWD" ]] || exit 2
 revision=$(git rev-parse --verify HEAD)
 scripts=$PWD/ops/security

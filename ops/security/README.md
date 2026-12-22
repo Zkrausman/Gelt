@@ -64,3 +64,11 @@ SHA256SUMS for eight binaries and modules.tsv. The manifest contained
 reported non-paper-order-post twice and secret-pattern once. Committed
 source passed static policy and archcheck. Optional govulncheck reported
 SKIP. These results cover local offline artifacts only.
+
+## GitHub event context
+
+Review of `b6efcf6` found that clearing GITHUB_ACTIONS could compare an
+updated master to itself. The audit now preserves the event environment
+so archcheck uses the push event's before revision or both PR merge
+parents. The harness requires a synthetic push missing its before revision
+to fail at archcheck after the normal audit succeeds.

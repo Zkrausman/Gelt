@@ -47,3 +47,12 @@ cp -R ops/security "$tmp/fixture/ops/"
         python3 -IS ops/security/scan.py --fixture
 )
 bash ops/security/audit.sh
+
+# A push without a before revision must not fall back to origin/master.
+printf '{}\n' >"$tmp/push.json"
+rc=0
+GITHUB_ACTIONS=true GITHUB_EVENT_NAME=push GITHUB_EVENT_PATH="$(realpath "$tmp/push.json")" \
+    bash ops/security/audit.sh >"$tmp/push-result" 2>&1 || rc=$?
+[[ $rc == 1 ]]
+grep -Fxq 'FAIL archcheck' "$tmp/push-result"
+echo 'PASS missing push base rejected'
