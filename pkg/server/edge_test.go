@@ -126,3 +126,58 @@ func TestEdgeStateDecimals(t *testing.T) {
 		t.Fatalf("unexpected decimal projection %+v", card)
 	}
 }
+
+func TestEdgeFeatureMethods(t *testing.T) {
+	for _, route := range []struct{ name, path string }{
+		{"list", "/api/v1/features"},
+		{"keyed list", "/api/v1/features?key=Fixture"},
+		{"query", "/api/v1/features/query?key=Fixture"},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			s := &TelemetryServer{mux: http.NewServeMux()}
+			s.setupRoutes()
+			for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions} {
+				t.Run(method, func(t *testing.T) {
+					w := httptest.NewRecorder()
+					s.mux.ServeHTTP(w, httptest.NewRequest(method, route.path, nil))
+					if w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "GET, HEAD" || w.Body.String() != "Only GET and HEAD are supported.\n" {
+						t.Fatalf("status=%d allow=%q body=%q", w.Code, w.Header().Get("Allow"), w.Body.String())
+					}
+					if s.featureRegistry != nil {
+						t.Fatal("rejected method initialized registry")
+					}
+				})
+			}
+			s.featureRegistry = data.NewFeatureRegistry()
+			s.featureRegistry.Register("Fixture", &mockProvider{points: []data.DataPoint{{Timestamp: time.Unix(0, 0).UTC(), Value: 7}}})
+			for _, method := range []string{http.MethodGet, http.MethodHead} {
+				t.Run(method, func(t *testing.T) {
+					w := httptest.NewRecorder()
+					s.mux.ServeHTTP(w, httptest.NewRequest(method, route.path, nil))
+					if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" {
+						t.Fatalf("status=%d headers=%v", w.Code, w.Header())
+					}
+					// ResponseRecorder does not apply net/http's HEAD body suppression.
+					if method == http.MethodHead {
+						return
+					}
+					var out struct {
+						Streams []data.FeatureStream
+						Key     string
+						Points  []data.DataPoint
+					}
+					if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+						t.Fatal(err)
+					}
+					if route.path == "/api/v1/features" {
+						if len(out.Streams) == 0 {
+							t.Fatal("empty feature list")
+						}
+					} else if out.Key != "Fixture" || len(out.Points) != 1 || out.Points[0].Value != 7 {
+						t.Fatalf("unexpected query result %+v", out)
+					}
+				})
+			}
+		})
+	}
+}
