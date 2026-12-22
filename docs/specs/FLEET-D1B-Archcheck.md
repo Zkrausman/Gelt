@@ -3,7 +3,7 @@ ticket: FLEET-579
 title: Test-only architecture checks
 scope: Tier 1 offline verification
 activation: false
-status: blocked
+status: pending-ci
 ---
 
 # Architecture checks
@@ -13,12 +13,12 @@ Run from the Linux repository root with full Git history and a local
 
 ```sh
 GOFLAGS=-buildvcs=false GOTMPDIR=$HOME/.cache/gotmp GOMAXPROCS=2 \
-  go test -p 2 -count=1 ./internal/archcheck/...
+  go test -p 2 -count=1 ./test/archcheck/...
 ```
 
 ## Files and behavior
 
-- `internal/archcheck/graph_test.go` reads the current tree and a local Git
+- `test/archcheck/graph_test.go` reads the current tree and a local Git
   archive of the merge base. Actions PR merges use both parents. Actions push
   builds use the event's previous commit. Missing history fails the check.
   The graph uses Linux build constraints and both optional command tags,
@@ -27,17 +27,17 @@ GOFLAGS=-buildvcs=false GOTMPDIR=$HOME/.cache/gotmp GOMAXPROCS=2 \
   The existing `testdata/wiring_debt.txt` is read-only. At most three unique
   current islands may be documented with a FLEET ticket and an exclusive
   UTC expiry. No row authorizes an island.
-- `internal/archcheck/rules_test.go` parses production declarations under
+- `test/archcheck/rules_test.go` parses production declarations under
   cmd, internal and pkg. It resolves local types, traces float-derived
   expressions into monetary sinks, checks wire fields, scales, rational
   strings and conversion errors, and locks runtime imports and execution
   entry points. All server Go files, including Cobalt variants, are scanned.
   The dashboard exception covers the existing handleShadow total_pnl_usd
   field and conversion only.
-- `internal/archcheck/retry_test.go` checks direct mutating request loops
+- `test/archcheck/retry_test.go` checks direct mutating request loops
   against bounded attempts, a context deadline, an immutable pre-loop key
   and a Retry-After delay with cancellation.
-- `internal/archcheck/fixtures_test.go` exercises isolated Go snippets and
+- `test/archcheck/fixtures_test.go` exercises isolated Go snippets and
   in-memory graphs. It never executes the snippets.
 - This spec records the measured result. No production packages, module
   files, workflows or manifests change.
@@ -86,9 +86,15 @@ Webhook.send retry pattern. Recursive field inspection adds three
 handleShadow candidates at server.go lines 207, 215 and 218 for embedded
 PlanPerformance values. The total_pnl_usd exception remains narrow.
 
-The focused fixture tests passed in 0.050 s and focused lint reported zero
-issues. The full focused command exited 1 in 0.792 s of package time.
-G reached 29 of 48 packages and rejected the sole new island,
-`gelt/internal/archcheck`, which is test-only. The canonical manifest
-remains unchanged. A separate compiled test run measured 0.55 s wall
-time and 90,664 KiB peak RSS with GNU time. The 400 ms target was missed.
+The owner moved the test package to `test/archcheck` after the original
+location added a test-only island. The four Go files moved unchanged.
+The graph still counts test-only packages in internal and pkg. Both
+trees reached 29 of 47 packages with the same 18 islands and no new
+islands. Neither the canonical manifest nor the diff guard changed.
+
+The command above passed in 745 ms of package time on the first run.
+Three uncached repeats took 560, 479 and 466 ms of package time
+(1.12, 0.96 and 0.96 seconds end to end). Peak command RSS across
+these runs was 105,872 KiB. The 400 ms target remains unmet. Identical
+source trees already share a single parse and analysis. Focused race
+tests, vet and lint passed.
