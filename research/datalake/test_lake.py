@@ -61,6 +61,27 @@ class LakeTest(unittest.TestCase):
             self.command(action, "CHECKSUM")
         self.assertFalse(self.ingest(7, [], "REFUSED").called)
 
+    def test_six_coin_manifest_pin_and_overlap(self):
+        entries = {}
+        end = START + 6 * DAY
+        for symbol in lake.SYMBOLS:
+            for frame, step in lake.STEPS.items():
+                rows = [dict(self.rows[0], t=lake.stamp(START + i * step))
+                        for i in range((end - START) // step)]
+                with patch.object(alpaca, "bars", return_value=rows):
+                    lake.sync(self.root, entries, symbol, frame, START, end)
+        lake.publish(self.root, entries)
+        self.assertEqual(len(entries), 12)
+        exported = json.loads(self.command("export-manifest"))
+        self.assertEqual(exported["series"], entries)
+        self.assertEqual(exported["split"]["train"][0], lake.stamp(START))
+        self.assertEqual(exported["split"]["untouched_holdout"][1], lake.stamp(end))
+        envelope = json.loads((self.root / "manifest.json").read_bytes())
+        payload = {k: exported[k] for k in ("schema_version", "series")}
+        self.assertEqual(lake.digest(lake.encode(payload)), envelope["sha256"])
+        payload["series"]["LINK/USD:1Hour"]["count"] -= 1
+        self.assertNotEqual(lake.digest(lake.encode(payload)), envelope["sha256"])
+
     def test_gaps_and_failed_refresh(self):
         self.ingest(6, self.rows[1:3] + self.rows[4:5], "GAP")
         report = json.loads(self.command("audit", "GAP"))

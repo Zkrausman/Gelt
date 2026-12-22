@@ -46,3 +46,6 @@ cloud-telemetry-backup/
 /.pi-subagents/
 /artifacts/tool-output/
 /evidence/
+
+# Local research lakes and manifests
+/.cache/
