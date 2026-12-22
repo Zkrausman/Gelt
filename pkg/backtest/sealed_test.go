@@ -1,0 +1,271 @@
+package backtest
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"gelt/pkg/rules"
+)
+
+const hourlyMechanics = `{"schema":"crypto-rules/v5","venue":"alpaca","symbol":"BTC/USD","timeframe":"1h","position":"LONG","cash":"zero","min_hold_hours":0,"cooldown_hours":0,"session_utc_start":0,"session_utc_end":0,"atr_period":0,"atr_trail_mult_bps":0,"signals":[{"kind":"donchian_channel","n":1,"m":1}]}`
+
+const allocationMechanics = `{"schema":"crypto-rules/v5.1","venue":"alpaca","symbols":["BTC/USD"],"timeframe":"1d","position":"LONG","cash":"zero","feature":"bollinger_reversion","window":20,"band_mult_bps":20000,"top_k":0,"sizing":"rv20","target_vol_bps":100,"stop":"atr_trail","atr_period":14,"atr_mult_bps":30000}`
+
+func mechanicsPlan(r sealedRule, pin string) SealedPlan {
+	start, w := r.bounds()
+	candidates := []string{r.digest, factoryDigest("invented-A"), factoryDigest("invented-B")}
+	slices.Sort(candidates)
+	lo, hi := int64(-10000), int64(10000)
+	return SealedPlan{Schema: "gelt.sealed.v1", SourceSHA256: factorySource, DatasetSHA256: pin, ConfigSHA256: r.digest,
+		Candidates: candidates, FamilySHA256: factoryDigest(candidates), Window: w, FrozenAt: start,
+		HoldoutSHA256: factoryDigest(map[string]any{"source_sha256": factorySource, "timeframe": r.frame, "end": w.Start.Unix(), "holdout_end": w.End.Unix()}),
+		InitialCash:   "100", MinSamples: 1, MinNetReturnBps: &lo, MaxDrawdownBps: &hi}
+}
+
+// Invented candles enter only downstream of provenance. Never replace a
+// trusted pin, write a native fixture or run a historical qualification.
+func mechanicsFrames(r sealedRule) [][]rules.HourV5 {
+	frames := make([][]rules.HourV5, 40)
+	for i := range frames {
+		at := time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * r.step)
+		for j, s := range r.symbols {
+			price := 100 + i%3
+			if i == 29 {
+				price = 60
+				if r.warm == 0 || len(r.symbols) > 1 {
+					price = 140 + j
+				}
+			}
+			x := big.NewRat(int64(price), 1)
+			frames[i] = append(frames[i], rules.HourV5{Symbol: s, TS: at, Known: at.Add(r.step), Open: x, High: x, Low: x, Close: x})
+		}
+	}
+	return frames
+}
+
+func TestSealedMechanics(t *testing.T) {
+	symbols := []string{"AVAX/USD", "BTC/USD", "ETH/USD", "LINK/USD", "LTC/USD", "SOL/USD"}
+	rotation := strings.NewReplacer(`["BTC/USD"]`, string(fixtureJSON(t, symbols)), "bollinger_reversion", "momentum_rotation", `"top_k":0`, `"top_k":2`, `"band_mult_bps":20000`, `"band_mult_bps":0`).Replace(allocationMechanics)
+	var packets []string
+	for _, s := range symbols {
+		packets = append(packets, strings.ReplaceAll(hourlyMechanics, "BTC/USD", s))
+		for _, frame := range []string{"1d", "1h"} {
+			for _, feature := range []string{"bollinger_reversion", "keltner_reversion"} {
+				packets = append(packets, strings.NewReplacer("BTC/USD", s, "1d", frame, "bollinger_reversion", feature).Replace(allocationMechanics))
+			}
+		}
+	}
+	packets = append(packets, rotation, strings.ReplaceAll(rotation, "1d", "1h"))
+	for _, packet := range packets {
+		r, ok := compileSealed([]byte(packet))
+		if !ok {
+			t.Fatal(packet)
+		}
+		if packet == allocationMechanics && r.digest != "e061d11bd6b934c9877127fada2b8ea429c700a8c7da06041648e0c124b9dbee" {
+			t.Fatal("factory canonical digest", r.digest)
+		}
+		if packet == rotation && r.digest != "6d5ee366c9ec3fff133ff3f9fb25b7eec8493d9e5c69a3eb74cd7e6bd420e3bf" {
+			t.Fatal("rotation digest", r.digest)
+		}
+		p := mechanicsPlan(r, "")
+		frames := mechanicsFrames(r)
+		p.Window = QualificationWindow{frames[30][0].TS, frames[39][0].Known}
+		score := func() QualificationReceipt {
+			return r.score(QualificationReceipt{Status: "NOT_PROVED"}, p, frames, 30, 10000000000)
+		}
+		q := score()
+		if q.Status != "PASS" || q.ScoredBars != 10 || len(q.Sealed.Scenarios) != 3 || !reflect.DeepEqual(q, score()) {
+			t.Fatal(packet, q)
+		}
+		for i, s := range r.symbols {
+			expected := 50
+			if s == "BTC/USD" || s == "ETH/USD" {
+				expected = 25
+			}
+			if q.Sealed.CostBps[i] != expected {
+				t.Fatal(s, q.Sealed.CostBps)
+			}
+		}
+		if !slices.ContainsFunc(q.Sealed.TargetsBps[0], func(x int) bool { return x > 0 }) {
+			t.Fatal("missing first entry", packet)
+		}
+		if len(r.symbols) == 6 && (q.Sealed.TargetsBps[0][4] == 0 || q.Sealed.TargetsBps[0][5] == 0) {
+			t.Fatal("wrong leaders", q.Sealed.TargetsBps[0])
+		}
+		frames[30][0].Close = big.NewRat(1, 1)
+		frames[30][0].Low = frames[30][0].Close
+		after, ok := r.targets(frames, 30)
+		if !ok || !slices.Equal(after[0], q.Sealed.TargetsBps[0]) {
+			t.Fatal("lookahead", packet)
+		}
+		*p.MaxDrawdownBps = 0
+		if score().Status != "FAIL" {
+			t.Fatal("ignored drawdown", packet)
+		}
+	}
+}
+
+func TestSealedCosts(t *testing.T) {
+	for _, tc := range []struct {
+		bp, stress int
+		net        string
+	}{{25, 1, "-49937500"}, {25, 2, "-99750000"}, {25, 3, "-149437500"}, {50, 3, "-297750000"}} {
+		frames := [][]rules.HourV5{{{Open: big.NewRat(1, 1), Close: big.NewRat(1, 1)}}}
+		got, ok := accountSealed(frames, [][]int{{10000}}, []int{tc.bp}, tc.stress, 10000000000)
+		if !ok || got.NetUnits != tc.net || got.Sides != 2 || got.MaxLossUnits != tc.net[1:] {
+			t.Fatal(tc, got)
+		}
+	}
+	r, _ := compileSealed([]byte(hourlyMechanics))
+	p := mechanicsPlan(r, "")
+	frames := mechanicsFrames(r)[:31]
+	*p.MinNetReturnBps = -100
+	q := r.score(QualificationReceipt{}, p, frames, 30, 10000000000)
+	if q.Status != "FAIL" || q.Reason != "net_return_below_minimum" || q.Sealed.Scenarios[1].Strategy.NetUnits != "-99750000" {
+		t.Fatal(q)
+	}
+}
+
+func TestSealedAdmission(t *testing.T) {
+	for _, packet := range []string{strings.ReplaceAll(hourlyMechanics, "1h", "1d"), strings.ReplaceAll(hourlyMechanics, "zero", "dated"), strings.ReplaceAll(allocationMechanics, "BTC", "DOGE"), strings.ReplaceAll(allocationMechanics, "1d", "1m")} {
+		if _, ok := compileSealed([]byte(packet)); ok {
+			t.Fatal(packet)
+		}
+	}
+	for _, packet := range []string{hourlyMechanics, allocationMechanics} {
+		r, _ := compileSealed([]byte(packet))
+		tape := []byte(`{"Origin":"synthetic","Synthetic":true}`)
+		pin := qualificationDigest(tape)
+		p := mechanicsPlan(r, pin)
+		if !r.valid(p, pin) {
+			t.Fatal("plan", p)
+		}
+		for _, mutate := range []func(*SealedPlan){
+			func(a *SealedPlan) { a.FrozenAt = a.Window.Start },
+			func(a *SealedPlan) { a.Window.Start = a.Window.Start.Add(r.step) },
+			func(a *SealedPlan) { a.Window.End = a.Window.End.Add(-r.step) },
+			func(a *SealedPlan) { a.FamilySHA256 = pin },
+			func(a *SealedPlan) { a.HoldoutSHA256 = pin },
+			func(a *SealedPlan) { a.SourceSHA256 = pin },
+			func(a *SealedPlan) { a.ConfigSHA256 = pin },
+			func(a *SealedPlan) { a.DatasetSHA256 = qualificationDigest(nil) },
+			func(a *SealedPlan) {
+				a.Candidates = []string{r.digest, r.digest, r.digest}
+				a.FamilySHA256 = factoryDigest(a.Candidates)
+			},
+		} {
+			bad := p
+			mutate(&bad)
+			raw := fixtureJSON(t, bad)
+			buf := bytes.NewReader(tape)
+			q := Qualify([]byte(packet), raw, qualificationDigest(raw), pin, buf)
+			if q.Status != "NOT_PROVED" || buf.Len() != len(tape) {
+				t.Fatal(q)
+			}
+		}
+		raw := fixtureJSON(t, p)
+		root, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, reason := range []string{"invalid_native_tape", "unavailable_or_consumed_holdout"} {
+			buf := bytes.NewReader(tape)
+			q := QualifyOnce(root, []byte(packet), raw, qualificationDigest(raw), pin, buf)
+			if q.Status != "NOT_PROVED" || q.Reason != reason || buf.Len() != len(tape)*i {
+				t.Fatal(q)
+			}
+		}
+		if err := root.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got := Qualify([]byte(packet), raw, qualificationDigest(raw), pin, strings.NewReader("changed")); got.Reason != "changed_dataset" {
+			t.Fatal(got)
+		}
+		if matchesObject([]byte("[]"), factoryObjects["BTC/USD:"+r.frame]) {
+			t.Fatal("untrusted object")
+		}
+	}
+}
+
+func TestSealedSeries(t *testing.T) {
+	start := time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC)
+	row := func(i int) string {
+		return fmt.Sprintf(`{"t":"2010-01-01T0%d:00:00Z","o":1,"h":2,"l":1,"c":1.000000000000000001,"v":0}`, i)
+	}
+	raw := []byte("[" + row(0) + "," + row(1) + "]")
+	known := []time.Time{start.Add(time.Hour), start.Add(2 * time.Hour)}
+	frames := make([][]rules.HourV5, 2)
+	if !appendSeries(frames, "BTC/USD", raw, known, start, time.Hour) || frames[0][0].Close.FloatString(18) != "1.000000000000000001" {
+		t.Fatal("precision")
+	}
+	for _, bad := range [][]byte{[]byte("[" + row(0) + "," + row(2) + "]"), []byte("[" + row(0) + "," + row(0) + "]"), bytes.ReplaceAll(raw, []byte(`"h":2`), []byte(`"h":1`)), bytes.ReplaceAll(raw, []byte(`"v":0`), []byte(`"v":0,"Synthetic":true`))} {
+		if appendSeries(make([][]rules.HourV5, 2), "BTC/USD", bad, known, start, time.Hour) {
+			t.Fatal(string(bad))
+		}
+	}
+	for _, d := range []time.Duration{-1, 1} {
+		if appendSeries(make([][]rules.HourV5, 2), "BTC/USD", raw, []time.Time{known[0].Add(d), known[1]}, start, time.Hour) {
+			t.Fatal("known_at", d)
+		}
+	}
+}
+
+func TestSealedDossier(t *testing.T) {
+	packet := []byte(allocationMechanics)
+	r, _ := compileSealed(packet)
+	tape := []byte(`{"Origin":"synthetic","Synthetic":true}`)
+	p := mechanicsPlan(r, qualificationDigest(tape))
+	raw := fixtureJSON(t, p)
+	m := dossierManifest{Schema: "gelt.dossier.v2", StrategyID: "factory-" + r.digest[:32], ConfigSHA256: r.digest, Source: "COINBASE_EXCHANGE", Origin: "authorized_local", AsOf: p.Window.End}
+	q := QualificationReceipt{ConfigSHA256: r.digest, PlanSHA256: qualificationDigest(raw), DatasetSHA256: p.DatasetSHA256, Sealed: &SealedResult{FamilySHA256: p.FamilySHA256, HoldoutSHA256: p.HoldoutSHA256}}
+	files := map[string][]byte{"packet": packet, "plan": raw, "sealed-tape": tape, "qualification": fixtureJSON(t, q), "replay": fixtureJSON(t, q)}
+	d := ReadDossier(dossierRoot(t, m, files))
+	if d.Status != dossierMissing || d.Checks[0].Reason != "invalid_native_tape" {
+		t.Fatal(d)
+	}
+	files["replay"] = json.RawMessage("{}")
+	if got := ReadDossier(dossierRoot(t, m, files)); got.Status != dossierFail {
+		t.Fatal(got)
+	}
+	m.Source = "synthetic"
+	if got := ReadDossier(dossierRoot(t, m, files)); got.Status != dossierFail || got.Checks[0].Name != "manifest" {
+		t.Fatal(got)
+	}
+}
+
+func TestSealedNoFillsAndReceiptDrift(t *testing.T) {
+	r, _ := compileSealed([]byte(hourlyMechanics))
+	p := mechanicsPlan(r, "")
+	frames := mechanicsFrames(r)
+	q := r.score(QualificationReceipt{Status: "NOT_PROVED"}, p, frames, 30, 10000000000)
+	if q.Status != "PASS" {
+		t.Fatal(q)
+	}
+	raw := fixtureJSON(t, q)
+	d := Dossier{Status: dossierPass}
+	d.receipt("replay", raw, q)
+	if d.Status != dossierPass || len(d.Checks) != 1 {
+		t.Fatal(d)
+	}
+	q.Sealed.Scenarios[2].Strategy.NetUnits = "0"
+	d.receipt("replay", raw, q)
+	if d.Status != dossierFail {
+		t.Fatal("accepted changed 3x score")
+	}
+	for i := range frames {
+		b := &frames[i][0]
+		b.Open, b.Close, b.High, b.Low = frames[0][0].Open, frames[0][0].Open, frames[0][0].Open, frames[0][0].Open
+	}
+	q = r.score(QualificationReceipt{Status: "NOT_PROVED"}, p, frames, 30, 10000000000)
+	if q.Status != "NOT_PROVED" || q.Reason != "no_strategy_fills" {
+		t.Fatal(q)
+	}
+}
