@@ -165,3 +165,17 @@ func TestDigestCommand(t *testing.T) {
 		t.Fatal("unexpected writes", err)
 	}
 }
+
+func TestDigestParseErrorRedaction(t *testing.T) {
+	for _, args := range [][]string{
+		{"-digest=api_key=synthetic-secret"},
+		{"--digest=synthetic-secret"},
+		{"-synthetic-secret", "-digest"},
+	} {
+		var out bytes.Buffer
+		_, err := execute(args, &out)
+		if err == nil || err.Error() != "invalid digest options" || out.Len() != 0 {
+			t.Fatal("digest parse error was not sanitized")
+		}
+	}
+}

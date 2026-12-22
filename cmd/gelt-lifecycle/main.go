@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"gelt/internal/lifecycle"
@@ -30,7 +31,25 @@ func execute(args []string, out io.Writer) (int, error) {
 	snapshot := flags.String("lifecycle", "", "lifecycle snapshot JSON")
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
+	// flag.Parse otherwise echoes malformed values both here and in main's log.
+	digestArgs := false
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "-digest" || name == "--digest" {
+			digestArgs = true
+			flags.SetOutput(io.Discard)
+			break
+		}
+	}
 	if err := flags.Parse(args); err != nil {
+		if digestArgs {
+			if errors.Is(err, flag.ErrHelp) {
+				flags.SetOutput(os.Stderr)
+				flags.Usage()
+				return 0, flag.ErrHelp
+			}
+			return 0, errors.New("invalid digest options")
+		}
 		return 0, err
 	}
 	at, err := time.Parse(time.RFC3339, *asof)
