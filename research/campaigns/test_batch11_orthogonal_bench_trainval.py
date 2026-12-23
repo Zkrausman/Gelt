@@ -73,6 +73,18 @@ class Batch11(unittest.TestCase):
         self.assertIsNone(m.compare_lead(x, [F(500)]*4)["below_045"])
         self.assertEqual(m.compare_lead(x, x)["daily"], "1.000000")
 
+    def test_lossless_pearson(self):
+        x = list(map(F, [0, 1, 2]))
+        y = list(map(F, [1, 0, 0]))
+        display, exact, below = m.pearson(x, y)
+        self.assertEqual(display, "-0.866025")
+        self.assertTrue(below)
+        num = int(exact["numerator_hex"], 16)
+        self.assertLess(num, 0)
+        self.assertEqual(F(num*num, int(exact["radicand_hex"], 16)), F(3, 4))
+        with patch.object(b, "moments", return_value=(1, 1, 0, 0, 20, 20, 9)):
+            self.assertFalse(m.pearson(x, y)[2])
+
     def test_synthetic_full_matrix(self):
         dates = b.DATES[:80]
         macro = {s: [dict(ts=t, o="100", c="100") for t in (1609718400, *dates)]

@@ -1,6 +1,7 @@
 """Frozen descriptive Batch 11. No input overrides or network."""
 from fractions import Fraction as F
 import json
+from math import isqrt
 import sys
 
 from research.campaigns import batch9_barbell_500_trainval as b
@@ -146,13 +147,26 @@ def replay(panel, dates, index, choose, spot, stress):
     return row, marks, signals
 
 
+def pearson(x, y):
+    """Return display and lossless signed radical, without decimal digit limits."""
+    n = len(x)
+    require(n == len(y) and n > 0, "unaligned correlation")
+    _, _, a, c, aa, cc, ac = b.moments(x, y)
+    cov = n*ac - a*c
+    product = (n*aa-a*a) * (n*cc-c*c)
+    if not product:
+        return None, None, None
+    magnitude = isqrt(cov*cov*b.SCALE*b.SCALE // product)
+    exact = dict(numerator_hex=hex(cov), radicand_hex=hex(product))
+    below = cov < 0 or 400*cov*cov < 81*product
+    return b.decimal(-magnitude if cov < 0 else magnitude), exact, below
+
+
 def compare_lead(marks, lead):
-    daily = b.correlation(b.returns(marks), b.returns(lead))
-    dd = b.correlation(b.losses(marks), b.losses(lead))
-    # For the positive, exactly representable threshold, truncation toward
-    # zero preserves strict comparison, including exact equality.
-    return dict(daily=b.display(daily), drawdown=b.display(dd),
-                below_045=None if dd is None else dd < 45*b.SCALE//100)
+    daily, daily_exact, _ = pearson(b.returns(marks), b.returns(lead))
+    dd, dd_exact, below = pearson(b.losses(marks), b.losses(lead))
+    return dict(daily=daily, drawdown=dd, below_045=below,
+                daily_exact=daily_exact, drawdown_exact=dd_exact)
 
 
 def campaign(macro, panels, dates=b.DATES):

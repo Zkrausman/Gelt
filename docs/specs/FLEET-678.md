@@ -76,3 +76,14 @@ loader reads and hashes those full payloads. Independently pinned in-window
 crypto data is needed for both crypto variants, venue concordance and all
 lead correlations. These fields remain null. No orthogonality claim.
 Python-only draft. Linux delivery gates remain outstanding.
+
+## Review correction
+
+The single Luna max review of `7d6d066` remains blocked on crypto evidence.
+A synthetic reproduction also showed only -0.577350 for a drawdown
+correlation of -2/sqrt(12). The correction retains both displays and exact
+values in daily_exact and drawdown_exact. Decode their signed hexadecimal
+numerator_hex divided by the square root of radicand_hex. The strict flag
+uses integer cross multiplication. Eight tests passed including irrational
+and equality cases. The ETF-only CLI rerun produced byte-identical JSON.
+No rule change or second review.
