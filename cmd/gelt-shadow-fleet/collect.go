@@ -131,9 +131,8 @@ func tapeRoot(path string) (*os.Root, error) {
 			_ = child.Close()
 			return nil, errCollection
 		}
-		// Both ordinary checkouts and linked worktrees have a .git entry.
-		// Refuse any marker, including a symlink, without reading its target.
-		if _, err := child.Lstat(".git"); !errors.Is(err, os.ErrNotExist) {
+		marker, err := child.Lstat(".git")
+		if !errors.Is(err, os.ErrNotExist) && (err != nil || !emptyGitMarker(child, marker)) {
 			_ = child.Close()
 			return nil, errCollection
 		}
@@ -145,6 +144,36 @@ func tapeRoot(path string) (*os.Root, error) {
 		return nil, errCollection
 	}
 	return root, nil
+}
+
+// Only an unchanged, demonstrably empty directory is inert. Use openat
+// directly so even an in-root symlink swapped in after Lstat is never followed.
+func emptyGitMarker(child *os.Root, info os.FileInfo) bool {
+	if !info.IsDir() || info.Mode().Perm()&0444 == 0 {
+		return false
+	}
+	parent, err := child.Open(".")
+	if err != nil {
+		return false
+	}
+	defer func() { _ = parent.Close() }()
+	fd, err := syscall.Openat(int(parent.Fd()), ".git", syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return false
+	}
+	dir := os.NewFile(uintptr(fd), ".git")
+	opened, err := dir.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		_ = dir.Close()
+		return false
+	}
+	entries, readErr := dir.ReadDir(1)
+	if dir.Close() != nil || len(entries) != 0 || readErr != io.EOF {
+		return false
+	}
+	after, err := child.Lstat(".git")
+	return err == nil && os.SameFile(info, after) &&
+		info.Sys().(*syscall.Stat_t).Ctim == after.Sys().(*syscall.Stat_t).Ctim
 }
 
 var collectorTemp = regexp.MustCompile(`^\.coinbase-[A-Z2-7]{26}$`)

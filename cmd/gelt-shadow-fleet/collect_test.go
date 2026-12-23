@@ -49,7 +49,15 @@ func collectorArgs(path string, hours int) []string {
 }
 
 func TestCollectBarsOperator(t *testing.T) {
-	path := collectorPath(t)
+	ancestor := collectorScratch(t)
+	if err := os.Mkdir(filepath.Join(ancestor, ".git"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	export, err := os.MkdirTemp(ancestor, "exports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(export, "candles.json")
 	var starts []string
 	fail := false
 	rt := collectTransport(func(r *http.Request) (*http.Response, error) {
@@ -274,6 +282,8 @@ func TestCollectorRejectsCheckout(t *testing.T) {
 			}
 		} else if err := os.Mkdir(marker, 0700); err != nil {
 			t.Fatal(err)
+		} else if err := os.WriteFile(filepath.Join(marker, "HEAD"), nil, 0600); err != nil {
+			t.Fatal(err)
 		}
 		export, err := os.MkdirTemp(checkout, "exports")
 		if err != nil {
@@ -281,4 +291,61 @@ func TestCollectorRejectsCheckout(t *testing.T) {
 		}
 		rejectCollector(t, collectorArgs(filepath.Join(export, "candles.json"), 1))
 	}
+}
+
+func TestCollectorMarkerReplacement(t *testing.T) {
+	ancestor := collectorScratch(t)
+	root, err := os.OpenRoot(ancestor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	before, err := root.Lstat(".git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Rename(".git", "old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.Mkdir(".git", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if emptyGitMarker(root, before) {
+		t.Fatal("accepted replacement directory")
+	}
+}
+
+func TestCollectorUnsafeAncestors(t *testing.T) {
+	for _, name := range []string{".git", "forward", ".gelt-brk150-paper"} {
+		dir := filepath.Join(collectorScratch(t), name)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		rejectCollector(t, collectorArgs(filepath.Join(dir, "bars.json"), 1))
+	}
+	ancestor := collectorScratch(t)
+	export, err := os.MkdirTemp(ancestor, "exports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := collectorArgs(filepath.Join(export, "bars.json"), 1)
+	marker := filepath.Join(ancestor, ".git")
+	if err := os.Symlink("empty", marker); err != nil {
+		t.Fatal(err)
+	}
+	rejectCollector(t, args) // dangling
+	if err := os.Mkdir(filepath.Join(ancestor, "empty"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rejectCollector(t, args) // resolves to an empty sibling
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(marker, 0000); err != nil {
+		t.Fatal(err)
+	}
+	rejectCollector(t, args)
 }
