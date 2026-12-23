@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"gelt/internal/shadowfleet"
@@ -37,6 +38,7 @@ func main() {
 	flag.StringVar(&o.Tape, "tape", "", "local tape (forward spine requires a JSON array of completed fixture frames)")
 	flag.StringVar(&o.SHA256, "sha256", "", "expected replay tape digest")
 	spine := flag.Bool("spine", false, "offline integrated replay or incremental simulated forward ticks")
+	paper := flag.Bool("paper", false, "reserved for mock Paper sleeves with -mode live-forward -spine (activation locked)")
 	summary := flag.Bool("spine-summary", false, "with -spine, print the synthetic replay report instead of the Cobalt view")
 	flag.Parse()
 	logs := os.Stdout
@@ -48,7 +50,18 @@ func main() {
 	defer stop()
 	var states []shadowfleet.State
 	var err error
-	if *summary && !*spine {
+	// The legacy feed must not run if parsing stopped early, consumed the
+	// opt-in as another flag's value, or a duplicate flag masked the opt-in.
+	requested := false
+	for _, arg := range os.Args[1:] {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "-paper" || name == "--paper" {
+			requested = true
+		}
+	}
+	if requested && (!*paper || !*spine || o.Mode != "live-forward") {
+		err = wiring.ErrPaperDisabled
+	} else if *summary && !*spine {
 		err = errors.New("-spine-summary requires -spine")
 	} else if *spine {
 		var result wiring.Result
@@ -61,6 +74,8 @@ func main() {
 			})
 			if !explicit || *summary || flag.NArg() != 0 {
 				err = errors.New("simulated forward spine requires explicit -manifests and does not accept replay summaries or positional arguments")
+			} else if *paper {
+				result, err = wiring.ForwardPaper(ctx, o, nil)
 			} else {
 				result, err = wiring.Forward(ctx, o)
 			}

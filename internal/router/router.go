@@ -51,6 +51,7 @@ type Sleeve struct {
 }
 
 type Plan struct {
+	MockPaper *PaperClose       `json:"mock_paper,omitempty"`
 	Schema    string            `json:"schema"`
 	Locked    bool              `json:"tier3_locked"`
 	Floor     money.Decimal     `json:"owner_btc_floor"`

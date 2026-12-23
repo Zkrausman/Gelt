@@ -263,3 +263,29 @@ func TestForwardSpineProcessRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestPaperOptInFailsBeforeState(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"-paper", "-spine", "-mode", "live-forward", "-manifests", "manifests"},
+		{"-paper", "-mode", "live-forward"}, {"-spine", "--paper"},
+		{"-mode", "live-forward", "-manifests", "missing", "--", "-paper"},
+		{"-mode", "live-forward", "-manifests", "-paper"},
+		{"-mode", "live-forward", "-manifests", "missing", "-paper", "-paper=false"},
+	} {
+		dir := t.TempDir()
+		flags := []string{"-test.run=^TestReplayCLI$", "--", "-state", dir}
+		cmd := exec.CommandContext(t.Context(), exe, append(flags, args...)...) // #nosec G204 -- this test binary only
+		cmd.Env = []string{"GELT_FLEET_TEST_CHILD=1", "GORACE=atexit_sleep_ms=0", "GOMAXPROCS=2"}
+		out, err := cmd.CombinedOutput()
+		if err == nil || !bytes.Contains(out, []byte("paper execution disabled")) {
+			t.Fatal(err, string(out))
+		}
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+			t.Fatal("opened state", err)
+		}
+	}
+}
