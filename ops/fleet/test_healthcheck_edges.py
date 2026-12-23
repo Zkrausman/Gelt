@@ -1,9 +1,11 @@
 """In-process health CLI tests using only temporary exports and fake indicators."""
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
+import hashlib
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -212,6 +214,176 @@ class ShadowChecks(unittest.TestCase):
         self.assertFalse(healthcheck.templates(units))
         forward.unlink()
         self.assertFalse(healthcheck.templates(units))
+
+
+    def clocks(self):
+        self.env = self.root / ".config/gelt-shadow/marketdata.env"
+        self.env.parent.mkdir(mode=0o700, parents=True)
+        self.env.touch(mode=0o600)
+        self.options = self.root / "options-snapshots"
+        self.options.mkdir()
+        self.snapshot = self.record(b'{"feed":"indicative","utc_date":"2024-02-29"}')
+        self.etf = self.root / "etf-forward/etf.forward.json"
+        self.etf.parent.mkdir()
+        self.ledger = dict(schema="gelt.etf.forward.v1", tier3_locked=True,
+                           route="ROUTE_SHADOW_ONLY", calendar="NYSE-2025-2027-v1",
+                           tape_sha256="a"*64, as_of="2024-02-29T22:05:01.123456789Z", books=[])
+        for cap in (225, 450):
+            for fee in (5, 10, 15):
+                decision = dict(held="GLD", target="GLD", cash=0, shares=cap, fees=0,
+                                sold_notional=0, bought_notional=0)
+                self.ledger["books"].append(dict(held="GLD", target="GLD", sleeve=cap,
+                                                 bps=fee, latest_decision=decision,
+                                                 equity=cap, spy_equity=cap))
+        self.etf.write_text(json.dumps(self.ledger))
+
+    def record(self, raw):
+        path = self.options / (hashlib.sha256(raw).hexdigest()+".json")
+        path.write_bytes(raw)
+        return path
+
+    def combined(self, healthy, env=None):
+        output = io.StringIO()
+        args = ["healthcheck", "--all-clocks", str(self.root), "--min-free-bytes", "0"]
+        if env:
+            args += ["--env-file", str(env)]
+        with patch.object(sys, "argv", args), patch.object(healthcheck, "datetime") as clock, \
+                patch.object(Path, "home", return_value=self.root), redirect_stdout(output):
+            clock.now.return_value = self.close
+            self.assertEqual(healthcheck.main(), int(not healthy), output.getvalue())
+        result = json.loads(output.getvalue())
+        self.assertIs(result["healthy"], healthy)
+        self.assertEqual(set(result["checks"]), {"disk_ok", "books_conserved", "cobalt_inputs",
+                                                "shadow_only", "etf_forward", "options_snapshots",
+                                                "env_permissions"})
+        self.assertNotIn(str(self.root), output.getvalue())
+        return result
+
+    def test_combined_clocks(self):
+        self.clocks()
+        good = self.combined(True)
+        self.assertEqual(good["etf_status"], "current")
+        self.assertEqual(good, self.combined(True, self.env))
+        self.routes["tier3_locked"] = False
+        self.publish()
+        self.assertFalse(self.combined(False)["checks"]["shadow_only"])
+        self.routes["tier3_locked"] = True
+        self.publish()
+        self.etf.unlink()
+        self.assertEqual(self.combined(False)["etf_status"], "pending_first_tick")
+        self.etf.symlink_to(self.root / "missing")
+        self.assertEqual(self.combined(False)["etf_status"], "invalid")
+
+    def test_combined_etf(self):
+        self.clocks()
+        book = self.ledger["books"][0]
+        for obj, key, value in ((book, "equity", 226), (book, "spy_equity", 226),
+                                (book, "bps", 10), (book["latest_decision"], "fees", 1),
+                                (book["latest_decision"], "cash", -1),
+                                (self.ledger, "tier3_locked", False),
+                                (self.ledger, "as_of", "2024-03-01T00:00:01Z")):
+            old, obj[key] = obj[key], value
+            self.etf.write_text(json.dumps(self.ledger))
+            self.assertEqual(self.combined(False)["etf_status"], "invalid")
+            obj[key] = old
+        self.ledger["as_of"] = "2024-02-29T22:04:59Z"
+        self.etf.write_text(json.dumps(self.ledger))
+        self.assertEqual(self.combined(False)["etf_status"], "stale")
+        self.ledger["as_of"] = "2024-03-01T22:05:00Z"
+        self.etf.write_text(json.dumps(self.ledger))
+        for hour, expected in ((21, "current"), (23, "stale")):
+            now = datetime(2024, 3, 4, hour, tzinfo=timezone.utc)
+            self.assertEqual(healthcheck.etf_clock(self.etf, now, None), expected)
+
+    def test_combined_options(self):
+        self.clocks()
+        for bad in (b'{"feed":"opra"}', b'{"feed":"x","feed":"indicative"}',
+                    b'{"feed":"indicative","x":NaN}', b'[]', b'{'):
+            path = self.record(bad)
+            self.assertFalse(self.combined(False)["checks"]["options_snapshots"])
+            path.unlink()
+        self.snapshot.write_bytes(b'{"feed":"indicative"}')
+        self.combined(False)
+        self.snapshot.unlink()
+        self.combined(False)
+        self.snapshot.symlink_to(self.etf)
+        self.combined(False)
+        self.snapshot.unlink()
+        with self.snapshot.open("wb") as f:
+            f.truncate((8 << 20)+1)
+        self.combined(False)
+
+    def test_snapshot_count_bound(self):
+        self.clocks()
+        for i in range(255):
+            self.record(json.dumps({"feed": "indicative", "n": i}).encode())
+        self.combined(True)
+        self.record(b'{"feed":"indicative","n":999}')
+        self.combined(False)
+
+    def test_env_metadata_only(self):
+        self.clocks()
+        with patch("builtins.open", side_effect=AssertionError("opened env")), \
+                patch("os.open", side_effect=AssertionError("opened env")), \
+                patch("io.open", side_effect=AssertionError("opened env")):
+            self.assertTrue(healthcheck.env_metadata(self.env)[0])
+        self.env.chmod(0o644)
+        self.assertFalse(self.combined(False)["checks"]["env_permissions"])
+        self.env.chmod(0o600)
+        self.env.parent.chmod(0o750)
+        self.combined(False)
+        self.env.parent.chmod(0o700)
+        other = self.env.with_name("empty")
+        self.env.rename(other)
+        self.env.symlink_to(other)
+        self.combined(False)
+        self.env.unlink()
+        self.combined(False)
+        # A supplied env path may collide with a legitimate input name.
+        # Use an empty file and trap any attempt to open that path.
+        self.snapshot.unlink()
+        self.snapshot.touch(mode=0o600)
+        self.options.chmod(0o700)
+        original = open
+
+        def guarded(path, *args, **kwargs):
+            self.assertNotEqual(Path(path), self.snapshot)
+            return original(path, *args, **kwargs)
+
+        with patch("builtins.open", side_effect=guarded):
+            self.assertFalse(self.combined(False, self.snapshot)["checks"]["options_snapshots"])
+
+    def test_real_cli_synthetic_root(self):
+        self.clocks()
+        now = datetime.now(timezone.utc)
+        today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        self.link.unlink()
+        new = self.forward / f"close-{int(today.timestamp())}"
+        self.folder.rename(new)
+        self.folder = new
+        self.link.symlink_to(new.name)
+        stamp = today.strftime("%Y-%m-%dT00:00:00Z")
+        self.snap["generated_at"] = self.snap["recent_receipts"][0]["ts_utc"] = stamp
+        self.data["Fleet"][0]["bar_ts"] = (today-healthcheck.timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+        self.publish()
+        self.ledger["as_of"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.etf.write_text(json.dumps(self.ledger))
+        args = [sys.executable, "-IS", healthcheck.__file__, "--all-clocks", self.root,
+                "--min-free-bytes", "0"]
+        first = subprocess.run(args, env={"HOME": str(self.root)}, capture_output=True, check=True)
+        second = subprocess.run(args+["--env-file", self.env], env={"HOME": str(self.root)},
+                                capture_output=True, check=True)
+        self.assertEqual(first.stdout, second.stdout)
+        self.assertEqual(first.stderr+second.stderr, b"")
+        self.assertTrue(json.loads(first.stdout)["healthy"])
+        self.etf.unlink()
+        pending = subprocess.run(args, env={"HOME": str(self.root)}, capture_output=True)
+        self.assertEqual(pending.returncode, 1)
+        self.assertEqual(json.loads(pending.stdout)["etf_status"], "pending_first_tick")
+        for extra in (["--shadow-root", self.root], ["--etf-forward", self.etf]):
+            conflict = subprocess.run(args+extra, env={"HOME": str(self.root)}, capture_output=True)
+            self.assertEqual(conflict.returncode, 2)
+            self.assertFalse(conflict.stdout)
 
 
 class ETFForward(unittest.TestCase):
