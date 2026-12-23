@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"gelt/pkg/rules"
 )
 
 const hotHourly = `{"schema":"crypto-rules/v5","venue":"alpaca","symbol":"ETH/USD","timeframe":"1h","position":"LONG","cash":"zero","min_hold_hours":0,"cooldown_hours":0,"session_utc_start":0,"session_utc_end":0,"atr_period":0,"atr_trail_mult_bps":0,"signals":[{"kind":"donchian_channel","n":1,"m":1}]}`
@@ -179,7 +181,11 @@ func TestReloadNonBlocking(t *testing.T) {
 	dir := t.TempDir()
 	r := new(ManifestRegistry)
 	for i := range 64 {
-		write(t, filepath.Join(dir, fmt.Sprintf("%d.json", i)), hotManifest(fmt.Sprintf("book-%d", i), hotRotation))
+		packet := hotRotation
+		if i%2 == 1 {
+			packet = hotPair
+		}
+		write(t, filepath.Join(dir, fmt.Sprintf("%d.json", i)), hotManifest(fmt.Sprintf("book-%d", i), packet))
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -211,5 +217,109 @@ func TestReloadNonBlocking(t *testing.T) {
 	defer func() { close(stop); wg.Wait() }()
 	if got = syncHot(t, r, dir); got.Err != nil || len(got.Added) != 64 {
 		t.Fatal(got)
+	}
+}
+
+const hotPair = `{"schema":"crypto-rules/v5.2","venue":"alpaca","symbols":["SOL/USD","BTC/USD"],"timeframe":"1h","position":"LONG","cash":"zero","feature":"pairs_spread_reversion","window":2,"band_mult_bps":12500,"vol_cap_bps":0,"top_k":0,"sizing":"rv20","target_vol_bps":25,"stop":"atr_trail","atr_period":2,"atr_mult_bps":5000}`
+
+func TestReloadV52Atomic(t *testing.T) {
+	dir := t.TempDir()
+	r := new(ManifestRegistry)
+	write(t, filepath.Join(dir, "pair.json"), hotManifest("pair", hotPair))
+	if got := syncHot(t, r, dir); got.Err != nil || !slices.Equal(got.Added, []string{"pair"}) {
+		t.Fatal(got)
+	}
+	before := r.Snapshot()
+	write(t, filepath.Join(dir, "old.json"), hotManifest("old", hotRotation))
+	write(t, filepath.Join(dir, "new.json"), hotManifest("new", hotPair))
+	path := filepath.Join(dir, "bad.json")
+	for _, packet := range []string{
+		strings.Replace(hotPair, "1h", "4h", 1),
+		strings.Replace(hotPair, "SOL/USD", "BTC/USD", 1),
+		strings.Replace(hotPair, "SOL/USD", "DOGE/USD", 1),
+		strings.Replace(hotPair, `,"BTC/USD"`, "", 1),
+		strings.Replace(hotPair, `"window":2`, `"window":2,"window":2`, 1),
+		strings.Replace(hotPair, `"window":2`, `"window":2.0`, 1),
+		strings.Replace(hotPair, "pairs_spread_reversion", "unknown", 1),
+		hotPair + "," + hotRotation, hotHourly + "," + hotPair,
+	} {
+		write(t, path, hotManifest("bad", packet))
+		got := syncHot(t, r, dir)
+		if got.Err == nil || got.Quarantined["bad.json"] == "" || len(got.Added) != 0 || !slices.Equal(before, r.Snapshot()) {
+			t.Fatal(packet, got)
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncHot(t, r, dir); got.Err != nil || !slices.Equal(got.Added, []string{"new", "old"}) || r.Snapshot()[2] != before[0] {
+		t.Fatal(got)
+	}
+}
+
+func TestReloadV52PairRestart(t *testing.T) {
+	for _, interval := range []time.Duration{time.Hour, day} {
+		t.Run(interval.String(), func(t *testing.T) {
+			packet := hotPair
+			if interval == day {
+				packet = strings.Replace(packet, "1h", "1d", 1)
+			}
+			dir := t.TempDir()
+			r := new(ManifestRegistry)
+			write(t, filepath.Join(dir, "a.json"), hotManifest("a", packet))
+			if got := syncHot(t, r, dir); got.Err != nil {
+				t.Fatal(got)
+			}
+			a := r.Snapshot()[0]
+			if a.Interval() != interval || !slices.Equal(a.Symbols(), []string{"SOL/USD", "BTC/USD"}) {
+				t.Fatal(a.Interval(), a.Symbols())
+			}
+			start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+			frame := func(i int, sol, btc string) []Bar {
+				open := start.Add(time.Duration(i) * interval)
+				return []Bar{{"SOL/USD", open, sol, sol, sol, sol, "1"}, {"BTC/USD", open, btc, btc, btc, btc, "1"}}
+			}
+			observe := func(b *ManifestBook, bars []Bar, weight int, stopped bool) {
+				t.Helper()
+				got, err := b.Observe(bars, bars[0].T.Add(interval))
+				want := []rules.AllocationV51{{Symbol: "SOL/USD"}, {Symbol: "BTC/USD", Weight: weight, Stopped: stopped}}
+				if err != nil || got.Event != nil || !slices.Equal(got.Targets, want) {
+					t.Fatalf("%s %v: got %+v %v, want %+v", b.ID(), bars[0].T, got, err, want)
+				}
+			}
+			for i := range 19 {
+				observe(a, frame(i, "100", "100"), 0, false)
+			}
+			observe(a, frame(19, "200", "100"), 0, false)
+			entry := frame(20, "180", "80")
+			at := entry[0].T.Add(interval)
+			for _, bad := range [][]Bar{entry[:1], {entry[1], entry[0]}, frame(20, "180", "0"), frame(21, "180", "80")} {
+				if _, err := a.Observe(bad, at); err == nil {
+					t.Fatal("accepted bad frame", bad)
+				}
+			}
+			// SOL/BTC = 2.25 exceeds 1.5 + 1.25*0.5. Inverting the pair
+			// would miss the signal. BTC's 20 returns give 573 whole bps.
+			observe(a, entry, 573, false)
+			write(t, filepath.Join(dir, "b.json"), hotManifest("b", packet))
+			restarted, err := NewManifestRegistry(r.Snapshot()...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := syncHot(t, restarted, dir); got.Err != nil || !slices.Equal(got.Added, []string{"b"}) {
+				t.Fatal(got)
+			}
+			books := restarted.Snapshot()
+			if books[0] != a {
+				t.Fatal("replaced active book")
+			}
+			if _, err = books[0].Observe(entry, at); err == nil {
+				t.Fatal("replayed accepted close")
+			}
+			// Only the incumbent has an entry peak and a trailing stop.
+			next := frame(21, "180", "70")
+			observe(books[0], next, 0, true)
+			observe(books[1], next, 0, false)
+		})
 	}
 }

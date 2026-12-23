@@ -112,3 +112,66 @@ func TestSpineJournalCausality(t *testing.T) {
 		prefix = journal
 	}
 }
+
+func TestSimulatedAllocationCloses(t *testing.T) {
+	const breakout = `{"schema":"crypto-rules/v5.2","venue":"alpaca","symbols":["SOL/USD"],"timeframe":"1h","position":"LONG","cash":"zero","feature":"donchian_breakout_vol","window":5,"band_mult_bps":0,"vol_cap_bps":0,"top_k":0,"sizing":"rv20","target_vol_bps":25,"stop":"atr_trail","atr_period":4,"atr_mult_bps":15000}`
+	regime := strings.NewReplacer("v5.1", "v5.2", "momentum_rotation", "regime_trend_filter",
+		`"top_k":2`, `"top_k":1,"vol_cap_bps":1000`).Replace(hotRotation)
+	for _, tf := range []string{"1h", "1d"} {
+		t.Run(tf, func(t *testing.T) {
+			dir := t.TempDir()
+			r := new(ManifestRegistry)
+			for id, rule := range map[string]string{"channel": breakout, "regime": regime, "rotation": hotRotation} {
+				raw := hotManifest(id, strings.Replace(rule, "1h", tf, 1))
+				write(t, filepath.Join(dir, id+".json"), raw)
+				if _, err := parse(raw, "live-forward"); err == nil {
+					t.Fatal("allocation manifest reached the legacy feed")
+				}
+			}
+			if got := syncHot(t, r, dir); got.Err != nil || len(got.Added) != 3 {
+				t.Fatal(got)
+			}
+			interval := map[string]time.Duration{"1h": time.Hour, "1d": day}[tf]
+			start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+			for i := range 21 {
+				open := start.Add(time.Duration(i) * interval)
+				for _, b := range r.Snapshot() {
+					symbols := b.Symbols()
+					var bars []Bar
+					for _, symbol := range symbols {
+						price := "100"
+						if i == 20 {
+							switch symbol {
+							case "BTC/USD", "ETH/USD":
+								price = "101"
+							case "SOL/USD":
+								price = "110"
+								if b.ID() == "channel" {
+									// A breakout smaller than a binary floating-point ULP.
+									price = "100.000000000000000001"
+								}
+							}
+						}
+						bars = append(bars, Bar{symbol, open, "100", price, "100", price, "1"})
+					}
+					got, err := b.Observe(bars, open.Add(interval))
+					if err != nil || got.Event != nil || len(got.Targets) != len(symbols) {
+						t.Fatal(b.ID(), got, err)
+					}
+					for j, target := range got.Targets {
+						want := 0
+						if i == 20 && symbols[j] == "SOL/USD" {
+							want = map[string]int{"channel": 10000, "regime": 1147, "rotation": 573}[b.ID()]
+						}
+						if i == 20 && symbols[j] == "BTC/USD" && b.ID() == "rotation" {
+							want = 5000
+						}
+						if target.Symbol != symbols[j] || target.Weight != want || target.Stopped {
+							t.Fatalf("%s close %d: got %+v, want %s %d", b.ID(), i, target, symbols[j], want)
+						}
+					}
+				}
+			}
+		})
+	}
+}

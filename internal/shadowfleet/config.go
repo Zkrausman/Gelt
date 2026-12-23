@@ -121,19 +121,19 @@ func (s *signal) observe(b Bar) (bool, string, error) {
 }
 
 // Reject repeated keys and case aliases before decoding the outer envelope.
-func parse(raw []byte, mode string) (*book, error) {
+func decodeManifest(raw []byte) (manifest, error) {
 	var m manifest
 	invalid := errors.New("invalid manifest")
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if t, e := d.Token(); e != nil || t != json.Delim('{') {
-		return nil, invalid
+		return manifest{}, invalid
 	}
 	fields := map[string]any{"version": &m.Version, "strategy_id": &m.ID, "fee_bps": &m.Fee, "slippage_bps": &m.Slip, "starting_cash": &m.Cash, "rules": &m.Rules}
 	for d.More() {
 		k, e := d.Token()
 		name, ok := k.(string)
 		if e != nil || !ok || fields[name] == nil || d.Decode(fields[name]) != nil {
-			return nil, invalid
+			return manifest{}, invalid
 		}
 		delete(fields, name)
 	}
@@ -142,8 +142,21 @@ func parse(raw []byte, mode string) (*book, error) {
 		m.Version != 1 || !idPattern.MatchString(m.ID) || cash == nil || cash.Sign() <= 0 ||
 		m.Fee == nil || m.Slip == nil || *m.Fee < 0 || *m.Fee >= 10000 || *m.Slip < 0 || *m.Slip >= 10000 ||
 		len(m.Rules) < 1 || len(m.Rules) > 2 {
-		return nil, invalid
+		return manifest{}, invalid
 	}
+	return m, nil
+}
+
+func parse(raw []byte, mode string) (*book, error) {
+	m, err := decodeManifest(raw)
+	if err != nil {
+		return nil, err
+	}
+	return m.legacyBook(raw, mode)
+}
+
+func (m manifest) legacyBook(raw []byte, mode string) (*book, error) {
+	cash := number(m.Cash)
 	b := &book{State: State{ID: m.ID, Mode: mode, Config: fmt.Sprintf("%x", sha256.Sum256(raw)), Initial: cash, Peak: cash, Equity: cash, Drawdown: new(big.Rat)}, fee: *m.Fee, slip: *m.Slip}
 	for _, r := range m.Rules {
 		symbol, s, err := compile(r, mode)
@@ -151,7 +164,7 @@ func parse(raw []byte, mode string) (*book, error) {
 			return nil, err
 		}
 		if len(b.Legs) > 0 && (symbol == b.Legs[0].Symbol || (s.v5 != nil) != (b.signals[0].v5 != nil)) {
-			return nil, invalid
+			return nil, errors.New("invalid manifest")
 		}
 		amount := new(big.Rat).Quo(cash, big.NewRat(int64(len(m.Rules)), 1))
 		b.Legs = append(b.Legs, position{Symbol: symbol, Initial: amount, Cash: amount, Qty: new(big.Rat), Basis: new(big.Rat), Realized: new(big.Rat), Unrealized: new(big.Rat), Fees: new(big.Rat), Turnover: new(big.Rat), Mark: new(big.Rat)})
