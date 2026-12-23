@@ -110,6 +110,11 @@ class Intake(unittest.TestCase):
                     "https://example.org/2025%2D09%2D11", "https://example.org/20250912"):
             self.reject(card(citations=[url]))
 
+    def test_iso_week_cutoff(self):
+        self.reject(card(rationale="Reference 2025-W37-4 price action."),
+                    card(citations=["https://example.org/2025%2DW37%2D4"]),
+                    variant(feature="signal_2025w374"))
+
     def test_history(self):
         for feature in ("blend8_rv20", "overlay", "regime_decay", "pairs_spread_reversion",
                         "etf_rotation20", "crypto_donchian_55_20", "barbell_225_225",

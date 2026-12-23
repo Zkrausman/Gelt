@@ -60,6 +60,8 @@ def historical(packet, asset):
 
 def check_text(value):
     require(type(value) is str and value.isascii() and value.isprintable(), "invalid text")
+    # ISO week dates can name the cutoff without a calendar month or day.
+    require(not re.search(r"\d{4}[-_]?[Ww]\d{2}", value), "use calendar dates")
     # Reject ambiguous day/month ordering rather than inferring a locale.
     require(not re.search(r"(?<!\d)\d{1,2}[-_./]\d{1,2}[-_./]\d{4}(?!\d)", value),
             "use year-first dates")

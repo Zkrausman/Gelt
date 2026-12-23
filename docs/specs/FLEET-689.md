@@ -29,7 +29,7 @@ for a complete example.
 - `asset_class` is crypto or etf. `as_of` is YYYY-MM-DD before 2025-09-11.
   Use printable ASCII and year-first numeric dates throughout. The guard
   checks compact and separated calendar dates in rationale, primitive names
-  and citations, including percent-decoded URLs. Avoid ambiguous dates.
+  and citations, including percent-decoded URLs. ISO week dates are rejected.
   This is a syntax check and cannot infer dates from arbitrary prose.
 - `rationale` is nonblank and `citations` is a nonempty list of HTTPS URLs.
   Citation syntax is checked offline. No claim is made about source contents.
@@ -67,8 +67,8 @@ missing names. Only use results from a successful exit.
 
 ## Verification
 
-- Seven focused tests pass with socket creation and DNS disabled.
-  `python3 -m unittest discover -s research/agent_discover` passed 20 tests.
+- Eight focused tests pass with socket creation and DNS disabled.
+  `python3 -m unittest discover -s research/agent_discover` passed 21 tests.
   `python3 -m unittest research/factory/test_factory.py` passed 31.
 - A synthetic CLI run with one crypto and one ETF card emitted one proposal
   and one gap, with locked status. Three compiled rows round-tripped through
