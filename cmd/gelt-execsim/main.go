@@ -59,10 +59,17 @@ func mode(args []string) (string, error) {
 			return args[1], nil
 		}
 	}
-	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate")
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate")
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) == 1 && args[0] == "calibrate" {
+		report, err := execsim.Calibrate(input)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(report)
+	}
 	symbol, err := mode(args)
 	if err != nil {
 		return err
