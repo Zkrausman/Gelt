@@ -2,6 +2,7 @@
 """Read a shadowfleet forward export and local Linux health indicators."""
 import argparse
 from datetime import date, datetime, timedelta, timezone
+from datetime import datetime as Timestamp
 from fractions import Fraction
 import hashlib
 import json
@@ -109,11 +110,16 @@ def plain(path):
     return path
 
 
-def bounded(path, limit):
+def bounded(path, limit, excluded=None):
     info = plain(path).stat()
+    if excluded is not None and os.path.samestat(info, excluded):
+        raise ValueError("reserved input")
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
         raise ValueError("invalid input file")
-    with path.open("rb") as stream:
+    with open(path, "rb", opener=lambda name, flags: os.open(
+            name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        if not os.path.samestat(info, os.fstat(stream.fileno())):
+            raise ValueError("input replaced")
         raw = stream.read(limit + 1)
     if len(raw) != info.st_size:
         raise ValueError("input changed")
@@ -135,8 +141,8 @@ def decimal_number(token):
     return Fraction(token)
 
 
-def document(path):
-    return json.loads(bounded(path, 16 << 20).decode("utf-8"), object_pairs_hook=unique,
+def document(path, excluded=None):
+    return json.loads(bounded(path, 16 << 20, excluded).decode("utf-8"), object_pairs_hook=unique,
                       parse_float=decimal_number, parse_constant=decimal_number)
 
 
@@ -156,13 +162,13 @@ def current_receipts(receipts, ids, stamp):
     return len(today) == len(ids) and set(today) == ids
 
 
-def shadow_inputs(root, minimum):
+def shadow_inputs(root, minimum, *, now=None, excluded=None):
     """Check a quiescent daily spine projection, without probing a socket."""
     checks = dict(disk_ok=False, books_conserved=False, cobalt_inputs=False, shadow_only=False)
     try:
         forward = plain(root / "state" / "forward")
         checks["disk_ok"] = shutil.disk_usage(forward).free >= minimum
-        close = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        close = (now or datetime.now(timezone.utc)).replace(hour=0, minute=0, second=0, microsecond=0)
         opened = (close - timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
         stamp = close.strftime("%Y-%m-%dT00:00:00Z")
         # Forward publishes exactly one relative symlink. Open the known
@@ -172,9 +178,9 @@ def shadow_inputs(root, minimum):
         if os.readlink(link) != generation:
             return checks
         folder = forward / generation
-        data = document(folder / "fleet.export.json")
-        snap = document(folder / "snapshot.json")
-        routes = document(folder / "routes.json")
+        data = document(folder / "fleet.export.json", excluded)
+        snap = document(folder / "snapshot.json", excluded)
+        routes = document(folder / "routes.json", excluded)
         books = data["Fleet"]
         if (data["Schema"] != "gelt.synthetic.replay.v1" or data["Source"]["Mode"] != "replay"
                 or not isinstance(books, list) or not 1 <= len(books) <= 16):
@@ -229,19 +235,161 @@ def etf_equity(value):
     return denominator != 1 and str(ratio) == value
 
 
+def etf_document(path, excluded=None):
+    if ".gelt-brk150-paper" in path.absolute().parts:
+        raise ValueError("restricted path")
+    data = json.loads(bounded(path, 512 << 10, excluded).decode("utf-8"), object_pairs_hook=unique,
+                      parse_int=etf_number, parse_float=etf_number, parse_constant=etf_number)
+    books = data["books"]
+    if not (data["schema"] == "gelt.etf.forward.v1" and data["tier3_locked"] is True
+            and data["route"] == "ROUTE_SHADOW_ONLY" and isinstance(books, list)
+            and books and all(etf_equity(book["equity"]) and etf_equity(book["spy_equity"])
+                              for book in books)):
+        raise ValueError("invalid forward summary")
+    return data
+
+
+INPUT_ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError)
+
+
 def etf_forward(path):
     try:
-        if ".gelt-brk150-paper" in path.absolute().parts:
-            return False
-        data = json.loads(bounded(path, 512 << 10).decode("utf-8"), object_pairs_hook=unique,
-                          parse_int=etf_number, parse_float=etf_number, parse_constant=etf_number)
-        books = data["books"]
-        return (data["schema"] == "gelt.etf.forward.v1" and data["tier3_locked"] is True
-                and data["route"] == "ROUTE_SHADOW_ONLY" and isinstance(books, list)
-                and bool(books) and all(etf_equity(book["equity"]) and etf_equity(book["spy_equity"])
-                                        for book in books))
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        etf_document(path)
+        return True
+    except INPUT_ERRORS:
         return False
+
+
+def env_metadata(path):
+    # No open, resolution, parsing or diagnostics. Even a wrong-mode file
+    # must stay excluded if it aliases one of the requested clock inputs.
+    try:
+        if not path.name or ".." in path.parts:
+            raise ValueError("unsafe metadata path")
+        for parent in reversed(path.parents):
+            directory = parent.stat(follow_symlinks=False)
+            if not stat.S_ISDIR(directory.st_mode):
+                raise ValueError("unsafe metadata parent")
+        info = path.stat(follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("unsafe metadata file")
+        return (stat.S_IMODE(directory.st_mode) == 0o700
+                and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1), info
+    except FileNotFoundError:
+        # A genuinely absent file has no target to exclude.
+        return False, None
+
+
+def etf_balance(books):
+    # The producer omits closing prices. Reconcile implied marks across
+    # books holding the same symbol and the common SPY benchmark return.
+    symbols = ("GLD", "QQQ", "SMH", "TLT", "XLE")
+    expected = {(cap, fee) for cap in (225, 450) for fee in (5, 10, 15)}
+    prices = {}
+    if len(books) != len(expected) or len({book["target"] for book in books}) != 1:
+        return False
+    if len({book["latest_decision"] is None for book in books}) != 1:
+        return False
+    for book in books:
+        cap, fee = book["sleeve"], book["bps"]
+        expected.remove((cap, fee))
+        equity = Fraction(book["equity"])
+        spy = Fraction(book["spy_equity"])/cap
+        if prices.setdefault("SPY", spy) != spy:
+            return False
+        d = book["latest_decision"]
+        held = book["held"]
+        if book["target"] not in ("", *symbols):
+            return False
+        if d is None:
+            if held != "" or book["target"] or equity != cap or spy != 1:
+                return False
+            continue
+        if held != d["held"] or book["target"] != d["target"]:
+            return False
+        values = [d[k] for k in ("cash", "shares", "fees", "sold_notional", "bought_notional")]
+        if not all(type(v) is Fraction and v == 0 or etf_equity(v) for v in values):
+            return False
+        cash, shares, fees, sold, bought = map(Fraction, values)
+        if (fees != (sold+bought)*fee/10000 or cash+bought+fees < sold
+                or bought and (bought < 100 or bought*(1+fee/10000) > cap)):
+            return False
+        if held == "":
+            if shares or cash != equity or bought:
+                return False
+        else:
+            if held not in symbols or not shares or equity <= cash:
+                return False
+            price = (equity-cash)/shares
+            if prices.setdefault(held, price) != price:
+                return False
+    return not expected
+
+
+def etf_clock(path, now, excluded):
+    try:
+        try:
+            plain(path).stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return "pending_first_tick"
+        data = etf_document(path, excluded)
+        stamp = data["as_of"]
+        if (not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?Z", stamp)
+                or data["calendar"] != "NYSE-2025-2027-v1"
+                or not re.fullmatch("[0-9a-f]{64}", data["tape_sha256"])
+                or not etf_balance(data["books"])):
+            return "invalid"
+        published = Timestamp.fromisoformat(stamp[:-1]+"+00:00")
+        due = now.replace(hour=22, minute=5, second=0, microsecond=0)
+        while due > now or due.weekday() >= 5:
+            due -= timedelta(days=1)
+        if published > now:
+            return "invalid"
+        return "current" if published >= due else "stale"
+    except INPUT_ERRORS:
+        return "invalid"
+
+
+def options_clock(folder, excluded):
+    # Same directory, per-record and aggregate limits as collect-options.
+    total = count = 0
+    try:
+        with os.scandir(plain(folder)) as entries:
+            for entry in entries:
+                count += 1
+                if count > 256 or not re.fullmatch(r"[0-9a-f]{64}[.]json", entry.name):
+                    return False
+                raw = bounded(folder / entry.name, min(8 << 20, (128 << 20)-total), excluded)
+                total += len(raw)
+                if hashlib.sha256(raw).hexdigest()+".json" != entry.name:
+                    return False
+                record = json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                                    parse_float=decimal_number, parse_constant=decimal_number)
+                if record["feed"] != "indicative":
+                    return False
+        return count > 0
+    except INPUT_ERRORS:
+        return False
+
+
+def all_clocks(root, env, minimum):
+    now = datetime.now(timezone.utc)
+    try:
+        if ".gelt-brk150-paper" in root.absolute().parts or ".gelt-brk150-paper" in env.absolute().parts:
+            raise ValueError("restricted path")
+        permissions, excluded = env_metadata(env)
+    except (OSError, ValueError):
+        # A link may designate any clock input. Never resolve it or open
+        # clock files when we cannot identify the protected target.
+        return {"checks": dict.fromkeys(("disk_ok", "books_conserved", "cobalt_inputs",
+                                         "shadow_only", "etf_forward", "options_snapshots",
+                                         "env_permissions"), False), "etf_status": "invalid"}
+    checks = shadow_inputs(root, minimum, now=now, excluded=excluded)
+    status = etf_clock(root / "etf-forward/etf.forward.json", now, excluded)
+    checks.update(etf_forward=status == "current",
+                  options_snapshots=options_clock(root / "options-snapshots", excluded),
+                  env_permissions=permissions)
+    return {"checks": checks, "etf_status": status}
 
 
 def main():
@@ -251,6 +399,10 @@ def main():
     mode.add_argument("--templates", type=Path)
     mode.add_argument("--shadow-root", type=Path)
     mode.add_argument("--etf-forward", type=Path)
+    mode.add_argument("--all-clocks", type=Path, metavar="SHADOW_ROOT",
+                      help="check crypto, ETF, indicative snapshots and env permissions")
+    parser.add_argument("--env-file", type=Path,
+                        help="stat only (default ~/.config/gelt-shadow/marketdata.env)")
     parser.add_argument("--pid-file", type=Path)
     parser.add_argument("--min-free-bytes", type=int, default=1 << 30)
     args = parser.parse_args()
@@ -258,7 +410,12 @@ def main():
         parser.error("negative free space threshold")
     if bool(args.export) != bool(args.pid_file):
         parser.error("--export and --pid-file must be supplied together")
-    if args.templates:
+    if args.env_file and not args.all_clocks:
+        parser.error("--env-file requires --all-clocks")
+    if args.all_clocks:
+        env = args.env_file or Path.home() / ".config/gelt-shadow/marketdata.env"
+        result = all_clocks(args.all_clocks, env, args.min_free_bytes)
+    elif args.templates:
         result = {"checks": {"templates": templates(args.templates)}}
     elif args.etf_forward:
         result = {"checks": {"etf_forward": etf_forward(args.etf_forward)}}
