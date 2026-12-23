@@ -47,7 +47,7 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	fs.SetOutput(io.Discard)
 	compact := fs.Bool("json", false, "compact JSON")
 	values := map[string]string{}
-	for _, name := range []string{"op", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal", "base-url", "timeframe", "out", "from", "to", "env-file"} {
+	for _, name := range []string{"op", "etf-tape", "crypto-tape", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal", "base-url", "timeframe", "out", "from", "to", "env-file"} {
 		fs.Func(name, "", func(v string) error {
 			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -61,6 +61,15 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	}
 	op := values["op"]
 	delete(values, "op")
+	if op == "replay-barbell500" {
+		if len(values) != 3 || values["etf-tape"] == "" || values["crypto-tape"] == "" || values["out"] == "" || fs.NFlag() != 4 {
+			return errOperator
+		}
+		return replayBarbell(values["etf-tape"], values["crypto-tape"], values["out"], out)
+	}
+	if values["etf-tape"] != "" || values["crypto-tape"] != "" {
+		return errOperator
+	}
 	if op == "simulate-etf-shadow" {
 		if len(values) != 2 || values["tape"] == "" || values["out"] == "" {
 			return errOperator
