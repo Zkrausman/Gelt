@@ -177,6 +177,18 @@ def markdown(report):
             cells.append("%s / %s / %d / %d+%d" % (b.pct(F(book["net"])), b.pct(F(book["max_dd"])),
                          book["etf_entries"], book["hard"]["count"], book["peak"]["count"]))
         lines.append("|" + "|".join(cells + [", ".join(row["reject"]) or "none"]) + "|")
+    lines.extend(["", "## Joint minus control, percentage points", "",
+                  "Negative return differences mean lower returns. Positive drawdown differences mean deeper losses.",
+                  "", "|Control|Net range|Maximum drawdown range|", "|---|---:|---:|"])
+    for name in (LEAD, LOW):
+        ranges = []
+        for key in ("net", "max_dd"):
+            values = [F(row["delta_pp"][name][key])/100 for row in report["scenarios"]]
+            ranges.append(b.pct(min(values)) + " to " + b.pct(max(values)))
+        lines.append("|" + "|".join([name, *ranges]) + "|")
+    lines.extend(["", "The return shortfall rule rejects a deficit over five percentage points "
+                  "without strictly lower drawdown than the matched lead. See "
+                  "[FLEET-690](../specs/FLEET-690.md) for the full protocol."])
     return "\n".join(lines) + "\n"
 
 

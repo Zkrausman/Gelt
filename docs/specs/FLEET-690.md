@@ -57,3 +57,24 @@ The socket-disabled `python3 -m research.campaigns.batch16_joint_downside_etf_tr
 emits the aggregate JSON. Render that object with the module's `markdown`
 function. The two modules in `research/campaigns/`, this spec and
 `docs/research/batch16-joint-downside-etf.{json,md}` are the entire change.
+
+## Completion evidence
+
+The rules were frozen at `e1a129e` before scoring. Six synthetic tests
+passed, including the Friday/Sunday pairing for Monday's open, future
+price perturbations, exact lookback, incumbent and cash ties, delayed
+fills, fee conservation, breaker boundaries and strict five-point rule.
+The CLI reproduced the [aggregate JSON](../research/batch16-joint-downside-etf.json)
+byte for byte. SHA-256
+`34ed780256722da97098f1910677aee7d1be42096c53230e40ed0c802e0ba8b1`.
+The [full table](../research/batch16-joint-downside-etf.md) was rendered
+from that object. Independently checked coverage, 72 account identities,
+common crypto equity across each triple and 96 signed differences.
+
+**Rejected on Train+Val.** All 24 scenarios funded three ETF entries
+from 28 monthly decisions. No breaker tripped. The joint book trailed
+the lead by 32.81–41.25 percentage points. In 14 cases, including all
+four 2× cases with normal timing, it also failed to reduce drawdown.
+The other ten had lower drawdown than the lead. Low volatility had
+higher net return and lower maximum drawdown than joint in every case.
+These descriptive observations leave the lead and all gates unchanged.
