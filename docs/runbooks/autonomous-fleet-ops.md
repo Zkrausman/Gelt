@@ -125,3 +125,114 @@ SystemCallFilter=~@network-io
 CapabilityBoundingSet=
 UMask=0077
 ```
+
+## Daily public shadow clock (FLEET-546)
+
+These are source templates for a dedicated, credential-free Linux user.
+**Only the first block is an offline morning review.** The remaining commands
+are for Zack after separate authorization. Never apply them to an existing
+trading user, service directory or account. Do not enable lingering, change
+permissions on system directories or substitute an existing fleet database.
+
+### Morning review
+
+From the reviewed root, run this single Bash command. The tests use temporary
+fixtures. When available, `systemd-analyze --root=... --man=no --generators=no verify`
+checks syntax with placeholder targets and an inert executable in an isolated
+root. It cannot establish user namespace support or installed configuration.
+
+```bash
+bash ops/fleet/test_fleet_ops.sh && python3 -B -m unittest ops/fleet/test_healthcheck_edges.py && python3 -IS ops/fleet/healthcheck.py --templates ops/fleet/systemd
+```
+
+Review all four full unit files and their byte pins in healthcheck.py together.
+The timer requests a daily collection at 00:05 UTC. Successful completion
+queues the finite forward job. The console independently reads the published
+pair through `state/forward/current`. Only the collector needs outbound access.
+The service commands clear the application environment. Keep the user manager
+free of secrets too. Never pass `-paper` (even false), a journal, credentials
+or alternate endpoints. Losing `-spine` would select a different feed.
+
+### Owner prerequisites
+
+- Confirm the exact reviewed binary and unit hashes, offline recovery drill,
+  private user manager, sandbox enforcement, no preexisting names, aliases,
+  overrides or drop-ins, and free loopback port 8090. Require systemd with
+  OnSuccess support (249+) and working user namespaces. Stop on any conflict.
+- Use an already provisioned owner-only, link-free local directory
+  `/var/local/gelt-shadow-UID` where UID is the numeric user ID (%U).
+  It must be outside every Git checkout, including home-directory repositories.
+  If this location is unavailable, hold installation. Use 0700 directories,
+  a reviewed 0700 executable named `gelt-shadow-fleet`, a private `units/`
+  copy of just these four files, private `manifests/`, and initially empty
+  `tape/` and `state/` directories. No other writers. Only the tape directory
+  is writable by collection and only state by the spine.
+- Supply `start.utc` as one fixed opening boundary such as
+  `2026-12-01T00:00:00Z`, reviewed for complete coverage across all six products.
+  Keep it unchanged across restarts. Choose 1–16 reviewed daily v4 manifests
+  with distinct IDs, validated in an isolated finite spine rehearsal. The
+  legacy replay v3 examples above are unsuitable for this spine.
+- Require `tier3_locked=true`, the 0.000207247 BTC floor, shadow routes only
+  and zero paid calls. Confirm stop authority, incident contact and monitoring
+  before installing. Each block below requires the corresponding owner approval.
+
+### Owner installation and first start
+
+In Bash from the same reviewed root, link only the staged files. Inspect
+the effective commands and isolation before approving launch.
+
+```bash
+( d="/var/local/gelt-shadow-$(id -u)/units" && python3 -IS ops/fleet/healthcheck.py --templates "$d" && systemctl --user link "$d"/gelt-shadow-{collect.service,collect.timer,forward.service,cobalt.service} && systemctl --user daemon-reload && systemctl --user cat gelt-shadow-{collect.service,collect.timer,forward.service,cobalt.service} )
+```
+
+Only after inspection and approval, start after 00:05 UTC. This performs an
+actual public GET collection. Keep the manager running for scheduled ticks.
+This command deliberately makes no boot enablement change.
+
+```bash
+systemctl --user start gelt-shadow-collect.service && systemctl --user start gelt-shadow-collect.timer gelt-shadow-cobalt.service
+```
+
+### Owner health check
+
+Wait for the queued forward job to finish. Run from the reviewed root.
+
+```bash
+systemctl --user is-active gelt-shadow-collect.timer && systemctl --user is-active gelt-shadow-cobalt.service && systemctl --user show -p Result -p ExecMainStatus -p ExecMainExitTimestamp gelt-shadow-{collect,forward}.service && python3 -IS ops/fleet/healthcheck.py --shadow-root "/var/local/gelt-shadow-$(id -u)"
+```
+
+Require recent exits with Result=success and ExecMainStatus=0 for **both**
+oneshots. The show command only displays those fields. Confirm the expected
+strategy set and actual cards by reviewing `http://127.0.0.1:8090/api/state`
+locally using GET. HEAD is also allowed. Never expose the listener via a proxy.
+The offline probe checks disk, conserved books, yesterday's UTC opens,
+today's close generation, matching replay inputs and locked shadow routing.
+It makes no requests and cannot attest listener availability, tape authenticity,
+SQLite integrity, installed units or user-manager health. Missing, stale,
+mixed or unavailable evidence means hold and investigate. Expect stale status
+from midnight until publication. The legacy PID probe is for the separate
+forward v1 daemon export.
+
+The spine exits after one finite array. Repeated intact prefixes can resume
+against the same SQLite history. This schedule provides no continuous streaming guarantee.
+After a manager restart the owner must relaunch the units. The persistent
+timer can request one catch-up activation on restart. Keep track of missed
+days, clock drift and failed jobs. The collector clips to closes at least
+one minute old and refuses gaps. Rehearse a new generation before reaching
+3,650 frames, 16 MiB, disk pressure or job timeouts. Never truncate the tape,
+backdate receipt times, treat replay as live execution or reset a failed book.
+
+### Owner rollback
+
+Stop scheduling first. Stop collection before stopping any queued forward
+job, then stop the console. Leave the linked files and every generation
+intact for inspection. The final command displays status for manual review.
+
+```bash
+systemctl --user stop gelt-shadow-collect.timer && systemctl --user stop gelt-shadow-collect.service && systemctl --user stop gelt-shadow-forward.service gelt-shadow-cobalt.service && systemctl --user show -p ActiveState -p SubState -p Result gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service}
+```
+
+Confirm all four are inactive, no jobs are queued and the port is closed.
+A submitted SQLite transaction can finish during shutdown. Preserve the
+entire quiescent tree and reconcile the last commit before a separately
+approved restore into fresh staging. Never rewind the cursor in place.

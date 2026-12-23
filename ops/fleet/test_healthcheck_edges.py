@@ -101,3 +101,97 @@ class HealthEdges(unittest.TestCase):
         with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
             self.check(2, "--min-free-bytes", "-1")
         self.assertEqual(error.exception.code, 2)
+
+
+class ShadowChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.forward = self.root / "state/forward"
+        self.close = datetime(2024, 3, 1, tzinfo=timezone.utc)
+        self.folder = self.forward / f"close-{int(self.close.timestamp())}"
+        self.folder.mkdir(parents=True)
+        self.link = self.forward / "current"
+        self.link.symlink_to(self.folder.name)
+        book = export()["Fleet"][0]
+        book.update(mode="replay", Drawdown="0")
+        book["Legs"][0].update(Symbol="ETH/USD", Regime="synthetic")
+        self.data = dict(Schema="gelt.synthetic.replay.v1", Source={"Mode": "replay"}, Fleet=[book])
+        stamp = "2024-03-01T00:00:00Z"
+        receipt = dict(ts_utc=stamp, strategy_id="fixture", from_stage="shadow_active",
+                       to_stage="shadow_active")
+        self.snap = dict(schema="gelt.lifecycle.snapshot.v1", tier3_locked=True, mode="replay",
+                         generated_at=stamp, stages={"fixture": "shadow_active"},
+                         allocations={}, cash_reserve=1, recent_receipts=[receipt])
+        self.routes = dict(schema="gelt.simulated.routes.v1", tier3_locked=True,
+                           owner_btc_floor="FLOOR", inventory={"BTC": "FLOOR"},
+                           sleeves={"fixture": {"route": "ROUTE_SHADOW_ONLY"}})
+        self.publish()
+
+    def publish(self):
+        for name, data in (("fleet.export", self.data), ("snapshot", self.snap), ("routes", self.routes)):
+            (self.folder / (name + ".json")).write_text(json.dumps(data).replace('"FLOOR"', "0.000207247"))
+
+    def check(self, healthy):
+        output = io.StringIO()
+        args = ["healthcheck", "--shadow-root", str(self.root), "--min-free-bytes", "0"]
+        with patch.object(sys, "argv", args), patch.object(healthcheck, "datetime") as clock, redirect_stdout(output):
+            clock.now.return_value = self.close
+            self.assertEqual(healthcheck.main(), int(not healthy))
+        self.assertIs(json.loads(output.getvalue())["healthy"], healthy)
+
+    def test_daily_projection(self):
+        self.check(True)
+        book = self.data["Fleet"][0]
+        for obj, key, bad in (
+                (book, "mode", "live-forward"), (book, "Freshness", "halted"),
+                (book, "bar_ts", "2024-02-28T00:00:00Z"), (book, "Equity", "12"),
+                (book, "Bars", True), (self.snap, "tier3_locked", 1),
+                (self.snap, "stages", {"fixture": "paper_allocated"}),
+                (self.snap, "generated_at", BAR), (self.snap, "recent_receipts", []),
+                (self.snap, "allocations", {"fixture": 1}), (self.routes, "tier3_locked", False),
+                (self.routes, "inventory", {"BTC": 0}), (self.routes, "inventory", {"BTC": True}),
+                (self.routes, "owner_btc_floor", "0.000207247"),
+                (self.routes, "sleeves", {"fixture": {"route": "OTHER"}})):
+            with self.subTest(key=key):
+                old, obj[key] = obj[key], bad
+                self.publish()
+                self.check(False)
+                obj[key] = old
+        self.routes["mock_paper"] = {}
+        self.publish()
+        self.check(False)
+
+    def test_bad_generation_and_inputs(self):
+        self.link.unlink()
+        self.check(False)
+        self.link.symlink_to(self.folder)
+        self.check(False)
+        self.link.unlink()
+        self.link.symlink_to(self.folder.name)
+        path = self.folder / "snapshot.json"
+        for raw in (b'{"x":1,"x":2}', b'{"x":NaN}', b'[]', b'\xff'):
+            path.write_bytes(raw)
+            self.check(False)
+        self.publish()
+        other = self.root / "other"
+        path.rename(other)
+        path.symlink_to(other)
+        self.check(False)
+
+    def test_exact_templates(self):
+        import shutil
+        units = self.root / "units"
+        shutil.copytree(Path(__file__).with_name("systemd"), units)
+        self.assertTrue(healthcheck.templates(units))
+        for unit in units.iterdir():
+            raw = unit.read_bytes()
+            unit.write_bytes(raw + b"\n[Service]\nExecStartPre=/bin/false\n")
+            self.assertFalse(healthcheck.templates(units))
+            unit.write_bytes(raw)
+        forward = units / "gelt-shadow-forward.service"
+        forward.write_bytes(forward.read_bytes().replace(b"-spine", b"-spine -paper"))
+        self.assertFalse(healthcheck.templates(units))
+        forward.unlink()
+        self.assertFalse(healthcheck.templates(units))

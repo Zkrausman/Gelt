@@ -99,4 +99,66 @@ check("pid_alive")
 data["Fleet"] = []
 check("feed_fresh", "books_conserved", "pid_alive")
 PY
+
+# Inspect disposable copies. Never execute a unit or a configured binary.
+units="$work/units"
+cp -R ops/fleet/systemd "$units"
+python3 -IS ops/fleet/healthcheck.py --templates "$units"
+reject python3 -IS ops/fleet/healthcheck.py --shadow-root "$work/absent"
+python3 -IS - "$units" <<'PY'
+from configparser import ConfigParser
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+root = Path(sys.argv[1])
+for path in root.glob("*.service"):
+    config = ConfigParser(interpolation=None, strict=True)
+    config.read(path)
+    service = config["Service"]
+    for key in ("NoNewPrivileges", "PrivateTmp", "ProtectHome"):
+        assert service[key] == "yes"
+    assert service["ProtectSystem"] == "strict" and service["UMask"] == "0077"
+    assert service["WorkingDirectory"] == "/var/local/gelt-shadow-%U"
+    assert "EnvironmentFile" not in service and "Environment" not in service
+    cmd = service["ExecStart"]
+    assert "-paper" not in cmd and "-base-url" not in cmd
+    args = shlex.split(cmd)
+    if path.stem == "gelt-shadow-collect":
+        assert config["Unit"]["OnSuccess"] == "gelt-shadow-forward.service"
+        assert args[:4] == [":/usr/bin/env", "-i", "/bin/sh", "-ec"] and len(args) == 5
+        script = args[4].replace("%%", "%")
+        subprocess.run(["/bin/sh", "-n", "-c", script], check=True)
+        assert shlex.split(script) == ["exec", "./gelt-shadow-fleet", "-op", "collect-bars",
+            "-timeframe", "1d", "-from", "$(/usr/bin/cat start.utc)", "-to",
+            "$(/usr/bin/date -u +%FT00:00:00Z)", "-out", "/var/local/gelt-shadow-%U/tape/bars.json"]
+    else:
+        assert args[:3] == ["/usr/bin/env", "-i", "./gelt-shadow-fleet"]
+        if path.stem == "gelt-shadow-forward":
+            assert service["Type"] == "oneshot" and service["PrivateNetwork"] == "yes"
+            assert args[3:] == ["-mode", "live-forward", "-spine", "-manifests", "manifests",
+                                "-state", "state", "-tape", "tape/bars.json"]
+        else:
+            assert "ReadWritePaths" not in service
+            assert args[3:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
+                                "-fleet", "state/forward/current/fleet.export.json",
+                                "-lifecycle", "state/forward/current/snapshot.json"]
+PY
+
+# Isolated syntax check with a dummy executable and target dependencies.
+if command -v systemd-analyze >/dev/null; then
+    tree="$work/verify"
+    mkdir -p "$tree"/{etc/systemd/system,usr/bin}
+    cp "$units"/* "$tree/etc/systemd/system/"
+    for target in sysinit basic shutdown timers; do
+        printf '[Unit]\nDescription=Offline placeholder\n' > "$tree/etc/systemd/system/$target.target"
+    done
+    touch "$tree/usr/bin/env"
+    chmod 755 "$tree/usr/bin/env"
+    env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
+        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service}
+fi
+sed -i 's/127.0.0.1/0.0.0.0/' "$units/gelt-shadow-cobalt.service"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
 echo 'fleet ops fixtures PASS'

@@ -1,0 +1,17 @@
+[Unit]
+Description=Collect completed daily Coinbase Exchange candles
+OnSuccess=gelt-shadow-forward.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/var/local/gelt-shadow-%U
+ExecStart=:/usr/bin/env -i /bin/sh -ec 'exec ./gelt-shadow-fleet -op collect-bars -timeframe 1d -from "$(/usr/bin/cat start.utc)" -to "$(/usr/bin/date -u +%%FT00:00:00Z)" -out /var/local/gelt-shadow-%U/tape/bars.json'
+TimeoutStartSec=4min
+ReadWritePaths=/var/local/gelt-shadow-%U/tape
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077

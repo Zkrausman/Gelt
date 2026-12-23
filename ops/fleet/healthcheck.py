@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Read a shadowfleet forward export and local Linux health indicators."""
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
+import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -87,15 +89,139 @@ def probe(args):
     return result
 
 
+# Pin complete unit bytes, including ordering, command prefixes and resets.
+# Checking individual directives alone misses appended ExecStartPre commands.
+UNITS = {
+    "gelt-shadow-cobalt.service": "d1ca33f0eaa6ed4bab241cdfca626cbfc4273f9c6e12a9ccbbe3530da3027891",
+    "gelt-shadow-collect.service": "78466f5f705c6c2811394518f15b39d7bdc7a3a9df1c34ca3841a42d4022ccae",
+    "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
+    "gelt-shadow-forward.service": "c1575eb095e3228088b9c000141e978c73e195fec23a3686d3b3369a902cb9ce",
+}
+
+
+def plain(path):
+    if ".." in path.parts or any(p.is_symlink() for p in (*reversed(path.parents), path)):
+        raise ValueError("unexpected link or traversal")
+    return path
+
+
+def bounded(path, limit):
+    info = plain(path).stat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
+        raise ValueError("invalid input file")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) != info.st_size:
+        raise ValueError("input changed")
+    return raw
+
+
+def templates(directory):
+    try:
+        return ({p.name for p in plain(directory).iterdir()} == UNITS.keys()
+                and all(hashlib.sha256(bounded(directory / name, 4096)).hexdigest() == pin
+                        for name, pin in UNITS.items()))
+    except (OSError, ValueError):
+        return False
+
+
+def decimal_number(token):
+    if not re.fullmatch(r"-?[0-9]{1,18}\.[0-9]{1,18}", token):
+        raise ValueError("invalid number")
+    return Fraction(token)
+
+
+def document(path):
+    return json.loads(bounded(path, 16 << 20).decode("utf-8"), object_pairs_hook=unique,
+                      parse_float=decimal_number, parse_constant=decimal_number)
+
+
+def current_receipts(receipts, ids, stamp):
+    if not isinstance(receipts, list) or not len(ids) <= len(receipts) <= 20:
+        return False
+    today = []
+    for receipt in receipts:
+        ts = receipt["ts_utc"]
+        if (not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z", ts)
+                or date.fromisoformat(ts[:10]) > date.fromisoformat(stamp[:10])
+                or receipt["strategy_id"] not in ids
+                or receipt["from_stage"] != "shadow_active" or receipt["to_stage"] != "shadow_active"):
+            return False
+        if ts == stamp:
+            today.append(receipt["strategy_id"])
+    return len(today) == len(ids) and set(today) == ids
+
+
+def shadow_inputs(root, minimum):
+    """Check a quiescent daily spine projection, without probing a socket."""
+    checks = dict(disk_ok=False, books_conserved=False, cobalt_inputs=False, shadow_only=False)
+    try:
+        forward = plain(root / "state" / "forward")
+        checks["disk_ok"] = shutil.disk_usage(forward).free >= minimum
+        close = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        opened = (close - timedelta(days=1)).strftime("%Y-%m-%dT00:00:00Z")
+        stamp = close.strftime("%Y-%m-%dT00:00:00Z")
+        # Forward publishes exactly one relative symlink. Open the known
+        # generation directly and never follow a supplied link target.
+        generation = f"close-{int(close.timestamp())}"
+        link = forward / "current"
+        if os.readlink(link) != generation:
+            return checks
+        folder = forward / generation
+        data = document(folder / "fleet.export.json")
+        snap = document(folder / "snapshot.json")
+        routes = document(folder / "routes.json")
+        books = data["Fleet"]
+        if (data["Schema"] != "gelt.synthetic.replay.v1" or data["Source"]["Mode"] != "replay"
+                or not isinstance(books, list) or not 1 <= len(books) <= 16):
+            return checks
+        ids = {b["strategy_id"] for b in books}
+        if len(ids) != len(books) or not all(re.fullmatch("[a-z][a-z0-9_-]{0,63}", i) for i in ids):
+            return checks
+        checks["books_conserved"] = all(conserved(b) for b in books)
+        receipts = snap["recent_receipts"]
+        checks["cobalt_inputs"] = (
+            all(b["mode"] == "replay" and b["Freshness"] == "current" and b["bar_ts"] == opened
+                and type(b["Bars"]) is int and b["Bars"] > 0 and amount(b, "Drawdown") >= 0
+                and all(re.fullmatch("(BTC|ETH|SOL|AVAX|LINK|LTC)/USD", leg["Symbol"])
+                        and isinstance(leg["Regime"], str) for leg in b["Legs"]) for b in books)
+            and snap["schema"] == "gelt.lifecycle.snapshot.v1" and snap["mode"] == "replay"
+            and snap["generated_at"] == stamp and snap["tier3_locked"] is True
+            and snap["allocations"] == {} and type(snap["cash_reserve"]) is int and snap["cash_reserve"] == 1
+            and current_receipts(receipts, ids, stamp))
+        floor = Fraction("0.000207247")
+        checks["shadow_only"] = (
+            snap["stages"] == dict.fromkeys(ids, "shadow_active")
+            and routes["schema"] == "gelt.simulated.routes.v1" and routes["tier3_locked"] is True
+            and "mock_paper" not in routes and routes["owner_btc_floor"] == floor
+            and type(routes["inventory"]["BTC"]) in (int, Fraction) and routes["inventory"]["BTC"] >= floor
+            and routes["sleeves"].keys() == ids
+            and all(s["route"] == "ROUTE_SHADOW_ONLY" for s in routes["sleeves"].values())
+            and os.readlink(link) == generation)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        pass
+    return checks
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--export", required=True, type=Path)
-    parser.add_argument("--pid-file", required=True, type=Path)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--export", type=Path)
+    mode.add_argument("--templates", type=Path)
+    mode.add_argument("--shadow-root", type=Path)
+    parser.add_argument("--pid-file", type=Path)
     parser.add_argument("--min-free-bytes", type=int, default=1 << 30)
     args = parser.parse_args()
     if args.min_free_bytes < 0:
         parser.error("negative free space threshold")
-    result = probe(args)
+    if bool(args.export) != bool(args.pid_file):
+        parser.error("--export and --pid-file must be supplied together")
+    if args.templates:
+        result = {"checks": {"templates": templates(args.templates)}}
+    elif args.shadow_root:
+        result = {"checks": shadow_inputs(args.shadow_root, args.min_free_bytes)}
+    else:
+        result = probe(args)
     result["healthy"] = all(result["checks"].values())
     print(json.dumps(result, sort_keys=True))
     return 0 if result["healthy"] else 1
