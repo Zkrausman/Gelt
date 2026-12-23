@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"mime"
 	"net"
@@ -395,24 +396,33 @@ func decodeChainPage(raw []byte) (map[string]any, error) {
 	return obj, nil
 }
 
+type optionFailure struct {
+	class   string
+	status  int
+	excerpt string
+	retry   bool
+	after   time.Duration
+}
+
 func optionPage(client *http.Client, req *http.Request) ([]byte, error) {
 	ctx := req.Context()
-	for attempt := 0; attempt < 3; attempt++ {
-		data, after, err := optionAttempt(client, req.Clone(ctx))
-		if err == nil {
+	for attempt := 1; attempt <= 3; attempt++ {
+		data, f := optionAttempt(client, req.Clone(ctx))
+		if f == nil {
 			return data, nil
-		}
-		if attempt == 2 || after < 0 || ctx.Err() != nil {
-			break
 		}
 		var jitter [1]byte
 		_, _ = rand.Read(jitter[:])
-		delay := max(after, (100*time.Millisecond<<attempt)+time.Duration(jitter[0])*time.Millisecond/5)
-		if end, ok := ctx.Deadline(); ok && time.Until(end) <= delay {
+		delay := max(f.after, (100*time.Millisecond<<(attempt-1))+time.Duration(jitter[0])*time.Millisecond/5)
+		end, bounded := ctx.Deadline()
+		exhausted := f.retry && (attempt == 3 || f.after >= time.Minute || ctx.Err() != nil || bounded && time.Until(end) <= delay)
+		slog.Warn("options request failed", "class", f.class, "status", f.status, "excerpt", f.excerpt, "attempt", attempt, "retry_exhausted", exhausted)
+		if !f.retry || exhausted {
 			break
 		}
 		select {
 		case <-ctx.Done():
+			slog.Warn("options retry stopped", "class", "canceled", "status", f.status, "attempt", attempt, "retry_exhausted", true)
 			return nil, errSnapshot
 		case <-time.After(delay):
 		}
@@ -420,47 +430,101 @@ func optionPage(client *http.Client, req *http.Request) ([]byte, error) {
 	return nil, errSnapshot
 }
 
-// A negative delay is terminal. Never include request or response contents
-// in errors, including transport failures and provider diagnostics.
-func optionAttempt(client *http.Client, req *http.Request) ([]byte, time.Duration, error) {
+// Only fixed phrases may leave this boundary. Never truncate arbitrary
+// provider text into logs: even its first bytes may contain a credential.
+func optionExcerpt(body io.Reader) string {
+	const limit = 1024
+	raw, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil || len(raw) > limit {
+		return "[redacted]"
+	}
+	var obj struct{ Message string }
+	if json.Unmarshal(raw, &obj) == nil {
+		raw = []byte(obj.Message)
+	}
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
+	case "unauthorized":
+		return "unauthorized"
+	case "forbidden":
+		return "forbidden"
+	case "invalid request":
+		return "invalid request"
+	case "too many requests":
+		return "too many requests"
+	case "rate limit exceeded":
+		return "rate limit exceeded"
+	case "internal server error":
+		return "internal server error"
+	case "bad gateway":
+		return "bad gateway"
+	case "service unavailable":
+		return "service unavailable"
+	case "gateway timeout":
+		return "gateway timeout"
+	default:
+		return "[redacted]"
+	}
+}
+
+func optionAttempt(client *http.Client, req *http.Request) ([]byte, *optionFailure) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, optionTimeout(err), errSnapshot
+		return nil, optionNetworkFailure(err, 0)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == 429 || resp.StatusCode == 408 || resp.StatusCode >= 500 && resp.StatusCode < 600 {
-		value := strings.TrimSpace(resp.Header.Get("Retry-After"))
-		if at, err := http.ParseTime(value); err == nil {
-			return nil, max(0, time.Until(at)), errSnapshot
+	code := resp.StatusCode
+	if code != http.StatusOK {
+		f := &optionFailure{class: "http", status: code, excerpt: optionExcerpt(resp.Body)}
+		switch {
+		case code == 401:
+			f.class = "authentication"
+		case code == 403:
+			f.class = "forbidden"
+		case code == 429:
+			f.class = "rate_limit"
+		case code == 408:
+			f.class = "timeout"
+		case code >= 500 && code < 600:
+			f.class = "server"
 		}
-		if value != "" && strings.Trim(value, "0123456789") == "" {
-			seconds, err := strconv.ParseUint(value, 10, 32)
-			if err != nil || seconds >= 60 {
-				return nil, -1, errSnapshot
+		f.retry = code == 429 || code == 408 || code >= 500 && code < 600
+		if f.retry {
+			value := strings.TrimSpace(resp.Header.Get("Retry-After"))
+			if at, err := http.ParseTime(value); err == nil {
+				f.after = max(0, time.Until(at))
+			} else if value != "" && strings.Trim(value, "0123456789") == "" {
+				seconds, err := strconv.ParseUint(value, 10, 32)
+				if err != nil || seconds >= 60 {
+					f.after = time.Minute
+				} else {
+					f.after = time.Duration(seconds) * time.Second
+				}
 			}
-			return nil, time.Duration(seconds) * time.Second, errSnapshot
 		}
-		return nil, 0, errSnapshot
+		return nil, f
 	}
+	invalid := &optionFailure{class: "invalid_response", status: code, excerpt: "[redacted]"}
 	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if resp.StatusCode != http.StatusOK || err != nil || media != "application/json" || len(resp.Header.Values("Content-Type")) != 1 || resp.Header.Get("Content-Encoding") != "" {
-		return nil, -1, errSnapshot
+	if err != nil || media != "application/json" || len(resp.Header.Values("Content-Type")) != 1 || resp.Header.Get("Content-Encoding") != "" {
+		return nil, invalid
 	}
 	const limit = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, optionTimeout(err), errSnapshot
+		return nil, optionNetworkFailure(err, code)
 	}
 	if len(data) > limit {
-		return nil, -1, errSnapshot
+		return nil, invalid
 	}
-	return data, 0, nil
+	return data, nil
 }
 
-func optionTimeout(err error) time.Duration {
+func optionNetworkFailure(err error, status int) *optionFailure {
+	f := &optionFailure{class: "transport", status: status, excerpt: "[unavailable]"}
 	var failure net.Error
-	if errors.As(err, &failure) && failure.Timeout() {
-		return 0
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &failure) && failure.Timeout() {
+		f.class = "timeout"
+		f.retry = true
 	}
-	return -1
+	return f
 }

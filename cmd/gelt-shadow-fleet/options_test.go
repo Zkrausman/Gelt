@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -262,5 +263,72 @@ func TestOptionsMalformedPage(t *testing.T) {
 		if _, err := readChain(t.Context(), &http.Client{Transport: tr}, fixtureID, fixtureSecret, "SPY", day); err == nil {
 			t.Fatal("malformed page accepted")
 		}
+	}
+}
+
+func TestOptionFailureDiagnostics(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	for _, tc := range []struct {
+		code                 int
+		body, class, excerpt string
+		attempts             int
+		exhausted            bool
+	}{
+		{401, `{"message":"unauthorized","extra":"` + fixtureSecret + `"}`, "authentication", "unauthorized", 1, false},
+		{403, `{"message":"forbidden ` + fixtureID + `"}`, "forbidden", "[redacted]", 1, false},
+		{429, `{"message":"too many requests"}`, "rate_limit", "too many requests", 3, true},
+		{500, strings.Repeat("x", 1025) + fixtureSecret, "server", "[redacted]", 3, true},
+		{503, "Service unavailable", "server", "service unavailable", 1, true},
+		{0, "", "timeout", "[unavailable]", 3, true},
+	} {
+		t.Run(tc.class+fmt.Sprint(tc.code), func(t *testing.T) {
+			logs.Reset()
+			tr := localChain(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("X-Private", "header-canary")
+				if tc.code == 503 {
+					w.Header().Set("Retry-After", "120")
+				}
+				w.WriteHeader(tc.code)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			if tc.code == 0 {
+				tr = collectTransport(func(*http.Request) (*http.Response, error) {
+					return nil, fmt.Errorf("transport-canary: %w", context.DeadlineExceeded)
+				})
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, optionOrigin+"SPY?root_symbol=SPY&page_token=query-canary", nil)
+			if err != nil {
+				t.Fatal("fixture")
+			}
+			req.Header.Set("APCA-API-KEY-ID", fixtureID)
+			req.Header.Set("APCA-API-SECRET-KEY", fixtureSecret)
+			if _, err := optionPage(&http.Client{Transport: tr}, req); err != errSnapshot {
+				t.Fatal("generic refusal changed")
+			}
+			for _, v := range []string{fixtureSecret, fixtureID, "header-canary", "transport-canary", "query-canary", "page_token", "APCA-", "https://", "xxxxx"} {
+				if strings.Contains(logs.String(), v) {
+					t.Fatal("sensitive diagnostic")
+				}
+			}
+			lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+			if len(lines) != tc.attempts {
+				t.Fatal("unexpected attempt count")
+			}
+			for i, line := range lines {
+				var event struct {
+					Class, Excerpt  string
+					Status, Attempt int
+					Exhausted       *bool `json:"retry_exhausted"`
+				}
+				if len(line) > 320 || json.Unmarshal([]byte(line), &event) != nil || event.Class != tc.class || event.Status != tc.code || event.Attempt != i+1 || event.Excerpt != tc.excerpt || len(event.Excerpt) > 32 || event.Exhausted == nil || *event.Exhausted != (i+1 == tc.attempts && tc.exhausted) {
+					t.Fatal("diagnostic contract")
+				}
+			}
+		})
 	}
 }
