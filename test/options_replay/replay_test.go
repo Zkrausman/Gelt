@@ -2,8 +2,10 @@ package replay
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -16,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/money"
+	"gelt/internal/options"
 	"gelt/pkg/backtest"
 	"gelt/pkg/pricing"
 	"gelt/pkg/risk"
@@ -914,4 +918,36 @@ func contains(values []string, target string) bool {
 		}
 	}
 	return false
+}
+
+// Synthetic collect-options wire records, independent of adapter internals.
+func TestRecordedVerticalShadow(t *testing.T) {
+	for _, root := range []string{"SPY", "QQQ", "IBIT"} {
+		t.Run(root, func(t *testing.T) {
+			var records []options.Snapshot
+			for i, day := range []string{"2025-02-04", "2025-02-05", "2025-02-06"} {
+				at, err := time.Parse(time.RFC3339, day+"T15:00:00Z")
+				if err != nil {
+					t.Fatal(err)
+				}
+				bid := []string{"3", "3.5", "4"}[i]
+				ask := []string{"3.15", "3.65", "4.15"}[i]
+				raw := []byte(fmt.Sprintf(`{"utc_date":"%[1]s","feed":"indicative","quotes":[{"symbol":"%[2]s250221P00100000","bid":"1","ask":"1.25","timestamp":"%[1]sT14:59:00Z"},{"symbol":"%[2]s250221P00105000","bid":"%[3]s","ask":"%[4]s","timestamp":"%[1]sT15:00:00Z"}]}`, day, root, bid, ask))
+				records = append(records, options.Snapshot{Name: fmt.Sprintf("%x.json", sha256.Sum256(raw)), Data: raw, At: at})
+			}
+			replay, err := options.ReplaySnapshots(records, root, money.Int(104), money.Int(250), money.MustParse("0.65"), 2)
+			if err != nil || len(replay.Marks) != 3 {
+				t.Fatal(err)
+			}
+			first, last := replay.Marks[0].Book, replay.Marks[2].Book
+			if first.Long != root+"250221P00105000" || first.Short != root+"250221P00100000" || first.Debit != money.Int(215) ||
+				replay.Marks[1].Book.Remaining != 1 || last.Remaining != 0 || last.Realized != money.MustParse("57.4") || last.Equity != money.MustParse("307.4") {
+				t.Fatal(replay)
+			}
+			raw, err := json.Marshal(replay)
+			if err != nil || !bytes.Contains(raw, []byte(`"tier3_locked":true,"route":"ROUTE_SHADOW_ONLY","options_live_unlock_usd":"2500.00"`)) {
+				t.Fatal("missing shadow locks")
+			}
+		})
+	}
 }
