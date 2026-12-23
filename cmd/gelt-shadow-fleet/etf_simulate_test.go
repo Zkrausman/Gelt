@@ -302,3 +302,33 @@ func TestETFForwardRootAndOutputGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestETFForwardFirstCommit(t *testing.T) {
+	root, err := os.OpenRoot(collectorScratch(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := root.Open(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = dir.Close() }()
+	const tmp = ".etf-test"
+	if root.WriteFile(tmp, []byte("first"), 0600) != nil || commitForward(dir, tmp, true) != nil {
+		t.Fatal("first commit")
+	}
+	// Inspect the immediate post-commit state before any caller cleanup.
+	if _, err := root.Lstat(tmp); !os.IsNotExist(err) {
+		t.Fatal("temporary name still present")
+	}
+	if data, err := readPrivate(root, forwardName, forwardLimit); err != nil || string(data) != "first" {
+		t.Fatal("not a single private file")
+	}
+	if root.WriteFile(tmp, []byte("competing"), 0600) != nil || !os.IsExist(commitForward(dir, tmp, true)) {
+		t.Fatal("lost no-replace guard")
+	}
+	if data, err := readPrivate(root, forwardName, forwardLimit); err != nil || string(data) != "first" {
+		t.Fatal("existing ledger replaced")
+	}
+}

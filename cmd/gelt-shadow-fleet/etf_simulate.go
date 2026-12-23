@@ -17,6 +17,8 @@ import (
 
 	"gelt/internal/etfshadow"
 	"gelt/internal/money"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -243,14 +245,20 @@ func writeForward(ctx context.Context, path string, data []byte) error {
 	if err != nil || !bytes.Equal(prior, check) || ctx.Err() != nil {
 		return errCollection
 	}
-	// A first publication must not replace a file created during the write.
-	if prior == nil {
-		if root.Link(tmp, forwardName) != nil || root.Remove(tmp) != nil {
-			return errCollection
-		}
-	} else if root.Rename(tmp, forwardName) != nil {
+	if commitForward(dir, tmp, prior == nil) != nil {
 		return errCollection
 	}
 	tmp = ""
 	return dir.Sync()
+}
+
+// A link followed by unlink can leave two names after a crash. Publish
+// with one rename so even an interrupted first write remains single-link.
+func commitForward(dir *os.File, tmp string, first bool) error {
+	flags := uint(0)
+	if first {
+		flags = unix.RENAME_NOREPLACE
+	}
+	fd := int(dir.Fd())
+	return unix.Renameat2(fd, tmp, fd, forwardName, flags)
 }

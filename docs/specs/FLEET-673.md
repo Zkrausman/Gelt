@@ -56,7 +56,8 @@ Never overwrite the input or an unrecognized prior file.
 
 Serialize cooperating writers with a nonblocking directory lock. Sync a
 private same-directory temporary file, recheck directory identity and prior
-bytes, then publish by no-replace link on creation or rename on update.
+bytes, then publish with one descriptor-relative rename. First publication
+uses RENAME_NOREPLACE so an interruption cannot strand a second link.
 Sync the directory. Unchanged output keeps its inode. Atomic visibility
 assumes a trusted private directory. A crash can leave a temporary file.
 A sync or receipt failure after publication may leave the new ledger visible.
@@ -69,6 +70,9 @@ with a pending QQQ target. An unlocked replay exited 1 without stdout and
 preserved the ledger. Focused operator tests passed. The architecture
 check reported zero unclassified packages, zero inversions and zero new
 islands. The single existing Rule L finding belongs to gelt-btc-paper.
+
+The first-publication regression checks single-link ownership, temporary
+name removal and refusal to clobber a competing destination.
 
 Run `go test -p 2 -race ./cmd/gelt-shadow-fleet/... ./internal/etfshadow/... ./test/archcheck/...`.
 This evidence covers synthetic replay only.
