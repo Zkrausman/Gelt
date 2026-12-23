@@ -77,6 +77,31 @@ func TestQualifyEdges(t *testing.T) {
 			}
 		}
 	})
+	t.Run("v5.2 sealed pair stops before reservation", func(t *testing.T) {
+		// Invented candidate family and empty stdin. The CLI must bind the
+		// ordered pair to the factory digest without granting access.
+		write("pair.json", `{"schema":"crypto-rules/v5.2","venue":"alpaca","symbols":["SOL/USD","BTC/USD"],"timeframe":"1d","position":"LONG","cash":"zero","feature":"pairs_spread_reversion","window":20,"band_mult_bps":20000,"vol_cap_bps":0,"top_k":0,"sizing":"rv20","target_vol_bps":10000,"stop":"atr_trail","atr_period":14,"atr_mult_bps":30000}`)
+		const candidate = "184426ec3a3fceea3f2791bdbba41150985ed6b6389f57d82dec8b3a8ff1f35d"
+		const split = "fcc0fb0cc4c6eebdda92f85d2eb98054a41e443a0e1804dea21bb77bf72c799a"
+		tapePin := fmt.Sprintf("%x", sha256.Sum256(nil))
+		planPin := write("pair-plan.json", `{
+ "Schema":"gelt.sealed.v1","InitialCash":"10000","MinSamples":382,"MinNetReturnBps":0,"MaxDrawdownBps":1000,
+ "FrozenAt":"2025-12-04T00:00:00Z","Window":{"Start":"2025-12-05T00:00:00Z","End":"2026-12-22T00:00:00Z"},
+ "SourceSHA256":"84d6fa5c36614e1998e87ae9d4e3116ad6a889d543f67a90ecc17c321ece4761",
+ "HoldoutSHA256":"`+split+`","DatasetSHA256":"`+tapePin+`",
+ "FamilySHA256":"4ae9d56f548aabc874000ef4c840bfdf4e46899c11753a1218c37d951f620f92",
+ "Candidates":["`+candidate+`","43f572d8429c1bd0cd7f5852fe65e0d105adff90fdf06fed254b2e8b35f8f0be",
+ "cce13a22dc75766fec6d72e89822f7f6017f04c923768ed34c27585613ec3468"],
+ "ConfigSHA256":"`+candidate+`"}`)
+		out := runCLI(t, 1, "", "pair.json", "pair-plan.json", planPin, tapePin)
+		var q backtest.QualificationReceipt
+		if json.Unmarshal(out, &q) != nil || q.Status != "NOT_PROVED" || q.Reason != "independent_release_required" || q.ConfigSHA256 != candidate || q.DatasetSHA256 != "" || q.Sealed != nil {
+			t.Fatal(string(out))
+		}
+		if _, err := os.Stat(filepath.Join(dir, "consumed-"+split)); !os.IsNotExist(err) {
+			t.Fatal("unexpected reservation", err)
+		}
+	})
 	for _, tc := range []struct{ name, status string }{{"missing manifest", "MISSING_EVIDENCE"}, {"malformed manifest", "FAIL"}} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()

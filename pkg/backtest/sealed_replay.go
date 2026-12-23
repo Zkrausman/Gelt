@@ -79,6 +79,9 @@ func (r sealedRule) targets(frames [][]rules.HourV5, first int) ([][]int, bool) 
 	if first < r.warm {
 		return nil, false
 	}
+	if r.v52 != nil {
+		return r.targets52(frames, first)
+	}
 	state := r.allocation.NewState()
 	for i := first - r.warm; i < len(frames)-1; i++ {
 		prior := frames[i]
@@ -107,6 +110,38 @@ func (r sealedRule) targets(frames [][]rules.HourV5, first int) ([][]int, bool) 
 			}
 			out = append(out, w)
 		}
+	}
+	return out, true
+}
+
+// Start with exactly the finite indicator history. Observe first becomes
+// eligible on the close before the first scored open. By the first possible
+// trailing stop, even the oldest ATR range has its previous close.
+func (r sealedRule) targets52(frames [][]rules.HourV5, first int) ([][]int, bool) {
+	state := r.v52.NewState()
+	out := make([][]int, 0, len(frames)-first)
+	for i := first - r.warm; i < len(frames)-1; i++ {
+		if len(frames[i+1]) != len(r.symbols) {
+			return nil, false
+		}
+		rows, err := state.Observe(frames[i], frames[i+1][0].TS)
+		if err != nil {
+			return nil, false
+		}
+		if i+1 < first {
+			continue
+		}
+		// Observe emits lexical rows. Frame columns, costs and receipts
+		// retain the compiled order, including the ordered ratio legs.
+		weights := make([]int, len(r.symbols))
+		for _, row := range rows {
+			column := slices.Index(r.symbols, row.Symbol)
+			if column < 0 || frames[i+1][column].Symbol != row.Symbol {
+				return nil, false
+			}
+			weights[column] = row.Weight
+		}
+		out = append(out, weights)
 	}
 	return out, true
 }
