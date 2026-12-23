@@ -60,7 +60,7 @@ func decodeSnapshot(s Snapshot) ([]leg, error) {
 	for i, q := range record.Quotes {
 		c, err := ParseOCC(q.Symbol)
 		if err != nil || strings.Contains(q.Symbol, " ") || (c.Root != "SPY" && c.Root != "QQQ" && c.Root != "IBIT") ||
-			i > 0 && q.Symbol <= record.Quotes[i-1].Symbol || c.Expiry.Before(day.AddDate(0, 0, 14)) || c.Expiry.After(day.AddDate(0, 0, 45)) {
+			i > 0 && q.Symbol <= record.Quotes[i-1].Symbol || c.Expiry.Before(day.AddDate(0, 0, 1)) || c.Expiry.After(day.AddDate(0, 0, 45)) {
 			return nil, errFixture
 		}
 		at, err := time.Parse(time.RFC3339Nano, q.Timestamp)
@@ -77,6 +77,12 @@ func decodeSnapshot(s Snapshot) ([]leg, error) {
 		legs[i] = leg{c, quote}
 	}
 	return legs, nil
+}
+
+// Watched quotes remain usable after the entry window closes.
+func entryExpiry(expiry, at time.Time) bool {
+	day := at.Truncate(24 * time.Hour)
+	return !expiry.Before(day.AddDate(0, 0, 14)) && !expiry.After(day.AddDate(0, 0, 45))
 }
 
 // SnapshotTape simulates one paired contract with one assumed fill per leg.
@@ -104,7 +110,8 @@ func SnapshotTape(days []Snapshot, root string, spot, cash, fee money.Decimal, c
 		if i == 0 {
 			for j := 1; j < len(legs); j++ {
 				long, short := legs[j-1], legs[j]
-				if long.Root != root || short.Root != root || long.Right != short.Right || long.Expiry != short.Expiry {
+				if long.Root != root || short.Root != root || long.Right != short.Right || long.Expiry != short.Expiry ||
+					!entryExpiry(long.Expiry, s.At) {
 					continue
 				}
 				if long.Right == "P" {

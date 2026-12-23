@@ -24,8 +24,9 @@ type SnapshotMark struct {
 
 // ReplaySnapshots follows one long/short pair across strictly increasing
 // observations. Unlike SnapshotTape, this accepts both daily captures.
-// The last observation explicitly closes a position still open. There is
-// no inferred fill on a missing day or below the collector's 14-DTE floor.
+// Entries require 14–45 DTE. Watched quotes remain valid down to 1 DTE.
+// The first observation at or below closeDTE (minimum 2), or the final
+// observation if earlier, closes at natural prices. Missing days infer no fills.
 func ReplaySnapshots(records []Snapshot, root string, spot, cash, fee money.Decimal, closeDTE int) (SnapshotReplay, error) {
 	if len(records) < 2 || len(records) > 256 || closeDTE < 2 || closeDTE >= 45 ||
 		!spot.Valid() || spot.Sign() <= 0 || !cash.Valid() || cash.Sign() <= 0 || !fee.Valid() || fee.Sign() < 0 {
@@ -104,7 +105,8 @@ func ReplaySnapshots(records []Snapshot, root string, spot, cash, fee money.Deci
 func snapshotEntry(tape Tape, legs []leg, root string, available money.Decimal, at time.Time) (Frame, error) {
 	for j := 1; j < len(legs); j++ {
 		long, short := legs[j-1], legs[j]
-		if long.Root != root || short.Root != root || long.Right != short.Right || long.Expiry != short.Expiry {
+		if long.Root != root || short.Root != root || long.Right != short.Right || long.Expiry != short.Expiry ||
+			!entryExpiry(long.Expiry, at) {
 			continue
 		}
 		if long.Right == "P" {

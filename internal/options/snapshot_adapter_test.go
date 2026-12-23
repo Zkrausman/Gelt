@@ -99,7 +99,7 @@ func TestSnapshotRefusals(t *testing.T) {
 	for _, days := range [][]Snapshot{nil, {a}, {b, a}, {a, a}, {bad, b},
 		{a, fixtureDay(t, end, "00100", "00095")}, {a, fixtureDay(t, end, "00105", "00110")},
 		{a, fixtureDay(t, end, "14:45:00", "13:00:00")}, {a, fixtureDay(t, end, `"3"`, `"1"`)},
-		{a, fixtureDay(t, "2027-02-06")}} {
+		{a, fixtureDay(t, "2027-02-19")}} {
 		reject(days, 2)
 	}
 	reject([]Snapshot{a, b}, 1)
@@ -113,5 +113,42 @@ func TestSnapshotEntryDoesNotLookAhead(t *testing.T) {
 	exit := fixtureDay(t, "2027-01-06", "00100", "00105", "00105", "00110")
 	if _, err := SnapshotTape([]Snapshot{entry, exit}, "SPY", money.Int(101), money.Int(500), money.Int(0), 2); err == nil {
 		t.Fatal("selected entry using future liquidity")
+	}
+}
+
+func TestSnapshotExpiryWindows(t *testing.T) {
+	for _, tc := range []struct {
+		day           string
+		decode, enter bool
+	}{
+		{"2025-01-06", false, false}, // 46 DTE
+		{"2025-01-07", true, true},
+		{"2025-02-07", true, true}, // 14 DTE
+		{"2025-02-08", true, false},
+		{"2025-02-20", true, false}, // 1 DTE
+		{"2025-02-21", false, false},
+		{"2025-02-22", false, false},
+	} {
+		s := callObservation(t, tc.day, 15, "3", "3.1")
+		legs, err := decodeSnapshot(s)
+		if (err == nil) != tc.decode {
+			t.Fatalf("%s decode: %v", tc.day, err)
+		}
+		if !tc.decode {
+			continue
+		}
+		tape := Tape{Spot: money.Int(101), Cash: money.Int(250), Fee: money.Int(0), Contracts: 1, CloseDTE: 2}
+		_, err = snapshotEntry(tape, legs, "SPY", tape.Cash, s.At)
+		if (err == nil) != tc.enter {
+			t.Fatalf("%s entry: %v", tc.day, err)
+		}
+	}
+	exit := callObservation(t, "2025-02-19", 15, "3", "3.1")
+	for _, day := range []string{"2025-02-07", "2025-02-08"} {
+		start := callObservation(t, day, 15, "3", "3.1")
+		_, err := SnapshotTape([]Snapshot{start, exit}, "SPY", money.Int(101), money.Int(250), money.Int(0), 2)
+		if (err == nil) != (day == "2025-02-07") {
+			t.Fatalf("%s tape: %v", day, err)
+		}
 	}
 }

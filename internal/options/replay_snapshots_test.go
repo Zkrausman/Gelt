@@ -125,7 +125,7 @@ func TestReplaySnapshotsRejectsWithoutPartialResults(t *testing.T) {
 	for _, records := range [][]Snapshot{
 		nil, {a}, {a, a}, {b, a}, {a, callObservation(t, "2025-01-07", 19, "3", "4")},
 		{a, stale, c}, {a, b, bad}, {a, callObservation(t, "2025-02-06", 15, "4", "3"), c},
-		{a, callObservation(t, "2025-02-08", 15, "3", "4")},
+		{callObservation(t, "2025-02-08", 15, "3", "3.1"), callObservation(t, "2025-02-13", 15, "3", "4")},
 		{callObservation(t, "2025-01-06", 15, "3", "4"), b},
 		{a, callObservation(t, "2025-02-06", 15, "1", "1.1")},
 	} {
@@ -147,5 +147,45 @@ func TestReplaySnapshotsRejectsWithoutPartialResults(t *testing.T) {
 	r, err := ReplaySnapshots([]Snapshot{start, last}, "SPY", money.Int(101), money.Int(500), money.Int(0), 2)
 	if err != nil || r.Marks[0].Book.Long != q2.Symbol {
 		t.Fatal("first affordable pair", err)
+	}
+}
+
+func TestReplaySnapshotsWatchedExit(t *testing.T) {
+	d := money.MustParse
+	records := []Snapshot{
+		callObservation(t, "2025-02-06", 15, "3", "3.474"), // 15 DTE
+		callObservation(t, "2025-02-13", 15, "3.5", "4"),   // 8 DTE
+		callObservation(t, "2025-02-19", 15, "4", "4.5"),   // 2 DTE
+		callObservation(t, "2025-02-20", 15, "1.1", "1.2"), // 1 DTE
+	}
+	r, err := ReplaySnapshots(records, "SPY", d("101"), d("250"), d("0.65"), 2)
+	if err != nil || len(r.Marks) != len(records) || !r.Tier3Locked || r.Route != "ROUTE_SHADOW_ONLY" || r.OptionsLiveUnlockUSD != "2500.00" {
+		t.Fatal(r, err)
+	}
+	for i, m := range r.Marks {
+		b := m.Book
+		if m.At != records[i].At || b.ExitPending || b.Cash.Add(b.Basis) != d("250").Add(b.Realized) ||
+			b.Equity != d("250").Add(b.Realized).Add(b.Unrealized) {
+			t.Fatalf("mark %d: %+v", i, m)
+		}
+	}
+	a, mid, z := r.Marks[0].Book, r.Marks[1].Book, r.Marks[2].Book
+	if a.Debit != d("247.4") || a.Remaining != 1 || mid.Remaining != 1 || mid.Fees != d("1.3") ||
+		mid.Unrealized != d("-7.4") || z.Remaining != 0 || z.Fees != d("2.6") || z.Realized != d("40") ||
+		z.Cash != d("290") || r.Marks[3].Book != z {
+		t.Fatal(r)
+	}
+}
+
+func TestReplaySnapshotsSkipsWatchedPairAtEntry(t *testing.T) {
+	start := observed(t, "2025-02-07", 15,
+		chainQuote{Symbol: "SPY250220C00100000", Bid: "3", Ask: "3.1"},
+		chainQuote{Symbol: "SPY250220C00105000", Bid: "1", Ask: "1.1"},
+		chainQuote{Symbol: "SPY250221C00100000", Bid: "3", Ask: "3.1"},
+		chainQuote{Symbol: "SPY250221C00105000", Bid: "1", Ask: "1.1"})
+	exit := callObservation(t, "2025-02-19", 15, "4", "4.5")
+	r, err := ReplaySnapshots([]Snapshot{start, exit}, "SPY", money.Int(101), money.Int(250), money.Int(0), 2)
+	if err != nil || len(r.Marks) != 2 || r.Marks[0].Book.Long != "SPY250221C00100000" {
+		t.Fatal(r, err)
 	}
 }
