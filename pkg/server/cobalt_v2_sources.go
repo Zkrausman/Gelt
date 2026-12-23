@@ -475,14 +475,14 @@ func (v *barbellView) etfMark(raw []byte, now time.Time) (*big.Rat, time.Time) {
 	session := sessions[len(sessions)-1].UTC().Truncate(24 * time.Hour)
 	valid := map[string]bool{"": true, "QQQ": true, "GLD": true, "TLT": true, "SMH": true, "XLE": true}
 	seen := map[[2]int]bool{}
-	var equity money.Decimal
+	equity := money.Int(0)
 	var held, target, common string
 	var signal time.Time
 	for i, book := range doc.Books {
 		var fields map[string]json.RawMessage
 		var cap, bps int
 		var h, t *string
-		var eq, spy money.Decimal
+		eq, spy := money.Int(0), money.Int(0)
 		var d *etfshadow.Decision
 		if json.Unmarshal(book, &fields) != nil || len(fields) != 7 ||
 			json.Unmarshal(fields["sleeve"], &cap) != nil || json.Unmarshal(fields["bps"], &bps) != nil ||
