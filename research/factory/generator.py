@@ -192,8 +192,10 @@ def small_profile(venue, top_k):
 
     if type(top_k) is not int or not 1 <= top_k <= 2:
         raise ValueError("small account supports one or two sleeves")
-    common = dict(schema="gelt.small-account.research.v1", starting_cash="500",
-                  top_k=top_k, sleeve_usd=str(500//top_k), timeframe="1d",
+    gross, reserve = 500, 50
+    common = dict(schema="gelt.small-account.research.v1", starting_cash=str(gross),
+                  cash_reserve_usd=str(reserve), deployable_usd=str(gross-reserve),
+                  top_k=top_k, sleeve_usd=str((gross-reserve)//top_k), timeframe="1d",
                   lookback_sessions=20, min_hold_sessions=1, venue=venue,
                   tier3_locked=True, owner_btc_floor="0.000207247", research_only=True)
     if venue == etf.VENUE:
@@ -215,4 +217,6 @@ def small_manifest(venue, top_k, selected):
             or any(s not in profile["assets"] for s in selected) or len(set(selected)) != len(selected)):
         raise ValueError("invalid concentrated sleeve")
     sleeves = [dict(symbol=s, budget_usd=profile["sleeve_usd"]) for s in selected]
-    return dict(profile=profile, profile_sha256=identity(profile), sleeves=sleeves)
+    unused = (top_k-len(sleeves))*int(profile["sleeve_usd"])
+    return dict(profile=profile, profile_sha256=identity(profile), sleeves=sleeves,
+                cash_usd=str(int(profile["cash_reserve_usd"]) + unused))

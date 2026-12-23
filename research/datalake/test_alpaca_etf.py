@@ -73,3 +73,45 @@ class AdjustedETF(unittest.TestCase):
             with self.assertRaises(ValueError):
                 lake.store_etf(self.root, schedule, wrong, response)
         self.assertFalse(self.root.exists())
+
+
+def provider_contract_fixture():
+    """Invented inputs only. Construct the expected provider pins independently."""
+    schedule, calendar_pin, response = fixture()
+    origin = dict(source="alpaca:stocks", feed="iex", timeframe="1d",
+                  adjustment="all", splits=True, dividends=True, total_return=True)
+    response["provenance"] = origin
+    sessions = schedule["sessions"]
+    prefix = sessions[:79]
+    series = {}
+    for symbol, rows in response["bars"].items():
+        obj = dict(symbol=symbol, provenance=origin, bars=rows)
+        projected = [dict(ts=r["session"], o=r["o"], h=r["h"], l=r["l"], c=r["c"]) for r in rows]
+        series[symbol] = dict(sha256=lake.digest(lake.encode(obj)), count=79,
+                              start=prefix[0], end_exclusive=sessions[79],
+                              sessions_sha256=lake.digest(lake.encode(prefix)),
+                              trainval_sha256=lake.digest(lake.encode(dict(obj, bars=projected))),
+                              provenance=origin)
+    parent = dict(schema="gelt.alpaca-etf.provider-train-val.v1", synthetic=False, series=series,
+                  calendar=schedule, calendar_sha256=calendar_pin, provenance=origin)
+    return schedule, calendar_pin, response, lake.digest(lake.encode(parent))
+
+
+class ProviderMetadata(unittest.TestCase):
+    def test_explicit_pins_and_source(self):
+        schedule, cal, response, pin = provider_contract_fixture()
+        parent, _ = etf.source_catalog(schedule, cal, response, source_pin=pin)
+        self.assertIs(parent["synthetic"], False)
+        self.assertEqual(parent["calendar_sha256"], cal)
+        for wrong in (None, "b"*64):
+            with self.assertRaises(ValueError):
+                etf.source_catalog(schedule, cal, response, source_pin=wrong)
+            with self.assertRaises(ValueError):
+                etf.source_catalog(schedule, wrong, response, source_pin=pin)
+        for key, bad in (("source", "fixture:alpaca-etf"), ("feed", "synthetic"),
+                         ("feed", "unrecognized"), ("adjustment", "raw"), ("splits", False)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                changed = dict(response, provenance=dict(response["provenance"], **{key: bad}))
+                etf.source_catalog(schedule, cal, changed, source_pin=pin)
+        with self.assertRaises(ValueError):
+            etf.source_catalog(schedule, cal, fixture()[2], source_pin=pin)

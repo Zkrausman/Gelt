@@ -557,7 +557,7 @@ class Factory(unittest.TestCase):
         for k, assets in ((1, ["SPY"]), (2, ["ETHA", "GLD"])):
             doc = gen.small_manifest("alpaca-etf", k, assets)
             self.assertEqual(doc["profile_sha256"], identity(doc["profile"]))
-            self.assertEqual(doc["sleeves"], [dict(symbol=s, budget_usd=str(500//k)) for s in assets])
+            self.assertEqual(doc["sleeves"], [dict(symbol=s, budget_usd=str(450//k)) for s in assets])
             self.assertTrue(doc["profile"]["tier3_locked"])
             self.assertTrue(doc["profile"]["research_only"])
             self.assertNotIn("rules", doc)
@@ -636,3 +636,24 @@ class Factory(unittest.TestCase):
             sc.screen_small(self.lake, pin, "alpaca")
         with self.assertRaises(ValueError):
             sc.screen_small(self.lake, pin, "alpaca-etf")
+
+    def test_small_cash_reserve_after_costs_and_idle_slots(self):
+        from fractions import Fraction as F
+
+        for venue in ("alpaca-etf", "coinbase"):
+            for k, budget in ((1, 450), (2, 225)):
+                profile = gen.small_profile(venue, k)
+                self.assertEqual(profile["starting_cash"], "500")
+                self.assertEqual(profile["cash_reserve_usd"], "50")
+                self.assertEqual(profile["deployable_usd"], "450")
+                self.assertEqual(profile["sleeve_usd"], str(budget))
+                for count in range(k+1):
+                    doc = gen.small_manifest(venue, k, profile["assets"][:count])
+                    self.assertEqual(doc["cash_usd"], str(500-count*budget))
+                    for buy in profile["entry_bps"]:
+                        notional = sc._entry_notional(profile, buy)
+                        spent = notional + notional*F(buy, 10000)
+                        self.assertLess(notional, budget)
+                        self.assertEqual(spent, budget)
+                        self.assertEqual(count*spent + F(doc["cash_usd"]), 500)
+                        self.assertGreaterEqual(500-count*spent, 50)

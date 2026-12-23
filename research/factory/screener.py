@@ -415,6 +415,11 @@ def _report_bps(value):
     return ("-" if scaled < 0 else "") + f"{whole}.{part:08d}".rstrip("0").rstrip(".")
 
 
+def _entry_notional(profile, buy):
+    # Carve the modeled entry cost out of the slot, never out of reserve.
+    return F(profile["sleeve_usd"]) * F(10000, 10000+buy)
+
+
 def _small_hurdles(profile, trades, switches, start, end):
     reasons = []
     if "max_switches_year" in profile:
@@ -427,8 +432,8 @@ def _small_hurdles(profile, trades, switches, start, end):
         reasons.append("no_completed_trades")
     else:
         for buy, sell in zip(profile["entry_bps"], profile["exit_bps"], strict=True):
-            # Fractional units bought with an inclusive fixed sleeve budget.
-            factor = F(10000-sell, 10000+buy)
+            notional = _entry_notional(profile, buy)
+            factor = notional * F(10000-sell, 10000) / F(profile["sleeve_usd"])
             means.append(10000 * sum(ratio*factor-1 for _, ratio in trades) / len(trades))
         if min(means) <= 0:
             reasons.append("cost_stress")
@@ -438,12 +443,12 @@ def _small_hurdles(profile, trades, switches, start, end):
                 mean_net_bps=list(map(_report_bps, means)), failed_or_unproved=reasons)
 
 
-def screen_small(root, pin, venue, top_k=1):
+def screen_small(root, pin, venue, top_k=1, *, source_pin=None, calendar_pin=None):
     """Separate descriptive screen. Never register, qualify or release a rule."""
     from . import generator, projection
 
     profile = generator.small_profile(venue, top_k)
-    meta = projection.header(root, pin, venue)
+    meta = projection.header(root, pin, venue, source_pin=source_pin, calendar_pin=calendar_pin)
     if meta["timeframe"] != "1d":
         raise ValueError("daily projection required")
     panel = projection.load(root, meta, profile["assets"])
@@ -467,10 +472,13 @@ def main(argv=None):
     parser.add_argument("--venue", required=True, choices=("coinbase", etf.VENUE))
     parser.add_argument("--lake", type=Path, required=True)
     parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--source-sha256")
+    parser.add_argument("--calendar-sha256")
     parser.add_argument("--top-k", type=int, choices=(1, 2), default=1)
     args = parser.parse_args(argv)
     try:
-        result = screen_small(args.lake, args.manifest_sha256, args.venue, args.top_k)
+        result = screen_small(args.lake, args.manifest_sha256, args.venue, args.top_k,
+                              source_pin=args.source_sha256, calendar_pin=args.calendar_sha256)
     except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError, RecursionError):
         parser.exit(2, "invalid small-account projection or profile\n")
     print(encode(result).decode(), end="")
