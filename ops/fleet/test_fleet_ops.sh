@@ -236,8 +236,8 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
         assert recorded[-2:] == ["-out", str(fake / "tape/bars.json")]
         assert recorded[4:6] == ["-from", "2025-01-01T00:00:00Z"]
     else:
-        assert args[:3] == ["/usr/bin/env", "-i", "./gelt-shadow-fleet"]
         if path.stem == "gelt-shadow-forward":
+            assert args[:3] == ["/usr/bin/env", "-i", "./gelt-shadow-fleet"]
             assert service["RestrictAddressFamilies"] == "AF_UNIX"
             assert service["Type"] == "oneshot" and service["PrivateNetwork"] == "yes"
             assert args[3:] == ["-mode", "live-forward", "-spine", "-manifests", "manifests",
@@ -245,7 +245,10 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
         else:
             assert service["RestrictAddressFamilies"] == "AF_INET AF_UNIX"
             assert "StateDirectory" not in service
-            assert args[3:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
+            assert args[:4] == ["/usr/bin/env", "-i",
+                                "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json",
+                                "./gelt-shadow-fleet"]
+            assert args[4:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
                                 "-fleet", "state/forward/current/fleet.export.json",
                                 "-lifecycle", "state/forward/current/snapshot.json"]
 PY
@@ -263,6 +266,16 @@ if command -v systemd-analyze >/dev/null; then
     env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
         gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer} gelt-options-snapshot.{service,timer}
 fi
+cobalt="$units/gelt-shadow-cobalt.service"
+sed -i 's|GELT_COBALT_ETF_FORWARD=%h/|GELT_COBALT_ETF_FORWARD=|' "$cobalt"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
+report="$HOME/.local/state/gelt-shadow/etf-forward/etf.forward.json"
+mkdir -p "${report%/*}"
+ln -s "$work/etf.forward.json" "$report"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+unlink "$report"
+python3 -IS ops/fleet/healthcheck.py --templates "$units"
 sed -i 's/127.0.0.1/0.0.0.0/' "$units/gelt-shadow-cobalt.service"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
 # Exercise only the finite, offline spine. Never run the collector or listener.

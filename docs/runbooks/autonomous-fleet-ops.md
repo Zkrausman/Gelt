@@ -141,7 +141,18 @@ root. It cannot establish user namespace support or installed configuration.
 flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh && python3 -B -m unittest ops/fleet/test_healthcheck_edges.py && python3 -IS ops/fleet/healthcheck.py --templates ops/fleet/systemd
 ```
 
-Review all four full unit files and their byte pins in healthcheck.py together.
+Review the complete unit templates and their byte pins in healthcheck.py together.
+Cobalt receives only the explicit ETF opt-in after `/usr/bin/env -i`,
+`GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json`.
+Systemd expands `%h` at startup. The read-only console stays on
+`127.0.0.1:8090` and does not search for other reports. Run `--templates`
+as the intended service user with the matching absolute home. It checks
+the pinned unit bytes and rejects symlink components or a nonregular or
+multiply linked report. It allows a missing report before first publication.
+This metadata check cannot establish report freshness or the running
+process environment. A template change takes effect only at a separately
+approved service start.
+
 The timer requests a daily collection at 00:05 UTC. Successful completion
 queues the finite forward job. The console independently reads the published
 pair through `state/forward/current`. Only the collector needs outbound access.

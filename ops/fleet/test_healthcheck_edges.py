@@ -182,8 +182,37 @@ class ShadowChecks(unittest.TestCase):
         path.symlink_to(other)
         self.check(False)
 
+    def test_cobalt_template_opt_in(self):
+        import shutil
+        units = self.root / "units"
+        shutil.copytree(Path(__file__).with_name("systemd"), units)
+        unit = units / "gelt-shadow-cobalt.service"
+        original = unit.read_text()
+        setting = "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json"
+        self.assertIn(f'ExecStart=/usr/bin/env -i "{setting}" ./gelt-shadow-fleet ', original)
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        for bad in ("", "GELT_COBALT_ETF_FORWARD=etf.forward.json",
+                    "GELT_COBALT_ETF_FORWARD=/tmp/other.json", setting + "/../other.json"):
+            unit.write_text(original.replace(setting, bad))
+            self.assertFalse(healthcheck.templates(units))
+        unit.write_text(original)
+        report = self.root / ".local/state/gelt-shadow/etf-forward/etf.forward.json"
+        report.parent.mkdir(parents=True)
+        report.touch()
+        self.assertTrue(healthcheck.templates(units))
+        report.unlink()
+        report.symlink_to(self.root / "missing")
+        self.assertFalse(healthcheck.templates(units))
+        report.unlink()
+        report.parent.rmdir()
+        report.parent.symlink_to(self.root, target_is_directory=True)
+        self.assertFalse(healthcheck.templates(units))
+        with patch.object(Path, "home", return_value=Path("relative")):
+            self.assertFalse(healthcheck.templates(units))
+
     def test_exact_templates(self):
         import shutil
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
         units = self.root / "units"
         shutil.copytree(Path(__file__).with_name("systemd"), units)
         self.assertTrue(healthcheck.templates(units))
