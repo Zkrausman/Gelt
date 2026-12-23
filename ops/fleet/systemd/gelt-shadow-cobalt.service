@@ -1,0 +1,17 @@
+[Unit]
+Description=Read-only loopback Cobalt console for simulated exports
+
+[Service]
+Type=exec
+WorkingDirectory=/var/local/gelt-shadow-%U
+ExecStart=/usr/bin/env -i ./gelt-shadow-fleet -op serve-cobalt -addr 127.0.0.1:8090 -fleet state/forward/current/fleet.export.json -lifecycle state/forward/current/snapshot.json
+RestrictAddressFamilies=AF_INET AF_UNIX
+Restart=on-failure
+RestartSec=30s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077

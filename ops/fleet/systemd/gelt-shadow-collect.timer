@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect completed public UTC days for shadow simulation
+
+[Timer]
+OnCalendar=*-*-* 00:05:00 UTC
+Persistent=true
+Unit=gelt-shadow-collect.service
+
+[Install]
+WantedBy=timers.target
