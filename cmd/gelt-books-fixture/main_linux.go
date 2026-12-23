@@ -10,6 +10,8 @@ import (
 
 	"gelt/internal/books"
 	"gelt/internal/brk150/inventory"
+	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
+	_ "gelt/pkg/robinhood" // Bind read-only market data.
 	"gelt/pkg/rules"
 )
 

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"gelt/internal/alerts"
 	"gelt/pkg/config"
 )
 
@@ -32,17 +33,13 @@ func GetWebhookURL() string {
 	return ""
 }
 
-// AlertSeverity represents the severity level of the notification.
-type AlertSeverity string
+type AlertSeverity = alerts.AlertSeverity
 
-// SeverityInfo indicates an informational notification
-const SeverityInfo AlertSeverity = "info"
-
-// SeverityWarning indicates a warning notification
-const SeverityWarning AlertSeverity = "warning"
-
-// SeverityCritical indicates a critical notification
-const SeverityCritical AlertSeverity = "critical"
+const (
+	SeverityInfo     = alerts.SeverityInfo
+	SeverityWarning  = alerts.SeverityWarning
+	SeverityCritical = alerts.SeverityCritical
+)
 
 // WebhookPayload represents the standard JSON payload structure for notifications.
 type WebhookPayload struct {
@@ -77,6 +74,19 @@ var DefaultDispatcher *WebhookDispatcher
 
 func init() {
 	DefaultDispatcher = newWebhookDispatcher("", GetWebhookURL)
+	alerts.Bind(delivery{})
+}
+
+type delivery struct{}
+
+func (delivery) Dispatch(severity AlertSeverity, kind, message string) {
+	DefaultDispatcher.Dispatch(severity, kind, message)
+}
+
+func (delivery) SendPromotionAlert(m PromotionMetrics) { SendPromotionAlert(m) }
+
+func (delivery) SendTradeAlert(plan, symbol, side, event string, entry, exit, pnl, pct float64) {
+	SendTradeAlert(plan, symbol, side, event, entry, exit, pnl, pct)
 }
 
 // NewWebhookDispatcher creates and starts a new thread-safe WebhookDispatcher.

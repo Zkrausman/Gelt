@@ -9,8 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"gelt/internal/brk150"
-	"gelt/internal/brk150/inventory"
+	"gelt/internal/btc"
 	"gelt/internal/money"
 	"gelt/pkg/rules"
 	"gelt/pkg/strategies"
@@ -214,18 +213,18 @@ func signal(a Approval, f Feed, slot, at time.Time) string {
 		}
 		var daily []string
 		for _, b := range f.Bars {
-			if b.End.Before(slot.AddDate(0, 0, -brk150.Count)) || b.End.UTC().Hour() != 0 || !b.End.Equal(b.End.Truncate(time.Hour)) {
+			if b.End.Before(slot.AddDate(0, 0, -btc.Count)) || b.End.UTC().Hour() != 0 || !b.End.Equal(b.End.Truncate(time.Hour)) {
 				continue
 			}
-			if len(daily) > brk150.Count || !b.End.Equal(slot.AddDate(0, 0, len(daily)-brk150.Count)) || b.KnownAt.Before(b.End) || b.KnownAt.After(at) || len(daily) < brk150.Count && !b.KnownAt.Before(slot) {
+			if len(daily) > btc.Count || !b.End.Equal(slot.AddDate(0, 0, len(daily)-btc.Count)) || b.KnownAt.Before(b.End) || b.KnownAt.After(at) || len(daily) < btc.Count && !b.KnownAt.Before(slot) {
 				return "GAP"
 			}
 			daily = append(daily, strconv.FormatFloat(b.Close, 'g', -1, 64))
 		}
-		if len(daily) != brk150.Count+1 {
+		if len(daily) != btc.Count+1 {
 			return "GAP"
 		}
-		return brk150.Decision(brk150.Maximum(daily[:brk150.Count]), daily[brk150.Count])
+		return btc.Decision(btc.Maximum(daily[:btc.Count]), daily[btc.Count])
 	}
 	c := new(rules.Registry).Compile(a.Packet).Config
 	n := c.Feature.Lookback + 1
@@ -280,15 +279,15 @@ func (s *State) managed() int64 {
 	}
 	return sum
 }
-func position(p inventory.Position, account string, qty int64) bool {
-	return p.Account == account && p.Total == inventory.Floor+qty && p.Available == p.Total && p.OpenOrdersChecked && p.OpenBTCOrders == 0
+func position(p btc.Position, account string, qty int64) bool {
+	return p.Account == account && p.Total == btc.Floor+qty && p.Available == p.Total && p.OpenOrdersChecked && p.OpenBTCOrders == 0
 }
 
 type Sample struct {
 	At       time.Time
 	Feed     Feed
 	Allocate string // at most one requested Paper strategy
-	Before   inventory.Position
+	Before   btc.Position
 	Minimum  int64
 }
 
@@ -365,7 +364,7 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 				continue
 			}
 			i := Intent{Strategy: k, Run: run, DecisionSlot: slot, ConfigSHA256: d.ConfigSHA256}
-			i.Intent = inventory.Intent{Account: s.Account, Slot: slot.Format(time.RFC3339), Symbol: Pair, Side: side, Type: "market", TimeInForce: "ioc"}
+			i.Intent = btc.Intent{Account: s.Account, Slot: slot.Format(time.RFC3339), Symbol: Pair, Side: side, Type: "market", TimeInForce: "ioc"}
 			if side == "buy" {
 				if a != nil {
 					a.Reserved -= Ticket
@@ -376,7 +375,7 @@ func (j Journal) Tick(x Sample) (Intent, error) {
 				i.Notional = "10.00"
 				s.Committed += Ticket
 			} else {
-				i.Qty = inventory.Decimal(qty)
+				i.Qty = btc.Decimal(qty)
 			}
 			i.ClientID = fmt.Sprintf("books-%.40s", digest(i))
 			s.Orders = append(s.Orders, Order{Intent: i, At: at, Before: x.Before})

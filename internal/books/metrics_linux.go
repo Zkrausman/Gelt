@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"gelt/internal/money"
-	"gelt/pkg/shadow"
+	"gelt/internal/simulation"
 )
 
 // Metrics track settled net equity on every exit, including partial exits.
@@ -16,7 +16,7 @@ type Metrics struct {
 	Net, Peak, Drawdown, MaxSlipBP int64
 	Incomplete                     bool
 	InputSHA256                    string
-	Estimate                       shadow.SimulationResult
+	Estimate                       simulation.SimulationResult
 	ClosedNet                      int64
 	TripNet                        []int64
 }
@@ -105,11 +105,11 @@ func (s *State) observe(b *Book, source string, slot time.Time, side string, fil
 		m.LastClosed = at
 		m.TripNet = append(m.TripNet, m.Net-m.ClosedNet)
 		m.ClosedNet = m.Net
-		trades := make([]shadow.Trade, len(m.TripNet))
+		trades := make([]simulation.Trade, len(m.TripNet))
 		for i, net := range m.TripNet {
 			trades[i].PnLUSD = float64(net) / 1e6
 		}
-		m.Estimate = shadow.RunSimulation(trades, 1000, float64(a.Policy.Capital)/1e6)
+		m.Estimate = simulation.RunSimulation(trades, 1000, float64(a.Policy.Capital)/1e6)
 	}
 	if source == SyntheticPaper && a.Stage == Allocated {
 		breach := m.breach(a.Policy)

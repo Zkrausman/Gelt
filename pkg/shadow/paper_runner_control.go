@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"gelt/internal/journallock"
 	"gelt/internal/money"
 )
 
@@ -20,7 +21,7 @@ const (
 )
 
 var (
-	ErrPaperRunnerControl         = errors.New("invalid paper runner control state")
+	ErrPaperRunnerControl         = journallock.ErrControl
 	ErrPaperRunnerControlMissing  = errors.New("paper runner control state is not initialized")
 	ErrPaperRunnerControlConflict = errors.New("paper runner control state changed concurrently")
 	paperRunnerClientID           = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
@@ -53,10 +54,6 @@ type runnerControl[T any] struct {
 
 func paperRunnerControlPath(tradeJournalPath string) string {
 	return tradeJournalPath + ".paper-runner-control.json"
-}
-
-func paperRunnerLockPath(tradeJournalPath string) string {
-	return tradeJournalPath + ".paper-runner.lock"
 }
 
 // PaperOrderJournalPath returns the runner-owned per-order receipt location.
@@ -160,25 +157,14 @@ func (s *Store) SaveExactPaperRunnerControl(state ExactPaperRunnerControl) error
 
 // WithPaperRunnerLock serializes paper-run preflight, submit, cancellation, and
 // control-state transitions across Store instances and OS processes.
-func (s *Store) WithPaperRunnerLock(fn func() error) (err error) {
-	if s == nil || s.filePath == "" || fn == nil {
+func (s *Store) WithPaperRunnerLock(fn func() error) error {
+	if s == nil {
 		return ErrPaperRunnerControl
 	}
-	path := paperRunnerLockPath(s.filePath)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return ErrPaperRunnerControl
-	}
-	unlock, err := lockJournal(path)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if unlockErr := unlock(); err == nil && unlockErr != nil {
-			err = unlockErr
-		}
-	}()
-	return fn()
+	return journallock.WithPaperRunnerLock(s.filePath, fn)
 }
+
+func lockJournal(path string) (func() error, error) { return journallock.Lock(path) }
 
 func readPaperRunnerControl(path string) ([]byte, error) {
 	file, err := openRecordedStatusJournal(path)

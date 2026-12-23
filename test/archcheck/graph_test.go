@@ -168,6 +168,10 @@ func parseTree(t *testing.T, src sources, mode parser.Mode) *tree {
 }
 
 var packageLayers = map[string]int{
+	"gelt/internal/alerts": 0, "gelt/internal/quotes": 0, "gelt/internal/journallock": 0,
+	"gelt/internal/market": 1, "gelt/internal/btc": 1, "gelt/internal/catalog": 1, "gelt/internal/guard": 1,
+	"gelt/internal/simulation": 2, "gelt/internal/audit": 2,
+
 	"gelt/internal/money": 0, "gelt/internal/metrics": 0, "gelt/pkg/config": 0,
 	"gelt/pkg/telemetry": 0, "gelt/pkg/reportdir": 0,
 
@@ -234,10 +238,7 @@ func newInversions(base, head []string) []string {
 	return added
 }
 
-func (g graph) islands() (set, int, error) {
-	if !maps.Equal(g.main, roots) {
-		return nil, 0, fmt.Errorf("unexpected or missing command roots: %v", slices.Sorted(maps.Keys(g.main)))
-	}
+func (g graph) reachable(from set) set {
 	reached := set{}
 	var visit func(string)
 	visit = func(p string) {
@@ -249,9 +250,35 @@ func (g graph) islands() (set, int, error) {
 			visit(dep)
 		}
 	}
-	for r := range roots {
+	for r := range from {
 		visit(r)
 	}
+	return reached
+}
+
+// TestCommandAdapters checks each tagged command independently. A different
+// root linking the adapter must not mask an unbound producer in this binary.
+func TestCommandAdapters(t *testing.T) {
+	g := parseTree(t, readSources(t, nil), parser.ImportsOnly)
+	for root := range roots {
+		deps := g.reachable(set{root: true})
+		for port, adapter := range map[string]string{
+			"gelt/internal/alerts": "gelt/pkg/notify",
+			"gelt/internal/quotes": "gelt/pkg/robinhood",
+			"gelt/pkg/plans":       "gelt/pkg/risk",
+		} {
+			if deps[port] && !deps[adapter] {
+				t.Errorf("%s uses %s without %s", root, port, adapter)
+			}
+		}
+	}
+}
+
+func (g graph) islands() (set, int, error) {
+	if !maps.Equal(g.main, roots) {
+		return nil, 0, fmt.Errorf("unexpected or missing command roots: %v", slices.Sorted(maps.Keys(g.main)))
+	}
+	reached := g.reachable(roots)
 	islands := set{}
 	total := 0
 	for p := range g.edges {

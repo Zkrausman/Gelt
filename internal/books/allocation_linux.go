@@ -3,7 +3,7 @@ package books
 import (
 	"time"
 
-	"gelt/internal/brk150/inventory"
+	"gelt/internal/btc"
 	"gelt/pkg/rules"
 )
 
@@ -53,7 +53,7 @@ type Evaluation struct {
 	Strategy, ConfigSHA256, Source string
 	Generation                     int
 	At                             time.Time
-	Position                       inventory.Position
+	Position                       btc.Position
 }
 
 type Transition struct {

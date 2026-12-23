@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -14,12 +14,12 @@ const DefaultAIPrompt = "It's up to you to decide what to buy and sell, just no 
 
 // AIChoiceStrategy evaluates market setup using AI decision logic guided by prompt constraints.
 type AIChoiceStrategy struct {
-	ATRStopMultiplier float64
+	ATRStopMultiplier   float64
 	ATRTargetMultiplier float64
-	Prompt   string
-	registry *data.FeatureRegistry
-	BuyThreshold   float64
-	SellThreshold  float64
+	Prompt              string
+	registry            *data.FeatureRegistry
+	BuyThreshold        float64
+	SellThreshold       float64
 }
 
 // NewAIChoiceStrategy creates a new AI's Choice strategy with default or custom prompt.
@@ -28,10 +28,10 @@ func NewAIChoiceStrategy(prompt string) *AIChoiceStrategy {
 		prompt = DefaultAIPrompt
 	}
 	return &AIChoiceStrategy{
-		Prompt: prompt,
-		BuyThreshold:   75.0,
-		SellThreshold:  35.0,
-		ATRStopMultiplier: 0.6,
+		Prompt:              prompt,
+		BuyThreshold:        75.0,
+		SellThreshold:       35.0,
+		ATRStopMultiplier:   0.6,
 		ATRTargetMultiplier: 1.5,
 	}
 }

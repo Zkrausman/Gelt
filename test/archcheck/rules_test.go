@@ -146,7 +146,7 @@ func exact(name string) bool {
 	if strings.HasPrefix(name, "pkg/store/fleet") && path.Dir(name) == "pkg/store" {
 		return true
 	}
-	for _, p := range []string{"internal/money/", "internal/books/", "internal/brk150/", "internal/execsim/", "internal/lifecycle/", "internal/shadowfleet/", "cmd/gelt-btc-paper/", "pkg/broker/"} {
+	for _, p := range []string{"internal/btc/", "internal/market/", "internal/money/", "internal/books/", "internal/brk150/", "internal/execsim/", "internal/lifecycle/", "internal/shadowfleet/", "cmd/gelt-btc-paper/", "pkg/broker/"} {
 		if strings.HasPrefix(name, p) {
 			return true
 		}
@@ -380,7 +380,7 @@ func exposesExact(typ types.Type, seen map[types.Type]bool) bool {
 	return false
 }
 func (s *scan) wire(n ast.Node) {
-	boundary := strings.HasPrefix(s.name, "pkg/server/") || strings.HasPrefix(s.name, "pkg/notify/")
+	boundary := strings.HasPrefix(s.name, "internal/alerts/") || strings.HasPrefix(s.name, "internal/audit/") || strings.HasPrefix(s.name, "pkg/server/") || strings.HasPrefix(s.name, "pkg/notify/")
 	switch x := n.(type) {
 	case *ast.StructType:
 		for _, f := range x.Fields.List {
@@ -659,7 +659,7 @@ func (s *scan) check() []finding {
 			}
 			s.imports[alias] = p
 		}
-		risk := name == "pkg/risk/risk.go" || name == "pkg/risk/circuit_breaker.go" || name == "pkg/risk/drawdown_breaker.go" || name == "pkg/risk/vol_sizer.go"
+		risk := strings.HasPrefix(name, "internal/guard/") || name == "pkg/risk/risk.go" || name == "pkg/risk/circuit_breaker.go" || name == "pkg/risk/drawdown_breaker.go" || name == "pkg/risk/vol_sizer.go"
 		m1 := exact(name)
 		for _, decl := range file.Decls {
 			s.scope = ""

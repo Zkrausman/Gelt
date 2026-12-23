@@ -5,35 +5,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"gelt/pkg/config"
 	"sort"
 	"strings"
 	"time"
 
+	"gelt/internal/catalog"
+	"gelt/pkg/config"
 	"gelt/pkg/data"
 	"gelt/pkg/signals"
-	"gelt/pkg/strategies"
 )
 
 // WeightedStrategy pairs an atomic catalog strategy with a composite weight (0.0 to 1.0).
 type WeightedStrategy struct {
-	Strategy strategies.Strategy `json:"strategy"`
-	Weight   float64             `json:"weight" yaml:"weight"`
-	Params   map[string]float64  `json:"params,omitempty" yaml:"params,omitempty"`
+	Strategy catalog.Strategy   `json:"strategy"`
+	Weight   float64            `json:"weight" yaml:"weight"`
+	Params   map[string]float64 `json:"params,omitempty" yaml:"params,omitempty"`
 }
 
 // PlanEvaluation holds the composite consensus signal of a Trading Plan evaluation.
 type PlanEvaluation struct {
-	PlanName        string                      `json:"plan_name"`
-	AssetClass      strategies.AssetClass       `json:"asset_class"`
-	Symbol          string                      `json:"symbol"`
-	ConsensusSignal strategies.SignalType       `json:"consensus_signal"` // BUY, SELL, HOLD
-	WeightedScore   float64                     `json:"weighted_score"`   // 0.0 - 100.0 composite confidence
-	StopLossPct     float64                     `json:"stop_loss_pct"`
-	TargetPct       float64                     `json:"target_pct"`
-	StrategySignals []strategies.StrategySignal `json:"strategy_signals"`
-	Rationale       string                      `json:"rationale"`
-	Timestamp       time.Time                   `json:"timestamp"`
+	PlanName        string                   `json:"plan_name"`
+	AssetClass      catalog.AssetClass       `json:"asset_class"`
+	Symbol          string                   `json:"symbol"`
+	ConsensusSignal catalog.SignalType       `json:"consensus_signal"` // BUY, SELL, HOLD
+	WeightedScore   float64                  `json:"weighted_score"`   // 0.0 - 100.0 composite confidence
+	StopLossPct     float64                  `json:"stop_loss_pct"`
+	TargetPct       float64                  `json:"target_pct"`
+	StrategySignals []catalog.StrategySignal `json:"strategy_signals"`
+	Rationale       string                   `json:"rationale"`
+	Timestamp       time.Time                `json:"timestamp"`
 }
 
 // TradingPlan defines the orchestrator contract combining multiple weighted strategies.
@@ -180,14 +180,14 @@ func (p *BasePlan) Evaluate(ctx context.Context, evalTime time.Time, symbol stri
 		return PlanEvaluation{}, fmt.Errorf("trading plan %q contains no strategies", p.planName)
 	}
 
-	var collectedSignals []strategies.StrategySignal
+	var collectedSignals []catalog.StrategySignal
 	var totalWeight float64
 	var weightedScore float64
 	var totalStop float64
 	var totalTarget float64
 
 	var rationales []string
-	var assetClass = strategies.AssetEquity
+	var assetClass = catalog.AssetEquity
 
 	for _, ws := range p.strategies {
 		sig, err := ws.Strategy.Evaluate(ctx, evalTime, symbol, closes, volumes)
@@ -214,15 +214,15 @@ func (p *BasePlan) Evaluate(ctx context.Context, evalTime time.Time, symbol stri
 	avgStop := totalStop / totalWeight
 	avgTarget := totalTarget / totalWeight
 
-	consensus := strategies.SignalHold
+	consensus := catalog.SignalHold
 	if finalScore >= p.BuyThreshold {
-		consensus = strategies.SignalBuy
+		consensus = catalog.SignalBuy
 	} else if finalScore <= p.SellThreshold {
-		consensus = strategies.SignalSell
+		consensus = catalog.SignalSell
 	}
 
 	// Composite Macro Trend Alignment Filter for Consensus BUY Signals
-	if p.EnableTrendFilter && consensus == strategies.SignalBuy && len(closes) >= 50 {
+	if p.EnableTrendFilter && consensus == catalog.SignalBuy && len(closes) >= 50 {
 		lastClose := closes[len(closes)-1]
 		ema20, err20 := signals.EMA(closes, 20)
 		ema50, err50 := signals.EMA(closes, 50)
@@ -230,7 +230,7 @@ func (p *BasePlan) Evaluate(ctx context.Context, evalTime time.Time, symbol stri
 			lastEMA20 := ema20[len(ema20)-1]
 			lastEMA50 := ema50[len(ema50)-1]
 			if lastClose < lastEMA20 || lastEMA20 < lastEMA50 {
-				consensus = strategies.SignalHold
+				consensus = catalog.SignalHold
 				rationales = append(rationales, "[Macro Trend Filter: Consensus BUY overridden to HOLD due to downtrend]")
 			}
 		}

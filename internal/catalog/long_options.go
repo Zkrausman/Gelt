@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -7,21 +7,21 @@ import (
 	"strings"
 	"time"
 
+	"gelt/internal/guard"
 	"gelt/pkg/options"
-	"gelt/pkg/risk"
 	"gelt/pkg/signals"
 )
 
 // LongOptionsStrategy evaluates directional momentum for Long Calls and Long Puts under long-only debit risk governance.
 type LongOptionsStrategy struct {
-	riskProfile risk.OptionsRiskProfile
+	riskProfile guard.OptionsRiskProfile
 	registry    *data.FeatureRegistry
 }
 
 // NewLongOptionsStrategy initializes a new LongOptionsStrategy with default OptionsRiskProfile.
 func NewLongOptionsStrategy() *LongOptionsStrategy {
 	return &LongOptionsStrategy{
-		riskProfile: risk.DefaultOptionsRiskProfile(),
+		riskProfile: guard.DefaultOptionsRiskProfile(),
 	}
 }
 

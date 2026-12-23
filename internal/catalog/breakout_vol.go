@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -12,8 +12,8 @@ import (
 // BreakoutVolStrategy compares signed close changes with a configurable ATR-from-closes threshold.
 // Volume is unused; scores are fixed diagnostics, not calibrated probabilities.
 type BreakoutVolStrategy struct {
-	ATRStopMultiplier float64
-	ATRTargetMultiplier float64
+	ATRStopMultiplier      float64
+	ATRTargetMultiplier    float64
 	registry               *data.FeatureRegistry
 	ATRExpansionMultiplier float64
 	ATRPeriod              int
@@ -24,8 +24,8 @@ func NewBreakoutVolStrategy() *BreakoutVolStrategy {
 	return &BreakoutVolStrategy{
 		ATRExpansionMultiplier: 1.25,
 		ATRPeriod:              14,
-		ATRStopMultiplier: 0.5,
-		ATRTargetMultiplier: 1.5,
+		ATRStopMultiplier:      0.5,
+		ATRTargetMultiplier:    1.5,
 	}
 }
 

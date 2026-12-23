@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"time"
 
-	"gelt/pkg/broker"
+	"gelt/internal/market"
 	"gelt/pkg/options/offlinefixture"
 )
 
@@ -34,7 +34,7 @@ func (w OptionWatch) Symbols() []string {
 // exclusive close. The same checks run before reading configuration and on
 // the final observation. The exchange schedule is not a live halt check.
 func (w OptionWatch) Session(at time.Time) (time.Time, error) {
-	if broker.ValidateOptionsChainSelection(w.Underlying, w.Expiry, "indicative") != nil ||
+	if !market.ValidSelection(w.Underlying, w.Expiry, "indicative") ||
 		w.MaxAge <= 0 || w.MaxAge > 24*time.Hour || w.MaxSpreadCents <= 0 || at.IsZero() ||
 		w.Expiry <= at.UTC().Format(time.DateOnly) {
 		return time.Time{}, ErrMarketSelection
@@ -92,7 +92,7 @@ func optionSession(at time.Time) (time.Time, time.Time, error) {
 // MarketObservation is a one-shot, no-order shadow input receipt. A successful
 // data read conveys no trading permission, entitlement or strategy result.
 type MarketObservation struct {
-	broker.MarketRead
+	market.MarketRead
 	Source         string             `json:"source"`
 	Rights         string             `json:"rights"`
 	Status         string             `json:"status"`
@@ -105,7 +105,7 @@ type MarketObservation struct {
 	Pair           string             `json:"pair,omitempty"`
 	BarCount       int                `json:"requested_bars,omitempty"`
 	LastEnd        time.Time          `json:"last_end_utc,omitzero"`
-	Bars           []broker.CryptoBar `json:"bars,omitempty"`
+	Bars           []market.CryptoBar `json:"bars,omitempty"`
 	Reason         string             `json:"reason,omitempty"`
 }
 
@@ -129,7 +129,7 @@ type LegReceipt struct {
 }
 
 // Keep each page cutoff stable even when a caller reuses the input buffers.
-func snapshotRead(read broker.MarketRead) broker.MarketRead {
+func snapshotRead(read market.MarketRead) market.MarketRead {
 	read.Receipts = slices.Clone(read.Receipts)
 	return read
 }
@@ -137,7 +137,7 @@ func snapshotRead(read broker.MarketRead) broker.MarketRead {
 // ObserveIndicative rechecks identity separately from the wire key, then
 // compares quote and optional trade times with that row's own page receipt.
 // No missing or rejected call can turn into a cash decision.
-func ObserveIndicative(w OptionWatch, chain broker.IndicativeChain) (MarketObservation, error) {
+func ObserveIndicative(w OptionWatch, chain market.IndicativeChain) (MarketObservation, error) {
 	if !chain.ValidTiming() || chain.Underlying != w.Underlying ||
 		chain.Expiry != w.Expiry || chain.Feed != "indicative" {
 		return MarketObservation{}, ErrMarketEvidence
@@ -227,7 +227,7 @@ func ObserveIndicative(w OptionWatch, chain broker.IndicativeChain) (MarketObser
 
 // ObserveCryptoBars checks a complete requested window in original order.
 // The provider's start is inclusive. Receipt never refreshes an old close.
-func ObserveCryptoBars(pair string, count int, maxAge time.Duration, data broker.CryptoWindow) (MarketObservation, error) {
+func ObserveCryptoBars(pair string, count int, maxAge time.Duration, data market.CryptoWindow) (MarketObservation, error) {
 	if (pair != "BTC/USD" && pair != "ETH/USD") || count < 1 || count > 100 || maxAge <= 0 || maxAge > 24*time.Hour {
 		return MarketObservation{}, ErrMarketSelection
 	}

@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"gelt/pkg/thesis"
 	"os"
 	"reflect"
 	"strings"
@@ -79,9 +78,9 @@ func TestThneedBackend_NonBlocking(t *testing.T) {
 	backend := &ThneedBackend{
 		enabled:  true,
 		fallback: fallback,
-		eventCh:  make(chan thesis.TradeThesis, 1),
+		eventCh:  make(chan TradeThesis, 1),
 	}
-	sentinel := thesis.TradeThesis{Symbol: "QUEUED_SENTINEL", Side: "BUY"}
+	sentinel := TradeThesis{Symbol: "QUEUED_SENTINEL", Side: "BUY"}
 	backend.eventCh <- sentinel
 	done := make(chan struct{})
 	go func() {

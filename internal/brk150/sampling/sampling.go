@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"gelt/pkg/broker"
+	"gelt/internal/market"
 )
 
 const (
@@ -24,7 +24,7 @@ func First(now time.Time) time.Time {
 	return next
 }
 func Due(now, next time.Time, busy bool) bool { return !busy && !next.IsZero() && !now.Before(next) }
-func Validate(w broker.CryptoWindow, err error, sent, timeout bool, now, previous, slot time.Time, symbol string) string {
+func Validate(w market.CryptoWindow, err error, sent, timeout bool, now, previous, slot time.Time, symbol string) string {
 	switch {
 	case timeout || errors.Is(err, context.DeadlineExceeded):
 		return "timeout"

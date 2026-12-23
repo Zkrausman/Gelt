@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"gelt/internal/alerts"
 )
 
 // DiscordWebhook represents the structure of a Discord webhook payload.
@@ -126,14 +128,7 @@ func formatFloat(f float64) string {
 	return strconv.FormatFloat(f, 'f', 2, 64)
 }
 
-// PromotionMetrics holds the empirical evaluation data for shadow-to-live promotion.
-type PromotionMetrics struct {
-	StrategyName string
-	WinRate      float64
-	ProfitFactor float64
-	VaR          float64
-	TradeCount   int
-}
+type PromotionMetrics = alerts.PromotionMetrics
 
 // SendPromotionAlert sends a Discord webhook containing promotion evaluation metrics.
 // It does not advertise activation because no durable manual activation command exists.

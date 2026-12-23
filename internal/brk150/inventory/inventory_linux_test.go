@@ -7,7 +7,9 @@ import (
 	"testing"
 )
 
-func position(n int64) Position { return Position{"paper", Floor + n, Floor + n, true, 0} }
+func position(n int64) Position {
+	return Position{Account: "paper", Total: Floor + n, Available: Floor + n, OpenOrdersChecked: true, OpenBTCOrders: 0}
+}
 func openJournal(t *testing.T) Journal {
 	t.Helper()
 	j := Journal{filepath.Join(t.TempDir(), "journal"), "paper"}
@@ -65,7 +67,13 @@ func TestPooledRoundTrip(t *testing.T) {
 	if s.Managed != 207381 || r.NetChange != 207381 || r.Deduction != 520 || r.FeeID != "" || len(r.Fills) != 2 {
 		t.Fatal(s)
 	}
-	for _, p := range []Position{position(207380), position(207382), {"paper", 414628, 414627, true, 0}, {"paper", 414628, 414628, false, 0}, {"paper", 414628, 414628, true, 1}, position(0)} {
+	for _, p := range []Position{
+		position(207380), position(207382),
+		{Account: "paper", Total: 414628, Available: 414627, OpenOrdersChecked: true, OpenBTCOrders: 0},
+		{Account: "paper", Total: 414628, Available: 414628, OpenOrdersChecked: false, OpenBTCOrders: 0},
+		{Account: "paper", Total: 414628, Available: 414628, OpenOrdersChecked: true, OpenBTCOrders: 1},
+		position(0),
+	} {
 		if i, err := j.Reserve(Decision{"exit", "CASH", 1000, p, true}); err == nil || i != (Intent{}) {
 			t.Fatal(p, i)
 		}

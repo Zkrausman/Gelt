@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"gelt/pkg/strategies"
+	"gelt/internal/catalog"
 )
 
 // CryptoPlan implements a 24/7 Crypto momentum and breakout plan with wide ATR volatility guardrails.
@@ -15,8 +15,8 @@ type CryptoPlan struct {
 
 // NewCryptoPlan constructs the CryptoPlan combining BreakoutVol (60%) and TrendConfluence (40%).
 func NewCryptoPlan() *CryptoPlan {
-	trend := strategies.NewTrendConfluenceStrategy()
-	breakout := strategies.NewBreakoutVolStrategy()
+	trend := catalog.NewTrendConfluenceStrategy()
+	breakout := catalog.NewBreakoutVolStrategy()
 
 	base := NewBasePlan(
 		"CryptoPlan",
@@ -39,7 +39,7 @@ func (cp *CryptoPlan) Evaluate(ctx context.Context, evalTime time.Time, symbol s
 		return eval, err
 	}
 
-	eval.AssetClass = strategies.AssetCrypto
+	eval.AssetClass = catalog.AssetCrypto
 	eval.StopLossPct = eval.StopLossPct * cp.VolMultiplier // e.g. 1.0% -> 1.75%
 	eval.TargetPct = eval.TargetPct * cp.VolMultiplier     // e.g. 2.5% -> 4.37%
 

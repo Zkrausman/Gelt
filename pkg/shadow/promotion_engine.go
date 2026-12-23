@@ -7,9 +7,9 @@ import (
 	"math"
 	"time"
 
+	"gelt/internal/alerts"
 	"gelt/internal/money"
 	"gelt/pkg/config"
-	"gelt/pkg/notify"
 	"gelt/pkg/plans"
 	"gelt/pkg/risk"
 )
@@ -82,12 +82,12 @@ func (pe *PromotionEngine) EvaluateAndPromoteAt(evalTime time.Time) {
 			metrics := pe.calculateMetrics(planName, trades)
 			if pe.cfg.PromoAlertOnly {
 				slog.Info("PromotionEngine (Alert Only) generated promotion candidate alert", "plan", planName)
-				notify.SendPromotionAlert(metrics)
+				alerts.SendPromotionAlert(metrics)
 			} else if pe.cfg.AutoPromoEnabled {
 				// The registry is process-local; no durable daemon-owned activation
 				// protocol exists. Never claim or perform an in-memory promotion.
 				slog.Warn("Promotion candidate suppressed: durable activation is unavailable", "plan", planName)
-				notify.SendPromotionAlert(metrics)
+				alerts.SendPromotionAlert(metrics)
 			}
 		}
 		return nil
@@ -96,7 +96,7 @@ func (pe *PromotionEngine) EvaluateAndPromoteAt(evalTime time.Time) {
 	}
 }
 
-func (pe *PromotionEngine) calculateMetrics(planName string, allTrades []ShadowTrade) notify.PromotionMetrics {
+func (pe *PromotionEngine) calculateMetrics(planName string, allTrades []ShadowTrade) alerts.PromotionMetrics {
 	var totalTrades int
 	var winCount int
 	var grossProfit money.Decimal
@@ -130,15 +130,15 @@ func (pe *PromotionEngine) calculateMetrics(planName string, allTrades []ShadowT
 
 	initialBalance, err := pe.evaluator.getInitialBalance()
 	if err != nil {
-		return notify.PromotionMetrics{StrategyName: planName}
+		return alerts.PromotionMetrics{StrategyName: planName}
 	}
 	simResult := RunSimulation(simulationTrades(planTrades), 1000, initialBalance.Float64())
 	varPct := (math.Abs(simResult.ValueAtRisk) / initialBalance.Float64()) * 100.0
 	if !isFinitePromotionValue(winRate) || !isFinitePromotionValue(profitFactor) || !isFinitePromotionValue(varPct) {
-		return notify.PromotionMetrics{StrategyName: planName}
+		return alerts.PromotionMetrics{StrategyName: planName}
 	}
 
-	return notify.PromotionMetrics{
+	return alerts.PromotionMetrics{
 		StrategyName: planName,
 		WinRate:      winRate * 100, // as percentage for display
 		ProfitFactor: profitFactor,

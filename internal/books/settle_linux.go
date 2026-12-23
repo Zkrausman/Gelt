@@ -5,18 +5,18 @@ import (
 	"slices"
 	"time"
 
-	"gelt/internal/brk150/inventory"
+	"gelt/internal/btc"
 )
 
 type Intent struct {
-	inventory.Intent
+	btc.Intent
 	Strategy, Run, ConfigSHA256 string
 	DecisionSlot                time.Time
 }
 type Order struct {
 	Intent        Intent
 	At            time.Time
-	Before, After inventory.Position
+	Before, After btc.Position
 	Terminal      *Terminal
 	Activities    []Activity
 }
@@ -40,7 +40,7 @@ type Scan struct {
 	Terminal   Terminal
 	Complete   bool
 	Activities []Activity
-	After      inventory.Position
+	After      btc.Position
 }
 type VirtualFill struct {
 	Execution

@@ -1,7 +1,7 @@
 package plans
 
 import (
-	"gelt/pkg/strategies"
+	"gelt/internal/catalog"
 )
 
 // NewOptionsAlphaPlan constructs the OptionsAlphaPlan combining LongOptions (70%) and TrendConfluence (30%).
@@ -10,8 +10,8 @@ import (
 // Weighted Score >= 80.0 -> SignalBuy
 // Weighted Score <= 35.0 -> SignalSell
 func NewOptionsAlphaPlan() *BasePlan {
-	longOps := strategies.NewLongOptionsStrategy()
-	trend := strategies.NewTrendConfluenceStrategy()
+	longOps := catalog.NewLongOptionsStrategy()
+	trend := catalog.NewTrendConfluenceStrategy()
 
 	return NewBasePlan(
 		"OptionsAlphaPlan",

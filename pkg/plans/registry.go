@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"gelt/pkg/notify"
+	"gelt/internal/alerts"
+	"gelt/internal/catalog"
+	"gelt/internal/guard"
 	"gelt/pkg/regime"
-	"gelt/pkg/risk"
-	"gelt/pkg/strategies"
 )
 
 // PlanRegistry manages trading plans and tracks the single active trading plan using thread-safe state locks.
@@ -94,8 +94,8 @@ func (r *PlanRegistry) EvaluateActive(ctx context.Context, evalTime time.Time, s
 		return eval, err
 	}
 
-	if risk.GlobalBreaker.IsHalted() && eval.ConsensusSignal == strategies.SignalBuy {
-		eval.ConsensusSignal = strategies.SignalHold
+	if guard.Halted() && eval.ConsensusSignal == catalog.SignalBuy {
+		eval.ConsensusSignal = catalog.SignalHold
 		eval.Rationale += " | [REJECTED] Global Drawdown Circuit Breaker is active"
 	}
 
@@ -128,7 +128,7 @@ func (r *PlanRegistry) EvaluateRegimeAndAutoSwap(vix float64, closes []float64) 
 
 				msg := fmt.Sprintf("%s\n[AUTONOMOUS REGIME SWITCH] Active Plan automatically transitioned from %s to %s.\n", status.AlertMessage, oldPlan, targetPlan)
 				fmt.Print(msg)
-				notify.DefaultDispatcher.Dispatch(notify.SeverityWarning, "AUTONOMOUS_SWAP", msg)
+				alerts.Dispatch(alerts.SeverityWarning, "AUTONOMOUS_SWAP", msg)
 				return status, true, nil
 			}
 		}

@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -6,21 +6,21 @@ import (
 	"gelt/pkg/data"
 	"time"
 
+	"gelt/internal/guard"
 	"gelt/pkg/options"
-	"gelt/pkg/risk"
 	"gelt/pkg/signals"
 )
 
 // VerticalSpreadStrategy evaluates directional momentum for Vertical Debit Spreads (Bull Call, Bear Put).
 type VerticalSpreadStrategy struct {
-	riskProfile risk.OptionsRiskProfile
+	riskProfile guard.OptionsRiskProfile
 	registry    *data.FeatureRegistry
 }
 
 // NewVerticalSpreadStrategy initializes a new VerticalSpreadStrategy with default OptionsRiskProfile.
 func NewVerticalSpreadStrategy() *VerticalSpreadStrategy {
 	return &VerticalSpreadStrategy{
-		riskProfile: risk.DefaultOptionsRiskProfile(),
+		riskProfile: guard.DefaultOptionsRiskProfile(),
 	}
 }
 

@@ -132,23 +132,3 @@ func (s *DynamicStrategy) IsIntradayOnly() bool {
 func (s *DynamicStrategy) SetParams(params map[string]float64) {
 	// Default implementation, overridden by specific strategies if needed.
 }
-
-// Matches compares one already selected point without consulting a registry.
-func (cond Condition) Matches(latest float64) bool {
-	switch cond.Operator {
-	case OpGreaterThan:
-		return latest > cond.Threshold
-	case OpLessThan:
-		return latest < cond.Threshold
-	case OpEquals:
-		return latest == cond.Threshold
-	case OpGreaterThanOrEqual:
-		return latest >= cond.Threshold
-	case OpLessThanOrEqual:
-		return latest <= cond.Threshold
-	case OpNotEquals:
-		return latest != cond.Threshold
-	}
-
-	return false
-}

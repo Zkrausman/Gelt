@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -25,8 +25,8 @@ func NewAIChoiceCryptoStrategy(prompt string) *AIChoiceCryptoStrategy {
 	return &AIChoiceCryptoStrategy{
 		Prompt:               prompt,
 		AutoLiquidateAtClose: false,
-		BuyThreshold:          75.0,
-		SellThreshold:         35.0,
+		BuyThreshold:         75.0,
+		SellThreshold:        35.0,
 	}
 }
 
@@ -74,8 +74,8 @@ func (s *AIChoiceCryptoStrategy) Evaluate(ctx context.Context, evalTime time.Tim
 		TargetPct:     7.0,
 		Rationale:     rationale,
 		AgentPrompt:   s.Prompt,
-		BuyThreshold:    s.BuyThreshold,
-		SellThreshold:   s.SellThreshold,
+		BuyThreshold:  s.BuyThreshold,
+		SellThreshold: s.SellThreshold,
 		Timestamp:     evalTime,
 	}, nil
 }

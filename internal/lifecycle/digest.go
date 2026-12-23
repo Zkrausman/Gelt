@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"gelt/pkg/notify"
+	"gelt/internal/audit"
 )
 
 // DigestInputs contains only explicitly supplied offline exports.
@@ -206,7 +206,7 @@ func (d *DigestReport) storeSummary(raw []byte) (DigestSection, error) {
 		if d.inWindow(at) {
 			counts[row.Table]++
 			// Suppress even text that passes Redact. Only a count leaves the reader.
-			if row.Table == "alerts" && notify.Redact(*row.Message) != *row.Message {
+			if row.Table == "alerts" && audit.Redact(*row.Message) != *row.Message {
 				counts["redacted_alerts"]++
 			}
 		}
