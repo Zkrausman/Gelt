@@ -131,6 +131,12 @@ func tapeRoot(path string) (*os.Root, error) {
 			_ = child.Close()
 			return nil, errCollection
 		}
+		// Both ordinary checkouts and linked worktrees have a .git entry.
+		// Refuse any marker, including a symlink, without reading its target.
+		if _, err := child.Lstat(".git"); !errors.Is(err, os.ErrNotExist) {
+			_ = child.Close()
+			return nil, errCollection
+		}
 		root = child
 	}
 	info, err := root.Stat(".")

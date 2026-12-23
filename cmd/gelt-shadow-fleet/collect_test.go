@@ -23,13 +23,25 @@ type collectTransport func(*http.Request) (*http.Response, error)
 
 func (fn collectTransport) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
 
-func collectorPath(t *testing.T) string {
+// GOTMPDIR may itself be under a Git checkout. Use a private Linux
+// scratch directory so the positive cases exercise a valid destination.
+func collectorScratch(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp(t.TempDir(), "private")
+	dir, err := os.MkdirTemp("/tmp", "collector-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return filepath.Join(dir, "candles.json")
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	return dir
+}
+
+func collectorPath(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(collectorScratch(t), "candles.json")
 }
 
 func collectorArgs(path string, hours int) []string {
@@ -189,7 +201,7 @@ func TestCollectorDestination(t *testing.T) {
 	for _, bad := range []string{"relative.json", dir + "/../unsafe.json", dir + "/.hidden.json", dir + "/manifest.csv"} {
 		rejectCollector(t, collectorArgs(bad, 1))
 	}
-	alias := filepath.Join(t.TempDir(), "link")
+	alias := filepath.Join(collectorScratch(t), "link")
 	if err := os.Symlink(dir, alias); err != nil {
 		t.Fatal(err)
 	}
@@ -249,5 +261,24 @@ func TestCollectorCancelledPublish(t *testing.T) {
 	}
 	if names, err := dir.Readdirnames(-1); err != nil || len(names) != 0 {
 		t.Fatal("temporary files remained", names)
+	}
+}
+
+func TestCollectorRejectsCheckout(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		checkout := collectorScratch(t)
+		marker := filepath.Join(checkout, ".git")
+		if linked {
+			if err := os.WriteFile(marker, []byte("gitdir: elsewhere"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.Mkdir(marker, 0700); err != nil {
+			t.Fatal(err)
+		}
+		export, err := os.MkdirTemp(checkout, "exports")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rejectCollector(t, collectorArgs(filepath.Join(export, "candles.json"), 1))
 	}
 }
