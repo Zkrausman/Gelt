@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"sync"
@@ -21,17 +22,23 @@ type CobaltFiles struct {
 }
 
 type console struct {
-	files   CobaltFiles
-	slots   chan struct{}
-	mu      sync.Mutex
-	checked time.Time
-	hash    string
+	files          CobaltFiles
+	etfPath        string
+	slots          chan struct{}
+	mu             sync.Mutex
+	checked        time.Time
+	hash           string
+	peak           *big.Rat
+	first, last    time.Time
+	observedBreach string
 }
 
 // NewCobaltConsole deliberately has a separate mux from the telemetry server.
 // No account, control, theme, static file or authentication routes are mounted.
 func NewCobaltConsole(paths CobaltFiles) http.Handler {
-	return &console{files: paths, slots: make(chan struct{}, 16)}
+	// The optional report is independent of the fleet export. Capture it
+	// once so requests and event refreshes use the same startup choice.
+	return &console{files: paths, etfPath: os.Getenv("GELT_COBALT_ETF_FORWARD"), slots: make(chan struct{}, 16)}
 }
 
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +57,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = cobaltPage.ExecuteTemplate(w, "ops", nonce)
 	case "/api/state":
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(c.files.state())
+		_ = json.NewEncoder(w).Encode(c.stateAt(time.Now().UTC()))
 	case "/events":
 		c.events(w, r)
 	default:
@@ -109,6 +116,9 @@ func (c *console) fingerprint() string {
 		}
 		_, _ = fmt.Fprintf(h, "%d:%d:%d:%x;", i, info.ModTime().UnixNano(), info.Size(), sha256.Sum256(raw))
 	}
+	// Refresh even at a clock boundary with unchanged files.
+	raw, status := etfPublication(c.etfPath)
+	_, _ = fmt.Fprintf(h, "etf:%s:%x:%d", status, sha256.Sum256(raw), time.Now().Unix()/60)
 	c.hash = hex.EncodeToString(h.Sum(nil))
 	c.checked = time.Now()
 	return c.hash
@@ -144,6 +154,7 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	Barbell      barbellView `json:"barbell500"`
 	Fleet        []fleetCard
 	Lifecycle    *allocationView
 	Funnel       *funnelView
@@ -161,10 +172,16 @@ func snapshot[T any](path string, decode func([]byte) *T) *T {
 	return decode(raw)
 }
 
-func (p CobaltFiles) state() consoleState {
+func (c *console) stateAt(now time.Time) consoleState {
+	p := c.files
 	var s consoleState
-	if rows := snapshot(p.Fleet, decodeFleet); rows != nil {
+	raw, status := readReport(p.Fleet, leaderboardLimit)
+	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {
 		s.Fleet = *rows
+	}
+	s.Barbell = c.barbell(raw, s.Fleet, now)
+	if status != http.StatusOK {
+		s.Barbell.CryptoStatus = "invalid"
 	}
 	s.Lifecycle = snapshot(p.Lifecycle, decodeAllocation)
 	s.Funnel = snapshot(p.Funnel, decodeFunnel)

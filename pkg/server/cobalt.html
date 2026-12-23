@@ -230,6 +230,25 @@ polyline+polyline{stroke:#ffad78}
 .matrix table{width:auto}
 .matrix td{text-align:center;min-width:65px}
 .pos{background:#145047}.neg{background:#5e3230}
+#barbell{grid-column:1/-1;border:1px solid #375779;border-radius:12px;padding:16px 18px;background:linear-gradient(110deg,#132b47,#0c1a2d 70%);min-width:0}
+#barbell h2,#barbell .row{margin:0}
+#barbell h2:before{content:none}
+#barbell .row{gap:6px}
+#barbell .metrics{display:grid;grid-template-columns:1.1fr 1.3fr 1.4fr 1fr;gap:16px;margin:14px 0}
+#barbell .metric{min-width:0;border-left:2px solid #78aff2;padding-left:12px}
+#barbell .metric:nth-child(3){border-color:#60dfc2}
+#barbell .metric:last-child{border-color:#ffc47d}
+#barbell .metric:first-child{border:0;padding:0}
+#barbell small{font:12px/1.5 system-ui,sans-serif;display:block}
+#barbell .foot{border-top:1px solid #354965;padding-top:10px}
+#barbell .hit{background:#602537;color:#ffdfdc}
+@media(max-width:760px){
+ #barbell{padding:13px}
+ #barbell .metrics{grid-template-columns:1fr 1fr;gap:12px}
+ #barbell .metric{padding-left:8px}
+ #barbell .number{font-size:18px}
+ #barbell .metric:first-child{border-left:2px solid #78aff2;padding-left:8px}
+}
 #loop{grid-column:1/-1;background:linear-gradient(115deg,#10243e,#0d192a 62%);border-color:#365477}
 #loop h2{margin:0;font-size:20px}
 #loop h2:before{content:none}
@@ -275,6 +294,7 @@ polyline+polyline{stroke:#ffad78}
 <body>
 <header><strong>Gelt <b>/ Terminal Cobalt</b></strong><span class="badge">Read-only</span><small id="status" role="status">Connecting…</small></header>
 <main>
+<aside id="barbell" aria-label="Barbell shadow portfolio"><div>Unavailable</div></aside>
 <section id="loop" aria-label="Strategy lifecycle"><div>Unavailable</div></section>
 <section id="fleet"><h2 data-index="01">Shadow Fleet</h2><input type="search" id="strategy-filter" aria-label="Filter strategies" placeholder="Filter strategies or symbols    /"><div>Unavailable</div></section>
 <section id="allocation"><h2 data-index="02">Lifecycle &amp; Allocator</h2><div>Unavailable</div></section>
@@ -334,6 +354,30 @@ document.addEventListener("keydown",e=>{
   e.preventDefault();strategyFilter.focus();strategyFilter.select();
  }
 });
+function barbell(v){
+ const root=panel("barbell");
+ const head=add(root,"div",null,"row");
+ add(head,"h2","Barbell · $500 Live Shadow");
+ add(head,"small","Hypothetical · No funds allocated");
+ const grid=add(root,"div",null,"metrics");
+ function metric(label,value,note){
+  const tile=add(grid,"div",null,"metric");
+  add(tile,"strong",label);
+  add(tile,"div",value?"$"+value:unavailable,"number");
+  add(tile,"small",note);
+  return tile;
+ }
+ metric("Combined NAV",v?.NAV,v?.Status==="aligned"?"Aligned closes":v?.Status==="misaligned"?"Closes misaligned":"Awaiting aligned closes");
+ const crypto=metric("Crypto · $225",v?.Crypto,"BTC / ETH · 50/50 proxy");
+ add(crypto,"small",[v?.CryptoStatus||unavailable,v?.CryptoAt].filter(Boolean).join(" · "));
+ const etf=metric("Macro-6 ETF · $225",v?.ETF,v?.ETF?(v.Held||"Cash")+" → Target "+(v.Target||"cash")+" · 5 bp":"Holding and target unknown");
+ add(etf,"small",[v?.ETFStatus||unavailable,v?.ETFAt?.slice(0,16).replace("T"," ")].filter(Boolean).join(" · "));
+ metric("Reserve",v?.Reserve||"50.00","Fixed model allocation");
+ const foot=add(root,"div",null,"row foot");
+ add(foot,"small","Observed DD · "+(v?.Drawdown?v.Drawdown+"% since "+v.Since:"Unavailable until consecutive closes")+" · UTC");
+ const hit=v?.Breaker && v.Breaker!=="unknown";
+ add(foot,"span","Hard breaker $425 / −15% · "+(hit?v.Breaker:"unknown"),"badge "+(hit?"hit":"warn"));
+}
 function fleet(rows){
  const p=panel("fleet");
  if(!rows){p.textContent=unavailable;return}
@@ -499,10 +543,10 @@ async function refresh(){
   if(!response.ok)throw Error();
   const s=await response.json();
   if(current!==request)return;
-  lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
+  barbell(s.barbell500);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
   statusNode.textContent=(polling?"Polling":"Snapshot")+" · "+new Date().toISOString().slice(11,19)+" UTC";
  }catch{
-  if(current===request){lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
+  if(current===request){barbell(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
  }
 }
 function fallback(){

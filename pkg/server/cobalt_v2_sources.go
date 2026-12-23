@@ -7,12 +7,15 @@ import (
 	"io"
 	"math/big"
 	"os"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 	"unicode/utf8"
 
+	"gelt/internal/etfshadow"
 	"gelt/internal/money"
 	"gelt/pkg/notify"
 )
@@ -342,4 +345,299 @@ func factoryFile(root *os.Root, name string) []byte {
 		return nil
 	}
 	return raw
+}
+
+type barbellView struct {
+	Status, CryptoStatus, ETFStatus            string
+	CryptoAt, ETFAt, Held, Target              string
+	Crypto, ETF, NAV, Drawdown, Since, Breaker string
+	Reserve                                    string
+}
+
+func etfPublication(path string) ([]byte, string) {
+	const name = "etf.forward.json"
+	const limit = 512 << 10
+	if path == "" {
+		return nil, "absent"
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Base(path) != name {
+		return nil, "unsafe"
+	}
+	root := exportJournal(filepath.Dir(path)).open()
+	if root == nil {
+		return nil, "unsafe"
+	}
+	defer func() { _ = root.Close() }()
+	private := func(info os.FileInfo, mode os.FileMode) bool {
+		st, ok := info.Sys().(*syscall.Stat_t)
+		return ok && int(st.Uid) == os.Geteuid() && info.Mode() == mode && (info.IsDir() || st.Nlink == 1)
+	}
+	parent, err := root.Stat(".")
+	if err != nil || !private(parent, os.ModeDir|0700) {
+		return nil, "unsafe"
+	}
+	info, err := root.Lstat(name)
+	if os.IsNotExist(err) {
+		return nil, "absent"
+	}
+	if err != nil || !private(info, 0600) || info.Size() > limit {
+		return nil, "unsafe"
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, "unsafe"
+	}
+	defer func() { _ = f.Close() }()
+	opened, err := f.Stat()
+	if err != nil || !private(opened, 0600) || !os.SameFile(info, opened) {
+		return nil, "unsafe"
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || int64(len(data)) != info.Size() || !utf8.Valid(data) {
+		return nil, "invalid"
+	}
+	return data, "current"
+}
+
+// Reject ambiguous keys before decoding structs, including case aliases.
+func uniquePublication(raw []byte) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	var value func(int) bool
+	value = func(depth int) bool {
+		if depth > 16 {
+			return false
+		}
+		token, err := d.Token()
+		if err != nil {
+			return false
+		}
+		if token != json.Delim('{') && token != json.Delim('[') {
+			return true
+		}
+		keys := map[string]bool{}
+		for d.More() {
+			if token == json.Delim('{') {
+				k, err := d.Token()
+				key, ok := k.(string)
+				if err != nil || !ok || strings.IndexFunc(key, func(r rune) bool { return r > 127 }) >= 0 {
+					return false
+				}
+				key = strings.ToLower(key)
+				if keys[key] {
+					return false
+				}
+				keys[key] = true
+			}
+			if !value(depth + 1) {
+				return false
+			}
+		}
+		_, err = d.Token()
+		return err == nil
+	}
+	return value(0)
+}
+
+var tapeDigest = regexp.MustCompile("^[a-f0-9]{64}$")
+
+func (v *barbellView) etfMark(raw []byte, now time.Time) (*big.Rat, time.Time) {
+	var doc struct {
+		Schema, Calendar, Route string
+		Locked                  bool      `json:"tier3_locked"`
+		AsOf                    time.Time `json:"as_of"`
+		Digest                  string    `json:"tape_sha256"`
+		Books                   opsRows[json.RawMessage]
+	}
+	v.ETFStatus = "invalid"
+	if !uniquePublication(raw) || json.Unmarshal(raw, &doc) != nil || doc.Schema != "gelt.etf.forward.v1" || !doc.Locked || doc.Route != etfshadow.Route || doc.Calendar != etfshadow.Calendar || !tapeDigest.MatchString(doc.Digest) || len(doc.Books) != 6 || doc.AsOf.After(now) {
+		return nil, time.Time{}
+	}
+	sessions, err := etfshadow.Sessions(doc.AsOf)
+	if err != nil {
+		return nil, time.Time{}
+	}
+	session := sessions[len(sessions)-1].UTC().Truncate(24 * time.Hour)
+	valid := map[string]bool{"": true, "QQQ": true, "GLD": true, "TLT": true, "SMH": true, "XLE": true}
+	seen := map[[2]int]bool{}
+	equity := money.Int(0)
+	var held, target, common string
+	var signal time.Time
+	for i, book := range doc.Books {
+		var fields map[string]json.RawMessage
+		var cap, bps int
+		var h, t *string
+		eq, spy := money.Int(0), money.Int(0)
+		var d *etfshadow.Decision
+		if json.Unmarshal(book, &fields) != nil || len(fields) != 7 ||
+			json.Unmarshal(fields["sleeve"], &cap) != nil || json.Unmarshal(fields["bps"], &bps) != nil ||
+			json.Unmarshal(fields["held"], &h) != nil || json.Unmarshal(fields["target"], &t) != nil ||
+			json.Unmarshal(fields["equity"], &eq) != nil || json.Unmarshal(fields["spy_equity"], &spy) != nil ||
+			json.Unmarshal(fields["latest_decision"], &d) != nil {
+			return nil, time.Time{}
+		}
+		key := [2]int{cap, bps}
+		if seen[key] || (cap != 225 && cap != 450) || (bps != 5 && bps != 10 && bps != 15) || eq.Sign() <= 0 || spy.Sign() <= 0 || h == nil || t == nil || !valid[*h] || !valid[*t] || i > 0 && common != *t {
+			return nil, time.Time{}
+		}
+		common = *t
+		seen[key] = true
+		if d == nil {
+			if *h != "" || *t != "" || eq != money.Int(int64(cap)) || spy != eq {
+				return nil, time.Time{}
+			}
+		} else if d.Held != *h || d.Target != *t || d.Signal.IsZero() || d.Signal.After(doc.AsOf) || d.Cash.Sign() < 0 ||
+			(*h == "" && (d.Cash != eq || !d.Shares.IsZero())) || (*h != "" && (d.Shares.Sign() <= 0 || d.Cash.Cmp(eq) >= 0)) {
+			return nil, time.Time{}
+		}
+		var at time.Time
+		if d != nil {
+			at = d.Signal
+			if d.Execution != nil && (d.Execution.After(doc.AsOf) || !d.Execution.After(at)) {
+				return nil, time.Time{}
+			}
+		}
+		if i > 0 && !signal.Equal(at) {
+			return nil, time.Time{}
+		}
+		signal = at
+		if key == [2]int{225, 5} {
+			equity = eq
+			held, target = *h, *t
+		}
+	}
+	v.Held, v.Target = held, target
+	v.ETFAt = doc.AsOf.UTC().Format(time.RFC3339)
+	v.ETF = equity.Fixed(2)
+	due := now.Truncate(24 * time.Hour).Add(22*time.Hour + 5*time.Minute)
+	for due.After(now) || due.Weekday() == time.Saturday || due.Weekday() == time.Sunday {
+		due = due.AddDate(0, 0, -1)
+	}
+	v.ETFStatus = "current"
+	if doc.AsOf.Before(due) {
+		v.ETFStatus = "stale"
+	}
+	mark, _ := new(big.Rat).SetString(equity.String())
+	return mark, session
+}
+
+// The two independent Donchian books are a 50/50 return proxy only.
+// Preserve the exported ratios until the final display boundary.
+func (v *barbellView) cryptoMark(raw []byte, rows []fleetCard, now time.Time) (*big.Rat, time.Time) {
+	var doc struct {
+		Expected time.Time `json:"expected_bar_ts"`
+		Fleet    []json.RawMessage
+	}
+	v.CryptoStatus = "invalid"
+	if len(raw) == 0 {
+		v.CryptoStatus = "absent"
+		return nil, time.Time{}
+	}
+	if len(rows) != 2 || len(raw) > 512<<10 || !uniquePublication(raw) || json.Unmarshal(raw, &doc) != nil || len(doc.Fleet) != 2 || doc.Expected.IsZero() || !doc.Expected.Equal(doc.Expected.UTC().Truncate(24*time.Hour)) {
+		return nil, time.Time{}
+	}
+	total := new(big.Rat)
+	symbols := map[string]string{"btc-donchian-55-20": "BTC/USD", "eth-donchian-55-20": "ETH/USD"}
+	for i, r := range rows {
+		var initial, value, high string
+		var bars int
+		var legs []map[string]string
+		if readSourceFields(doc.Fleet[i], sourceField{"Initial", &initial}, sourceField{"Equity", &value}, sourceField{"Peak", &high}, sourceField{"Bars", &bars}, sourceField{"Legs", &legs}) != nil {
+			return nil, time.Time{}
+		}
+		if r.Mode != "LIVE-FORWARD" || r.Freshness != "current" || bars <= 0 || len(r.Legs) != 1 || symbols[r.ID] != r.Legs[0].Symbol || len(legs) != 1 {
+			return nil, time.Time{}
+		}
+		if !r.At.Equal(doc.Expected) {
+			v.CryptoStatus = "misaligned"
+			return nil, time.Time{}
+		}
+		l := legs[0]
+		var seed, equity, peak, cash, qty, basis, profit, open, mark big.Rat
+		for dst, s := range map[*big.Rat]string{&seed: l["Initial"], &equity: value, &peak: high, &cash: l["Cash"], &qty: l["Qty"], &basis: l["Basis"], &profit: l["Realized"], &open: l["Unrealized"], &mark: l["Mark"]} {
+			if len(s) > 1024 || !amountSyntax.MatchString(s) {
+				return nil, time.Time{}
+			}
+			if _, ok := dst.SetString(s); !ok {
+				return nil, time.Time{}
+			}
+		}
+		balance := new(big.Rat).Add(&seed, &profit)
+		if l["Initial"] != initial || seed.Cmp(big.NewRat(10000, 1)) != 0 || cash.Sign() < 0 || qty.Sign() < 0 || basis.Sign() < 0 || mark.Sign() <= 0 || equity.Cmp(&peak) > 0 ||
+			new(big.Rat).Add(&cash, &basis).Cmp(balance) != 0 || balance.Add(balance, &open).Cmp(&equity) != 0 ||
+			new(big.Rat).Add(&cash, new(big.Rat).Mul(&qty, &mark)).Cmp(&equity) != 0 {
+			return nil, time.Time{}
+		}
+		total.Add(total, &equity)
+	}
+	yesterday := now.Truncate(24*time.Hour).AddDate(0, 0, -1)
+	if doc.Expected.After(yesterday) {
+		return nil, time.Time{}
+	}
+	v.CryptoAt = doc.Expected.UTC().Format(time.DateOnly)
+	v.CryptoStatus = "current"
+	if doc.Expected.Before(yesterday) {
+		v.CryptoStatus = "stale"
+	}
+	total.Mul(total, big.NewRat(225, 20000))
+	v.Crypto = total.FloatString(2)
+	return total, doc.Expected
+}
+
+func (c *console) barbell(raw []byte, rows []fleetCard, now time.Time) barbellView {
+	v := barbellView{Status: "unavailable", Breaker: "unknown", Reserve: "50.00"}
+	crypto, day := v.cryptoMark(raw, rows, now)
+	data, status := etfPublication(c.etfPath)
+	v.ETFStatus = status
+	if data == nil {
+		return v
+	}
+	etf, session := v.etfMark(data, now)
+	if v.CryptoStatus != "current" || v.ETFStatus != "current" {
+		return v
+	}
+	if !day.Equal(session) {
+		v.Status = "misaligned"
+		return v
+	}
+	nav := new(big.Rat).Add(crypto, etf)
+	nav.Add(nav, big.NewRat(50, 1))
+	// Only consecutive observed daily marks share a peak. Never infer a
+	// historical high from the sum of independent sleeve highs.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if day.Before(c.last) {
+		v.Status = "misaligned"
+		return v
+	}
+	if c.peak == nil || day.After(c.last.AddDate(0, 0, 1)) {
+		c.first = day
+		c.peak = new(big.Rat).Set(nav)
+	}
+	c.last = day
+	if nav.Cmp(c.peak) > 0 {
+		c.peak.Set(nav)
+	}
+	v.Status = "aligned"
+	v.NAV = nav.FloatString(2)
+	if day.After(c.first) {
+		dd := new(big.Rat).Sub(nav, c.peak)
+		dd.Mul(dd, big.NewRat(100, 1)).Quo(dd, c.peak)
+		v.Drawdown = dd.FloatString(2)
+		v.Since = c.first.UTC().Format(time.DateOnly)
+		if dd.Cmp(big.NewRat(-15, 1)) <= 0 {
+			v.Breaker = "DD hit"
+		}
+	}
+	if nav.Cmp(big.NewRat(425, 1)) <= 0 {
+		v.Breaker = "floor hit"
+	}
+	// Only aligned observations reach this point. Recovery cannot clear
+	// the first observed breach, even if a later gap restarts the DD window.
+	if v.Breaker != "unknown" && c.observedBreach == "" {
+		c.observedBreach = v.Breaker + " on " + v.CryptoAt
+	} else if v.Breaker == "unknown" && c.observedBreach != "" {
+		v.Breaker = c.observedBreach
+	}
+	return v
 }
