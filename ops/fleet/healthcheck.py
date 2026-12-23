@@ -95,7 +95,7 @@ def probe(args):
 UNITS = {
     "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
-    "gelt-shadow-cobalt.service": "37580ac81f468a07505520384e1caedf9196862d340d6d66b77b95a9b60fc0dd",
+    "gelt-shadow-cobalt.service": "10275d4bb0bc7ac7804d54cddc960b085ab8f479f5006d47ab3d653285a17d7f",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
     "gelt-shadow-etf.service": "3bbb5aae077fed4e007d2567df5873ced4dc6f34cc5e52b702c11b67cf35d1c4",
@@ -126,12 +126,29 @@ def bounded(path, limit, excluded=None):
     return raw
 
 
+def cobalt_report_path():
+    # The unit pin fixes the literal %h path. Check only metadata for
+    # existing components, stopping at the first missing component or link.
+    report = Path.home() / ".local/state/gelt-shadow/etf-forward/etf.forward.json"
+    if not report.is_absolute() or ".." in report.parts:
+        return False
+    try:
+        for parent in reversed(report.parents):
+            if not stat.S_ISDIR(parent.stat(follow_symlinks=False).st_mode):
+                return False
+        info = report.stat(follow_symlinks=False)
+        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+    except FileNotFoundError:
+        return True  # The ETF clock may not have published yet.
+
+
 def templates(directory):
     try:
         return ({p.name for p in plain(directory).iterdir()} == UNITS.keys()
                 and all(hashlib.sha256(bounded(directory / name, 4096)).hexdigest() == pin
-                        for name, pin in UNITS.items()))
-    except (OSError, ValueError):
+                        for name, pin in UNITS.items())
+                and cobalt_report_path())
+    except (OSError, ValueError, RuntimeError):
         return False
 
 
