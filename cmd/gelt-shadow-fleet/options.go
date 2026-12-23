@@ -416,13 +416,13 @@ func optionPage(client *http.Client, req *http.Request) ([]byte, error) {
 		delay := max(f.after, (100*time.Millisecond<<(attempt-1))+time.Duration(jitter[0])*time.Millisecond/5)
 		end, bounded := ctx.Deadline()
 		exhausted := f.retry && (attempt == 3 || f.after >= time.Minute || ctx.Err() != nil || bounded && time.Until(end) <= delay)
-		slog.Warn("options request failed", "class", f.class, "status", f.status, "excerpt", f.excerpt, "attempt", attempt, "retry_exhausted", exhausted)
+		slog.Warn("market data request failed", "class", f.class, "status", f.status, "excerpt", f.excerpt, "attempt", attempt, "retry_exhausted", exhausted)
 		if !f.retry || exhausted {
 			break
 		}
 		select {
 		case <-ctx.Done():
-			slog.Warn("options retry stopped", "class", "canceled", "status", f.status, "attempt", attempt, "retry_exhausted", true)
+			slog.Warn("market data retry stopped", "class", "canceled", "status", f.status, "attempt", attempt, "retry_exhausted", true)
 			return nil, errSnapshot
 		case <-time.After(delay):
 		}

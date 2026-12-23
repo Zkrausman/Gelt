@@ -39,6 +39,10 @@ func operator(args []string, out io.Writer) error {
 }
 
 func operatorWithTransport(args []string, out io.Writer, transport http.RoundTripper) error {
+	return operatorAt(args, out, transport, time.Now().UTC())
+}
+
+func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now time.Time) error {
 	fs := flag.NewFlagSet("offline operator", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	compact := fs.Bool("json", false, "compact JSON")
@@ -57,7 +61,10 @@ func operatorWithTransport(args []string, out io.Writer, transport http.RoundTri
 	}
 	op := values["op"]
 	delete(values, "op")
-	if op == "collect-options" {
+	if op == "collect-options" || op == "collect-etf-bars" {
+		if values["out"] == "" {
+			return errOperator
+		}
 		for k := range values {
 			if k != "out" && k != "env-file" {
 				return errOperator
@@ -65,7 +72,10 @@ func operatorWithTransport(args []string, out io.Writer, transport http.RoundTri
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return collectOptions(ctx, values["out"], values["env-file"], out, transport, time.Now().UTC())
+		if op == "collect-etf-bars" {
+			return collectETF(ctx, values["out"], values["env-file"], out, transport, now)
+		}
+		return collectOptions(ctx, values["out"], values["env-file"], out, transport, now)
 	}
 	if values["env-file"] != "" {
 		return errOperator
