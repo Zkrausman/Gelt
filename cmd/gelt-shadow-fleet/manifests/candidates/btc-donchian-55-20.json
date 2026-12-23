@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "strategy_id": "btc-donchian-55-20",
+  "fee_bps": 25,
+  "slippage_bps": 5,
+  "starting_cash": "10000",
+  "rules": [
+    {
+      "schema": "crypto-rules/v4",
+      "venue": "alpaca",
+      "symbol": "BTC/USD",
+      "timeframe": "1Day",
+      "position": "LONG",
+      "cash": "zero",
+      "stop_bp": 0,
+      "signals": [
+        {
+          "kind": "channel",
+          "n": 55,
+          "m": 20
+        }
+      ]
+    }
+  ]
+}
