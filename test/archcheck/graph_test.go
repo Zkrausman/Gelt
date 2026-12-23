@@ -170,7 +170,7 @@ func parseTree(t *testing.T, src sources, mode parser.Mode) *tree {
 var packageLayers = map[string]int{
 	"gelt/internal/alerts": 0, "gelt/internal/quotes": 0, "gelt/internal/journallock": 0,
 	"gelt/internal/market": 1, "gelt/internal/btc": 1, "gelt/internal/catalog": 1, "gelt/internal/guard": 1,
-	"gelt/internal/simulation": 2, "gelt/internal/audit": 2,
+	"gelt/internal/simulation": 2, "gelt/internal/audit": 2, "gelt/internal/barbell500": 2,
 
 	"gelt/internal/money": 0, "gelt/internal/metrics": 0, "gelt/pkg/config": 0,
 	"gelt/pkg/telemetry": 0, "gelt/pkg/reportdir": 0,
