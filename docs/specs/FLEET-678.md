@@ -49,3 +49,30 @@ missing evidence. No proxy for the lead.
   (both for ETFs). Exact rational Pearson moments, truncate displays
   toward zero to six decimals and flag strictly below 0.45 DD correlation.
   Flat series are undefined. UTC alignment does not imply simultaneous fills.
+
+## Completion evidence
+
+Frozen rules at `51f74d8`. Seven offline tests passed with
+`python3 -m unittest research/campaigns/test_batch11_orthogonal_bench_trainval.py`.
+Only synthetic fixtures cover crypto, the comparison matrix and concordance.
+The socket-disabled `python3 -m research.campaigns.batch11_orthogonal_bench_trainval`
+ran under the shared lock, exit 0. Aggregate JSON SHA-256
+`1dbcf9840a2e1106062c2580333a0eec5761dd5c3af39adacc4dde20a70dd35b`.
+Macro manifest `165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf`
+passed the Batch 8 checks.
+
+| Defensive sessions | Cost × | Net % | Max DD % | Sides | $425 trips | Peak trips |
+|---|---:|---:|---:|---:|---:|---:|
+|60|1|68.641879|20.970477|46|0|6|
+|60|2|66.464761|21.182639|46|0|10|
+|60|3|64.290475|21.397845|46|0|7|
+|120|1|69.434388|20.878296|44|0|5|
+|120|2|67.346434|21.078296|44|0|7|
+|120|3|65.261222|21.280944|44|0|7|
+
+Zero stranded exits. No crypto files opened. Batch 7's pinned crypto
+manifests require end timestamp 1773964800, beyond 1757548800. The Batch 9
+loader reads and hashes those full payloads. Independently pinned in-window
+crypto data is needed for both crypto variants, venue concordance and all
+lead correlations. These fields remain null. No orthogonality claim.
+Python-only draft. Linux delivery gates remain outstanding.
