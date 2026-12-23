@@ -109,14 +109,14 @@ func DefaultCatalog() *Registry {
 
 	featureReg := data.NewFeatureRegistry()
 	sort.Slice(builtIns, func(i, j int) bool { return builtIns[i].Name() < builtIns[j].Name() })
-	if err := initAndRegisterDefaultStrategies(reg, featureReg, builtIns...); err != nil {
+	if err := InitAndRegisterDefaultStrategies(reg, featureReg, builtIns...); err != nil {
 		slog.Error("default strategy initialization failed; disabling strategy catalog", "error", err)
 		return NewRegistry()
 	}
 	return reg
 }
 
-func initAndRegisterDefaultStrategies(reg *Registry, featureReg *data.FeatureRegistry, strategies ...Strategy) error {
+func InitAndRegisterDefaultStrategies(reg *Registry, featureReg *data.FeatureRegistry, strategies ...Strategy) error {
 	for _, strategy := range strategies {
 		if err := strategy.Init(featureReg); err != nil {
 			return fmt.Errorf("initialize default strategy %q: %w", strategy.Name(), err)

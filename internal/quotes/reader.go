@@ -2,7 +2,10 @@
 package quotes
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 
 	"gelt/internal/money"
 )
@@ -46,7 +49,6 @@ type TechnicalIndicatorResult struct {
 }
 
 type Reader interface {
-	LoadConfig(string) (*MCPConfig, error)
 	FetchLiveQuote(*MCPConfig, string) (*LiveQuote, error)
 	FetchTechnicalIndicator(*MCPConfig, string, string, string, int) (*TechnicalIndicatorResult, error)
 }
@@ -62,11 +64,19 @@ func Bind(r Reader) {
 	reader = r
 }
 
-func LoadConfig(path string) (*MCPConfig, error) {
-	if reader == nil {
-		return nil, errMissing
+// LoadConfig reads the Robinhood MCP configuration from local user settings.
+func LoadConfig(configPath string) (*MCPConfig, error) {
+	data, err := os.ReadFile(configPath) // #nosec G304 -- explicit local settings path supplied by the caller, never a provider field.
+	if err != nil {
+		return nil, fmt.Errorf("failed to read mcp config: %w", err)
 	}
-	return reader.LoadConfig(path)
+
+	var cfg MCPConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse mcp config: %w", err)
+	}
+
+	return &cfg, nil
 }
 
 func FetchLiveQuote(c *MCPConfig, symbol string) (*LiveQuote, error) {

@@ -29,8 +29,6 @@ type marketReader struct{}
 
 func init() { quotes.Bind(marketReader{}) }
 
-func (marketReader) LoadConfig(path string) (*MCPConfig, error) { return LoadConfig(path) }
-
 func (marketReader) FetchLiveQuote(c *MCPConfig, symbol string) (*LiveQuote, error) {
 	return FetchLiveQuote(c, symbol)
 }
@@ -68,19 +66,7 @@ func SaveConfig(configPath string, cfg MCPConfig) error {
 }
 
 // LoadConfig reads the Robinhood MCP configuration from local user settings.
-func LoadConfig(configPath string) (*MCPConfig, error) {
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read mcp config: %w", err)
-	}
-
-	var cfg MCPConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse mcp config: %w", err)
-	}
-
-	return &cfg, nil
-}
+func LoadConfig(configPath string) (*MCPConfig, error) { return quotes.LoadConfig(configPath) }
 
 // MCPRequest represents a JSON-RPC 2.0 tool invocation request for Robinhood MCP server.
 type MCPRequest struct {

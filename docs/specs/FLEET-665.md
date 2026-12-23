@@ -63,7 +63,8 @@ in the eight-root graph lacks a required binding.
 The archcheck file rules extend exact, risk and wire checks to the moved
 sources. Tests cover public breaker replacement, BUY to HOLD, preservation
 of SELL, the original shared lock path, audit saturation and quiet hours.
-The registry initialization tests moved with the private helper.
+Registry initialization tests stay in pkg/strategies and call the shared
+internal catalog initializer.
 The complete path manifest is available with
 `git diff --name-status 5edeebd HEAD`.
 
@@ -85,6 +86,8 @@ before executing the unchanged binary and arguments. No threshold changed.
 The lint gate uses golangci-lint v2.15.0 against the base. Three local
 annotations explain the original deterministic simulation PRNG and
 bit-preserving seed conversions. The test opens its lock under os.Root.
+The local MCP loader retains the explicit caller-supplied settings path
+with a line-specific G304 rationale.
 The offline govulncheck database is the cached 2026-12-14 snapshot.
 Current advisory coverage depends on hosted CI.
 
@@ -96,5 +99,17 @@ fresh race run. This work uses synthetic evidence only and grants no
 Paper, live, deployment, spending or launch approval.
 
 On 5edeebd the graph, both focused packages including race, lint, vet,
-build and cached govulncheck passed. A repeat full run was interrupted
-(exit 143). Final source and hosted receipts are tracked with the draft.
+build and cached govulncheck passed. One full repeat was interrupted
+(exit 143). The retry passed on the reviewed tree.
+
+## Independent review and corrections
+
+A single blind Sol xhigh pass on d63fe22e01ef9b16ecde594b23d776423c6cc25d
+identified two issues. A test importing only shadow reproduced a missing
+synthetic MCP configuration. The local decoder now runs independently of
+reader registration and both public entry points share it. The same
+standalone test passes and is retained in internal/quotes/config_test.go.
+The diff guard rejected the registry test relocation as a deletion because
+its package declaration changed. The test now exercises the same helper
+at the original path. No approval marker or gate changed. Final receipts
+are tracked with the draft.

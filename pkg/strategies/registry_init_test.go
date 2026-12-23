@@ -1,4 +1,4 @@
-package catalog
+package strategies
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/catalog"
 	"gelt/pkg/data"
 )
 
@@ -35,7 +36,7 @@ func TestInitAndRegisterDefaultStrategiesInitErrorLeavesRegistryEmpty(t *testing
 	unreached := &defaultInitTestStrategy{name: "unreached"}
 	reg := NewRegistry()
 
-	err := initAndRegisterDefaultStrategies(reg, data.NewFeatureRegistry(), first, failing, unreached)
+	err := catalog.InitAndRegisterDefaultStrategies(reg, data.NewFeatureRegistry(), first, failing, unreached)
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("initAndRegisterDefaultStrategies() error = %v, want wrapped %v", err, wantErr)
 	}
@@ -55,7 +56,7 @@ func TestInitAndRegisterDefaultStrategiesRegistersAfterSuccessfulInitialization(
 	second := &defaultInitTestStrategy{name: "second"}
 	reg := NewRegistry()
 
-	if err := initAndRegisterDefaultStrategies(reg, data.NewFeatureRegistry(), first, second); err != nil {
+	if err := catalog.InitAndRegisterDefaultStrategies(reg, data.NewFeatureRegistry(), first, second); err != nil {
 		t.Fatalf("initAndRegisterDefaultStrategies() error = %v", err)
 	}
 	if !first.initialized || !second.initialized {
