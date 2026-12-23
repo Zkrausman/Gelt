@@ -140,8 +140,8 @@ func TestQualificationMinimumCoverage(t *testing.T) {
 
 func TestQualificationValidation(t *testing.T) {
 	for name, change := range map[string]func(e, c *Tape){
-		"source":        func(e, c *Tape) { e.Source, c.Source = "unknown", "unknown" },
-		"mixed":         func(e, c *Tape) { c.Source = "coinbase" },
+		"ETF source":    func(e, c *Tape) { e.Source = "unknown" },
+		"crypto source": func(e, c *Tape) { c.Source = "unknown" },
 		"lock":          func(e, c *Tape) { c.Tier3Locked = false },
 		"route":         func(e, c *Tape) { e.Route = "" },
 		"universe":      func(e, c *Tape) { delete(e.Bars, "SPY") },

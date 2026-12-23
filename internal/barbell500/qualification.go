@@ -77,8 +77,10 @@ func validDates(ts []int64, daily bool) bool {
 // Qualify uses the named temporal split only. The label is not an
 // attestation that the supplied observations have never been inspected.
 func Qualify(etf, crypto Tape) (Qualification, error) {
-	if etf.Source != crypto.Source || (crypto.Source != "coinbase" && crypto.Source != "alpaca" && crypto.Source != "synthetic") {
-		return Qualification{}, errInvalid
+	for _, source := range []string{etf.Source, crypto.Source} {
+		if source != "coinbase" && source != "alpaca" && source != "synthetic" {
+			return Qualification{}, errInvalid
+		}
 	}
 	dates, days := etf.Sessions, crypto.Sessions
 	if !validDates(dates, false) || !validDates(days, true) {

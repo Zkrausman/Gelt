@@ -30,9 +30,11 @@ route locks before opening tapes. Each tape and the output have a 1 MiB limit.
 
 Each tape supplies `tier3_locked`, `route`, `source`, ascending UTC midnight
 Unix seconds in `sessions` and an aligned `bars` map of positive decimal string
-pairs `[open,close]`. Both tapes must identify the same input set with
-`synthetic`, `coinbase` or `alpaca`. The label is supplied by the caller.
-Existing replay retains its own source convention.
+pairs `[open,close]`. Validate each caller-supplied source independently against
+`synthetic`, `coinbase` and `alpaca`. An ETF and crypto venue can differ.
+The receipt reports the crypto label and binds both tapes by digest.
+The labels alone establish no provenance. Existing replay retains its
+own source convention.
 
 * GLD, QQQ, SMH, SPY, TLT and XLE require 2020 history, an explicit first
   2021 session, at least 121 sessions before 2025-09-11 and an open in each

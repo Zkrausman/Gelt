@@ -200,4 +200,18 @@ func TestQualifyBarbellCLI(t *testing.T) {
 	if !bytes.Equal(before.Windows[0], changed.Windows[0]) || bytes.Equal(before.Windows[1], changed.Windows[1]) {
 		t.Fatal("isolation")
 	}
+
+	// Exercise distinct venue labels on the same invented prices. The
+	// receipt names the crypto venue and binds both original tape bytes.
+	e.Source, c.Source = "alpaca", "coinbase"
+	etf, crypto = encode(e), encode(c)
+	write("etf", etf)
+	write("crypto", crypto)
+	args[9] = filepath.Join(dir, "distinct.json")
+	var distinct qualificationReceipt
+	must(json.Unmarshal(call(args, true), &distinct))
+	if distinct.Source != "coinbase" || distinct.ETFSHA != fmt.Sprintf("%x", sha256.Sum256(etf)) ||
+		distinct.CryptoSHA != fmt.Sprintf("%x", sha256.Sum256(crypto)) || !bytes.Equal(encode(distinct.Windows), encode(changed.Windows)) {
+		t.Fatal("independent source labels changed results or lost byte provenance")
+	}
 }
