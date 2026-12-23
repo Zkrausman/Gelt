@@ -92,7 +92,7 @@ def probe(args):
 # Pin complete unit bytes, including ordering, command prefixes and resets.
 # Checking individual directives alone misses appended ExecStartPre commands.
 UNITS = {
-    "gelt-options-snapshot.service": "f4fafce32d0f8a243147f7fee875f641d85b2568fbc00afeb574e2767e40858d",
+    "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
     "gelt-shadow-cobalt.service": "37580ac81f468a07505520384e1caedf9196862d340d6d66b77b95a9b60fc0dd",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",

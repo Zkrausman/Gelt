@@ -142,7 +142,17 @@ for path in root.glob("*.service"):
         assert service["ExecStart"] == (
             ':/usr/bin/env -i ./gelt-shadow-fleet -op collect-options '
             '-out "%h/.local/state/gelt-shadow/options-snapshots" '
-            '-env-file "%h/.gelt-brk150-paper/paper.env"')
+            '-env-file "%h/.config/gelt-shadow/marketdata.env"')
+        # Substitute only the disposable home, preserving each argv boundary.
+        home = root.parent / "options home"
+        args = [arg.replace("%h", str(home)) for arg in shlex.split(service["ExecStart"])]
+        assert args[-3] == str(home / ".local/state/gelt-shadow/options-snapshots")
+        fixture = home / ".config/gelt-shadow/marketdata.env"
+        assert args[-1] == str(fixture)
+        fixture.parent.mkdir(mode=0o700, parents=True)
+        fixture.touch(mode=0o600)
+        assert fixture.parent.stat().st_mode & 0o777 == 0o700
+        assert fixture.stat().st_mode & 0o777 == 0o600
         continue
     if path.stem != "gelt-shadow-cobalt":
         leaf = "tape" if path.stem == "gelt-shadow-collect" else "state"

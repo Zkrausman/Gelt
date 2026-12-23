@@ -32,7 +32,11 @@ follows from a simulated fill.
 `ops/fleet/systemd/gelt-options-snapshot.service` uses an empty environment,
 direct argv and a fixed %h output path equivalent to the working directory
 plus /options-snapshots. Only the existing collect-options GET operation
-is selected. The owner retains all activation authority.
+is selected. The owner retains all activation authority and separately
+provisions a read-only market-data configuration at
+`%h/.config/gelt-shadow/marketdata.env` (0600 in a 0700 directory).
+The collector refuses the Paper directory. Its guard remains unchanged.
+The offline unit test substitutes a disposable home and an empty file.
 `ops/fleet/systemd/gelt-options-snapshot.timer` uses separate Monday–Friday
 UTC entries. The combined expression 15:00,19:45 parses with seconds.
 15:00 and 19:45 UTC mean 10:00 and 14:45 EST or 11:00 and 15:45 EDT.
