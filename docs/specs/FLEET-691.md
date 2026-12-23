@@ -35,7 +35,10 @@ warmup. No Holdout access, external requests, orders, spending or activation.
   and 5/5 bp ETF entry/exit scaled by 1×, 2× and 3×. Keep $225 per sleeve
   including fees, $150/$100 minimum notionals and $50/$25 deadbands.
   Hold unchanged names without resizing. Sell before rotating, reject
-  exits below $10 and liquidate on the last open. Mean trip bp use each
+  invalid prices and liquidate on the last open. For the two new synthetic
+  rules, record positive exits below $10 as hypothetical liquidations and
+  fail the screen for any such exit. Frozen controls retain their original
+  dust guards. No pinned path had dust. Mean trip bp use each
   actual fee-inclusive entry and net exit. A refusal count of null means
   Batch 15 does not expose it.
 - Audit crypto with the inactive $225 and $50 reserve in cash. Separately
@@ -66,8 +69,8 @@ python3 -m unittest research.campaigns.test_batch17_decorrelation_volcap_trainva
 python3 -m research.campaigns.batch17_decorrelation_volcap_trainval
 ```
 
-Six synthetic tests passed. The socket-disabled module reproduced the
+Seven synthetic tests passed, including a 99% terminal price drop. The socket-disabled module reproduced the
 JSON byte for byte (SHA-256
-`a5b252958de0cbfaca4843f4dbe6c83f3b91d585e35fa1bc930988bc79bdd162`).
+`64de1d7730dcfcbe3a469747483b36629915a6e4eec7f821581e61cf77b854b6`).
 Calling the module's `markdown` on that decoded JSON reproduced the
 Markdown byte for byte. The CLI accepts no overrides.

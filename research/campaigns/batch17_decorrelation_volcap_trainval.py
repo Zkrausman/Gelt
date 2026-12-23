@@ -106,13 +106,16 @@ def replay(panel, dates, signals, stress, lag):
     cash, fees, units = F(225), F(0), F(0)
     held = None
     marks, trips = [], []
-    refused = 0
+    refused = dust = 0
     for i, ts in enumerate(dates):
         wanted = signals.get(ts-lag*b.DAY, held) if ts != dates[-1] else None
         gross = units*F(panel[held][i]["o"]) if held else F(0)
         before, cost = cash+gross, F(0)
         if held and held != wanted:
-            require(gross >= 10 and entered < ts, "invalid exit")
+            require(gross > 0 and entered < ts, "invalid exit")
+            # Mark a hypothetical full liquidation for diagnostics only.
+            # A sub-$10 exit invalidates the screen even if P&L recovers.
+            dust += gross < 10
             cost = gross*sell
             cash += gross-cost
             trips.append((gross-cost)/spent-1)
@@ -133,14 +136,14 @@ def replay(panel, dates, signals, stress, lag):
         fees += cost
     require(not held, "unfinished")
     mean = 10000*sum(trips, F(0))/len(trips) if trips else None
-    return marks, len(trips), fees, mean, refused
+    return marks, len(trips), fees, mean, refused, dust
 
 
 def book(panel, signals, kind, stress, lag):
     if kind == crypto.CAP:
         marks, _, info = crypto.replay(panel, b.DATES, kind, 225, stress, lag)
         mean = F(info["mean_net_bps"]) if info["trips"] else None
-        return marks, info["trips"], F(info["fees_usd"]), mean, None
+        return marks, info["trips"], F(info["fees_usd"]), mean, None, info["dust"]
     result = replay(panel, b.DATES, signals[kind], stress, lag)
     if kind == BASE:
         marks, _, sides, fees = crypto.delayed.replay(panel, stress, True, lag=lag)
@@ -150,6 +153,11 @@ def book(panel, signals, kind, stress, lag):
 
 def clear(audit):
     return not (audit["hard"]["count"] or audit["peak"]["count"])
+
+
+def passes(row):
+    return (not row["dust_exits"] and clear(row["account"])
+            and row["expectancy_ok"] is not False)
 
 
 def campaign(macro, panels):
@@ -169,12 +177,13 @@ def campaign(macro, panels):
             for venue in b.VENUES:
                 case = dict(venue=venue, stress=stress, lag=lag)
                 for kind in (DECOR, MOM, BASE, crypto.CAP):
-                    marks, trips, cost, mean, refused = book(
+                    marks, trips, cost, mean, refused, dust = book(
                         panels[venue], schedules[venue], kind, stress, lag)
                     audit = b.audit([275+x for x in marks])
                     solo.append(dict(**case, strategy=kind, trips=trips, fees_usd=str(cost),
                                      final_usd=str(marks[-1]), net=str(marks[-1]/225-1),
                                      max_dd=str(max(b.losses(marks))), refusals=refused,
+                                     dust_exits=dust,
                                      mean_net_bps=str(mean) if trips else None, account=audit,
                                      expectancy_ok=(mean is not None and mean >= 150)
                                      if stress == 2 else None))
@@ -186,7 +195,7 @@ def campaign(macro, panels):
                                           crypto_trips=trips, crypto_fees_usd=str(cost),
                                           etf_trips=count//2, etf_fees_usd=fee,
                                           final_usd=str(path[-1]), account=b.audit(path)))
-    screens = {k: all(clear(r["account"]) and r["expectancy_ok"] is not False
+    screens = {k: all(passes(r)
                       for r in solo if r["strategy"] == k) for k in (DECOR, MOM, BASE, crypto.CAP)}
     return dict(status="NOT_QUALIFIED", scope="Train+Val", tier3_locked=True,
                 route="ROUTE_SHADOW_ONLY", paid_usd=0, holdout_accessed=False,

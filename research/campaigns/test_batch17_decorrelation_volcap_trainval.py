@@ -66,23 +66,34 @@ class Bench(unittest.TestCase):
                  "ETH": [{"o": 2}]*7}
         signals = {dates[1]: "BTC", dates[3]: "ETH"}
         for lag in (0, 1):
-            marks, n, fees, mean, refused = c.replay(panel, dates, signals, 2, lag)
+            marks, n, fees, mean, refused, dust = c.replay(panel, dates, signals, 2, lag)
             buy, sell = F(3, 1000), F(5, 1000)
             size = 225/(1+buy)
             sale = size*F(3+lag, 1+lag)
             self.assertEqual(marks[:1+lag], [225]*(1+lag))
             self.assertEqual(marks[1+lag], size)
-            self.assertEqual((n, refused), (2, 0))
+            self.assertEqual((n, refused, dust), (2, 0, 0))
             self.assertEqual(fees, 2*size*buy+(sale+size)*sell)
             self.assertEqual(marks[-1]+fees, 225+sale-size)
             self.assertEqual(mean, 5000*((sale+size)*(1-sell)/225-2))
             self.assertTrue(all(isinstance(x, F) for x in marks))
 
+    def test_dust_exit_finishes_diagnostic_but_fails_screen(self):
+        dates = b.DATES[:3]
+        panel = {"BTC": [{"o": x} for x in (100, 100, 1)]}
+        marks, trips, fees, _, _, dust = c.replay(panel, dates, {dates[0]: "BTC"}, 1, 0)
+        self.assertEqual((trips, dust), (1, 1))
+        gross = marks[0]/100
+        self.assertEqual(marks[-1], gross*(1-F(25, 10000)))
+        self.assertEqual(marks[-1]+fees, 225-marks[0]+gross)
+        clean = b.audit([F(500), F(500)], dates[:2])
+        self.assertFalse(c.passes(dict(dust_exits=dust, account=clean, expectancy_ok=True)))
+
     def test_floor_and_breakers(self):
         dates = b.DATES[:5]
         panel = {"BTC": [{"o": x} for x in (2, 2, 1, 1, 1)]}
         signals = {dates[1]: "BTC", dates[2]: None, dates[3]: "BTC"}
-        marks, n, _, _, refused = c.replay(panel, dates, signals, 1, 0)
+        marks, n, _, _, refused, _ = c.replay(panel, dates, signals, 1, 0)
         self.assertEqual((n, refused), (1, 1))
         self.assertEqual(marks[-1], marks[2])
         self.assertFalse(c.clear(b.audit([F(500), F(425)], dates[:2])))
