@@ -35,3 +35,26 @@ func TestPipeline(t *testing.T) {
 		}
 	}
 }
+
+func TestCalibrateCLI(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const fill = `{"symbol":"BTC/USD","side":"sell","decision_price":100,"fill_price":"99.9","fee_bps":25,"modeled_one_way_bps":25,"filled_at":"2026-01-01T01:00:00+01:00"}`
+	const expected = `{"schema":"gelt.execsim.calibration.v1","window_fills":20,"recommended_cost_floors_bps":{"BTC/USD":35},"lifecycle_drift_observations":{"BTC/USD":{"fills":1,"filled_at":"2026-01-01T00:00:00Z","realized_slippage_bps":35,"modeled_slippage_bps":25,"slippage_drift_bps":10}},"breached_symbols":[]}`
+	for _, tc := range []struct {
+		args  []string
+		input string
+		ok    bool
+	}{
+		{[]string{"calibrate"}, fill, true}, {[]string{"calibrate"}, fill + "\n", true}, {[]string{"calibrate"}, "", false},
+		{[]string{"calibrate"}, fill + "\nprivate-marker", false}, {[]string{"calibrate", "extra"}, fill, false},
+	} {
+		var out, diag bytes.Buffer
+		err := run(tc.args, strings.NewReader(tc.input), &out, &diag)
+		if (err == nil) != tc.ok || diag.Len() != 0 || tc.ok && out.String() != expected+"\n" || !tc.ok && out.Len() != 0 || err != nil && strings.Contains(err.Error(), "private-marker") {
+			t.Fatal(err, out.String(), diag.String())
+		}
+	}
+	if files, err := os.ReadDir("."); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
+}
