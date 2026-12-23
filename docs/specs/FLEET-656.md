@@ -19,7 +19,7 @@ orders. Only synthetic evidence changes the modeled balances.
 ## Selection and funding
 
 Rank paper-stage sleeves by descending net expectancy at twice modeled
-cost, then ascending strategy ID. A missing score ranks as zero and an
+cost, including canonical fractional scores, then ascending strategy ID. A missing score ranks as zero and an
 insufficient or frozen receipt cannot grant a fresh entry. One target gets
 90% and two get 45% each. Snapshot weights describe desired blocks.
 Only the modeled book records funds, pending identities and actual units.
@@ -87,7 +87,11 @@ LTC or AVAX with /USD. ETF fixtures use SPY, QQQ, VTI, IWM or TLT with
 /ETF. Marks must match the fleet leg and remain consistent across siblings.
 The fills map keys terminal synthetic PaperFill evidence by client ID.
 An empty map supplies no settlement. Keep the emitted close_sha256 with
-each committed frame. Replay verifies the digest chain and derives the
+each committed frame. For multiple observations at one timestamp, set
+through_seq to the last lifecycle receipt sequence of each frame to
+disambiguate the boundary. Same-bar safety receipts can change one
+sleeve alone. Unchanged siblings retain their last verified stage and
+score without receiving new entry permission. Replay verifies the digest chain and derives the
 book, reserves, halt and rolling window from scratch. Missing frames,
 mismatched digests, unbound fills and legacy inventory are refused. The
 tape and saved digests are trusted local fixtures, without external

@@ -21,10 +21,11 @@ type capitalTape struct {
 }
 
 type capitalFrame struct {
-	At     time.Time            `json:"at"`
-	Marks  map[string]PaperMark `json:"marks"`
-	Fills  map[string]PaperFill `json:"fills"`
-	Digest string               `json:"close_sha256,omitempty"`
+	At      time.Time            `json:"at"`
+	Marks   map[string]PaperMark `json:"marks"`
+	Fills   map[string]PaperFill `json:"fills"`
+	Digest  string               `json:"close_sha256,omitempty"`
+	Through int                  `json:"through_seq,omitempty"`
 }
 
 func capitalPlan(sim lifecycle.Simulation, raw []byte) (Plan, error) {
@@ -45,30 +46,64 @@ func capitalPlan(sim lifecycle.Simulation, raw []byte) (Plan, error) {
 		}
 	}
 	slices.SortFunc(rows[len(sim.Committed):], func(a, b lifecycle.Receipt) int { return a.Seq - b.Seq })
-	if len(rows) != n*len(tape.Closes) || len(sim.Committed)%n != 0 {
+	if len(rows) < n || len(tape.Closes) > len(rows) {
 		return Plan{}, errPaper
 	}
 	var book PaperBook
 	var close PaperClose
 	var digest string
-	for index, frame := range tape.Closes {
+	offset := 0
+	latest := map[string]lifecycle.Receipt{}
+	for _, frame := range tape.Closes {
 		if frame.Fills == nil || frame.At.IsZero() {
 			return Plan{}, errPaper
 		}
 		s.Generated = frame.At
-		s.Recent = rows[index*n : (index+1)*n]
-		s.Stages = map[string]string{}
-		latest := map[string]lifecycle.Receipt{}
-		for _, r := range s.Recent {
-			if _, ok := sim.Latest[r.ID]; !ok || frame.Marks[r.ID].Symbol != sim.Symbols[r.ID] {
+		// A same-bar safety change appends only the changed receipts.
+		// Partition by observation time and optional journal boundary.
+		// Never merge the committed prefix with a new observation.
+		start := offset
+		fresh := map[string]bool{}
+		s.Recent = nil
+		for offset < len(rows) {
+			r := rows[offset]
+			if !r.At.Equal(frame.At) || fresh[r.ID] || frame.Through != 0 && offset >= frame.Through ||
+				offset > start && offset == len(sim.Committed) {
+				break
+			}
+			if _, ok := sim.Latest[r.ID]; !ok || r.Seq != offset+1 {
 				return Plan{}, errPaper
 			}
-			s.Stages[r.ID] = r.To
+			fresh[r.ID] = true
 			latest[r.ID] = r
+			s.Recent = append(s.Recent, r)
+			offset++
+		}
+		if offset == start || frame.Through != 0 && frame.Through != offset || len(latest) != n {
+			return Plan{}, errPaper
+		}
+		s.Stages = map[string]string{}
+		for _, id := range slices.Sorted(maps.Keys(latest)) {
+			r := latest[id]
+			if frame.Marks[id].Symbol != sim.Symbols[id] {
+				return Plan{}, errPaper
+			}
+			s.Stages[id] = r.To
+			if !fresh[id] {
+				// Only carry the verified stage and score. No grant or
+				// promotion can be replayed by a sibling's safety receipt.
+				r.From, r.At, r.Reason = r.To, frame.At, "NO_NEW_RECEIPT"
+				s.Recent = append(s.Recent, r)
+			}
+		}
+		// The private book consumes dense close slots. Journal sequence
+		// numbers were verified separately before constructing this view.
+		for j := range s.Recent {
+			s.Recent[j].Seq = book.seq + j + 1
 		}
 		var err error
 		s.Allocations, s.Cash, err = lifecycle.Concentrated(*s.Capital, latest)
-		if err != nil || len(latest) != n {
+		if err != nil {
 			return Plan{}, errPaper
 		}
 		close, err = book.Advance(s, frame.Marks, func(i PaperIntent) PaperFill { return frame.Fills[i.ClientID] })
@@ -83,11 +118,11 @@ func capitalPlan(sim lifecycle.Simulation, raw []byte) (Plan, error) {
 			return Plan{}, err
 		}
 		digest = fmt.Sprintf("%x", sha256.Sum256(audit))
-		if (index*n < len(sim.Committed) || frame.Digest != "") && frame.Digest != digest {
+		if (start < len(sim.Committed) || frame.Digest != "") && frame.Digest != digest {
 			return Plan{}, errPaper
 		}
 	}
-	if !s.Generated.Equal(sim.Snapshot.Generated) || !maps.Equal(s.Allocations, sim.Snapshot.Allocations) ||
+	if offset != len(rows) || !s.Generated.Equal(sim.Snapshot.Generated) || !maps.Equal(s.Allocations, sim.Snapshot.Allocations) ||
 		s.Cash != sim.Snapshot.Cash {
 		return Plan{}, errPaper
 	}

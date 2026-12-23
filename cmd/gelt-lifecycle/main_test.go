@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"gelt/internal/money"
 	"gelt/internal/router"
 	"gelt/internal/shadowfleet"
 )
@@ -352,5 +353,82 @@ func TestRoutePlan(t *testing.T) {
 				runPlan(preview, "DEMOTE")
 			}
 		}
+	}
+}
+
+func TestSmall500SparseSafety(t *testing.T) {
+	const at = "2026-01-07T14:00:00Z"
+	const later = "2026-01-07T15:00:00Z"
+	dir := t.TempDir()
+	write := func(name string, v any) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	var states, observations []map[string]any
+	marks := map[string]router.PaperMark{}
+	for _, id := range []string{"a", "b"} {
+		digest := strings.Repeat(id, 64)
+		states = append(states, map[string]any{"strategy_id": id, "mode": "replay", "Config": digest, "bar_ts": at, "trade_from": "2026-01-01T00:00:00Z", "Initial": "100", "Peak": "100", "Equity": "100", "Drawdown": "0", "Bars": 7, "Legs": []map[string]string{{"Symbol": "BTC/USD", "Fees": "0"}}, "Freshness": "current"})
+		observations = append(observations, map[string]any{"strategy_id": id, "mode": "replay", "bar_ts": at, "rule_digest": digest, "shadow_forward_days": 7, "shadow_trades": 15, "oos_days": 90, "closed_trades": 12, "net_expectancy_bps_2x": "120", "max_pairwise_corr": "0.19", "realized_slippage_bps": "5", "modeled_slippage_bps": "5"})
+		marks[id] = router.PaperMark{Symbol: "BTC/USD", Price: money.Int(225)}
+	}
+	fleet := write("fleet", map[string]any{"Schema": "gelt.synthetic.replay.v1", "Source": map[string]string{"Mode": "replay", "SHA256": strings.Repeat("f", 64)}, "Fleet": states})
+	fills := map[string]router.PaperFill{}
+	frames := []map[string]any{{"at": at, "marks": marks, "fills": fills}}
+	state := t.TempDir()
+	invoke := func(t *testing.T, clock string, commit, restart bool) router.Plan {
+		t.Helper()
+		args := []string{"-policy", "capital.small500.json", "-fleet", fleet, "-evidence", write("evidence", observations), "-as-of", clock}
+		if commit || restart {
+			args = append(args, "-state", state)
+		}
+		if !commit {
+			args = append(args, "-route-plan", "-positions", write("tape", map[string]any{"calendar": router.Calendar, "closes": frames}))
+		}
+		var buf bytes.Buffer
+		_, err := execute(args, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p router.Plan
+		if !commit && (json.Unmarshal(buf.Bytes(), &p) != nil || p.MockPaper == nil) {
+			t.Fatal(buf.String())
+		}
+		return p
+	}
+	t.Run("fraction", func(t *testing.T) {
+		observations[0]["net_expectancy_bps_2x"] = "1000/3"
+		defer func() { observations[0]["net_expectancy_bps_2x"] = "120" }()
+		invoke(t, at, false, false)
+	})
+	plan := invoke(t, at, false, false)
+	balance := money.MustParse(router.OwnerBTCFloor)
+	for _, id := range []string{"a", "b"} {
+		intent := *plan.MockPaper.Sleeves[id].Pending
+		balance = balance.Add(intent.Qty)
+		after, price := balance, money.Int(225)
+		fills[intent.ClientID] = router.PaperFill{PaperIntent: intent, Status: "filled", Account: "synthetic-paper", FeeAsset: "BTC", Fee: &money.Decimal{}, Price: &price, Filled: &intent.Qty, Available: &after}
+	}
+	frames[0]["close_sha256"] = invoke(t, at, false, false).CloseDigest
+	invoke(t, at, true, false)
+	observations[0]["target_stage"] = "demoted"
+	frames = append(frames, map[string]any{"at": later, "marks": marks, "fills": map[string]router.PaperFill{}})
+	exit := invoke(t, later, false, true)
+	a, b := exit.MockPaper.Sleeves["a"], exit.MockPaper.Sleeves["b"]
+	if !a.Flatten || a.Pending == nil || a.Pending.Side != "sell" || b.Units != money.Int(1) || b.Pending != nil {
+		t.Fatal(exit)
+	}
+	frames[1]["close_sha256"] = exit.CloseDigest
+	invoke(t, later, true, false)
+	if got := invoke(t, later, false, true); got.CloseDigest != exit.CloseDigest {
+		t.Fatal("sparse restart changed")
 	}
 }

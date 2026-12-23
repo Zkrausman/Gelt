@@ -204,7 +204,7 @@ func (b *PaperBook) Advance(s lifecycle.Snapshot, marks map[string]PaperMark, lo
 	if b.seq > 0 && (s.Capital != nil) != (b.risk != nil) {
 		return PaperClose{}, errPaper
 	}
-	if s.Capital != nil && (*s.Capital != lifecycle.Small500() || !s.Generated.After(b.at)) {
+	if s.Capital != nil && (*s.Capital != lifecycle.Small500() || s.Generated.IsZero() || s.Generated.Before(b.at)) {
 		return PaperClose{}, errPaper
 	}
 	if s.Capital != nil {

@@ -166,7 +166,7 @@ func (b *PaperBook) smallClose(s lifecycle.Snapshot, ids []string, targets map[s
 	out.Risk = r
 	latest := map[string]lifecycle.Receipt{}
 	prices := map[string]money.Decimal{}
-	blockEntries := false
+	blockEntries := s.Generated.Equal(b.at)
 	for id, p := range targets {
 		if prev, ok := prices[p.Symbol]; ok && prev != p.mark.Price {
 			return errPaper

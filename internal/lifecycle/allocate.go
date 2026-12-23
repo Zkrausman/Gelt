@@ -5,6 +5,7 @@ import (
 	"errors"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 
 	"gelt/internal/money"
@@ -87,9 +88,7 @@ func Concentrated(profile CapitalProfile, latest map[string]Receipt) (map[string
 		}
 		score := decimal{}
 		if raw := r.Metrics["net_expectancy_bps_2x"]; raw != "" {
-			var err error
-			score, err = money.Parse(raw)
-			if err != nil {
+			if err := json.Unmarshal([]byte(strconv.Quote(raw)), &score); err != nil {
 				return nil, one, err
 			}
 		}
