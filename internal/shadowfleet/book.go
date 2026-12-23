@@ -3,8 +3,37 @@ package shadowfleet
 import (
 	"errors"
 	"math/big"
+	"slices"
 	"time"
+
+	"gelt/pkg/rules"
 )
+
+type allocationSignal func([]rules.HourV5, time.Time) ([]rules.AllocationV51, error)
+
+// The forward book indexes its pending targets by leg at the next open.
+// V52 sorts output rows, but the numerator of a pair must remain first.
+func allocationV52(rule rules.V52) allocationSignal {
+	state, symbols := rule.NewState(), rule.Symbols()
+	return func(frame []rules.HourV5, at time.Time) ([]rules.AllocationV51, error) {
+		rows, err := state.Observe(frame, at)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) != len(symbols) {
+			return nil, errInvariant
+		}
+		targets := make([]rules.AllocationV51, len(symbols))
+		for _, row := range rows {
+			i := slices.Index(symbols, row.Symbol)
+			if i < 0 || targets[i].Symbol != "" {
+				return nil, errInvariant
+			}
+			targets[i] = rules.AllocationV51{Symbol: row.Symbol, Weight: row.Weight, Stopped: row.Stopped}
+		}
+		return targets, nil
+	}
+}
 
 type position struct {
 	Symbol, Regime                                                        string

@@ -28,6 +28,17 @@ func candle(b Bar) rules.DayV4 {
 	return rules.DayV4{Symbol: b.Symbol, Open: number(b.O), High: number(b.H), Low: number(b.L), Close: number(b.C)}
 }
 
+// closedFrame converts validated hourly or daily bars without rounding.
+// The entire frame becomes observable at the same simulated UTC close.
+func closedFrame(bars []Bar, at time.Time) []rules.HourV5 {
+	frame := make([]rules.HourV5, len(bars))
+	for i, bar := range bars {
+		frame[i] = rules.HourV5{Symbol: bar.Symbol, TS: bar.T, Known: at,
+			Open: number(bar.O), High: number(bar.H), Low: number(bar.L), Close: number(bar.C)}
+	}
+	return frame
+}
+
 // DecodeBars preserves the original Bar journal format. Optional timeframe
 // labels must agree across the tape. Absence defers cadence to the rules.
 func DecodeBars(raw []byte) ([]Bar, time.Duration, error) {

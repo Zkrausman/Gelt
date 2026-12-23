@@ -27,7 +27,7 @@ type ManifestBook struct {
 	id, digest, file string
 	raw              []byte
 	legacy           *book
-	allocation       *rules.StateV51
+	allocation       allocationSignal
 	symbols          []string
 	interval         time.Duration
 	mu               sync.Mutex
@@ -41,7 +41,8 @@ func (b *ManifestBook) Symbols() []string       { return slices.Clone(b.symbols)
 func (b *ManifestBook) Interval() time.Duration { return b.interval }
 
 // SimulatedClose carries either the established v4/v5 journal event or
-// v5.1 target weights. Targets confer no execution or enrollment authority.
+// next-open target weights in Symbols order. Targets confer no execution
+// or enrollment authority.
 type SimulatedClose struct {
 	Event   json.RawMessage
 	Targets []rules.AllocationV51
@@ -63,11 +64,7 @@ func (b *ManifestBook) Observe(bars []Bar, at time.Time) (SimulatedClose, error)
 	}
 	var result SimulatedClose
 	if b.allocation != nil {
-		frame := make([]rules.HourV5, len(bars))
-		for i, bar := range bars {
-			frame[i] = rules.HourV5{Symbol: bar.Symbol, TS: bar.T, Known: at, Open: number(bar.O), High: number(bar.H), Low: number(bar.L), Close: number(bar.C)}
-		}
-		rows, err := b.allocation.Observe(frame, at)
+		rows, err := b.allocation(closedFrame(bars, at), at)
 		if err != nil {
 			return SimulatedClose{}, err
 		}
@@ -93,28 +90,11 @@ func (b *ManifestBook) Observe(bars []Bar, at time.Time) (SimulatedClose, error)
 }
 
 func compileManifest(name string, raw []byte) (*ManifestBook, error) {
-	// Parse the outer key set explicitly, retaining the original rule bytes.
-	// encoding/json alone accepts case aliases and duplicate fields.
-	var m manifest
+	m, err := decodeManifest(raw)
+	if err != nil {
+		return nil, err
+	}
 	bad := errors.New("invalid manifest")
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if t, e := d.Token(); e != nil || t != json.Delim('{') {
-		return nil, bad
-	}
-	fields := map[string]any{"version": &m.Version, "strategy_id": &m.ID, "fee_bps": &m.Fee, "slippage_bps": &m.Slip, "starting_cash": &m.Cash, "rules": &m.Rules}
-	for d.More() {
-		k, e := d.Token()
-		key, ok := k.(string)
-		if e != nil || !ok || fields[key] == nil || d.Decode(fields[key]) != nil {
-			return nil, bad
-		}
-		delete(fields, key)
-	}
-	cash := number(m.Cash)
-	if _, e := d.Token(); e != nil || len(fields) != 0 || d.Decode(new(any)) != io.EOF || m.Version != 1 || !idPattern.MatchString(m.ID) ||
-		cash == nil || cash.Sign() <= 0 || m.Fee == nil || *m.Fee < 0 || *m.Fee >= 10000 || m.Slip == nil || *m.Slip < 0 || *m.Slip >= 10000 || len(m.Rules) < 1 || len(m.Rules) > 2 {
-		return nil, bad
-	}
 	h := &ManifestBook{id: m.ID, digest: fmt.Sprintf("%x", sha256.Sum256(raw)), file: name, raw: raw}
 	for _, packet := range m.Rules {
 		var header struct{ Schema string }
@@ -130,14 +110,24 @@ func compileManifest(name string, raw []byte) (*ManifestBook, error) {
 			if err != nil {
 				return nil, err
 			}
-			h.allocation, h.interval, h.symbols = r.NewState(), r.Interval(), r.Symbols()
+			h.allocation, h.interval, h.symbols = r.NewState().Observe, r.Interval(), r.Symbols()
+			return h, nil
+		case "crypto-rules/v5.2":
+			if len(m.Rules) != 1 {
+				return nil, bad
+			}
+			r, err := rules.CompileV52(packet)
+			if err != nil {
+				return nil, err
+			}
+			h.allocation, h.interval, h.symbols = allocationV52(r), r.Interval(), r.Symbols()
 			return h, nil
 		case "crypto-rules/v4", "crypto-rules/v5":
 		default:
 			return nil, bad
 		}
 	}
-	legacy, err := parse(raw, "replay")
+	legacy, err := m.legacyBook(raw, "replay")
 	if err != nil {
 		return nil, err
 	}
