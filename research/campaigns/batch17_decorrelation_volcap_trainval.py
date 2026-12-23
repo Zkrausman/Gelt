@@ -204,9 +204,13 @@ def markdown(report):
              "## Crypto screens", "",
              "Require ≥150 mean net bp per completed trip at 2× in both venues and delays, "
              "with no account breaker episodes across the grid.", ""]
-    for k, passed in report["screens"].items():
+    for k, passed in sorted(report["screens"].items()):
         lines.append(f"- {k} — {'met' if passed else 'failed'}")
-    lines += ["", "## Standalone · $225 active, $275 idle", "",
+    decor = [r for r in report["standalone"] if r["strategy"] == DECOR and r["stress"] == 2]
+    lines += ["", f"Decorrelation reached the return threshold in "
+              f"{sum(r['expectancy_ok'] for r in decor)} of {len(decor)} cases at 2×. "
+              f"{sum(bool(r['account']['peak']['count']) for r in decor)} had peak breaches.",
+              "", "## Standalone · $225 active, $275 idle", "",
               "Net and maximum drawdown refer to the sleeve. Hard and peak count $500 account "
               "episodes at ≤$425 and ≥15% drawdown. Lag adds one available session per market. "
               "Values truncate to six decimals. [Exact results](batch17-decorrelation-volcap-bench.json) "
@@ -215,8 +219,10 @@ def markdown(report):
               "---|---:|---:|---|---:|---:|---:|---:|---:|---:"]
     for group in ("standalone", "barbell"):
         if group == "barbell":
+            breaches = sum(not clear(r["account"]) for r in report["barbell"])
             lines += ["", "## crypto_55_20_volcap · $225 crypto, $225 ETF, $50 reserve", "",
-                      "Returns and drawdowns cover the combined $500 account.", "",
+                      f"Returns and drawdowns cover the combined $500 account. "
+                      f"{breaches} of {len(report['barbell'])} paths breached a breaker.", "",
                       "Venue | Cost | Lag | ETF | Crypto trips | ETF trips | Net % | Max DD % | Hard | Peak",
                       "---|---:|---:|---|---:|---:|---:|---:|---:|---:"]
         for r in report[group]:
