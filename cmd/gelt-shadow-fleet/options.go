@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"mime"
 	"net"
@@ -139,6 +140,54 @@ func snapshotInventory(root *os.Root, dir *os.File, name string, size int) (bool
 }
 
 func collectOptions(ctx context.Context, path, envFile string, w io.Writer, transport http.RoundTripper, day time.Time) error {
+	return collectWatchedOptions(ctx, path, envFile, "", w, transport, day)
+}
+
+func optionWatch(path string, day time.Time) (map[string]bool, error) {
+	if path == "" {
+		return nil, nil
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, errSnapshot
+	}
+	root, err := snapshotRoot(filepath.Dir(path))
+	if err != nil {
+		return nil, errSnapshot
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := readPrivate(root, filepath.Base(path), 16<<10)
+	if err != nil || !utf8.Valid(raw) {
+		return nil, errSnapshot
+	}
+	seen := map[string]bool{}
+	watch := map[string]bool{}
+	day = day.UTC().Truncate(24 * time.Hour)
+	for line := range strings.Lines(string(raw)) {
+		symbol := strings.TrimSpace(line)
+		if symbol == "" || strings.HasPrefix(symbol, "#") || seen[symbol] {
+			continue
+		}
+		m := occSymbol.FindStringSubmatch(symbol)
+		if len(seen) >= 64 || m == nil || m[3] == "00000000" {
+			return nil, errSnapshot
+		}
+		seen[symbol] = true
+		expiry, err := time.Parse("20060102", "20"+m[2])
+		if err != nil {
+			return nil, errSnapshot
+		}
+		if expiry.After(day) && !expiry.After(day.AddDate(0, 0, 45)) {
+			watch[symbol] = true
+		}
+	}
+	return watch, nil
+}
+
+func collectWatchedOptions(ctx context.Context, path, envFile, watchFile string, w io.Writer, transport http.RoundTripper, day time.Time) error {
+	watch, err := optionWatch(watchFile, day)
+	if err != nil {
+		return errSnapshot
+	}
 	root, err := snapshotRoot(path)
 	if err != nil {
 		return errSnapshot
@@ -159,7 +208,7 @@ func collectOptions(ctx context.Context, path, envFile string, w io.Writer, tran
 	if err != nil {
 		return errSnapshot
 	}
-	record, err := recordOptionChains(ctx, key, secret, day, transport)
+	record, err := recordOptionChains(ctx, key, secret, day, transport, watch)
 	if err != nil {
 		return errSnapshot
 	}
@@ -245,7 +294,7 @@ type chainQuote struct {
 	Timestamp string `json:"timestamp"`
 }
 
-func recordOptionChains(ctx context.Context, key, secret string, day time.Time, transport http.RoundTripper) (chainRecord, error) {
+func recordOptionChains(ctx context.Context, key, secret string, day time.Time, transport http.RoundTripper, watch map[string]bool) (chainRecord, error) {
 	if len(key) > 256 || len(secret) > 256 || !printableOptionValue.MatchString(key) || !printableOptionValue.MatchString(secret) {
 		return chainRecord{}, errSnapshot
 	}
@@ -262,8 +311,60 @@ func recordOptionChains(ctx context.Context, key, secret string, day time.Time, 
 		}
 		record.Quotes = append(record.Quotes, quotes...)
 	}
+	if len(watch) > 0 {
+		for _, q := range record.Quotes {
+			delete(watch, q.Symbol)
+		}
+		if len(watch) > 0 {
+			extra, err := readWatchQuotes(ctx, client, key, secret, watch)
+			if err != nil {
+				return chainRecord{}, errSnapshot
+			}
+			record.Quotes = append(record.Quotes, extra...)
+		}
+	}
 	slices.SortFunc(record.Quotes, func(a, b chainQuote) int { return strings.Compare(a.Symbol, b.Symbol) })
 	return record, nil
+}
+
+// The validated watchlist fits in one page. Never follow a cursor or
+// accept unsolicited symbols from the multi-contract endpoint.
+func readWatchQuotes(ctx context.Context, client *http.Client, key, secret string, watch map[string]bool) ([]chainQuote, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	query := url.Values{"symbols": {strings.Join(slices.Sorted(maps.Keys(watch)), ",")}, "feed": {"indicative"}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(optionOrigin, "/")+"?"+query.Encode(), nil)
+	if err != nil {
+		return nil, errSnapshot
+	}
+	req.Header.Set("APCA-API-KEY-ID", key)
+	req.Header.Set("APCA-API-SECRET-KEY", secret)
+	req.Header.Set("Accept", "application/json")
+	data, err := optionPage(client, req)
+	if err != nil {
+		return nil, errSnapshot
+	}
+	page, err := decodeChainPage(data)
+	rows, ok := page["snapshots"].(map[string]any)
+	if err != nil || !ok || len(rows) > len(watch) || page["next_page_token"] != nil {
+		return nil, errSnapshot
+	}
+	var quotes []chainQuote
+	for symbol, value := range rows {
+		row, ok := value.(map[string]any)
+		if !watch[symbol] || !ok {
+			return nil, errSnapshot
+		}
+		if row["latestQuote"] == nil {
+			continue
+		}
+		quote, err := projectQuote(symbol, row["latestQuote"])
+		if err != nil {
+			return nil, errSnapshot
+		}
+		quotes = append(quotes, quote)
+	}
+	return quotes, nil
 }
 
 func readChain(ctx context.Context, client *http.Client, key, secret, root string, day time.Time) ([]chainQuote, error) {
