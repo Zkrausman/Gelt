@@ -1,6 +1,8 @@
 from contextlib import nullcontext
 from fractions import Fraction as F
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -11,13 +13,52 @@ b = m.b
 
 class Batch11(unittest.TestCase):
     def test_cutoff_before_payload(self):
-        with patch.object(b.b7, "directory", return_value=nullcontext("root")) as opened, \
-                patch.object(b.b8, "macro_header", return_value={"end": b.END+b.DAY}), \
-                patch.object(b.b8, "macro") as payload:
-            with self.assertRaisesRegex(ValueError, "cutoff"):
-                m.inputs()
-            opened.assert_called_once_with(b.b7.BASE / b.b8.MACRO)
-            payload.assert_not_called()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "manifest.json").touch(mode=0o600)
+            good = dict(end=b.END, end_exclusive_utc="2025-09-11T00:00:00Z",
+                        holdout_materialized=False, timeframe="1d", trainval={})
+            for change in ({"end": b.END+b.DAY}, {"holdout_materialized": True},
+                           {"end_exclusive_utc": "2026-03-20T00:00:00Z"}):
+                with patch.object(b.b7, "directory", side_effect=lambda path: nullcontext(root)) as opened, \
+                        patch.object(b.b8, "macro_header", return_value=good), \
+                        patch.object(m, "crypto_header", side_effect=[good, good | change]), \
+                        patch.object(b.b8, "macro") as macro, patch.object(b.b7, "crypto") as crypto:
+                    with self.assertRaisesRegex(ValueError, "cutoff"):
+                        m.inputs()
+                    self.assertEqual([call.args[0].name for call in opened.call_args_list],
+                                     [b.b8.MACRO, "trainval-coinbase-1d-pre20250911",
+                                      "trainval-alpaca-1d-pre20250911"])
+                    macro.assert_not_called()
+                    crypto.assert_not_called()
+
+    def test_permissions_and_pins(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            m.private(root.stat(), directory=True)
+            manifest = root / "manifest.json"
+            manifest.write_text('{"manifest":{},"sha256":"' + m.PINS["coinbase"][0] + '"}')
+            manifest.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                m.private(manifest.lstat())
+            manifest.chmod(0o600)
+            m.private(manifest.lstat())
+            with self.assertRaisesRegex(ValueError, "provenance"):
+                m.crypto_header(root, "coinbase")
+            root.chmod(0o750)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                m.private(root.stat(), directory=True)
+
+    def test_bad_payload_and_nonfinite(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            pin = m.PINS["coinbase"][1]["BTC/USD"]
+            (root / (pin+".json")).write_bytes(b"{}")
+            with self.assertRaisesRegex(ValueError, "payload mismatch"):
+                b.b7.crypto(root, {"trainval": {"BTC/USD": pin}})
+            for invalid in (b"NaN", b"Infinity", b"1.2"):
+                with self.assertRaises(ValueError):
+                    b.b8.decode(invalid)
 
     def test_defensive_boundary(self):
         v = {s: [F(100)]*200 for s in b.b8.FUNDS}

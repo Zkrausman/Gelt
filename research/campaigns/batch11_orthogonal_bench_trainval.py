@@ -1,7 +1,10 @@
 """Frozen descriptive Batch 11. No input overrides or network."""
+from contextlib import ExitStack
 from fractions import Fraction as F
 import json
 from math import isqrt
+import os
+import stat
 import sys
 
 from research.campaigns import batch9_barbell_500_trainval as b
@@ -12,14 +15,72 @@ COSTS = (1, 2, 3)
 require = b.require
 
 
+PINS = {
+    "coinbase": (
+        "ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733",
+        {"BTC/USD": "57ccef409a64235891e052459dbe2a8d82ab263555d9671b78d44fb3ff7f7a6a",
+         "ETH/USD": "f3dd92cc859d4008c97677435c5578faeeaef6055b48781a026c225797e3992a"}),
+    "alpaca": (
+        "af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07",
+        {"BTC/USD": "95eae46296d94f13b502e3a7f0683f721620631582bba431aae44c74f5b8f9d8",
+         "ETH/USD": "b75d587e3216ae5d890131bff4b8322424271389efb9c21df13a65748407e085"}),
+}
+
+
+def private(info, directory=False):
+    kind = stat.S_ISDIR(info.st_mode) if directory else (
+        stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+    require(kind and info.st_uid == os.getuid() and
+            stat.S_IMODE(info.st_mode) == (0o700 if directory else 0o600), "unsafe cache mode")
+
+
+def crypto_header(root, venue):
+    pin, payloads = PINS[venue]
+    doc = b.b8.decode(b.b8.p.read(root / "manifest.json", 1 << 20))
+    meta = doc["manifest"]
+    require(set(doc) == {"manifest", "sha256"} and doc["sha256"] == pin == b.identity(meta)
+            and meta["schema"] == "gelt.train-val-airlocked.v1" and meta["venue"] == venue
+            and meta["source_manifest_sha256"] == b.b7.PINS[f"trainval-{venue}-1d"][0]
+            and meta["start"] == b.START and meta["start_utc"] == "2023-03-05T00:00:00Z"
+            and meta["validation"] == 1749945600 and meta["trainval"] == payloads
+            and meta["counts"] == dict.fromkeys(b.b7.PAIR, 921), "crypto provenance")
+    b.b8.etf.inventory(root, {"manifest.json"} | {p+".json" for p in payloads.values()})
+    return meta
+
+
 def inputs():
-    # The legacy Batch 9 crypto pins authenticate whole files through March
-    # 2026. Reject them before opening any crypto directory or payload.
-    with b.b7.directory(b.b7.BASE / b.b8.MACRO) as root:
-        meta = b.b8.macro_header(root)
-        require(meta["end"] == b.END, "macro cutoff")
-        macro = b.b8.macro(root, meta)
-    return macro, {}
+    """Authenticate all three headers and file modes before any bar reads."""
+    with ExitStack() as stack:
+        checked = {}
+        for name in ("macro", *b.VENUES):
+            folder = b.b8.MACRO if name == "macro" else f"trainval-{name}-1d-pre20250911"
+            root = stack.enter_context(b.b7.directory(b.b7.BASE / folder))
+            private(root.stat(), directory=True)
+            private((root / "manifest.json").lstat())
+            meta = b.b8.macro_header(root) if name == "macro" else crypto_header(root, name)
+            require(meta["end"] == b.END and meta["end_exclusive_utc"] == "2025-09-11T00:00:00Z"
+                    and meta["timeframe"] == "1d" and meta["holdout_materialized"] is False,
+                    "cutoff or holdout mismatch")
+            for pin in meta["trainval"].values():
+                private((root / (pin+".json")).lstat())
+            checked[name] = root, meta
+        macro = b.b8.macro(*checked["macro"])
+        panels = {}
+        for venue in b.VENUES:
+            panel = b.b7.crypto(*checked[venue])
+            require(set(panel) == set(b.b7.PAIR) and all(
+                tuple(r["ts"] for r in rows) == b.DATES for rows in panel.values()), "crypto gap")
+            panels[venue] = panel
+        return macro, panels
+
+
+def run():
+    report = campaign(*inputs())
+    report["inputs"] = {"macro": {"manifest_sha256": b.b8.PIN}}
+    for venue, (manifest, payloads) in PINS.items():
+        report["inputs"][venue] = dict(manifest_sha256=manifest, trainval=payloads,
+                                       bars_per_symbol=921, gaps=0, at_or_after_cutoff=0)
+    return report
 
 
 def defensive(closes, i, offset, held, length):
@@ -170,19 +231,19 @@ def compare_lead(marks, lead):
 
 
 def campaign(macro, panels, dates=b.DATES):
-    require(not panels or tuple(panels) == b.VENUES, "incomplete venues")
+    require(tuple(panels) == b.VENUES, "incomplete venues")
     leads = {}
     for stress in COSTS:
-        if panels:
-            etf = b.sleeve(macro, 225, stress, False, dates)[0]
-            for venue, panel in panels.items():
-                crypto = b.sleeve(panel, 225, stress, True, dates)[0]
-                leads[venue, stress] = [50+x+y for x, y in zip(etf, crypto, strict=True)]
+        etf = b.sleeve(macro, 225, stress, False, dates)[0]
+        for venue, panel in panels.items():
+            crypto = b.sleeve(panel, 225, stress, True, dates)[0]
+            leads[venue, stress] = [50+x+y for x, y in zip(etf, crypto, strict=True)]
     report = dict(status="NOT_QUALIFIED", scope="Train+Val", tier3_locked=True,
                   holdout_accessed=False, paid_usd=0, owner_btc_excluded="0.000207247",
                   initial_usd=500, reserve_usd=50, start=b.iso(dates[0]), days=len(dates),
                   end_exclusive=b.iso(dates[-1]+b.DAY), candidates={},
-                  unavailable=None if panels else "Crypto pins extend past cutoff. Lead unavailable.")
+                  lead={v: [b.audit(leads[v, k], dates)["percent"] for k in COSTS]
+                        for v in panels})
     for kind in ETF + CRYPTO:
         spot = kind in CRYPTO
         books = {}
@@ -206,4 +267,4 @@ def campaign(macro, panels, dates=b.DATES):
 
 if __name__ == "__main__":
     sys.addaudithook(b.offline)
-    print(json.dumps(campaign(*inputs()), allow_nan=False, sort_keys=True))
+    print(json.dumps(run(), allow_nan=False, sort_keys=True))
