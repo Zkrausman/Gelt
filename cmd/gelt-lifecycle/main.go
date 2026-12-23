@@ -21,13 +21,13 @@ func run(args []string) (int, error) {
 
 func execute(args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
-	policy := flags.String("policy", "", "offline lifecycle policy JSON")
+	policy := flags.String("policy", "", "offline policy JSON (capital.small500.json requires synthetic replay)")
 	fleet := flags.String("fleet", "", "shadow fleet export")
 	evidence := flags.String("evidence", "", "optional per-bar evidence JSON array")
 	state := flags.String("state", "", "private offline output directory")
 	asof := flags.String("as-of", "", "required RFC3339 simulation clock")
 	route := flags.Bool("route-plan", false, "print simulated routes without committing lifecycle state")
-	positions := flags.String("positions", "", "synthetic inventory and sleeve quantities for -route-plan")
+	positions := flags.String("positions", "", "synthetic inventory or small500 close history for -route-plan")
 	digest := flags.Bool("digest", false, "summarize explicit offline exports without writing state")
 	period := flags.String("period", "", "digest window: daily or weekly")
 	format := flags.String("format", "", "digest output: json (includes Markdown) or markdown")

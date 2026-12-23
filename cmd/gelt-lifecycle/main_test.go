@@ -208,6 +208,27 @@ func TestRoutePlan(t *testing.T) {
 	e := write("evidence", evidence)
 	inventory := write("positions", pos)
 	base := []string{"-policy", "policy.simulated.json", "-fleet", f, "-evidence", e, "-as-of", at}
+	t.Run("Small500", func(t *testing.T) {
+		tape := write("capital-closes", `{"calendar":"synthetic-utc-weekdays-v1","closes":[{"at":"`+at+`","marks":{"alpha":{"Symbol":"BTC/USD","Price":"450000"}},"fills":{}}]}`)
+		trial := append(slices.Clone(base), "-route-plan", "-positions", tape)
+		trial[1] = "capital.small500.json"
+		var out bytes.Buffer
+		_, err := execute(trial, &out)
+		var plan router.Plan
+		if err != nil || json.Unmarshal(out.Bytes(), &plan) != nil || plan.MockPaper == nil || !plan.Locked || plan.Sleeves["alpha"].Route != router.ShadowOnly || plan.CloseDigest == "" {
+			t.Fatal(err, out.String())
+		}
+		risk := plan.MockPaper.Risk
+		if risk == nil || risk.Cash.String() != "500" || risk.Reserved.String() != "450" || plan.MockPaper.Sleeves["alpha"].Pending.Qty.String() != "0.001" {
+			t.Fatal(risk)
+		}
+		for _, bad := range [][]string{append(slices.Clone(trial), "-paper"), append(slices.Clone(trial[:len(trial)-1]), inventory)} {
+			out.Reset()
+			if _, err = execute(bad, &out); err == nil || out.Len() != 0 {
+				t.Fatal("accepted unsafe capital inputs")
+			}
+		}
+	})
 	args := append(slices.Clone(base), "-route-plan", "-positions", inventory)
 	runPlan := func(args []string, want string) []byte {
 		t.Helper()

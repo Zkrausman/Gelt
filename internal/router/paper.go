@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
+	"time"
 
 	"gelt/internal/lifecycle"
 	"gelt/internal/money"
@@ -39,6 +39,12 @@ type PaperMark struct {
 }
 
 type paperSleeve struct {
+	Reserved  *money.Decimal `json:"reserved_usd,omitempty"`
+	Opened    string         `json:"opened_session,omitempty"`
+	ExitDay   string         `json:"exit_session,omitempty"`
+	Emergency bool           `json:"emergency,omitempty"`
+	Stage     string         `json:"stage,omitempty"`
+
 	Digest, Symbol           string
 	Weight, Units, CashDelta money.Decimal
 	Pending                  *PaperIntent
@@ -49,17 +55,21 @@ type paperSleeve struct {
 // PaperClose is an audit projection. Only terminal evidence is consumed
 // on restore. All balances and pending identities are derived again.
 type PaperClose struct {
+	Risk      *CapitalRisk `json:"capital_risk,omitempty"`
 	Sleeves   map[string]paperSleeve
 	Inventory units
 	Fills     map[string]PaperFill
 }
 
 type PaperBook struct {
+	risk    *CapitalRisk
+	at      time.Time
 	sleeves map[string]paperSleeve
 	seq     int
 }
 
 type paperTarget struct {
+	profile *lifecycle.CapitalProfile
 	paperSleeve
 	receipt lifecycle.Receipt
 	mark    PaperMark
@@ -69,7 +79,11 @@ var _ ExecutionTarget = (*paperTarget)(nil)
 var errPaper = errors.New("invalid synthetic paper decision")
 
 func (p *paperTarget) intent(side string, qty money.Decimal) *PaperIntent {
-	key := sha256.Sum256(fmt.Appendf(nil, "%q/%q/%q/%s", p.receipt.ID, p.receipt.Digest, p.receipt.Key, side))
+	data := fmt.Appendf(nil, "%q/%q/%q/%s", p.receipt.ID, p.receipt.Digest, p.receipt.Key, side)
+	if p.profile != nil {
+		data = fmt.Appendf(data, "/small500/%d", p.receipt.Seq)
+	}
+	key := sha256.Sum256(data)
 	return &PaperIntent{fmt.Sprintf("mock-%x", key[:20]), p.Symbol, side, qty}
 }
 
@@ -78,8 +92,11 @@ func (p *paperTarget) ApplyAllocation(id string, weight money.Decimal) error {
 		p.Flatten || p.Pending != nil || !p.Units.IsZero() {
 		return errPaper
 	}
-	// Fixed synthetic $1,000 reference portfolio. Round down to nine places.
-	exact := money.Int(1000).Mul(weight).Quo(p.mark.Price)
+	return p.buyBlock(weight, p.profile.ReferenceEquity().Mul(weight))
+}
+
+func (p *paperTarget) buyBlock(weight, amount money.Decimal) error {
+	exact := amount.Quo(p.mark.Price)
 	qty, err := money.Parse(exact.Fixed(9))
 	if err != nil {
 		return errPaper
@@ -87,10 +104,14 @@ func (p *paperTarget) ApplyAllocation(id string, weight money.Decimal) error {
 	if qty.Cmp(exact) > 0 {
 		qty = qty.Sub(money.MustParse("0.000000001"))
 	}
-	if qty.Mul(p.mark.Price).Cmp(money.Int(10)) < 0 {
+	notional := qty.Mul(p.mark.Price)
+	if notional.Cmp(p.block().VenueMin) < 0 || notional.Cmp(p.block().EntryMin) < 0 {
 		// Dust cannot grant entry or delay a sibling exit.
 		p.Halt = true
 		return nil
+	}
+	if p.profile != nil {
+		p.Reserved = &amount
 	}
 	p.Weight, p.Pending, p.Halt = weight, p.intent("buy", qty), true
 	return nil
@@ -104,7 +125,7 @@ func (p *paperTarget) FlattenSleeveToZero(id string) error {
 	if p.Pending == nil {
 		if p.Units.IsZero() {
 			p.Flatten = false
-		} else if p.Units.Mul(p.mark.Price).Cmp(money.Int(10)) >= 0 {
+		} else if p.Units.Mul(p.mark.Price).Cmp(p.block().VenueMin) >= 0 {
 			p.Pending = p.intent("sell", p.Units)
 		}
 	}
@@ -119,7 +140,7 @@ func (p *paperTarget) settle(f PaperFill, inventory units) bool {
 		(f.Status == "filled") != (*f.Filled == f.Qty) || f.Status == "rejected" && !f.Filled.IsZero() {
 		return false
 	}
-	symbol := strings.TrimSuffix(p.Symbol, "/USD")
+	symbol := baseAsset(p.Symbol)
 	var cost money.Decimal
 	if !f.Filled.IsZero() {
 		if f.Price == nil || !f.Price.Valid() || f.Price.Sign() <= 0 {
@@ -135,7 +156,15 @@ func (p *paperTarget) settle(f PaperFill, inventory units) bool {
 			return false
 		}
 		delta, cash = money.Int(0).Sub(*f.Filled), cost.Sub(*f.Fee)
+	} else if p.etf() {
+		if f.FeeAsset != "USD" {
+			return false
+		}
+		delta, cash = *f.Filled, cash.Sub(*f.Fee)
 	} else if f.FeeAsset != symbol || !f.Filled.IsZero() && delta.Sign() <= 0 {
+		return false
+	}
+	if p.profile != nil && f.Side == "buy" && (p.Reserved == nil || cash.Abs().Cmp(*p.Reserved) > 0) {
 		return false
 	}
 	after, qty, balance := inventory[symbol].Add(delta), p.Units.Add(delta), p.CashDelta.Add(cash)
@@ -144,6 +173,7 @@ func (p *paperTarget) settle(f PaperFill, inventory units) bool {
 		return false
 	}
 	inventory[symbol], p.Units, p.CashDelta, p.Pending = after, qty, balance, nil
+	p.Reserved = nil
 	p.Halt = p.Flatten || qty.IsZero()
 	if qty.IsZero() {
 		p.Flatten, p.Weight = false, money.Int(0)
@@ -171,12 +201,22 @@ func (b *PaperBook) Advance(s lifecycle.Snapshot, marks map[string]PaperMark, lo
 	if s.Schema != "gelt.lifecycle.snapshot.v1" || s.Mode != "replay" || s.Policy != "lifecycle.policy.v2" || n == 0 || len(s.Recent) < n || len(marks) != n || lookup == nil {
 		return PaperClose{}, errPaper
 	}
-	out := PaperClose{map[string]paperSleeve{}, units{"BTC": money.MustParse(OwnerBTCFloor)}, map[string]PaperFill{}}
+	if b.seq > 0 && (s.Capital != nil) != (b.risk != nil) {
+		return PaperClose{}, errPaper
+	}
+	if s.Capital != nil && (*s.Capital != lifecycle.Small500() || !s.Generated.After(b.at)) {
+		return PaperClose{}, errPaper
+	}
+	if s.Capital != nil {
+		profile := *s.Capital
+		s.Capital = &profile
+	}
+	out := PaperClose{Sleeves: map[string]paperSleeve{}, Inventory: units{"BTC": money.MustParse(OwnerBTCFloor)}, Fills: map[string]PaperFill{}}
 	for id, prior := range b.sleeves {
 		if _, ok := s.Stages[id]; !ok {
 			return PaperClose{}, errPaper
 		}
-		sym := strings.TrimSuffix(prior.Symbol, "/USD")
+		sym := baseAsset(prior.Symbol)
 		out.Inventory[sym] = out.Inventory[sym].Add(prior.Units)
 	}
 	total := s.Cash
@@ -197,25 +237,58 @@ func (b *PaperBook) Advance(s lifecycle.Snapshot, marks map[string]PaperMark, lo
 		m := marks[r.ID]
 		prior, exists := b.sleeves[r.ID]
 		if r.ID == "" || r.Digest == "" || r.Key == "" || r.Seq != b.seq+i+1 || r.Mode != s.Mode || r.Policy != s.Policy || !r.At.Equal(s.Generated) ||
-			r.To != s.Stages[r.ID] || targets[r.ID] != nil || !strings.HasSuffix(m.Symbol, "/USD") || !asset.MatchString(strings.TrimSuffix(m.Symbol, "/USD")) ||
+			r.To != s.Stages[r.ID] || targets[r.ID] != nil || !validMark(m.Symbol, s.Capital) ||
 			!m.Price.Valid() || m.Price.Sign() <= 0 || exists && (prior.Digest != r.Digest || prior.Symbol != m.Symbol) {
 			return PaperClose{}, errPaper
 		}
 		if !exists {
 			prior = paperSleeve{Digest: r.Digest, Symbol: m.Symbol, Halt: true}
 		}
-		targets[r.ID] = &paperTarget{prior, r, m}
+		targets[r.ID] = &paperTarget{s.Capital, prior, r, m}
 	}
 	ids := slices.Sorted(maps.Keys(targets))
+	if s.Capital != nil {
+		if err := b.smallClose(s, ids, targets, &out, lookup); err != nil {
+			return PaperClose{}, err
+		}
+	} else if err := legacyClose(s, ids, targets, &out, lookup); err != nil {
+		return PaperClose{}, err
+	}
+	for id, p := range targets {
+		out.Sleeves[id] = p.paperSleeve
+	}
+	b.at = s.Generated
+	if out.Risk != nil {
+		risk := *out.Risk
+		risk.Emergencies = slices.Clone(risk.Emergencies)
+		b.risk = &risk
+	}
+	b.sleeves, b.seq = maps.Clone(out.Sleeves), b.seq+n
+	// Returned audit data must never alias the next close's outstanding intent.
+	for id, sleeve := range b.sleeves {
+		if sleeve.Pending != nil {
+			pending := *sleeve.Pending
+			sleeve.Pending = &pending
+			if sleeve.Reserved != nil {
+				amount := *sleeve.Reserved
+				sleeve.Reserved = &amount
+			}
+			b.sleeves[id] = sleeve
+		}
+	}
+	return out, nil
+}
+
+func legacyClose(s lifecycle.Snapshot, ids []string, targets map[string]*paperTarget, out *PaperClose, lookup func(PaperIntent) PaperFill) error {
 	for _, id := range ids {
 		p := targets[id]
 		// A prior exit obligation overrides even a fresh re-entry decision.
 		if p.Flatten || p.receipt.To != "paper_allocated" && (p.Pending != nil || !p.Units.IsZero()) {
 			if err := p.FlattenSleeveToZero(id); err != nil {
-				return PaperClose{}, err
+				return err
 			}
 		} else if err := dispatch(p, p.receipt, s.Allocations[id]); err != nil {
-			return PaperClose{}, err
+			return err
 		}
 	}
 	// A sibling may have settled first. Recheck the same observations
@@ -244,22 +317,10 @@ func (b *PaperBook) Advance(s lifecycle.Snapshot, marks map[string]PaperMark, lo
 			// sale created on this bar must wait for a fresh receipt to retry.
 			if p.Flatten && key != p.intent("sell", p.Units).ClientID {
 				if err := p.FlattenSleeveToZero(id); err != nil {
-					return PaperClose{}, err
+					return err
 				}
 			}
 		}
 	}
-	for id, p := range targets {
-		out.Sleeves[id] = p.paperSleeve
-	}
-	b.sleeves, b.seq = maps.Clone(out.Sleeves), b.seq+n
-	// Returned audit data must never alias the next close's outstanding intent.
-	for id, sleeve := range b.sleeves {
-		if sleeve.Pending != nil {
-			pending := *sleeve.Pending
-			sleeve.Pending = &pending
-			b.sleeves[id] = sleeve
-		}
-	}
-	return out, nil
+	return nil
 }

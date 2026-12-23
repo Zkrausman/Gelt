@@ -2,7 +2,10 @@ package lifecycle
 
 import (
 	"encoding/json"
+	"errors"
 	"math/big"
+	"slices"
+	"strings"
 
 	"gelt/internal/money"
 )
@@ -16,6 +19,9 @@ func units(d decimal) decimal {
 }
 
 func allocate(p policy, latest map[string]Receipt) (map[string]decimal, decimal, error) {
+	if p.Capital != nil {
+		return Concentrated(*p.Capital, latest)
+	}
 	weights := map[string]decimal{}
 	scores := map[string]decimal{}
 	var total decimal
@@ -57,6 +63,53 @@ func allocate(p policy, latest map[string]Receipt) (map[string]decimal, decimal,
 		}
 		weights[id] = units(weight)
 		cash = cash.Sub(weights[id])
+	}
+	return weights, cash, nil
+}
+
+// Concentrated ranks eligible sleeves by exact stressed expectancy, breaking
+// ties by stable strategy ID. These are target blocks, never grants of cash.
+func Concentrated(profile CapitalProfile, latest map[string]Receipt) (map[string]decimal, decimal, error) {
+	if profile != Small500() {
+		return nil, one, errors.New("invalid capital profile")
+	}
+	type candidate struct {
+		id    string
+		score decimal
+	}
+	var ranked []candidate
+	for id, r := range latest {
+		if r.To == live {
+			return nil, one, ErrTier3
+		}
+		if r.To != paper {
+			continue
+		}
+		score := decimal{}
+		if raw := r.Metrics["net_expectancy_bps_2x"]; raw != "" {
+			var err error
+			score, err = money.Parse(raw)
+			if err != nil {
+				return nil, one, err
+			}
+		}
+		ranked = append(ranked, candidate{id, score})
+	}
+	slices.SortFunc(ranked, func(a, b candidate) int {
+		if c := b.score.Cmp(a.score); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	weights := map[string]decimal{}
+	cash := one
+	n := min(len(ranked), profile.MaxFunded)
+	if n > 0 {
+		weight := profile.Equity.Sub(profile.ReserveUSD()).Quo(profile.Equity).Quo(money.Int(int64(n)))
+		for _, r := range ranked[:n] {
+			weights[r.id] = weight
+			cash = cash.Sub(weight)
+		}
 	}
 	return weights, cash, nil
 }

@@ -138,7 +138,7 @@ func measurement(s shadowfleet.State, e evidence, now, expected time.Time, p pol
 		s.Initial == nil || s.Initial.Sign() <= 0 || s.Equity == nil || s.Equity.Sign() <= 0 ||
 		s.Peak == nil || s.Peak.Cmp(s.Equity) < 0 || len(s.Legs) == 0
 	evidenceMissing := e.Days == nil || e.Trades == nil || e.Expectancy == nil || e.Correlation == nil ||
-		e.Realized == nil || e.Modeled == nil || p.Allocator != "equal_weight" && e.Vol == nil
+		e.Realized == nil || e.Modeled == nil || p.Allocator != "equal_weight" && p.Capital == nil && e.Vol == nil
 	if bookMissing || evidenceMissing {
 		return m, "INSUFFICIENT_EVIDENCE", nil
 	}
@@ -264,6 +264,7 @@ func forwardGate(s shadowfleet.State, e evidence, prior Receipt, from string, m 
 // strategies, even when the snapshot's 20-receipt display window truncates a
 // batch. Committed is the full verified prefix before this evaluation.
 type Simulation struct {
+	Symbols   map[string]string
 	Snapshot  Snapshot
 	Latest    map[string]Receipt
 	Committed []Receipt
@@ -318,6 +319,15 @@ func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Sim
 	result.Snapshot, err = h.evaluate(f, rows, p, at.UTC(), &pin)
 	if err != nil {
 		return Simulation{}, err
+	}
+	if p.Capital != nil {
+		result.Symbols = map[string]string{}
+		for _, state := range f.Fleet {
+			if len(state.Legs) != 1 || state.Legs[0].Symbol == "" {
+				return Simulation{}, errors.New("capital preview requires single-leg sleeves")
+			}
+			result.Symbols[state.ID] = state.Legs[0].Symbol
+		}
 	}
 	result.Latest = h.latest
 	return result, nil

@@ -1,0 +1,36 @@
+{
+  "schema": "lifecycle.policy.v2",
+  "min_oos_days": 90,
+  "min_shadow_forward_days": 7,
+  "min_shadow_trades": 15,
+  "min_paper_days": 90,
+  "min_closed_trades": 12,
+  "min_net_expectancy_bps_2x": "100",
+  "max_drawdown_bps": "2500",
+  "max_pairwise_corr": "0.60",
+  "max_feed_age_seconds": 86400,
+  "max_slippage_drift_bps": "10",
+  "allocator_mode": "top_k_concentrated",
+  "max_strategy_weight": "0.90",
+  "min_cash_reserve": "0.10",
+  "tier3_locked": true,
+  "cooldown_bars": 2,
+  "capital_profile": {
+    "starting_equity_usd": "500.00",
+    "max_funded_sleeves": 2,
+    "account_drawdown_halt_usd": "425.00",
+    "options_live_unlock_usd": "2500.00",
+    "crypto": {
+      "venue_min_order_usd": "10.00",
+      "min_entry_notional_usd": "150.00",
+      "rebalance_deadband_usd": "50.00"
+    },
+    "etf": {
+      "venue_min_order_usd": "1.00",
+      "min_entry_notional_usd": "100.00",
+      "rebalance_deadband_usd": "25.00"
+    },
+    "min_hold_sessions": 1,
+    "max_emergency_daytrades_5d": 2
+  }
+}
