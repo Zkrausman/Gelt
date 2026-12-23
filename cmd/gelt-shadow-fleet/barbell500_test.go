@@ -220,7 +220,7 @@ func TestBarbellWeekendHalt(t *testing.T) {
 
 func TestBarbellQualificationManifest(t *testing.T) {
 	const pin = "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069"
-	raw, err := os.ReadFile("manifests/candidates/barbell500-225-225.json")
+	raw, err := os.ReadFile("manifests/candidates/qualification/barbell500-225-225.json")
 	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != pin {
 		t.Fatal("qualification manifest pin mismatch", err)
 	}

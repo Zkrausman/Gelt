@@ -43,7 +43,7 @@ or dusty unwind without publishing results.
   boundaries, recovery, terminal sales, dust and existing audit invariants.
 - `cmd/gelt-shadow-fleet/{operator.go,barbell500.go,barbell500_test.go}`
   implement the CLI opt-in and check actual output, fees and the frozen schema.
-- `cmd/gelt-shadow-fleet/manifests/candidates/barbell500-225-225.json`
+- `cmd/gelt-shadow-fleet/manifests/candidates/qualification/barbell500-225-225.json`
   records the qualification policy. Its entire schema and exact SHA-256
   `f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069`
   are pinned in the command test. It supplies no runtime parameters.
@@ -83,11 +83,12 @@ Build, vet, patch lint, architecture and focused breaker and schema race
 tests passed. Zero layer inversions, unclassified packages or new islands.
 Rule L retains the prior recorded finding in cmd/gelt-btc-paper.
 
-## Integration blocker
+## Candidate directory compatibility
 
-The requested immediate candidate directory is scanned as executable
-strategy input. The inert qualification JSON causes TestDonchianCandidates
-to fail at day 58 with a quarantined manifest batch. The full requested
-race command is blocked. Moving the file under a dedicated qualification
-subdirectory or changing loader scope requires an explicit path amendment.
-No change to existing strategy discovery or quarantine policy is included.
+A direct JSON child caused the existing Forward scan to quarantine the
+batch at day 58 of TestDonchianCandidates. The approved qualification
+subdirectory keeps the frozen file outside both non-recursive manifest
+scans. The file bytes and SHA-256 are unchanged. Neither loader, strategy
+discovery nor quarantine policy changed. The existing candidate test
+exercises the two Donchian books through the CLI and checks both their
+exact balances and locked routes.
