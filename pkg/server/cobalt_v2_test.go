@@ -69,7 +69,7 @@ func TestCobaltOps(t *testing.T) {
 		}
 	}
 	files.Fleet = "../../internal/shadowfleet/testdata/forward-gap.json"
-	s := files.state()
+	s := (&console{files: files}).stateAt(time.Now().UTC())
 	if len(s.Fleet) != 5 || s.Fleet[0].Mode != "LIVE-FORWARD" || s.Correlations[0][1] != "Unavailable" || s.Correlations[0][0] != "1.00" {
 		t.Fatal("forward or interval mismatch")
 	}
@@ -77,6 +77,7 @@ func TestCobaltOps(t *testing.T) {
 
 func TestCobaltOpsUnavailable(t *testing.T) {
 	empty := opsRequest(t, NewCobaltConsole(CobaltFiles{}), "GET", "/api/state?fleet=testdata/ops/fleet.export.json", 200)
+	empty = strings.Replace(empty, `"CryptoStatus":"absent"`, `"CryptoStatus":"invalid"`, 1)
 	for _, raw := range []string{"private-corruption", strings.Repeat(" ", leaderboardLimit+1), strings.Replace(opsFixture(t, "fleet.export.json"), `"mode":"replay"`, `"mode":"live-forward"`, 1)} {
 		file := terminalFixture(t, raw)
 		h := NewCobaltConsole(CobaltFiles{Fleet: file, Lifecycle: file, Funnel: file, Observer: file, Audit: file, Benchmark: file})
@@ -164,4 +165,131 @@ func TestCobaltOpsStream(t *testing.T) {
 		c.slots <- struct{}{}
 	}
 	opsRequest(t, c, "GET", "/events", 503)
+}
+
+func TestBarbellForward(t *testing.T) {
+	root := t.TempDir()
+	fleet := root + "/state/forward/current/fleet.export.json"
+	dir := root + "/etf-forward"
+	path := dir + "/etf.forward.json"
+	for _, p := range []string{dir, root + "/state/forward/current"} {
+		if err := os.MkdirAll(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &console{files: CobaltFiles{Fleet: fleet}}
+	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	fixture := func(day time.Time, eq string) (string, string) {
+		var rows, books []string
+		for _, symbol := range []string{"BTC", "ETH"} {
+			rows = append(rows, fmt.Sprintf(`{"strategy_id":"%s-donchian-55-20","mode":"live-forward","Freshness":"current","bar_ts":%q,"Bars":56,"Initial":"10000","Peak":"10000","Equity":"10000","Drawdown":"0","Legs":[{"Symbol":"%s/USD","Cash":"10000","Initial":"10000","Qty":"0","Mark":"1","Basis":"0","Realized":"0","Unrealized":"0"}]}`, strings.ToLower(symbol), day.Format(time.RFC3339), symbol))
+		}
+		for _, cap := range []int{450, 225} {
+			for _, bps := range []int{15, 10, 5} {
+				mark := eq
+				if cap != 225 || bps != 5 {
+					mark = "225"
+				}
+				books = append(books, fmt.Sprintf(`{"bps":%d,"sleeve":%d,"held":"GLD","target":"SMH","latest_decision":{"signal_session":%q,"held":"GLD","target":"SMH","cash":0,"shares":1},"equity":%s,"spy_equity":%d}`, bps, cap, day.Add(5*time.Hour).Format(time.RFC3339), mark, cap))
+			}
+		}
+		return fmt.Sprintf(`{"Schema":"gelt.shadowfleet.forward.v1","Source":{"Mode":"live-forward"},"mode":"live-forward","expected_bar_ts":%q,"Fleet":[%s]}`, day.Format(time.RFC3339), strings.Join(rows, ",")),
+			fmt.Sprintf(`{"schema":"gelt.etf.forward.v1","route":"ROUTE_SHADOW_ONLY","calendar":"NYSE-2025-2027-v1","tier3_locked":true,"tape_sha256":%q,"as_of":%q,"books":[%s]}`, strings.Repeat("a", 64), day.Add(22*time.Hour+6*time.Minute).Format(time.RFC3339), strings.Join(books, ","))
+	}
+	at := func() barbellView { return c.stateAt(day.Add(30 * time.Hour)).Barbell }
+	crypto, etf := fixture(day, "325")
+	write(fleet, crypto)
+	if v := at(); v.ETFStatus != "absent" || v.NAV != "" || v.Breaker != "unknown" {
+		t.Fatal(v)
+	}
+	write(path, etf)
+	if v := at(); v.NAV != "600.00" || v.Drawdown != "" || v.Held != "GLD" || v.Target != "SMH" || v.Breaker != "unknown" {
+		t.Fatal(v)
+	}
+	day = day.AddDate(0, 0, 1)
+	if v := at(); v.NAV != "" || v.CryptoStatus != "stale" || v.ETFStatus != "stale" {
+		t.Fatal(v)
+	}
+	crypto, etf = fixture(day, "235")
+	write(fleet, crypto)
+	write(path, etf)
+	if v := at(); v.NAV != "510.00" || v.Drawdown != "-15.00" || v.Breaker != "DD hit" {
+		t.Fatal(v)
+	}
+	c = &console{files: c.files}
+	for _, tc := range []struct{ input, nav, breaker string }{
+		{"150", "425.00", "floor hit"}, {"150.001", "425.00", "unknown"}, {`"15000000/68701"`, "493.34", "unknown"},
+	} {
+		_, data := fixture(day, tc.input)
+		write(path, data)
+		if v := at(); v.NAV != tc.nav || v.Breaker != tc.breaker {
+			t.Fatal(v)
+		}
+	}
+	unavailable := func() {
+		t.Helper()
+		if v := at(); v.NAV != "" || v.Drawdown != "" || v.Breaker != "unknown" {
+			t.Fatal(v)
+		}
+	}
+	for _, pair := range [][2]string{{"true", "false"}, {"true", `true,"tier3_locked":false`}, {"ROUTE_SHADOW_ONLY", "live"}, {"GLD", "SPY"}, {`"bps":5`, `"bps":10`}, {"235", `"1/0"`}, {"2026-12-22T22", "2026-12-23T22"}, {"2026-12-22T22", "2026-12-21T22"}} {
+		write(path, strings.Replace(etf, pair[0], pair[1], 1))
+		unavailable()
+	}
+	write(path, etf)
+	for _, pair := range [][2]string{{"current", "gap"}, {"10000", "9999"}, {"2026-12-22", "2026-12-21"}, {"btc-donchian-55-20", "btc-daily"}} {
+		write(fleet, strings.Replace(crypto, pair[0], pair[1], 1))
+		unavailable()
+	}
+	write(fleet, crypto)
+	_, later := fixture(day.AddDate(0, 0, 1), "235")
+	write(path, later)
+	if v := c.stateAt(day.Add(47 * time.Hour)).Barbell; v.Status != "misaligned" || v.NAV != "" || v.Breaker != "unknown" {
+		t.Fatal(v)
+	}
+	write(path, etf)
+	if err := os.Chmod(path, 0644); err != nil { // #nosec G302 -- synthetic public file must be refused inside t.TempDir.
+		t.Fatal(err)
+	}
+	unavailable()
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	unavailable()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(path+".link", path); err != nil {
+		t.Fatal(err)
+	}
+	unavailable()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	write(path, etf+strings.Repeat(" ", 512<<10))
+	unavailable()
+	write(path, etf)
+	if err := os.Chmod(dir, 0755); err != nil { // #nosec G302 -- synthetic public directory must be refused inside t.TempDir.
+		t.Fatal(err)
+	}
+	unavailable()
+	if err := os.Chmod(dir, 0700); err != nil { // #nosec G302 -- restore private directory before the symlink test.
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+"-real", dir); err != nil {
+		t.Fatal(err)
+	}
+	unavailable()
 }
