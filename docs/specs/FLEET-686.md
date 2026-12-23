@@ -33,13 +33,15 @@ services, launch flags or routes.
   matching close dates. Show individual source statuses independently.
   No carry across mismatched market dates. No missing value becomes
   cash. Recheck clock boundaries on the event stream.
-* Observed drawdown measures exact NAV against the highest aligned NAV
-  seen by this console over consecutive UTC close dates. First observation,
-  a skipped day or process restart starts a new window. Individual book
-  peaks cannot establish a continuous lifetime high. No historical or
-  latched breaker state is inferred. Flag an observed NAV at or below
-  $425 or an observed drawdown of at least 15% before rounding. Otherwise
-  the breaker remains unknown. Values are display strings at two places.
+* Observed drawdown measures exact NAV against the highest aligned NAV seen
+  by this console over consecutive UTC close dates. First observation, a
+  skipped day or process restart starts a new window. Individual book peaks
+  cannot establish a continuous lifetime high. No pre-start history is
+  inferred. Flag an observed NAV at or below $425 or an observed drawdown
+  of at least 15% before rounding. On recovery, retain the first observed
+  breach and date in process memory. Suppress the badge state for
+  unavailable or misaligned inputs. Without an observed breach the breaker
+  remains unknown. Values are display strings at two places.
 
 ## Files and verification
 

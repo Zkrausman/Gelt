@@ -647,5 +647,12 @@ func (c *console) barbell(raw []byte, rows []fleetCard, now time.Time) barbellVi
 	if nav.Cmp(big.NewRat(425, 1)) <= 0 {
 		v.Breaker = "floor hit"
 	}
+	// Only aligned observations reach this point. Recovery cannot clear
+	// the first observed breach, even if a later gap restarts the DD window.
+	if v.Breaker != "unknown" && c.observedBreach == "" {
+		c.observedBreach = v.Breaker + " on " + v.CryptoAt
+	} else if v.Breaker == "unknown" && c.observedBreach != "" {
+		v.Breaker = c.observedBreach
+	}
 	return v
 }

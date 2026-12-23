@@ -22,13 +22,14 @@ type CobaltFiles struct {
 }
 
 type console struct {
-	files       CobaltFiles
-	slots       chan struct{}
-	mu          sync.Mutex
-	checked     time.Time
-	hash        string
-	peak        *big.Rat
-	first, last time.Time
+	files          CobaltFiles
+	slots          chan struct{}
+	mu             sync.Mutex
+	checked        time.Time
+	hash           string
+	peak           *big.Rat
+	first, last    time.Time
+	observedBreach string
 }
 
 // NewCobaltConsole deliberately has a separate mux from the telemetry server.

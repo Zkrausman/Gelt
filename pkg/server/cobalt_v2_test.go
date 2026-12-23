@@ -222,10 +222,33 @@ func TestBarbellForward(t *testing.T) {
 	if v := at(); v.NAV != "510.00" || v.Drawdown != "-15.00" || v.Breaker != "DD hit" {
 		t.Fatal(v)
 	}
-	c = &console{files: c.files}
+	// Recovery cannot erase an observed breach. Missing clocks still
+	// suppress the badge until the next aligned pair.
+	for _, tc := range []struct{ initial, low, want string }{
+		{"225", "150", "floor hit"}, {"325", "235", "DD hit"},
+	} {
+		c = &console{files: c.files}
+		for i, eq := range []string{tc.initial, tc.low, tc.initial} {
+			date := day.AddDate(0, 0, i-1)
+			a, b := fixture(date, eq)
+			write(fleet, a)
+			if i == 2 {
+				if v := c.stateAt(date.Add(30 * time.Hour)).Barbell; v.Breaker != "unknown" || v.NAV != "" {
+					t.Fatal(v)
+				}
+			}
+			write(path, b)
+			v := c.stateAt(date.Add(30 * time.Hour)).Barbell
+			if v.NAV == "" || i == 1 && v.Breaker != tc.want || i == 2 && v.Breaker != tc.want+" on 2026-12-22" {
+				t.Fatalf("close %d: %+v", i, v)
+			}
+		}
+	}
+	write(fleet, crypto)
 	for _, tc := range []struct{ input, nav, breaker string }{
 		{"150", "425.00", "floor hit"}, {"150.001", "425.00", "unknown"}, {`"15000000/68701"`, "493.34", "unknown"},
 	} {
+		c = &console{files: c.files}
 		_, data := fixture(day, tc.input)
 		write(path, data)
 		if v := at(); v.NAV != tc.nav || v.Breaker != tc.breaker {
