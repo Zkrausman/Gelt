@@ -97,6 +97,8 @@ UNITS = {
     "gelt-shadow-cobalt.service": "37580ac81f468a07505520384e1caedf9196862d340d6d66b77b95a9b60fc0dd",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
+    "gelt-shadow-etf.service": "3bbb5aae077fed4e007d2567df5873ced4dc6f34cc5e52b702c11b67cf35d1c4",
+    "gelt-shadow-etf.timer": "1a91bd5729ca2d7117cd975bccf86d5f04e4fedfeef969d26bdd38e089ac8326",
     "gelt-shadow-forward.service": "dd83f60ec771781e69a962e5099dffb125895ca6405a68ff650e459ee66782e0",
 }
 
@@ -205,12 +207,50 @@ def shadow_inputs(root, minimum):
     return checks
 
 
+def etf_number(token):
+    # Preserve the producer's finite decimal lexeme without binary rounding.
+    if len(token) > 4096 or not re.fullmatch(r"-?[0-9]+(?:[.][0-9]+)?", token):
+        raise ValueError("invalid ETF number")
+    return Fraction(token)
+
+
+def etf_equity(value):
+    if type(value) is Fraction:
+        return value > 0
+    if (not isinstance(value, str) or len(value) > 4096
+            or not re.fullmatch(r"[1-9][0-9]*/[1-9][0-9]*", value)):
+        return False
+    ratio = Fraction(value)
+    # money.Decimal emits a quoted reduced fraction only for recurring values.
+    denominator = ratio.denominator
+    for factor in (2, 5):
+        while denominator % factor == 0:
+            denominator //= factor
+    return denominator != 1 and str(ratio) == value
+
+
+def etf_forward(path):
+    try:
+        if ".gelt-brk150-paper" in path.absolute().parts:
+            return False
+        data = json.loads(bounded(path, 512 << 10).decode("utf-8"), object_pairs_hook=unique,
+                          parse_int=etf_number, parse_float=etf_number, parse_constant=etf_number)
+        books = data["books"]
+        return (data["schema"] == "gelt.etf.forward.v1" and data["tier3_locked"] is True
+                and data["route"] == "ROUTE_SHADOW_ONLY" and isinstance(books, list)
+                and bool(books) and all(etf_equity(book["equity"]) and etf_equity(book["spy_equity"])
+                                        for book in books))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--export", type=Path)
     mode.add_argument("--templates", type=Path)
     mode.add_argument("--shadow-root", type=Path)
+    mode.add_argument("--etf-forward", type=Path)
     parser.add_argument("--pid-file", type=Path)
     parser.add_argument("--min-free-bytes", type=int, default=1 << 30)
     args = parser.parse_args()
@@ -220,6 +260,8 @@ def main():
         parser.error("--export and --pid-file must be supplied together")
     if args.templates:
         result = {"checks": {"templates": templates(args.templates)}}
+    elif args.etf_forward:
+        result = {"checks": {"etf_forward": etf_forward(args.etf_forward)}}
     elif args.shadow_root:
         result = {"checks": shadow_inputs(args.shadow_root, args.min_free_bytes)}
     else:

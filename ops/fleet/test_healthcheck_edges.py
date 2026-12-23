@@ -212,3 +212,65 @@ class ShadowChecks(unittest.TestCase):
         self.assertFalse(healthcheck.templates(units))
         forward.unlink()
         self.assertFalse(healthcheck.templates(units))
+
+
+class ETFForward(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name).resolve() / "etf.forward.json"
+        self.data = dict(schema="gelt.etf.forward.v1", tier3_locked=True, route="ROUTE_SHADOW_ONLY",
+                         books=[dict(equity="15000000/68701", spy_equity="201825/824"),
+                                dict(equity=225, spy_equity=450)])
+
+    def check(self, healthy, raw=None):
+        if raw is None:
+            raw = json.dumps(self.data)
+        self.path.write_text(raw)
+        before = self.path.stat().st_mtime_ns
+        output = io.StringIO()
+        with patch.object(sys, "argv", ["healthcheck", "--etf-forward", str(self.path)]), redirect_stdout(output):
+            self.assertEqual(healthcheck.main(), 0 if healthy else 1)
+        self.assertEqual(json.loads(output.getvalue()), {"healthy": healthy, "checks": {"etf_forward": healthy}})
+        self.assertEqual(self.path.stat().st_mtime_ns, before)
+        self.assertEqual(self.path.read_text(), raw)
+
+    def test_signed_non_equity_fields(self):
+        raw = json.dumps(self.data).replace('"equity": 225', '"latest_return": -0.1, "change": -2, "equity": 225')
+        self.check(True, raw)
+        self.check(False, raw.replace('"equity": 225', '"equity": -0.1'))
+        self.check(False, raw.replace('"spy_equity": 450', '"spy_equity": -2'))
+
+    def test_exact_equities(self):
+        self.check(True)
+        raw = json.dumps(self.data)
+        self.check(True, raw.replace("225", "225.00000000000000000000000001"))
+        for token in ("true", "false", "null", "NaN", "Infinity", "-1", "0", '"1/0"', '"1/-2"',
+                      '"1/2"', '"2/6"', '"01/3"', '"3/1"', '"0.25"', '"-1/3"', '"bad"', '[]', '{}'):
+            for key in ("225", "450"):
+                with self.subTest(token=token, key=key):
+                    self.check(False, raw.replace(key, token))
+
+    def test_contract(self):
+        for field, value in (("schema", "other"), ("tier3_locked", 1), ("tier3_locked", False),
+                             ("route", "ROUTE_PAPER"), ("books", []), ("books", {}),
+                             ("books", [None]), ("books", [dict(equity=1)])):
+            self.check(False, json.dumps({**self.data, field: value}))
+        self.check(False, '{"tier3_locked":false,' + json.dumps(self.data)[1:])
+        self.check(False, "{")
+        self.check(False, json.dumps(self.data) + " " * (512 << 10))
+
+    def test_private_paths(self):
+        self.assertFalse(healthcheck.etf_forward(self.path))
+        self.check(True)
+        for name in ("link", "hard"):
+            other = self.path.with_name(name)
+            if name == "link":
+                other.symlink_to(self.path)
+            else:
+                other.hardlink_to(self.path)
+            self.assertFalse(healthcheck.etf_forward(other))
+            other.unlink()
+        paper = self.path.parent / ".gelt-brk150-paper"
+        with patch.object(healthcheck, "bounded", side_effect=AssertionError("Paper access")):
+            self.assertFalse(healthcheck.etf_forward(paper / self.path.name))

@@ -1,0 +1,14 @@
+[Unit]
+Description=Collect completed ETF sessions and replay the offline Macro-6 shadow book
+
+[Service]
+Type=oneshot
+StateDirectory=gelt-shadow/etf-snapshots gelt-shadow/etf-forward
+StateDirectoryMode=0700
+WorkingDirectory=%h/.local/state/gelt-shadow
+ExecStart=:/usr/bin/env -i /usr/bin/python3 -IS -c 'import os,re,subprocess,sys; snapshots,config,forward=sys.argv[1:]; fleet="./gelt-shadow-fleet"; result=subprocess.run([fleet,"-op","collect-etf-bars","-out",snapshots,"-env-file",config],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL); receipt=re.fullmatch(b"""[{]"sha256":"([0-9a-f]{64})","sessions":([1-9][0-9]{2,3})[}]"""+bytes([10]),result.stdout); result.returncode==0 and receipt and int(receipt[2])>=120 or sys.exit(1); os.execl(fleet,fleet,"-op","simulate-etf-shadow","-tape",snapshots+"/"+receipt[1].decode()+".json","-out",forward)' "%h/.local/state/gelt-shadow/etf-snapshots" "%h/.config/gelt-shadow/marketdata.env" "%h/.local/state/gelt-shadow/etf-forward"
+TimeoutStartSec=4min
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+UMask=0077

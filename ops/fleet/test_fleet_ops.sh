@@ -108,6 +108,10 @@ units="$work/units"
 cp -R ops/fleet/systemd "$units"
 python3 -IS ops/fleet/healthcheck.py --templates "$units"
 reject python3 -IS ops/fleet/healthcheck.py --shadow-root "$work/absent"
+echo '{"schema":"gelt.etf.forward.v1","tier3_locked":true,"route":"ROUTE_SHADOW_ONLY","books":[{"equity":"15000000/68701","spy_equity":"201825/824"}]}' > "$work/etf.forward.json"
+python3 -IS ops/fleet/healthcheck.py --etf-forward "$work/etf.forward.json"
+sed -i 's|201825/824|201825/0|' "$work/etf.forward.json"
+reject python3 -IS ops/fleet/healthcheck.py --etf-forward "$work/etf.forward.json"
 python3 -IS - "$units" <<'PY'
 from configparser import ConfigParser
 from pathlib import Path
@@ -116,6 +120,12 @@ import subprocess
 import sys
 
 root = Path(sys.argv[1])
+assert len(list(root.iterdir())) == 8
+etf = ConfigParser(interpolation=None, strict=True)
+etf.read(root / "gelt-shadow-etf.timer")
+assert dict(etf["Timer"]) == {"oncalendar": "Mon..Fri *-*-* 22:05:00 UTC",
+                              "persistent": "false", "unit": "gelt-shadow-etf.service"}
+assert etf["Install"]["WantedBy"] == "timers.target"
 timer = (root / "gelt-options-snapshot.timer").read_text().splitlines()
 assert timer[2:] == ["", "[Timer]", "OnCalendar=Mon..Fri *-*-* 15:00:00 UTC",
                     "OnCalendar=Mon..Fri *-*-* 19:45:00 UTC", "Persistent=false",
@@ -131,6 +141,50 @@ for path in root.glob("*.service"):
     assert service["WorkingDirectory"] == "%h/.local/state/gelt-shadow"
     for key in ("ProtectHome", "PrivateDevices", "ReadWritePaths", "CapabilityBoundingSet"):
         assert key not in service
+    if path.stem == "gelt-shadow-etf":
+        assert service["Type"] == "oneshot" and service["StateDirectoryMode"] == "0700"
+        assert service["StateDirectory"] == "gelt-shadow/etf-snapshots gelt-shadow/etf-forward"
+        assert "EnvironmentFile" not in service and "Environment" not in service
+        args = shlex.split(service["ExecStart"])
+        assert args[:5] == [":/usr/bin/env", "-i", "/usr/bin/python3", "-IS", "-c"]
+        home = root.parent / "ETF home $test"
+        stage = home / ".local/state/gelt-shadow"
+        stage.mkdir(parents=True)
+        stub = stage / "gelt-shadow-fleet"
+        stub.write_text("""#!/usr/bin/python3 -IS
+from pathlib import Path
+import sys
+with open("calls", "a") as stream:
+    print(repr(sys.argv[1:]), file=stream)
+if sys.argv[2] == "collect-etf-bars":
+    print("private-canary", file=sys.stderr)
+    sys.stdout.buffer.write(Path("receipt").read_bytes())
+    sys.exit(int(Path("status").read_text()))
+sys.exit(7 if Path("fail-replay").exists() else 0)
+""")
+        stub.chmod(0o700)
+        digest = "ab" * 32
+        valid = '{"sha256":"' + digest + '","sessions":126}' + chr(10)
+        calls = stage / "calls"
+        snapshots, forward = stage / "etf-snapshots", stage / "etf-forward"
+        collect = ["-op", "collect-etf-bars", "-out", str(snapshots), "-env-file",
+                   str(home / ".config/gelt-shadow/marketdata.env")]
+        replay = ["-op", "simulate-etf-shadow", "-tape", str(snapshots / (digest + ".json")),
+                  "-out", str(forward)]
+        for receipt, status, rc in [(valid, 0, 0), (valid, 1, 1), ("private-canary", 0, 1),
+                                    (valid * 2, 0, 1), (valid.replace(digest, "../bad"), 0, 1),
+                                    (valid.replace("126", "119"), 0, 1), (valid, 0, 7)]:
+            calls.write_text("")
+            (stage / "receipt").write_text(receipt)
+            (stage / "status").write_text(str(status))
+            if rc == 7:
+                (stage / "fail-replay").touch()
+            result = subprocess.run(["/usr/bin/env", *[a.replace("%h", str(home)) for a in args[1:]]],
+                                    cwd=stage, capture_output=True)
+            assert result.returncode == rc and not result.stdout and not result.stderr
+            expected = [collect] if rc == 1 else [collect, replay]
+            assert calls.read_text().splitlines() == list(map(repr, expected))
+        continue
     if path.stem == "gelt-options-snapshot":
         assert set(config) == {"DEFAULT", "Unit", "Service"} and set(config["Unit"]) == {"description"}
         assert set(service) == {"type", "statedirectory", "statedirectorymode", "workingdirectory",
@@ -207,7 +261,7 @@ if command -v systemd-analyze >/dev/null; then
     touch "$tree/usr/bin/env"
     chmod 755 "$tree/usr/bin/env"
     env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
-        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service} gelt-options-snapshot.{service,timer}
+        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer} gelt-options-snapshot.{service,timer}
 fi
 sed -i 's/127.0.0.1/0.0.0.0/' "$units/gelt-shadow-cobalt.service"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
