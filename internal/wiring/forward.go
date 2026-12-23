@@ -696,20 +696,27 @@ func (b *forwardBook) execute(bars []shadowfleet.Bar, i int, fill store.FleetFil
 // Size only yesterday's (or the previous hour's) targets at this open.
 // Sales precede purchases. Lots round down to 1e-9 and residuals stay cash.
 func (b *forwardBook) rebalance(bars []shadowfleet.Bar, rows *batch) error {
+	if b.targets == nil { // First open or a legacy event-driven book.
+		return nil
+	}
+	weights, err := targetWeights(b.handle.Symbols(), b.targets)
+	if err != nil {
+		return err
+	}
 	scale := money.Int(10000)
 	equity := money.Int(0)
 	for i, p := range b.state.Legs {
 		equity = equity.Add(b.decimal(p.Cash)).Add(b.decimal(p.Qty).Mul(money.MustParse(bars[i].O)))
 	}
 	for _, side := range []string{"sell", "buy"} {
-		for i, target := range b.targets {
+		for i, weight := range weights {
 			if b.halted && side == "buy" {
 				return nil
 			}
 			p := b.state.Legs[i]
 			open := money.MustParse(bars[i].O)
 			spread := open.Mul(b.slip).Quo(scale)
-			delta := equity.Mul(money.Int(int64(target.Weight))).Quo(scale).Sub(b.decimal(p.Qty).Mul(open))
+			delta := equity.Mul(money.Int(int64(weight))).Quo(scale).Sub(b.decimal(p.Qty).Mul(open))
 			price, qty := open.Sub(spread), delta.Abs().Quo(open)
 			if side == "sell" && delta.Sign() >= 0 || side == "buy" && delta.Sign() <= 0 {
 				continue
