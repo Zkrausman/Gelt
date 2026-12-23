@@ -252,6 +252,12 @@ class Custodian(unittest.TestCase):
         self.diagnostics("0"*64, reject=True)
         self.diagnostics(pin, approved="0"*64, reject=True)
         self.diagnostics(pin, name="tv/subdir", reject=True)
+        papers = self.refs["corpus"]
+        for paper in papers:
+            self.refs["corpus"] = [paper]
+            self.diagnostics(pin, reject=True)
+            self.assertFalse((self.root / "diag").exists())
+        self.refs["corpus"] = papers
         original = self.refs["corpus"][0]["canonical_url"]
         self.refs["corpus"][0]["canonical_url"] = "https://example.invalid"
         self.diagnostics(pin, reject=True)

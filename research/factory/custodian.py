@@ -273,6 +273,7 @@ def diagnostics(args):
         check(set(row) == {"canonical_url", "topic"} and ARXIV.fullmatch(row["canonical_url"])
               and row["topic"] in TOPICS and row["canonical_url"] not in seen)
         seen.add(row["canonical_url"])
+    check({"momentum", "reversion"} <= {row["topic"] for row in papers})
     lake = location(args.lake)
     with directory(lake) as root:
         meta = projection.header(root, args.manifest_sha256, "coinbase")

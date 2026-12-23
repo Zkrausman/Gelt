@@ -70,9 +70,9 @@ python3 -m research.factory.custodian diagnostics \
 ```
 
 Supply an independently approved inline JSON object (at most 16 KiB)
-containing paper2agent_sha256 and corpus. Each of 1–32 unique arXiv
+containing paper2agent_sha256 and corpus. Each of 2–32 unique arXiv
 abstract URLs has canonical_url and topic (momentum, reversion, trend
-or risk). The local generator needs both momentum and reversion. The
+or risk). Include both momentum and reversion for the local generator. The
 reference pin covers sorted compact UTF-8 JSON plus LF. It binds the
 operator's selection. No citation verification or retrieval is performed.
 
