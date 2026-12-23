@@ -178,7 +178,13 @@ func dispatch(target ExecutionTarget, r lifecycle.Receipt, weight money.Decimal)
 // Simulate owns a private ledger for the entire batch. No partially applied
 // plan escapes on failure. Historical promotions are never replayed on HOLD.
 func Simulate(dir string, policy, fleet, evidence []byte, at time.Time, positions []byte) (Plan, error) {
-	sim, err := lifecycle.Preview(dir, policy, fleet, evidence, at)
+	return SimulateWithHistory(nil, dir, policy, fleet, evidence, at, positions)
+}
+
+// SimulateWithHistory shares verified receipt decoding with the following
+// commit. Each preview still evaluates the pre-commit state on a fresh ledger.
+func SimulateWithHistory(history *lifecycle.ReplayHistory, dir string, policy, fleet, evidence []byte, at time.Time, positions []byte) (Plan, error) {
+	sim, err := history.Preview(dir, policy, fleet, evidence, at)
 	if err != nil {
 		return Plan{}, err
 	}

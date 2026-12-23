@@ -274,6 +274,11 @@ type Simulation struct {
 // Preview evaluates a synthetic replay against an optional, already committed
 // replay history. It never appends receipts or changes the checkpoint.
 func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Simulation, error) {
+	return (*ReplayHistory)(nil).Preview(dir, policyJSON, fleetJSON, extra, at)
+}
+
+// Preview requires the same complete, shared-locked checkpoint as Preview.
+func (c *ReplayHistory) Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Simulation, error) {
 	var result Simulation
 	p, err := parsePolicy(policyJSON)
 	if err != nil {
@@ -288,6 +293,7 @@ func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Sim
 	}
 	var pin checkpoint
 	var data []byte
+	var binding string
 	if dir == "" {
 		pin.Gaps = map[string]bool{}
 		pin.CooldownResets = map[string]string{}
@@ -304,7 +310,7 @@ func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Sim
 		if err != nil {
 			return result, err
 		}
-		binding := fmt.Sprintf("replay:%s:%x", f.Source.SHA256, sha256.Sum256(policyJSON))
+		binding = fmt.Sprintf("replay:%s:%x", f.Source.SHA256, sha256.Sum256(policyJSON))
 		if err := verify(dir, binding, data, false, &pin); err != nil {
 			return result, err
 		}
@@ -312,7 +318,7 @@ func Preview(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (Sim
 			return result, errors.New("incomplete simulation checkpoint")
 		}
 	}
-	h, err := restore(data, "replay", p)
+	h, err := c.restore(dir, binding, data, "replay", p)
 	if err != nil {
 		return result, err
 	}

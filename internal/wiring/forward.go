@@ -65,6 +65,7 @@ type forward struct {
 	books             map[string]*forwardBook
 	last              time.Time
 	interval          time.Duration
+	receipts          lifecycle.ReplayHistory
 	snap              lifecycle.Snapshot
 	plan              router.Plan
 	fleet             []byte
@@ -900,11 +901,11 @@ func (f *forward) route(c checkpoint, rows *batch, frame map[string]shadowfleet.
 	at := c.Input.At
 	// Preview the uncommitted transition. Calling Simulate after Run would
 	// turn a fresh promotion or demotion into an already-consumed HOLD.
-	f.plan, err = router.Simulate(history, []byte(forwardPolicy), f.fleet, extra, at, positions)
+	f.plan, err = router.SimulateWithHistory(&f.receipts, history, []byte(forwardPolicy), f.fleet, extra, at, positions)
 	if err != nil {
 		return err
 	}
-	n, err := lifecycle.Run(dir, []byte(forwardPolicy), f.fleet, extra, at)
+	n, err := f.receipts.Run(dir, []byte(forwardPolicy), f.fleet, extra, at)
 	if err != nil {
 		return err
 	}
