@@ -60,8 +60,8 @@ class Campaign(unittest.TestCase):
         primary, other = self.root / "cb", self.root / "al"
         def export(venue, dest, base=None):
             lake = self.root / venue
-            pin = source(lake, venue, "1h", days=805,
-                         mutate=(lambda rows: rows.pop(200)) if base else None,
+            pin = source(lake, venue, "1h", days=850,
+                         mutate=(lambda rows: rows.pop(520*24+1)) if base else None,
                          price_at=lambda i, d: 1000 + (10 if d % 16 == 0 else 0))
             return custodian.partition(Namespace(
                 lake=lake, out_trainval=dest, out_holdout=None, venue=venue,
@@ -94,7 +94,8 @@ class Campaign(unittest.TestCase):
         self.assertEqual(report["coverage"]["missing_buckets"], 1)
         self.assertEqual(len(report["candidates"]), 3)
         for row in report["candidates"]:
-            self.assertEqual(row["overlap"]["overlap_days"], 161)
+            self.assertEqual(report["coverage"]["clean_days"], 162)
+            self.assertEqual(row["overlap"]["overlap_days"], 162, row["feature"])
             self.assertEqual(len(row["expectancies"]), 3)
             self.assertEqual(len(row["overlap"]["overlap_expectancies"]), 3)
             self.assertIn("venue_concordance", row["failed_or_unproved"])

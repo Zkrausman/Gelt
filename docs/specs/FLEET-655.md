@@ -75,9 +75,11 @@ these rules. No legacy batch, fitting or ranking is run.
   failures and agreement, correlation and stressed means on eligible days.
   Only unsupported intake requirements may produce NOT_REPRESENTABLE.
 - `research/campaigns/test_batch6_v52_trainval.py` exercises the CLI with
-  sockets disabled, an invented 161-day validation interval, bad pins,
+  sockets disabled, an invented 170-day validation interval, bad pins,
   missing trend approval, warmup and gap edges, drift, liquidation and
-  duplicate reservation. Synthetic results are never empirical evidence.
+  duplicate reservation. An AVAX-only gap leaves exactly 162 clean days
+  for every proposal, including the ETH/BTC pair. Synthetic results are
+  never empirical evidence.
 - `docs/specs/FLEET-655.md` records the blocked campaign and its limits.
 
 ```sh

@@ -149,9 +149,15 @@ def run(args):
                 receipt.update(reason="INSUFFICIENT_CLEAN_DAYS")
             else:
                 cut = primary["validation"]
+                # After verifying the actual per-symbol omissions, split every
+                # book at any panel outage, even when neither pair leg is absent.
+                excluded = frozenset().union(*overlap.gaps.values())
+                overlap.gaps = dict.fromkeys(rules.UNIVERSE, excluded)
                 result = screener.screen(candidates, trials, panel, overlap, cut,
                                          projection.roster(args.primary, primary))
                 for row, candidate in zip(result["candidates"], candidates, strict=True):
+                    if row["overlap"]["overlap_days"] != out["coverage"]["clean_days"]:
+                        raise ValueError("inconsistent overlap calendar")
                     amount, sides = turnover(candidate["packet"], panel, cut)
                     if sides != row["sides"] or row["sha256"] != candidate["sha256"]:
                         raise ValueError("turnover attribution mismatch")
