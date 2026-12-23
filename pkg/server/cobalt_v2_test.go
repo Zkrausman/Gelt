@@ -183,7 +183,13 @@ func TestBarbellForward(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := &console{files: CobaltFiles{Fleet: fleet}}
+	const setting = "GELT_COBALT_ETF_FORWARD"
+	start := func(report string) *console {
+		t.Helper()
+		t.Setenv(setting, report)
+		return NewCobaltConsole(CobaltFiles{Fleet: fleet}).(*console)
+	}
+	c := start(path)
 	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	fixture := func(day time.Time, eq string) (string, string) {
 		var rows, books []string
@@ -209,6 +215,31 @@ func TestBarbellForward(t *testing.T) {
 		t.Fatal(v)
 	}
 	write(path, etf)
+	c = start("")
+	t.Setenv(setting, path)
+	if v := at(); v.ETFStatus != "absent" || v.ETF != "" || v.NAV != "" {
+		t.Fatalf("fleet alone enrolled ETF: %+v", v)
+	}
+	if got := opsRequest(t, c, "GET", "/api/state?etf="+path, 200); !strings.Contains(got, `"ETFStatus":"absent"`) {
+		t.Fatal("request enrolled ETF")
+	}
+	for _, bad := range []string{"etf.forward.json", dir + "/../etf-forward/etf.forward.json", fleet} {
+		c = start(bad)
+		if v := at(); v.ETFStatus != "unsafe" || v.ETF != "" || v.NAV != "" {
+			t.Fatal(v)
+		}
+	}
+	if err := os.Mkdir(root+"/alternate", 0700); err != nil {
+		t.Fatal(err)
+	}
+	other := root + "/alternate/etf.forward.json"
+	write(other, strings.Replace(etf, `"equity":325`, `"equity":300`, 1))
+	c = start(other)
+	if v := at(); v.NAV != "575.00" {
+		t.Fatalf("independent ETF path: %+v", v)
+	}
+	c = start(path)
+	t.Setenv(setting, "")
 	if v := at(); v.NAV != "600.00" || v.Drawdown != "" || v.Held != "GLD" || v.Target != "SMH" || v.Breaker != "unknown" {
 		t.Fatal(v)
 	}
@@ -227,7 +258,7 @@ func TestBarbellForward(t *testing.T) {
 	for _, tc := range []struct{ initial, low, want string }{
 		{"225", "150", "floor hit"}, {"325", "235", "DD hit"},
 	} {
-		c = &console{files: c.files}
+		c = start(path)
 		for i, eq := range []string{tc.initial, tc.low, tc.initial} {
 			date := day.AddDate(0, 0, i-1)
 			a, b := fixture(date, eq)
@@ -248,7 +279,7 @@ func TestBarbellForward(t *testing.T) {
 	for _, tc := range []struct{ input, nav, breaker string }{
 		{"150", "425.00", "floor hit"}, {"150.001", "425.00", "unknown"}, {`"15000000/68701"`, "493.34", "unknown"},
 	} {
-		c = &console{files: c.files}
+		c = start(path)
 		_, data := fixture(day, tc.input)
 		write(path, data)
 		if v := at(); v.NAV != tc.nav || v.Breaker != tc.breaker {

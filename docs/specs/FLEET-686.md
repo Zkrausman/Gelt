@@ -15,8 +15,11 @@ services, launch flags or routes.
 
 ## Inputs and interpretation
 
-* Only the configured `state/forward/current/fleet.export.json` layout
-  selects the sibling `etf-forward/etf.forward.json`. Walk directories
+* Set `GELT_COBALT_ETF_FORWARD` before constructing the console to opt
+  in with a clean absolute path ending in `etf.forward.json`. Without
+  this setting the ETF sleeve is unavailable, even beside a configured
+  fleet export. The console captures the setting once for both state
+  and events. No launcher or unit supplies it here. Walk directories
   without following links. Require an owner-private 0700 ETF directory
   and 0600 single-link regular file, at most 512 KiB. Read the opened
   identity and reject ambiguous JSON. No path comes from the request.

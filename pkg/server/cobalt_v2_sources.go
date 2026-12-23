@@ -354,31 +354,16 @@ type barbellView struct {
 	Reserve                                    string
 }
 
-// Only the operator's canonical fleet layout opts into sibling discovery.
-func etfPublication(fleet string) ([]byte, string) {
-	const suffix = "state/forward/current/fleet.export.json"
+func etfPublication(path string) ([]byte, string) {
 	const name = "etf.forward.json"
 	const limit = 512 << 10
-	if filepath.Clean(fleet) != fleet || strings.Contains("/"+fleet+"/", "/../") {
+	if path == "" {
 		return nil, "absent"
 	}
-	path, err := filepath.Abs(fleet)
-	if err != nil || !strings.HasSuffix(path, "/"+suffix) {
-		return nil, "absent"
-	}
-	base := exportJournal(strings.TrimSuffix(path, suffix)).open()
-	if base == nil {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Base(path) != name {
 		return nil, "unsafe"
 	}
-	defer func() { _ = base.Close() }()
-	folder, err := base.Lstat("etf-forward")
-	if os.IsNotExist(err) {
-		return nil, "absent"
-	}
-	if err != nil || !folder.IsDir() {
-		return nil, "unsafe"
-	}
-	root := openJournalChild(base, "etf-forward", folder)
+	root := exportJournal(filepath.Dir(path)).open()
 	if root == nil {
 		return nil, "unsafe"
 	}
@@ -602,7 +587,7 @@ func (v *barbellView) cryptoMark(raw []byte, rows []fleetCard, now time.Time) (*
 func (c *console) barbell(raw []byte, rows []fleetCard, now time.Time) barbellView {
 	v := barbellView{Status: "unavailable", Breaker: "unknown", Reserve: "50.00"}
 	crypto, day := v.cryptoMark(raw, rows, now)
-	data, status := etfPublication(c.files.Fleet)
+	data, status := etfPublication(c.etfPath)
 	v.ETFStatus = status
 	if data == nil {
 		return v
