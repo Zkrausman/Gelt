@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"gelt/internal/market"
 	"gelt/pkg/config"
 )
 
@@ -32,7 +33,7 @@ const (
 	optionsDataOrigin        = "https://data.alpaca.markets"
 	optionsDataPath          = "/v1beta1/options/snapshots"
 	optionsPageSize          = 50
-	optionsPageCap           = 3
+	optionsPageCap           = market.PageCap
 	optionsChainPageSize     = 100
 	optionsChainDefaultPages = 20
 	optionsChainMaxPages     = 50
@@ -74,10 +75,7 @@ type OptionsChainFilters struct {
 }
 
 var (
-	optionsRoot   = regexp.MustCompile(`^[A-Z]{1,6}$`)
 	optionsSymbol = regexp.MustCompile(`^([A-Z]{1,6})([0-9]{6})([CP])([0-9]{8})$`)
-	optionsDate   = regexp.MustCompile(`^20[0-9]{2}-[0-9]{2}-[0-9]{2}$`)
-	optionsNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 	optionsStrike = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
 )
 
@@ -99,16 +97,6 @@ func parseOptionIdentity(symbol string) (optionIdentity, bool) {
 	return optionIdentity{m[1], date.Format("2006-01-02"), right}, true
 }
 
-func validOptionsDate(value string) bool {
-	if !optionsDate.MatchString(value) {
-		return false
-	}
-	_, err := time.Parse("2006-01-02", value)
-	return err == nil
-}
-
-func validOptionsFeed(feed string) bool { return feed == "indicative" || feed == "opra" }
-
 func (r *OptionsReader) validate(ctx context.Context, key, secret string) error {
 	if r == nil || r.client == nil || ctx == nil || !validPaperHeader(key) || !validPaperHeader(secret) {
 		return ErrOptionsReadConfig
@@ -128,7 +116,7 @@ func (r *OptionsReader) ReadContracts(ctx context.Context, key, secret, underlyi
 	if err := r.validate(ctx, key, secret); err != nil {
 		return OptionsReadReport{}, err
 	}
-	if !optionsRoot.MatchString(underlying) || !validOptionsDate(expiry) {
+	if !market.ValidRoot(underlying) || !market.ValidDate(expiry) {
 		return OptionsReadReport{}, ErrOptionsReadConfig
 	}
 	query := url.Values{"underlying_symbols": {underlying}, "root_symbol": {underlying}, "expiration_date": {expiry}, "status": {"active"}}
@@ -155,7 +143,7 @@ func (r *OptionsReader) ReadContracts(ctx context.Context, key, secret, underlyi
 
 // ValidateOptionsChainSelection checks the explicit bounded selection without I/O.
 func ValidateOptionsChainSelection(underlying, expiry, feed string) error {
-	if !optionsRoot.MatchString(underlying) || !validOptionsDate(expiry) || !validOptionsFeed(feed) {
+	if !market.ValidSelection(underlying, expiry, feed) {
 		return ErrOptionsReadConfig
 	}
 	return nil
@@ -273,7 +261,7 @@ func validOptionsStrikeFilter(raw string) (*big.Rat, bool) {
 }
 
 func selectedOptionsSymbols(symbols []string, feed string) (map[string]bool, error) {
-	if len(symbols) == 0 || len(symbols) > 16 || !validOptionsFeed(feed) {
+	if len(symbols) == 0 || len(symbols) > 16 || !market.ValidFeed(feed) {
 		return nil, ErrOptionsReadConfig
 	}
 	selected := make(map[string]bool, len(symbols))
@@ -463,20 +451,7 @@ func readOptionsJSON(d *json.Decoder, depth int) (any, error) {
 // Numbers are bounded before exact rational comparison; retain the original
 // decimal/exponent spelling for the human report rather than round to float.
 func validOptionsNumber(raw string, allowExponent bool) (*big.Rat, bool) {
-	if len(raw) == 0 || len(raw) > 48 || !optionsNumber.MatchString(raw) {
-		return nil, false
-	}
-	if i := strings.IndexAny(raw, "eE"); i >= 0 {
-		if !allowExponent {
-			return nil, false
-		}
-		exponent, err := strconv.Atoi(raw[i+1:])
-		if err != nil || exponent < -32 || exponent > 32 {
-			return nil, false
-		}
-	}
-	n, ok := new(big.Rat).SetString(raw)
-	return n, ok
+	return market.Number(raw, allowExponent)
 }
 
 func contractDisplayRow(m map[string]any, underlying, expiry string) (optionDisplayRow, error) {
@@ -533,7 +508,7 @@ func optionalContractDatum(m map[string]any, valueName, dateName string, integer
 	raw, ok := m[valueName].(string)
 	n, valid := validOptionsNumber(raw, false)
 	date, dateOK := m[dateName].(string)
-	if !ok || !valid || n.Sign() < 0 || (integer && !n.IsInt()) || !dateOK || !validOptionsDate(date) {
+	if !ok || !valid || n.Sign() < 0 || (integer && !n.IsInt()) || !dateOK || !market.ValidDate(date) {
 		return "", ErrOptionsReadResponse
 	}
 	return raw + "@" + date, nil

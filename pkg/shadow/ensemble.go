@@ -14,11 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"gelt/internal/alerts"
 	"gelt/internal/money"
+	"gelt/internal/quotes"
 	"gelt/pkg/config"
-	"gelt/pkg/notify"
 	"gelt/pkg/plans"
-	"gelt/pkg/robinhood"
 	"gelt/pkg/strategies"
 )
 
@@ -42,7 +42,7 @@ type EnsembleConfig struct {
 	VerboseLog bool
 	// MCPConfig is the authenticated Robinhood MCP client config for live quote fetching.
 	// If nil or unauthenticated, the engine falls back to synthetic prices.
-	MCPConfig       *robinhood.MCPConfig
+	MCPConfig       *quotes.MCPConfig
 	Slippage        config.SlippageConfig
 	AIFailurePolicy string
 	AIMaxRetries    int
@@ -54,7 +54,7 @@ type EnsembleConfig struct {
 func DefaultEnsembleConfig(strategyNames []string) EnsembleConfig {
 	home, _ := os.UserHomeDir()
 	mcpPath := filepath.Join(home, ".gelt", "mcp.json")
-	mcpCfg, _ := robinhood.LoadConfig(mcpPath)
+	mcpCfg, _ := quotes.LoadConfig(mcpPath)
 	appCfg, err := config.LoadAppConfig()
 	var slip config.SlippageConfig
 	if err == nil {
@@ -137,7 +137,7 @@ type EnsembleEngine struct {
 
 // NewEnsembleEngine constructs an EnsembleEngine with the given config.
 func NewEnsembleEngine(cfg EnsembleConfig, store *Store) *EnsembleEngine {
-	return &EnsembleEngine{cfg: cfg, store: store, loadLocation: time.LoadLocation, disabled: make(map[string]bool), sendTradeAlert: notify.SendTradeAlert, verbosef: fmt.Printf}
+	return &EnsembleEngine{cfg: cfg, store: store, loadLocation: time.LoadLocation, disabled: make(map[string]bool), sendTradeAlert: alerts.SendTradeAlert, verbosef: fmt.Printf}
 }
 
 func (t *ShadowTrade) markAt(price money.Decimal) {
@@ -290,7 +290,7 @@ func (e *EnsembleEngine) fetchLiveIndicators(symbol string) (LiveIndicators, err
 		return LiveIndicators{}, fmt.Errorf("market data unavailable: missing or unauthenticated MCP config")
 	}
 	type result struct {
-		ind *robinhood.TechnicalIndicatorResult
+		ind *quotes.TechnicalIndicatorResult
 		err error
 	}
 	ch := make(chan struct {
@@ -309,7 +309,7 @@ func (e *EnsembleEngine) fetchLiveIndicators(symbol string) (LiveIndicators, err
 	} {
 		req := req
 		go func() {
-			ind, err := robinhood.FetchTechnicalIndicator(cfg, symbol, req.typ, "5minute", req.period)
+			ind, err := quotes.FetchTechnicalIndicator(cfg, symbol, req.typ, "5minute", req.period)
 			ch <- struct {
 				key string
 				res result
@@ -332,7 +332,7 @@ func (e *EnsembleEngine) fetchLiveIndicators(symbol string) (LiveIndicators, err
 		}
 		values[r.key] = r.res.ind.Latest.Value
 	}
-	quote, err := robinhood.FetchLiveQuote(cfg, symbol)
+	quote, err := quotes.FetchLiveQuote(cfg, symbol)
 	if err != nil || quote == nil {
 		return LiveIndicators{}, fmt.Errorf("market data unavailable: live quote fetch failed")
 	}

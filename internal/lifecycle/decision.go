@@ -12,9 +12,10 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/alerts"
+	"gelt/internal/audit"
 	"gelt/internal/money"
 	"gelt/internal/shadowfleet"
-	"gelt/pkg/notify"
 )
 
 const (
@@ -68,19 +69,19 @@ func (r Receipt) DisplayMetric(name string) (string, error) {
 	return value.String(), nil
 }
 
-func (r Receipt) events() []notify.Event {
-	var out []notify.Event
-	send := func(kind notify.EventType, severity notify.AlertSeverity, reason string) {
-		out = append(out, notify.Event{Type: kind, Severity: severity, StrategyID: r.ID, Message: "offline " + r.To + " " + reason})
+func (r Receipt) events() []audit.Event {
+	var out []audit.Event
+	send := func(kind audit.EventType, severity alerts.AlertSeverity, reason string) {
+		out = append(out, audit.Event{Type: kind, Severity: severity, StrategyID: r.ID, Message: "offline " + r.To + " " + reason})
 	}
 	if r.From != r.To {
 		switch r.To {
 		case demoted:
-			send(notify.StrategyDemoted, notify.SeverityWarning, r.Reason)
+			send(audit.StrategyDemoted, alerts.SeverityWarning, r.Reason)
 		case paused, retired:
-			send(notify.CircuitBreakerTripped, notify.SeverityCritical, r.Reason)
+			send(audit.CircuitBreakerTripped, alerts.SeverityCritical, r.Reason)
 		default:
-			send(notify.StrategyPromoted, notify.SeverityInfo, r.Reason)
+			send(audit.StrategyPromoted, alerts.SeverityInfo, r.Reason)
 		}
 	}
 	return out

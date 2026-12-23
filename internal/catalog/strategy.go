@@ -1,5 +1,5 @@
-// Package strategies provides a catalog of quantitative trading strategies for Gelt.
-package strategies
+// Package catalog provides a catalog of quantitative trading strategies for Gelt.
+package catalog
 
 import (
 	"context"
@@ -7,7 +7,6 @@ import (
 
 	"gelt/pkg/data"
 )
-
 
 // AssetClass defines the type of asset being traded.
 type AssetClass string
@@ -42,10 +41,10 @@ type StrategySignal struct {
 	Symbol        string     `json:"symbol"`
 	AssetClass    AssetClass `json:"asset_class"`
 	Signal        SignalType `json:"signal"`
-	Score         float64    `json:"score"`         // 0.0 - 100.0 confidence score
-	StopLossPct   float64    `json:"stop_loss_pct"` // Dynamic ATR-calibrated stop loss %
-	TargetPct     float64    `json:"target_pct"`    // Dynamic ATR-calibrated target %
-	Rationale     string     `json:"rationale"`     // Technical rationale
+	Score         float64    `json:"score"`                  // 0.0 - 100.0 confidence score
+	StopLossPct   float64    `json:"stop_loss_pct"`          // Dynamic ATR-calibrated stop loss %
+	TargetPct     float64    `json:"target_pct"`             // Dynamic ATR-calibrated target %
+	Rationale     string     `json:"rationale"`              // Technical rationale
 	AgentPrompt   string     `json:"agent_prompt,omitempty"` // Instructions for the agent
 	BuyThreshold  float64    `json:"buy_threshold,omitempty"`
 	SellThreshold float64    `json:"sell_threshold,omitempty"`
@@ -62,4 +61,3 @@ type Strategy interface {
 	IsIntradayOnly() bool
 	Evaluate(ctx context.Context, evalTime time.Time, symbol string, closes []float64, volumes []float64) (StrategySignal, error)
 }
-

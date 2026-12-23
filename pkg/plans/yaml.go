@@ -6,17 +6,17 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"gelt/pkg/strategies"
+	"gelt/internal/catalog"
 )
 
 // DynamicPlan defines the schema for a trading plan loaded from YAML.
 type DynamicPlan struct {
-	PlanName             string                    `yaml:"plan_name"`
-	Description          string                    `yaml:"description"`
-	AssetClass           string                    `yaml:"asset_class"`
-	AutoLiquidateAtClose bool                      `yaml:"auto_liquidate_at_close"`
-	IntradayOnly         bool                      `yaml:"intraday_only"`
-	Strategies           []DynamicStrategyConfig   `yaml:"strategies"`
+	PlanName             string                  `yaml:"plan_name"`
+	Description          string                  `yaml:"description"`
+	AssetClass           string                  `yaml:"asset_class"`
+	AutoLiquidateAtClose bool                    `yaml:"auto_liquidate_at_close"`
+	IntradayOnly         bool                    `yaml:"intraday_only"`
+	Strategies           []DynamicStrategyConfig `yaml:"strategies"`
 }
 
 type DynamicStrategyConfig struct {
@@ -39,11 +39,11 @@ func LoadPlanFromYAML(path string) (TradingPlan, error) {
 		return nil, fmt.Errorf("failed to parse plan YAML: %w", err)
 	}
 
-	catalog := strategies.DefaultCatalog()
+	registry := catalog.DefaultCatalog()
 	var weightedStrats []WeightedStrategy
 
 	for _, sc := range dynPlan.Strategies {
-		strat, err := catalog.Get(sc.Name)
+		strat, err := registry.Get(sc.Name)
 		if err != nil {
 			return nil, fmt.Errorf("strategy %q not found in catalog", sc.Name)
 		}
@@ -109,7 +109,6 @@ func LoadPlanFromYAML(path string) (TradingPlan, error) {
 
 		ws.Strategy.SetParams(ws.Params)
 	}
-
 
 	// We'll leave Init to be called later or we can init it right away if registry is available.
 	// Typically callers like daemon or tests will init the plan.

@@ -19,15 +19,22 @@ import (
 	"time"
 
 	"gelt/internal/money"
+	"gelt/internal/quotes"
 	"gelt/pkg/config"
 )
 
-// MCPConfig holds Robinhood MCP server connection details.
-type MCPConfig struct {
-	ServerURL string `json:"server_url"`
-	AuthToken string `json:"auth_token,omitempty"`
-	AccountID string `json:"account_id,omitempty"`
-	IsSandbox bool   `json:"is_sandbox,omitempty"`
+type MCPConfig = quotes.MCPConfig
+
+type marketReader struct{}
+
+func init() { quotes.Bind(marketReader{}) }
+
+func (marketReader) FetchLiveQuote(c *MCPConfig, symbol string) (*LiveQuote, error) {
+	return FetchLiveQuote(c, symbol)
+}
+
+func (marketReader) FetchTechnicalIndicator(c *MCPConfig, symbol, kind, interval string, period int) (*TechnicalIndicatorResult, error) {
+	return FetchTechnicalIndicator(c, symbol, kind, interval, period)
 }
 
 // SaveConfig writes the Robinhood MCP configuration to local user settings.
@@ -59,19 +66,7 @@ func SaveConfig(configPath string, cfg MCPConfig) error {
 }
 
 // LoadConfig reads the Robinhood MCP configuration from local user settings.
-func LoadConfig(configPath string) (*MCPConfig, error) {
-	data, err := os.ReadFile(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read mcp config: %w", err)
-	}
-
-	var cfg MCPConfig
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, fmt.Errorf("failed to parse mcp config: %w", err)
-	}
-
-	return &cfg, nil
-}
+func LoadConfig(configPath string) (*MCPConfig, error) { return quotes.LoadConfig(configPath) }
 
 // MCPRequest represents a JSON-RPC 2.0 tool invocation request for Robinhood MCP server.
 type MCPRequest struct {
@@ -109,13 +104,7 @@ type OrderResult struct {
 	FillPrice float64 `json:"fill_price"`
 }
 
-// LiveQuote holds real-time price data for a symbol retrieved from the Robinhood MCP.
-type LiveQuote struct {
-	Symbol    string
-	LastPrice money.Decimal
-	AskPrice  money.Decimal
-	BidPrice  money.Decimal
-}
+type LiveQuote = quotes.LiveQuote
 
 // FetchLiveQuote calls the Robinhood MCP `get_quote` tool to retrieve the current price for a symbol.
 // Returns an error if the MCP is unreachable or unauthenticated.
@@ -213,27 +202,8 @@ func FetchLiveQuote(cfg *MCPConfig, symbol string) (*LiveQuote, error) {
 	return quote, nil
 }
 
-// IndicatorBar holds a single bar of output from get_equity_technical_indicators.
-// Single-output indicators (ema, sma, rsi, vwap, atr, …) populate Value.
-// MACD populates MACDLine, Signal, Histogram. Bollinger Bands populate Upper/Middle/Lower.
-type IndicatorBar struct {
-	BeginsAt  string  `json:"begins_at"`
-	Value     float64 `json:"value"`     // single-output indicators
-	MACDLine  float64 `json:"macd"`      // macd
-	Signal    float64 `json:"signal"`    // macd
-	Histogram float64 `json:"histogram"` // macd
-	Upper     float64 `json:"upper"`     // bollinger_bands / keltner_channels
-	Middle    float64 `json:"middle"`    // bollinger_bands / keltner_channels
-	Lower     float64 `json:"lower"`     // bollinger_bands / keltner_channels
-}
-
-// TechnicalIndicatorResult is the parsed response from get_equity_technical_indicators.
-type TechnicalIndicatorResult struct {
-	Symbol   string
-	Type     string
-	Interval string
-	Latest   IndicatorBar // most recent bar (when output=latest)
-}
+type IndicatorBar = quotes.IndicatorBar
+type TechnicalIndicatorResult = quotes.TechnicalIndicatorResult
 
 // FetchTechnicalIndicator calls get_equity_technical_indicators with output=latest,
 // returning the most recent computed bar for the given indicator type and interval.

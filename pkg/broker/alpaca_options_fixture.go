@@ -13,7 +13,7 @@ const (
 // Tokens establish local continuation shape only, not provenance or linkage to
 // an actual provider request. No partial report is returned on failure.
 func ReplayOptionsChainFixture(underlying, expiry, feed string, pages [][]byte) (OptionsReadReport, error) {
-	if !optionsRoot.MatchString(underlying) || !validOptionsDate(expiry) || !validOptionsFeed(feed) || len(pages) == 0 {
+	if ValidateOptionsChainSelection(underlying, expiry, feed) != nil || len(pages) == 0 {
 		return OptionsReadReport{}, ErrOptionsReadConfig
 	}
 	if len(pages) > optionsPageCap {

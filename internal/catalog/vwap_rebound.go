@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -11,25 +11,25 @@ import (
 
 // VWAPReboundStrategy evaluates intraday pullback rebounds against institutional VWAP support/resistance.
 type VWAPReboundStrategy struct {
-	ATRStopMultiplier float64
+	ATRStopMultiplier   float64
 	ATRTargetMultiplier float64
-	registry          *data.FeatureRegistry
-	EnableTrendFilter bool
-	MinDiffPct        float64
-	MaxDiffPct        float64
-	EMAFastPeriod     int
-	EMASlowPeriod     int
+	registry            *data.FeatureRegistry
+	EnableTrendFilter   bool
+	MinDiffPct          float64
+	MaxDiffPct          float64
+	EMAFastPeriod       int
+	EMASlowPeriod       int
 }
 
 // NewVWAPReboundStrategy creates a new VWAP rebound strategy with default configuration.
 func NewVWAPReboundStrategy() *VWAPReboundStrategy {
 	return &VWAPReboundStrategy{
-		EnableTrendFilter: false,
-		MinDiffPct:        -0.2,
-		MaxDiffPct:        0.3,
-		EMAFastPeriod:     20,
-		EMASlowPeriod:     50,
-		ATRStopMultiplier: 0.4,
+		EnableTrendFilter:   false,
+		MinDiffPct:          -0.2,
+		MaxDiffPct:          0.3,
+		EMAFastPeriod:       20,
+		EMASlowPeriod:       50,
+		ATRStopMultiplier:   0.4,
 		ATRTargetMultiplier: 1.0,
 	}
 }
@@ -184,7 +184,6 @@ func (s *VWAPStrategy) Evaluate(ctx context.Context, evalTime time.Time, symbol 
 	sig.StrategyName = "VWAP"
 	return sig, nil
 }
-
 
 // IsIntradayOnly returns true for VWAPReboundStrategy.
 func (s *VWAPReboundStrategy) IsIntradayOnly() bool {

@@ -13,7 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"gelt/pkg/notify"
+	"gelt/internal/alerts"
+	"gelt/internal/audit"
 )
 
 type Snapshot struct {
@@ -33,7 +34,7 @@ type history struct {
 	rows   []Receipt
 	latest map[string]Receipt
 	keys   map[string]bool
-	events []notify.Event
+	events []audit.Event
 }
 
 func (r Receipt) safetyChange(prior Receipt) bool {
@@ -140,7 +141,7 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 			wasStale = prior.Metrics["stale"] == "1"
 		}
 		if stale && !wasStale {
-			h.events = append(h.events, notify.Event{Type: notify.FeedGap, Severity: notify.SeverityWarning, StrategyID: s.ID, Message: "offline feed gap"})
+			h.events = append(h.events, audit.Event{Type: audit.FeedGap, Severity: alerts.SeverityWarning, StrategyID: s.ID, Message: "offline feed gap"})
 		}
 		pin.Gaps[s.ID] = stale
 		// A different destination creates a different key. Suppress same-bar
@@ -321,7 +322,7 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	if err != nil {
 		return 0, err
 	}
-	router, err := notify.NewRouter(notify.RouterConfig{AuditPath: filepath.Join(dir, "alerts.jsonl")})
+	router, err := audit.NewRouter(audit.RouterConfig{AuditPath: filepath.Join(dir, "alerts.jsonl")})
 	if err != nil {
 		return 0, err
 	}

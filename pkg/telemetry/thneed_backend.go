@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-
-	"gelt/pkg/thesis"
 )
 
 // ThneedBackend implements the TelemetryLogger interface by writing trade telemetry to a local directory.
@@ -17,7 +15,7 @@ type ThneedBackend struct {
 	brainPath string
 	enabled   bool
 	fallback  TelemetryLogger
-	eventCh   chan thesis.TradeThesis
+	eventCh   chan TradeThesis
 	wg        sync.WaitGroup
 	mu        sync.Mutex
 	closed    bool
@@ -37,7 +35,7 @@ func NewThneedBackend(brainPath string, enabled bool, fallback TelemetryLogger) 
 		brainPath: brainPath,
 		enabled:   enabled,
 		fallback:  fallback,
-		eventCh:   make(chan thesis.TradeThesis, 1000), // Buffered channel for non-blocking writes
+		eventCh:   make(chan TradeThesis, 1000), // Buffered channel for non-blocking writes
 	}
 
 	if tb.enabled {
@@ -55,7 +53,7 @@ func (t *ThneedBackend) worker() {
 	}
 }
 
-func (t *ThneedBackend) writeToBrain(event thesis.TradeThesis) {
+func (t *ThneedBackend) writeToBrain(event TradeThesis) {
 	err := os.MkdirAll(t.brainPath, 0755)
 	if err != nil {
 		return
@@ -98,7 +96,7 @@ func (t *ThneedBackend) LogTrade(ctx context.Context, tradeEvent TradeTelemetryE
 	t.mu.Unlock()
 
 	// Map to TradeThesis to use its self-doc formatting
-	thesisEvent := thesis.TradeThesis{
+	thesisEvent := TradeThesis{
 		Symbol:    tradeEvent.Symbol,
 		Side:      tradeEvent.Action,
 		Quantity:  tradeEvent.Quantity,

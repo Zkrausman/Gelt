@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"gelt/pkg/strategies"
+	"gelt/internal/catalog"
 )
 
 const (
@@ -45,7 +45,7 @@ type Profile struct {
 }
 
 // Definition preserves the dynamic JSON shape without legacy unmarshal defaults.
-type Definition strategies.DynamicStrategyDefinition
+type Definition catalog.DynamicStrategyDefinition
 
 type Config struct {
 	Schema string `json:"schema"`
@@ -65,28 +65,28 @@ type Receipt struct {
 // Input uses pointers where omission would otherwise become a valid zero.
 // Avoid DynamicStrategyDefinition.UnmarshalJSON's legacy trading defaults.
 type group struct {
-	AssetClass strategies.AssetClass      `json:"asset_class"`
-	Intraday   *bool                      `json:"intraday_only"`
-	Signal     strategies.SignalType      `json:"signal"`
-	Logical    strategies.LogicalOperator `json:"logical_op"`
+	AssetClass catalog.AssetClass      `json:"asset_class"`
+	Intraday   *bool                   `json:"intraday_only"`
+	Signal     catalog.SignalType      `json:"signal"`
+	Logical    catalog.LogicalOperator `json:"logical_op"`
 	Conditions []struct {
-		Key       string              `json:"feature_key"`
-		Operator  strategies.Operator `json:"operator"`
-		Threshold *float64            `json:"threshold"`
+		Key       string           `json:"feature_key"`
+		Operator  catalog.Operator `json:"operator"`
+		Threshold *float64         `json:"threshold"`
 	} `json:"conditions"`
 }
 
-func (g group) definition(p Profile, signal strategies.SignalType) (strategies.DynamicStrategyDefinition, bool) {
-	d := strategies.DynamicStrategyDefinition{Name: p.StrategyID, AssetClass: g.AssetClass, Signal: g.Signal, LogicalOp: g.Logical}
-	if g.AssetClass != strategies.AssetCrypto || g.Intraday == nil || *g.Intraday || g.Signal != signal ||
-		(g.Logical != strategies.LogOpAnd && g.Logical != strategies.LogOpOr) {
+func (g group) definition(p Profile, signal catalog.SignalType) (catalog.DynamicStrategyDefinition, bool) {
+	d := catalog.DynamicStrategyDefinition{Name: p.StrategyID, AssetClass: g.AssetClass, Signal: g.Signal, LogicalOp: g.Logical}
+	if g.AssetClass != catalog.AssetCrypto || g.Intraday == nil || *g.Intraday || g.Signal != signal ||
+		(g.Logical != catalog.LogOpAnd && g.Logical != catalog.LogOpOr) {
 		return d, false
 	}
 	for _, c := range g.Conditions {
 		if c.Key != p.Feature.Name || c.Threshold == nil {
 			return d, false
 		}
-		d.Conditions = append(d.Conditions, strategies.Condition{FeatureKey: c.Key, Operator: c.Operator, Threshold: *c.Threshold})
+		d.Conditions = append(d.Conditions, catalog.Condition{FeatureKey: c.Key, Operator: c.Operator, Threshold: *c.Threshold})
 	}
 	return d, d.Validate() == nil
 }
@@ -118,8 +118,8 @@ func (r *Registry) Compile(raw []byte) Receipt {
 	if !machineID.MatchString(p.StrategyID) || p.Revision == 0 || p.Venue != "alpaca" || p.Symbol != "BTC/USD" || p.Cadence != "1h" || p.Session != "24x7" || !p.Feature.valid() {
 		return reject("unsupported_profile")
 	}
-	entry, buy := p.Entry.definition(p.Profile, strategies.SignalBuy)
-	exit, sell := p.Exit.definition(p.Profile, strategies.SignalSell)
+	entry, buy := p.Entry.definition(p.Profile, catalog.SignalBuy)
+	exit, sell := p.Exit.definition(p.Profile, catalog.SignalSell)
 	if !buy || !sell {
 		return reject("invalid_rules")
 	}

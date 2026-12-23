@@ -1,6 +1,6 @@
 //go:build !windows
 
-package shadow
+package journallock
 
 import (
 	"fmt"
@@ -8,10 +8,10 @@ import (
 	"syscall"
 )
 
-// lockJournal serializes mutations across Store instances and processes that
+// Lock serializes mutations across Store instances and processes that
 // share one journal path. Readers do not need this lock because replacements
 // are atomic: they see the complete old document or complete new document.
-func lockJournal(path string) (func() error, error) {
+func Lock(path string) (func() error, error) {
 	file, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return nil, fmt.Errorf("open journal lock: %w", err)

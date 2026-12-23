@@ -6,11 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"gelt/pkg/robinhood"
 	"io"
 	"net/http"
 	"sync"
 	"time"
+
+	"gelt/internal/quotes"
 )
 
 // MacroData holds fetched macroeconomic series data.
@@ -161,7 +162,7 @@ type MacroProvider interface {
 
 // MCPMacroProvider implements MacroProvider using the Robinhood MCP.
 type MCPMacroProvider struct {
-	cfg   *robinhood.MCPConfig
+	cfg   *quotes.MCPConfig
 	mu    sync.RWMutex
 	cache map[string]*cachedMacroValue
 }
@@ -172,7 +173,7 @@ type cachedMacroValue struct {
 }
 
 // NewMCPMacroProvider initializes a new MCPMacroProvider.
-func NewMCPMacroProvider(cfg *robinhood.MCPConfig) *MCPMacroProvider {
+func NewMCPMacroProvider(cfg *quotes.MCPConfig) *MCPMacroProvider {
 	return &MCPMacroProvider{
 		cfg:   cfg,
 		cache: make(map[string]*cachedMacroValue),
@@ -190,7 +191,7 @@ func (p *MCPMacroProvider) FetchVIX(ctx context.Context) (float64, error) {
 	}
 	p.mu.RUnlock()
 
-	quote, err := robinhood.FetchLiveQuote(p.cfg, "VIX")
+	quote, err := quotes.FetchLiveQuote(p.cfg, "VIX")
 	if err != nil {
 		return 0, fmt.Errorf("failed to fetch VIX quote: %w", err)
 	}
@@ -216,7 +217,7 @@ func (p *MCPMacroProvider) FetchSPYTrend(ctx context.Context) (float64, error) {
 	}
 	p.mu.RUnlock()
 
-	indicator, err := robinhood.FetchTechnicalIndicator(p.cfg, "SPY", "sma", "day", 50)
+	indicator, err := quotes.FetchTechnicalIndicator(p.cfg, "SPY", "sma", "day", 50)
 	if err != nil {
 		return 0, fmt.Errorf("failed to fetch SPY SMA: %w", err)
 	}

@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"gelt/pkg/shadow"
+	"gelt/internal/journallock"
 )
 
 var ErrHold = errors.New("shadow admission held")
@@ -61,7 +61,7 @@ func (j Journal) lock(fn func() error) error {
 	if err != nil || !filepath.IsAbs(j.Dir) || !id.MatchString(j.Account) || !st.IsDir() || st.Mode().Perm() != 0700 || int(st.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
 		return ErrHold
 	}
-	return shadow.NewStore(filepath.Join(j.Dir, "paper"), "").WithPaperRunnerLock(fn)
+	return journallock.WithPaperRunnerLock(filepath.Join(j.Dir, "paper"), fn)
 }
 
 func (j Journal) update(fn func(*State) error) error {

@@ -10,13 +10,15 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"gelt/internal/market"
 )
 
 const (
 	cryptoBarsURL     = optionsDataOrigin + "/v1beta3/crypto/us/bars"
 	chainLimit        = 1000
 	spotInterval      = 5 * time.Minute
-	marketReadTimeout = 20 * time.Second
+	marketReadTimeout = market.ReadTimeout
 )
 
 var (
@@ -25,46 +27,9 @@ var (
 	ErrMarketThrottled      = errors.New("market data rate limited")
 )
 
-// MarketRead records completion of each response body, before decoding it.
-// Page numbers are one-based. AsOf is sampled after the terminal page has
-// been checked. No caller can backdate an observation in the network API.
-type MarketRead struct {
-	Started  time.Time   `json:"started_utc"`
-	Receipts []time.Time `json:"page_receipts_utc"`
-	AsOf     time.Time   `json:"as_of_utc"`
-}
-
-// ValidTiming checks only the chronology of a completed bounded read.
-func (r MarketRead) ValidTiming() bool {
-	if r.Started.IsZero() || r.AsOf.Sub(r.Started) > marketReadTimeout ||
-		len(r.Receipts) < 1 || len(r.Receipts) > optionsPageCap {
-		return false
-	}
-	previous := r.Started
-	for _, received := range r.Receipts {
-		if received.Before(previous) || received.After(r.AsOf) {
-			return false
-		}
-		previous = received
-	}
-	return true
-}
-
-// ChainQuote preserves missing sides and exact numbers. A missing row is
-// distinct from a returned snapshot without latestQuote.
-type ChainQuote struct {
-	Symbol           string
-	Page             int
-	QuotePresent     bool
-	Bid, Ask         string
-	QuoteAt, TradeAt time.Time
-}
-
-type IndicativeChain struct {
-	MarketRead
-	Underlying, Expiry, Feed string
-	Rows                     map[string]ChainQuote
-}
+type MarketRead = market.MarketRead
+type ChainQuote = market.ChainQuote
+type IndicativeChain = market.IndicativeChain
 
 // ReadIndicativeChain reads one expiry on the Basic feed only. All pages
 // must terminate cleanly, even when the selected rows arrived on page one.
@@ -193,34 +158,8 @@ func selectedQuote(symbol string, id optionIdentity, row map[string]any, page in
 	return out, nil
 }
 
-// CryptoBar contains the original JSON numbers from one US five-minute
-// aggregate. A bar can include quote midpoints and can be revised later.
-type CryptoBar struct {
-	Start  time.Time   `json:"start_utc"`
-	Page   int         `json:"page"`
-	Open   json.Number `json:"open"`
-	High   json.Number `json:"high"`
-	Low    json.Number `json:"low"`
-	Close  json.Number `json:"close"`
-	Volume json.Number `json:"volume"`
-}
-
-// ValidOHLCV compares the bounded decimal values without float rounding.
-func (bar CryptoBar) ValidOHLCV() bool {
-	o, okO := validOptionsNumber(bar.Open.String(), true)
-	h, okH := validOptionsNumber(bar.High.String(), true)
-	l, okL := validOptionsNumber(bar.Low.String(), true)
-	c, okC := validOptionsNumber(bar.Close.String(), true)
-	v, okV := validOptionsNumber(bar.Volume.String(), true)
-	return okO && okH && okL && okC && okV && l.Sign() > 0 && v.Sign() >= 0 &&
-		l.Cmp(o) <= 0 && o.Cmp(h) <= 0 && l.Cmp(c) <= 0 && c.Cmp(h) <= 0
-}
-
-type CryptoWindow struct {
-	MarketRead
-	Pair string
-	Bars []CryptoBar
-}
+type CryptoBar = market.CryptoBar
+type CryptoWindow = market.CryptoWindow
 
 // ReadCryptoBars uses Alpaca's public historical crypto endpoint. There
 // is no credential parameter, alternate location, latest-bar or auth retry.

@@ -1,15 +1,16 @@
 package inventory
 
 import (
-	"fmt"
 	"log/slog"
 	"math"
 	"regexp"
 	"strconv"
 	"strings"
+
+	"gelt/internal/btc"
 )
 
-const Floor int64 = 207247 // billionths of BTC
+const Floor int64 = btc.Floor // billionths of BTC
 var decimal = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,9})?$`)
 var identifier = regexp.MustCompile(`^[!-~]{1,256}$`)
 
@@ -23,22 +24,15 @@ func Parse(s string) (int64, error) {
 	whole, frac, _ := strings.Cut(s, ".")
 	return strconv.ParseInt(whole+frac+strings.Repeat("0", 9-len(frac)), 10, 64)
 }
-func Decimal(n int64) string { return fmt.Sprintf("%d.%09d", n/1e9, n%1e9) }
+func Decimal(n int64) string { return btc.Decimal(n) }
 
-type Position struct {
-	Account           string
-	Total, Available  int64
-	OpenOrdersChecked bool
-	OpenBTCOrders     int
-}
+type Position = btc.Position
 
-func (p Position) matches(account string, managed int64) bool {
+func matches(p Position, account string, managed int64) bool {
 	return p.Account == account && managed >= 0 && managed <= math.MaxInt64-Floor && p.Total == Floor+managed && p.Available == p.Total && p.OpenOrdersChecked && p.OpenBTCOrders == 0
 }
 
-type Intent struct {
-	Account, Slot, ClientID, Symbol, Side, Type, TimeInForce, Notional, Qty string
-}
+type Intent = btc.Intent
 type Receipt struct {
 	Intent                      Intent
 	Before, After               Position
@@ -79,7 +73,7 @@ type Decision struct {
 func (j Journal) Reserve(d Decision) (Intent, error) {
 	var intent Intent
 	err := j.update(func(l *ledger) error {
-		if l.Conflict || !d.Authorized || !validID(d.Slot) || d.Minimum <= 0 || !d.Before.matches(l.Account, l.Managed) {
+		if l.Conflict || !d.Authorized || !validID(d.Slot) || d.Minimum <= 0 || !matches(d.Before, l.Account, l.Managed) {
 			return ErrHold
 		}
 		for _, r := range l.Orders {
@@ -239,7 +233,7 @@ func (l *ledger) settle(r *Receipt, p Position) bool {
 		}
 		remaining -= q
 	}
-	if remaining != 0 || p.Total < Floor || !p.matches(l.Account, p.Total-Floor) {
+	if remaining != 0 || p.Total < Floor || !matches(p, l.Account, p.Total-Floor) {
 		return true
 	}
 	delta := p.Total - r.Before.Total

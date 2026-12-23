@@ -1,4 +1,4 @@
-package strategies
+package catalog
 
 import (
 	"context"
@@ -12,15 +12,15 @@ import (
 
 // MACDStrategy implements pure MACD (12, 26, 9) crossover and momentum evaluation.
 type MACDStrategy struct {
-	ATRStopMultiplier float64
+	ATRStopMultiplier   float64
 	ATRTargetMultiplier float64
-	registry *data.FeatureRegistry
+	registry            *data.FeatureRegistry
 }
 
 // NewMACDStrategy constructs a new MACD strategy.
 func NewMACDStrategy() *MACDStrategy {
 	return &MACDStrategy{
-		ATRStopMultiplier: 0.5,
+		ATRStopMultiplier:   0.5,
 		ATRTargetMultiplier: 1.25,
 	}
 }

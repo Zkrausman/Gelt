@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 
+	"gelt/internal/guard"
 	"gelt/internal/money"
 )
 
@@ -58,7 +59,7 @@ func (m *IntradayDrawdownMonitor) UpdateEquity(currentEquity float64) {
 	}
 
 	limit := money.Ratio(m.drawdownPct).Abs().Quo(money.Int(100))
-	newPeak, exceeded := checkDrawdown(m.peakEquity, currentEquity, limit)
+	newPeak, exceeded := guard.CheckDrawdownLimit(m.peakEquity, currentEquity, limit)
 	if newPeak {
 		m.peakEquity = currentEquity
 	}

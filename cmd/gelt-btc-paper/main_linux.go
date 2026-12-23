@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	_ "gelt/pkg/notify" // Bind the default alert dispatcher.
 )
 
 const usage = `gelt-btc-paper --prepare ACCOUNT BINARY_SHA256 END_UTC BTC_QTY LIMIT_USD MAX_FEE_USD CAP_USD BASELINE_CASH

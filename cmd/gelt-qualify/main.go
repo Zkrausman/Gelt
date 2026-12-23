@@ -7,6 +7,8 @@ import (
 	"os"
 
 	"gelt/pkg/backtest"
+	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
+	_ "gelt/pkg/robinhood" // Bind read-only market data.
 )
 
 func main() {

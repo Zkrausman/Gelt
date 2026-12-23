@@ -13,6 +13,7 @@ import (
 
 	"gelt/internal/lifecycle"
 	"gelt/internal/router"
+	_ "gelt/pkg/notify" // Bind the default alert dispatcher.
 )
 
 func run(args []string) (int, error) {

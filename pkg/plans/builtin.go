@@ -4,18 +4,18 @@ import (
 	"fmt"
 	"log/slog"
 
+	"gelt/internal/catalog"
 	"gelt/pkg/data"
-	"gelt/pkg/strategies"
 )
 
 // DefaultPlanSuite constructs and registers built-in Trading Plans over the Strategy Catalog.
 func DefaultPlanSuite() *PlanRegistry {
 	reg := NewPlanRegistry()
 
-	trend := strategies.NewTrendConfluenceStrategy()
-	reversion := strategies.NewMeanReversionStrategy()
-	breakout := strategies.NewBreakoutVolStrategy()
-	vwap := strategies.NewVWAPReboundStrategy()
+	trend := catalog.NewTrendConfluenceStrategy()
+	reversion := catalog.NewMeanReversionStrategy()
+	breakout := catalog.NewBreakoutVolStrategy()
+	vwap := catalog.NewVWAPReboundStrategy()
 
 	// 1. IntradayAlphaPlan (Default): TrendConfluence (50%) + VWAPRebound (50%)
 	alphaPlan := NewBasePlan(

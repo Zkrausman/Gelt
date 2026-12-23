@@ -1,10 +1,9 @@
-package strategies
+package catalog
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
-
 )
 
 // Operator represents a comparison operator in a dynamic strategy rule.
@@ -37,24 +36,24 @@ const (
 
 // Condition defines a single rule to evaluate a specific feature against a threshold.
 type Condition struct {
-	FeatureKey string   `json:"feature_key"`
-	Operator   Operator `json:"operator"`
-	Threshold  float64  `json:"threshold"`
-	AgentPrompt string  `json:"agent_prompt,omitempty"`
+	FeatureKey  string   `json:"feature_key"`
+	Operator    Operator `json:"operator"`
+	Threshold   float64  `json:"threshold"`
+	AgentPrompt string   `json:"agent_prompt,omitempty"`
 }
 
 // DynamicStrategyDefinition represents the structure of a strategy loaded from JSON/YAML.
 type DynamicStrategyDefinition struct {
-	Name        string          `json:"name"`
-	Description string          `json:"description"`
-	AssetClass  AssetClass      `json:"asset_class"`
-	Conditions  []Condition     `json:"conditions"`
-	LogicalOp   LogicalOperator `json:"logical_op"`
-	Signal      SignalType      `json:"signal"`
-	IntradayOnly bool           `json:"intraday_only"`
-	AutoLiquidateAtClose bool   `json:"auto_liquidate_at_close,omitempty"`
-	BuyThreshold  float64       `json:"buy_threshold,omitempty"`
-	SellThreshold float64       `json:"sell_threshold,omitempty"`
+	Name                 string          `json:"name"`
+	Description          string          `json:"description"`
+	AssetClass           AssetClass      `json:"asset_class"`
+	Conditions           []Condition     `json:"conditions"`
+	LogicalOp            LogicalOperator `json:"logical_op"`
+	Signal               SignalType      `json:"signal"`
+	IntradayOnly         bool            `json:"intraday_only"`
+	AutoLiquidateAtClose bool            `json:"auto_liquidate_at_close,omitempty"`
+	BuyThreshold         float64         `json:"buy_threshold,omitempty"`
+	SellThreshold        float64         `json:"sell_threshold,omitempty"`
 }
 
 // Validate checks if the strategy definition is structurally sound and uses valid operators.
@@ -103,7 +102,6 @@ func (d *DynamicStrategyDefinition) Validate() error {
 	return nil
 }
 
-
 // UnmarshalJSON implements custom unmarshaling to set default values.
 func (d *DynamicStrategyDefinition) UnmarshalJSON(data []byte) error {
 	type Alias DynamicStrategyDefinition
@@ -133,4 +131,24 @@ func (d *DynamicStrategyDefinition) UnmarshalJSON(data []byte) error {
 	}
 
 	return nil
+}
+
+// Matches compares one already selected point without consulting a registry.
+func (cond Condition) Matches(latest float64) bool {
+	switch cond.Operator {
+	case OpGreaterThan:
+		return latest > cond.Threshold
+	case OpLessThan:
+		return latest < cond.Threshold
+	case OpEquals:
+		return latest == cond.Threshold
+	case OpGreaterThanOrEqual:
+		return latest >= cond.Threshold
+	case OpLessThanOrEqual:
+		return latest <= cond.Threshold
+	case OpNotEquals:
+		return latest != cond.Threshold
+	}
+
+	return false
 }
