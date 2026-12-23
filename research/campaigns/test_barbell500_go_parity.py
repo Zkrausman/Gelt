@@ -147,7 +147,9 @@ class BarbellParity(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.binary = Path(tmp.name) / "gelt-shadow-fleet"
-        env = dict(os.environ, GOFLAGS="-buildvcs=false", GOPROXY="off", GOSUMDB="off",
+        # Direct discovery for private modules can bypass GOPROXY=off.
+        env = dict(os.environ, GOENV="off", GONOPROXY="none", GOPRIVATE="",
+                   GOFLAGS="-buildvcs=false", GOPROXY="off", GOSUMDB="off",
                    GOMAXPROCS="2", GOTOOLCHAIN="local")
         subprocess.run(["go", "build", "-p", "2", "-o", cls.binary, "./cmd/gelt-shadow-fleet"],
                        check=True, env=env, timeout=600)
