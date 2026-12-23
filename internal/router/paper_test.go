@@ -151,3 +151,41 @@ func TestPaperIncompleteSettlement(t *testing.T) {
 		}
 	}
 }
+
+// Settlement order follows available inventory evidence, not strategy IDs.
+func TestPaperReverseSettlementOnDecay(t *testing.T) {
+	var book PaperBook
+	s, m := paperBar(0)
+	first, err := book.Advance(s, m, func(PaperIntent) PaperFill { return PaperFill{} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := first.Sleeves["a"].Pending, first.Sleeves["b"].Pending
+	if a == nil || b == nil {
+		t.Fatal("missing pending buys")
+	}
+	floor, net := money.MustParse(OwnerBTCFloor), money.MustParse("0.0009975")
+	calls := map[string]bool{}
+	s, m = paperBar(1)
+	last, err := book.Advance(s, m, func(i PaperIntent) PaperFill {
+		if calls[i.ClientID] {
+			t.Fatal("duplicate lookup")
+		}
+		calls[i.ClientID] = true
+		switch i {
+		case *b:
+			return paperEvidence(i, floor.Add(net))
+		case *a:
+			return paperEvidence(i, floor.Add(net).Add(net))
+		default:
+			if i.Side != "sell" || i.Qty != net {
+				t.Fatal(i)
+			}
+			return paperEvidence(i, floor.Add(net))
+		}
+	})
+	exited := last.Sleeves["a"]
+	if err != nil || len(calls) != 3 || len(last.Fills) != 3 || exited.Pending != nil || exited.Flatten || !exited.Halt || !exited.Units.IsZero() || last.Sleeves["b"].Units != net || last.Inventory["BTC"] != floor.Add(net) {
+		t.Fatalf("err=%v lookups=%d settled=%d flatten=%v", err, len(calls), len(last.Fills), exited.Flatten)
+	}
+}

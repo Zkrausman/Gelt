@@ -206,34 +206,50 @@ func (b *PaperBook) Advance(s lifecycle.Snapshot, marks map[string]PaperMark, lo
 		}
 		targets[r.ID] = &paperTarget{prior, r, m}
 	}
-	for _, id := range slices.Sorted(maps.Keys(targets)) {
+	ids := slices.Sorted(maps.Keys(targets))
+	for _, id := range ids {
 		p := targets[id]
-		reconcile := func() {
-			if p.Pending != nil {
-				f := lookup(*p.Pending)
-				if p.settle(f, out.Inventory) {
-					out.Fills[f.ClientID] = f
-				}
-			}
-		}
-		// A late buy must be attributed before sizing the demotion sale.
 		// A prior exit obligation overrides even a fresh re-entry decision.
-		exiting := p.Flatten || p.receipt.To != "paper_allocated" && (p.Pending != nil || !p.Units.IsZero())
-		if exiting {
-			p.Flatten, p.Halt, p.Weight = true, true, money.Int(0)
-			reconcile()
+		if p.Flatten || p.receipt.To != "paper_allocated" && (p.Pending != nil || !p.Units.IsZero()) {
+			if err := p.FlattenSleeveToZero(id); err != nil {
+				return PaperClose{}, err
+			}
+		} else if err := dispatch(p, p.receipt, s.Allocations[id]); err != nil {
+			return PaperClose{}, err
+		}
+	}
+	// A sibling may have settled first. Recheck the same observations
+	// against each newly reconciled balance, without repeating any reads.
+	// Each sleeve can settle at most one prior intent and one new exit.
+	evidence := map[string]PaperFill{}
+	for progress := true; progress; {
+		progress = false
+		for _, id := range ids {
+			p := targets[id]
 			if p.Pending == nil {
+				continue
+			}
+			key := p.Pending.ClientID
+			f, ok := evidence[key]
+			if !ok {
+				f = lookup(*p.Pending)
+				evidence[key] = f
+			}
+			if !p.settle(f, out.Inventory) {
+				continue
+			}
+			out.Fills[key] = f
+			progress = true
+			// Size an exit only after the prior intent is terminal. A partial
+			// sale created on this bar must wait for a fresh receipt to retry.
+			if p.Flatten && key != p.intent("sell", p.Units).ClientID {
 				if err := p.FlattenSleeveToZero(id); err != nil {
 					return PaperClose{}, err
 				}
-				reconcile()
 			}
-		} else {
-			if err := dispatch(p, p.receipt, s.Allocations[id]); err != nil {
-				return PaperClose{}, err
-			}
-			reconcile()
 		}
+	}
+	for id, p := range targets {
 		out.Sleeves[id] = p.paperSleeve
 	}
 	b.sleeves, b.seq = maps.Clone(out.Sleeves), b.seq+n
