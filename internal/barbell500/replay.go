@@ -78,6 +78,7 @@ type panel struct {
 	index   map[int64]int
 	anchor  int
 	spot    bool
+	volCap  bool
 }
 
 func calendarOK(ts []int64, spot, synthetic bool) bool {
@@ -200,6 +201,10 @@ func (p panel) choose(i int, held string) string {
 		if ratio.Cmp(score) > 0 {
 			best, score = s, ratio
 		}
+	}
+	// Held crypto positions returned above. Never substitute a runner-up.
+	if p.spot && p.volCap && best != "" && !quiet(p.rows[best], i) {
+		return ""
 	}
 	return best
 }
@@ -343,6 +348,10 @@ func (a *audit) advance(ts int64, left, right *sleeve, mode Mode) error {
 // ReplayWithMode applies an independent breaker to each cost tier. A
 // successful run always ends flat, including on a terminal-day crossing.
 func ReplayWithMode(etf, crypto Tape, mode Mode) (Result, error) {
+	return replay(etf, crypto, mode, false)
+}
+
+func replay(etf, crypto Tape, mode Mode, volCap bool) (Result, error) {
 	if mode != Audit && mode != EnforceBreaker {
 		return Result{}, errInvalid
 	}
@@ -358,6 +367,7 @@ func ReplayWithMode(etf, crypto Tape, mode Mode) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	c.volCap = volCap
 	result := Result{Tier3Locked: true, Route: Route, Source: crypto.Source, MinHoldSessions: 1}
 	for stress := int64(1); stress <= 3; stress++ {
 		left, right := book(e, stress), book(c, stress)
