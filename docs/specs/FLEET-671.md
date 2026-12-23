@@ -50,3 +50,26 @@ inspect any holdout location. Verify all hashes before decoding bars.
   candidates. Those are independent $10,000 high/low channel books with
   25 bp symmetric fees and 5 bp slip, no combined ETF executor. No host
   state inspected. No qualification, advice, activation or spend.
+
+## Verification and evidence boundary
+
+Rules frozen at `3a8e9f3e9dff70a48399b60ea85b8b204a31c4dd`.
+One blind Luna max review passed on
+`e273ff23627616014eeaa32a4f872cebe69a7c98`. All seven tests passed via
+`python3 -m unittest research/campaigns/test_batch9_barbell_500_trainval.py`.
+An additional socket-disabled synthetic check covered the full 921-date
+shape with weekday ETF sessions, all 24 portfolio paths, and integer
+moment identities against direct Fraction sums. These are synthetic checks.
+
+The three permitted manifest headers matched the following SHA-256 pins.
+
+| Prefix | Manifest |
+| --- | --- |
+| Macro | 165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf |
+| Coinbase | 2402bc607d1d21e678111ba6affb6b005c08e500566831cb7e02db11b4eb84a9 |
+| Alpaca | 0381a55af509f3976d4e2d0c58dfc00e2369294a8c800ce3eddd6ac3ad2bee84 |
+
+The single empirical invocation under the shared lock ended with signal
+15 (exit 143). No output or completion receipt survived. Scorer startup
+and payload verification are unconfirmed. No repeat invocation, real
+metrics, digest or qualification claim. Status remains NOT_QUALIFIED.
