@@ -19,6 +19,10 @@ const hourlyMechanics = `{"schema":"crypto-rules/v5","venue":"alpaca","symbol":"
 
 const allocationMechanics = `{"schema":"crypto-rules/v5.1","venue":"alpaca","symbols":["BTC/USD"],"timeframe":"1d","position":"LONG","cash":"zero","feature":"bollinger_reversion","window":20,"band_mult_bps":20000,"top_k":0,"sizing":"rv20","target_vol_bps":100,"stop":"atr_trail","atr_period":14,"atr_mult_bps":30000}`
 
+const pair52 = `{"schema":"crypto-rules/v5.2","venue":"alpaca","symbols":["SOL/USD","BTC/USD"],"timeframe":"1d","position":"LONG","cash":"zero","feature":"pairs_spread_reversion","window":20,"band_mult_bps":20000,"vol_cap_bps":0,"top_k":0,"sizing":"rv20","target_vol_bps":10000,"stop":"atr_trail","atr_period":14,"atr_mult_bps":30000}`
+
+const channel52 = `{"schema":"crypto-rules/v5.2","venue":"alpaca","symbols":["SOL/USD"],"timeframe":"1d","position":"LONG","cash":"zero","feature":"donchian_breakout_vol","window":5,"band_mult_bps":0,"vol_cap_bps":0,"top_k":0,"sizing":"rv20","target_vol_bps":10000,"stop":"atr_trail","atr_period":14,"atr_mult_bps":30000}`
+
 func mechanicsPlan(r sealedRule, pin string) SealedPlan {
 	start, w := r.bounds()
 	candidates := []string{r.digest, factoryDigest("invented-A"), factoryDigest("invented-B")}
@@ -40,7 +44,7 @@ func mechanicsFrames(r sealedRule) [][]rules.HourV5 {
 			price := 100 + i%3
 			if i == 29 {
 				price = 60
-				if r.warm == 0 || len(r.symbols) > 1 {
+				if r.warm == 0 || r.v52 != nil || len(r.symbols) > 1 {
 					price = 140 + j
 				}
 			}
@@ -54,10 +58,17 @@ func mechanicsFrames(r sealedRule) [][]rules.HourV5 {
 func TestSealedMechanics(t *testing.T) {
 	symbols := []string{"AVAX/USD", "BTC/USD", "ETH/USD", "LINK/USD", "LTC/USD", "SOL/USD"}
 	rotation := strings.NewReplacer(`["BTC/USD"]`, string(fixtureJSON(t, symbols)), "bollinger_reversion", "momentum_rotation", `"top_k":0`, `"top_k":2`, `"band_mult_bps":20000`, `"band_mult_bps":0`).Replace(allocationMechanics)
+	regime := strings.NewReplacer(`["SOL/USD"]`, string(fixtureJSON(t, symbols)), "donchian_breakout_vol", "regime_trend_filter", `"top_k":0`, `"top_k":2`, `"vol_cap_bps":0`, `"vol_cap_bps":10000`).Replace(channel52)
 	var packets []string
+	for _, frame := range []string{"1h", "1d"} {
+		for _, packet := range []string{regime, pair52, strings.Replace(channel52, `["SOL/USD"]`, string(fixtureJSON(t, symbols)), 1)} {
+			packets = append(packets, strings.Replace(packet, "1d", frame, 1))
+		}
+	}
 	for _, s := range symbols {
 		packets = append(packets, strings.ReplaceAll(hourlyMechanics, "BTC/USD", s))
 		for _, frame := range []string{"1d", "1h"} {
+			packets = append(packets, strings.NewReplacer("SOL/USD", s, "1d", frame).Replace(channel52))
 			for _, feature := range []string{"bollinger_reversion", "keltner_reversion"} {
 				packets = append(packets, strings.NewReplacer("BTC/USD", s, "1d", frame, "bollinger_reversion", feature).Replace(allocationMechanics))
 			}
@@ -142,7 +153,7 @@ func TestSealedAdmission(t *testing.T) {
 			t.Fatal(packet)
 		}
 	}
-	for _, packet := range []string{hourlyMechanics, allocationMechanics} {
+	for _, packet := range []string{hourlyMechanics, allocationMechanics, pair52} {
 		r, _ := compileSealed([]byte(packet))
 		tape := []byte(`{"Origin":"synthetic","Synthetic":true}`)
 		pin := qualificationDigest(tape)
@@ -226,7 +237,11 @@ func TestSealedSeries(t *testing.T) {
 }
 
 func TestSealedDossier(t *testing.T) {
-	packet := []byte(allocationMechanics)
+	t.Run("v5.1", func(t *testing.T) { testSealedDossier(t, []byte(allocationMechanics)) })
+	t.Run("v5.2", func(t *testing.T) { testSealedDossier(t, []byte(pair52)) })
+}
+
+func testSealedDossier(t *testing.T, packet []byte) {
 	r, _ := compileSealed(packet)
 	tape := []byte(`{"Origin":"synthetic","Synthetic":true}`)
 	p := mechanicsPlan(r, qualificationDigest(tape))
@@ -297,5 +312,109 @@ func TestSealedWitnessRequired(t *testing.T) {
 	d.sealedFolds([]byte("{}"), fixtureJSON(t, q), q, p)
 	if d.Status != dossierFail || len(d.Folds) != 0 {
 		t.Errorf("mismatched receipt exposed %d folds", len(d.Folds))
+	}
+}
+
+func TestSealedV52OrderedPair(t *testing.T) {
+	r, ok := compileSealed([]byte(pair52))
+	if !ok || r.digest != "184426ec3a3fceea3f2791bdbba41150985ed6b6389f57d82dec8b3a8ff1f35d" || !slices.Equal(r.symbols, []string{"SOL/USD", "BTC/USD"}) {
+		t.Fatal("ordered factory identity", r.digest)
+	}
+	wire := fixtureJSON(t, r.v52)
+	if bytes.HasSuffix(wire, []byte("\n")) || qualificationDigest(wire) == r.digest || qualificationDigest(append(wire, '\n')) != r.digest {
+		t.Fatal("wire and factory identities")
+	}
+	reverse, ok := compileSealed([]byte(strings.Replace(pair52, `"SOL/USD","BTC/USD"`, `"BTC/USD","SOL/USD"`, 1)))
+	if !ok || reverse.digest == r.digest {
+		t.Fatal("collapsed ordered ratio")
+	}
+	for _, bad := range []string{
+		strings.Replace(pair52, "BTC", "SOL", 1), strings.Replace(pair52, "SOL", "DOGE", 1),
+		strings.Replace(pair52, "1d", "1m", 1), strings.Replace(pair52, `"cash":"zero"`, `"cash":"zero","Synthetic":true`, 1),
+		strings.Replace(pair52, `"window":20`, `"window":2,"window":20`, 1),
+	} {
+		if _, ok := compileSealed([]byte(bad)); ok {
+			t.Fatal("admitted malformed packet")
+		}
+	}
+	swapped := mechanicsFrames(r)
+	slices.Reverse(swapped[30])
+	if _, ok := r.targets(swapped, 30); ok {
+		t.Fatal("misaligned accounting columns")
+	}
+	// Prior ratio is one. Either leg can be selected. Only the chosen
+	// leg loses 10% from the next open to the final liquidation.
+	for leg, want := range [][]string{{"-1089775000", "-1179100000", "-1267975000"}, {"-1044943750", "-1089775000", "-1134493750"}} {
+		frames := mechanicsFrames(r)[:31]
+		setSealedPrice(&frames[29][leg], 90)
+		setSealedPrice(&frames[29][1-leg], 110)
+		frames[30][leg].Low = big.NewRat(90, 1)
+		frames[30][leg].Close = frames[30][leg].Low
+		p := mechanicsPlan(r, "")
+		p.Window = QualificationWindow{frames[30][0].TS, frames[30][0].Known}
+		*p.MinNetReturnBps = -1200
+		q := r.score(QualificationReceipt{Status: "NOT_PROVED"}, p, frames, 30, 10000000000)
+		if q.Sealed == nil || q.ScoredBars != 1 || !slices.Equal(q.Sealed.Symbols, r.symbols) || !slices.Equal(q.Sealed.CostBps, []int{50, 25}) ||
+			q.Sealed.TargetsBps[0][leg] != 10000 || q.Sealed.TargetsBps[0][1-leg] != 0 || len(q.Sealed.Scenarios) != 3 {
+			t.Fatal(q)
+		}
+		for j, scenario := range q.Sealed.Scenarios {
+			if scenario.Multiplier != j+1 || scenario.Strategy.Sides != 2 || scenario.Strategy.NetUnits != want[j] {
+				t.Fatal(leg, scenario)
+			}
+		}
+		if leg == 0 && (q.Status != "FAIL" || q.Reason != "net_return_below_minimum") || leg == 1 && q.Status != "PASS" {
+			t.Fatal("3x limit", leg, q)
+		}
+	}
+}
+
+func setSealedPrice(b *rules.HourV5, price int64) {
+	x := big.NewRat(price, 1)
+	b.Open, b.High, b.Low, b.Close = x, x, x, x
+}
+
+func TestSealedV52Cut(t *testing.T) {
+	for _, frame := range []string{"1d", "1h"} {
+		for _, atr := range []string{"14", "22"} {
+			packet := strings.NewReplacer("1d", frame, `"atr_period":14`, `"atr_period":`+atr).Replace(channel52)
+			r, ok := compileSealed([]byte(packet))
+			if !ok {
+				t.Fatal(packet)
+			}
+			first := r.warm + 1
+			frames := mechanicsFrames(r)[:first+2]
+			for i := range frames {
+				setSealedPrice(&frames[i][0], 100)
+			}
+			// This breakout would have entered before scoring. A carried book
+			// stays long at 109, whereas the new book must start in cash.
+			setSealedPrice(&frames[first-2][0], 110)
+			setSealedPrice(&frames[first-1][0], 109)
+			setSealedPrice(&frames[first][0], 112)
+			carried := r.v52.NewState()
+			for i := range first {
+				rows, err := carried.Observe(frames[i], frames[i+1][0].TS)
+				if err != nil || i == first-1 && rows[0].Weight != 10000 {
+					t.Fatal("missing pre-cut holding", err)
+				}
+			}
+			got, ok := r.targets(frames, first)
+			if !ok || !reflect.DeepEqual(got, [][]int{{0}, {10000}}) {
+				t.Fatal("carried training state or missed next open", got)
+			}
+			setSealedPrice(&frames[first-1][0], 113)
+			got, ok = r.targets(frames, first)
+			if !ok || got[0][0] != 10000 {
+				t.Fatal("missed first eligible open", got)
+			}
+			if _, ok = r.targets(frames, r.warm-1); ok {
+				t.Fatal("short warmup")
+			}
+			frames[first-1][0].Known = frames[first-1][0].Known.Add(time.Nanosecond)
+			if _, ok = r.targets(frames, first); ok {
+				t.Fatal("late observation")
+			}
+		}
 	}
 }

@@ -31,6 +31,7 @@ type sealedRule struct {
 	step          time.Duration
 	hourly        rules.V5
 	allocation    rules.V51
+	v52           *rules.V52
 	warm          int
 }
 
@@ -81,6 +82,13 @@ func compileSealed(packet []byte) (sealedRule, bool) {
 		// Exactly enough observations for the first scored decision. A longer
 		// prefix in StateV51 would introduce positions before the holdout.
 		r.warm = max(20, h.Window, h.ATR) + 1
+	case "crypto-rules/v5.2":
+		v, err := rules.CompileV52(packet)
+		if err != nil {
+			return r, false
+		}
+		r.v52, r.symbols, r.step, r.digest = &v, v.Symbols(), v.Interval(), factoryDigest(v)
+		r.warm = max(21, h.Window+1, h.ATR)
 	default:
 		return r, false
 	}
