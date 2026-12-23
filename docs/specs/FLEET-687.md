@@ -63,11 +63,24 @@ and resolves the Go tool on PATH.
 
 | Final local check | Result |
 |---|---|
-| `go test -p 2 -race -count=1 -run '^TestETF687' ./test/chaos_soak/...` | PASS, 3.677 s package, 5.035 s wall |
-| `go test -p 2 -race -count=1 ./test/chaos_soak/...` | PASS, 17.480 s package, 18.397 s wall. Duration gate unmet |
+| `go test -p 2 -race -count=1 -run '^TestETF687' ./test/chaos_soak/...` | PASS, 3.420 s package, 4.323 s wall |
+| `go test -p 2 -race -count=1 ./test/chaos_soak/...` | PASS, 16.945 s package, 17.880 s wall. Duration gate unmet |
 | `go test -p 2 -count=1 -run '^TestArchitecture$' ./test/archcheck` | PASS, no new islands or layer inversions. Nine existing islands remain |
 | `go vet -p 2 ./test/chaos_soak/...` | PASS |
 | `golangci-lint run --new-from-rev=origin/master ./test/chaos_soak/...` | v2.15.0, zero issues |
 
 The timing target remains blocked. No production contract failure was
 observed in the exercised scenarios. No merge or operational readiness claim.
+
+## Independent review correction
+
+The single Luna max review of `df0582f384e99129d62063f26e261e7adf554b33`
+identified a coverage gap. The original sequence passed while supplying
+only BTC and ETH marks, proving the reported lock but never challenging
+an option route. The correction adds a matched ETF control on copies of
+each marked book. An invented option mark in its place must reject the
+whole close without settlement, inventory or output. The forbidden
+allocation stage must return ErrTier3 at every equity. This tests the
+public Small500 router contract. There is no option execution transport.
+The isolated option test passed under race in 1.444 s. The table above
+records the post-correction checks. No second review.

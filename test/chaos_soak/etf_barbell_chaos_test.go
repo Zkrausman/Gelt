@@ -244,6 +244,50 @@ func TestETF687WeekendBreaker(t *testing.T) {
 	reject687(t, etf, crypto)
 }
 
+// Probe copies of the marked book. A third, lower-ranked sleeve cannot
+// displace either funded leg. Change only its instrument for the first
+// refusal, then test a forbidden stage independently of the mark gate.
+func optionsRoute687(t *testing.T, book router.PaperBook, s lifecycle.Snapshot, equity money.Decimal) {
+	t.Helper()
+	n := len(s.Stages)
+	s.Recent = s.Recent[len(s.Recent)-n:]
+	for i := range s.Recent {
+		r := &s.Recent[i]
+		r.Seq += n
+		r.From, r.Reason = r.To, "HOLD"
+	}
+	r := lifecycle.Receipt{ID: "probe", Mode: s.Mode, Policy: s.Policy, At: s.Generated,
+		Seq: s.Recent[n-1].Seq + 1, Key: "synthetic-probe", Digest: "synthetic-option",
+		From: "shadow_active", To: "paper_allocated", Reason: "POLICY_PASSED"}
+	s.Recent = append(s.Recent, r)
+	s.Stages[r.ID] = r.To
+	marks := map[string]router.PaperMark{
+		"btc": {Symbol: "BTC/USD", Price: equity.Sub(money.Int(275))},
+		"eth": {Symbol: "ETH/USD", Price: money.Int(225)},
+		r.ID:  {Symbol: "SPY/ETF", Price: money.Int(100)},
+	}
+	noFill := func(router.PaperIntent) router.PaperFill {
+		t.Fatal("unexpected synthetic lookup")
+		return router.PaperFill{}
+	}
+	control := book
+	ok, err := control.Advance(s, marks, noFill)
+	check(t, err)
+	if ok.Risk == nil || ok.Risk.Equity != equity || ok.Sleeves[r.ID].Symbol != "SPY/ETF" {
+		t.Fatal("invalid ETF control", ok)
+	}
+	marks[r.ID] = router.PaperMark{Symbol: "ABC260109C00100000/OPTION", Price: money.Int(100)}
+	for _, stage := range []string{"paper_allocated", "live_allocated"} {
+		s.Stages[r.ID], s.Recent[n].To = stage, stage
+		probe := book
+		got, err := probe.Advance(s, marks, noFill)
+		if err == nil || errors.Is(err, lifecycle.ErrTier3) != (stage == "live_allocated") ||
+			got.Risk != nil || got.Inventory != nil || got.Sleeves != nil || got.Fills != nil {
+			t.Fatalf("option route at %s (%s): %+v, %v", equity, stage, got, err)
+		}
+	}
+}
+
 func TestETF687OptionsLock(t *testing.T) {
 	var book router.PaperBook
 	dir := t.TempDir()
@@ -261,6 +305,7 @@ func TestETF687OptionsLock(t *testing.T) {
 	if out.Risk.Equity != money.Int(500) || out.Risk.OptionsLock != "OPTIONS_BELOW_UNLOCK" {
 		t.Fatal(out.Risk)
 	}
+	optionsRoute687(t, book, lockedSnapshot(t, dir), out.Risk.Equity)
 	// The fixed ETH and cash marks contribute 275. Reprice one synthetic
 	// BTC unit across both boundaries without altering the capital policy.
 	for i, v := range []string{"500.01", "2499.99", "2500.00", "2500.01", "499.99", "2501", "500"} {
@@ -277,5 +322,6 @@ func TestETF687OptionsLock(t *testing.T) {
 		if out.Risk.Equity != want || out.Risk.OptionsLock != lock || out.Risk.Halted || len(out.Fills) != 0 {
 			t.Fatalf("equity %s: %+v", v, out.Risk)
 		}
+		optionsRoute687(t, book, lockedSnapshot(t, dir), want)
 	}
 }
