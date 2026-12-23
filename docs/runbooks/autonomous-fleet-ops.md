@@ -3,7 +3,7 @@
 ## Setup and boundaries
 
 Use a reviewed Linux checkout with Bash, glibc with renameat2, coreutils,
-diffutils and Python 3.12+ with SQLite. From the repository root run
+diffutils, Python 3.12+ with SQLite and the cached Go toolchain and modules. From the repository root run
 `bash ops/fleet/test_fleet_ops.sh`. Keep inputs on local storage in private
 0700 directories. Only use trusted, static, credential-free staging copies.
 Never point these examples at a running service or account.
@@ -98,12 +98,9 @@ WorkingDirectory=%h/Gelt
 ExecStart=/usr/bin/python3 -IS ops/fleet/healthcheck.py --export fixtures/fleet.forward.json --pid-file fixtures/daemon.pid
 NoNewPrivileges=yes
 ProtectSystem=strict
-ProtectHome=read-only
 PrivateTmp=yes
-PrivateDevices=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallFilter=~@network-io
-CapabilityBoundingSet=
 UMask=0077
 ```
 
@@ -117,16 +114,13 @@ WorkingDirectory=%h/Gelt
 ExecStart=/usr/bin/bash ops/fleet/backup_restore.sh drill archives/run-01
 NoNewPrivileges=yes
 ProtectSystem=strict
-ProtectHome=read-only
 PrivateTmp=yes
-PrivateDevices=yes
 RestrictAddressFamilies=AF_UNIX
 SystemCallFilter=~@network-io
-CapabilityBoundingSet=
 UMask=0077
 ```
 
-## Daily public shadow clock (FLEET-546)
+## Daily public shadow clock (FLEET-546 and FLEET-661)
 
 These are source templates for a dedicated, credential-free Linux user.
 **Only the first block is an offline morning review.** The remaining commands
@@ -136,13 +130,15 @@ permissions on system directories or substitute an existing fleet database.
 
 ### Morning review
 
-From the reviewed root, run this single Bash command. The tests use temporary
-fixtures. When available, `systemd-analyze --root=... --man=no --generators=no verify`
+From the reviewed root, run this single Bash command. The tests build the
+local binary offline and run the finite daily spine twice with invented
+six-symbol frames under a disposable home. When available,
+`systemd-analyze --root=... --man=no --generators=no verify`
 checks syntax with placeholder targets and an inert executable in an isolated
 root. It cannot establish user namespace support or installed configuration.
 
 ```bash
-bash ops/fleet/test_fleet_ops.sh && python3 -B -m unittest ops/fleet/test_healthcheck_edges.py && python3 -IS ops/fleet/healthcheck.py --templates ops/fleet/systemd
+flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh && python3 -B -m unittest ops/fleet/test_healthcheck_edges.py && python3 -IS ops/fleet/healthcheck.py --templates ops/fleet/systemd
 ```
 
 Review all four full unit files and their byte pins in healthcheck.py together.
@@ -160,18 +156,22 @@ or alternate endpoints. Losing `-spine` would select a different feed.
   overrides or drop-ins, and free loopback port 8090. Require systemd with
   OnSuccess support (249+) and working user namespaces. Stop on any conflict.
 - Use an already provisioned owner-only, link-free local directory
-  `/var/local/gelt-shadow-UID` where UID is the numeric user ID (%U).
+  `%h/.local/state/gelt-shadow` under the user manager’s home. Require its
+  state directory base to resolve to `$HOME/.local/state`. See the
+  [staging recipe](../specs/FLEET-661.md) for an exclusive fresh setup.
   It must be outside every Git checkout, including home-directory repositories.
   If this location is unavailable, hold installation. Use 0700 directories,
   a reviewed 0700 executable named `gelt-shadow-fleet`, a private `units/`
   copy of just these four files, private `manifests/`, and initially empty
   `tape/` and `state/` directories. No other writers. Only the tape directory
-  is writable by collection and only state by the spine.
+  is declared writable for collection and only state for the spine via
+  StateDirectory under ProtectSystem=strict. Confirm actual write access
+  and isolation before use. No host security settings need changing.
 - Supply `start.utc` as one fixed opening boundary such as
   `2026-12-01T00:00:00Z`, reviewed for complete coverage across all six products.
-  Keep it unchanged across restarts. Choose 1–16 reviewed daily v4 manifests
-  with distinct IDs, validated in an isolated finite spine rehearsal. The
-  legacy replay v3 examples above are unsuitable for this spine.
+  Keep it unchanged across restarts. Stage only the two v4 files in
+  `cmd/gelt-shadow-fleet/manifests/daily/`. Expect btc-daily and eth-daily.
+  The five v3 files in the parent are for replay and cannot enroll here.
 - Require `tier3_locked=true`, the 0.000207247 BTC floor, shadow routes only
   and zero paid calls. Confirm stop authority, incident contact and monitoring
   before installing. Each block below requires the corresponding owner approval.
@@ -182,7 +182,7 @@ In Bash from the same reviewed root, link only the staged files. Inspect
 the effective commands and isolation before approving launch.
 
 ```bash
-( d="/var/local/gelt-shadow-$(id -u)/units" && python3 -IS ops/fleet/healthcheck.py --templates "$d" && systemctl --user link "$d"/gelt-shadow-{collect.service,collect.timer,forward.service,cobalt.service} && systemctl --user daemon-reload && systemctl --user cat gelt-shadow-{collect.service,collect.timer,forward.service,cobalt.service} )
+( d="$HOME/.local/state/gelt-shadow/units" && python3 -IS ops/fleet/healthcheck.py --templates "$d" && systemctl --user link "$d"/gelt-shadow-{collect.service,collect.timer,forward.service,cobalt.service} && systemctl --user daemon-reload && systemctl --user cat gelt-shadow-{collect.service,collect.timer,forward.service,cobalt.service} )
 ```
 
 Only after inspection and approval, start after 00:05 UTC. This performs an
@@ -190,15 +190,30 @@ actual public GET collection. Keep the manager running for scheduled ticks.
 This command deliberately makes no boot enablement change.
 
 ```bash
-systemctl --user start gelt-shadow-collect.service && systemctl --user start gelt-shadow-collect.timer gelt-shadow-cobalt.service
+systemctl --user start gelt-shadow-collect.service
+```
+
+Wait for the queued forward job to finish. Verify both completion times
+and results, then require fresh, healthy exports before approving the timer
+and console. Run from the reviewed root.
+
+```bash
+systemctl --user show -p Result -p ExecMainStatus -p ExecMainExitTimestamp gelt-shadow-{collect,forward}.service
+python3 -IS ops/fleet/healthcheck.py --shadow-root "$HOME/.local/state/gelt-shadow"
+```
+
+After the owner accepts those checks, start the two continuing units.
+
+```bash
+systemctl --user start gelt-shadow-collect.timer gelt-shadow-cobalt.service
 ```
 
 ### Owner health check
 
-Wait for the queued forward job to finish. Run from the reviewed root.
+Run from the reviewed root.
 
 ```bash
-systemctl --user is-active gelt-shadow-collect.timer && systemctl --user is-active gelt-shadow-cobalt.service && systemctl --user show -p Result -p ExecMainStatus -p ExecMainExitTimestamp gelt-shadow-{collect,forward}.service && python3 -IS ops/fleet/healthcheck.py --shadow-root "/var/local/gelt-shadow-$(id -u)"
+systemctl --user is-active gelt-shadow-collect.timer && systemctl --user is-active gelt-shadow-cobalt.service && systemctl --user show -p Result -p ExecMainStatus -p ExecMainExitTimestamp gelt-shadow-{collect,forward}.service && python3 -IS ops/fleet/healthcheck.py --shadow-root "$HOME/.local/state/gelt-shadow"
 ```
 
 Require recent exits with Result=success and ExecMainStatus=0 for **both**

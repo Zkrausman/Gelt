@@ -187,6 +187,12 @@ class ShadowChecks(unittest.TestCase):
         self.assertTrue(healthcheck.templates(units))
         for unit in units.iterdir():
             raw = unit.read_bytes()
+            if unit.suffix == ".service":
+                self.assertIn(b"WorkingDirectory=%h/.local/state/gelt-shadow\n", raw)
+                for bad in (b"ProtectHome=yes", b"ProtectHome=read-only", b"PrivateDevices=yes",
+                            b"CapabilityBoundingSet=", b"ReadWritePaths=/tmp"):
+                    unit.write_bytes(raw + bad + b"\n")
+                    self.assertFalse(healthcheck.templates(units))
             unit.write_bytes(raw + b"\n[Service]\nExecStartPre=/bin/false\n")
             self.assertFalse(healthcheck.templates(units))
             unit.write_bytes(raw)
