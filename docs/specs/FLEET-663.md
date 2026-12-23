@@ -41,8 +41,10 @@ service, external account or new module. It grants no trading authority.
    bytes must reproduce the control receipts, binding and snapshot without
    repeating alerts. For individual sleeve isolation, PCG (663, 3)
    generates prices and selects a committed state hash in a per-book
-   replay ledger. The damaged sleeve halts at its verified prefix, both
-   ledgers remain untouched and the healthy peer returns its original state.
+   replay ledger. Restart both books after 12 commits of a pinned 13-day
+   tape. The damaged sleeve halts at its verified prefix and its ledger
+   remains untouched. The healthy peer must append day 13 exactly once
+   across restart and retry and match uninterrupted replay byte for byte.
    The shared checkpoint fails as a unit. No automatic repair is assumed.
 4. **Clock skew.** Eligible evidence one second past the 24-hour freshness
    limit or one second in the future freezes promotion. After fresh

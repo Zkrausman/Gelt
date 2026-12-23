@@ -425,7 +425,7 @@ func TestSmall500ReplayQuarantine(t *testing.T) {
 	}
 	rng := rand.New(rand.NewPCG(663, 3)) // #nosec G404 -- deterministic damage schedule
 	var bars []shadowfleet.Bar
-	for i := range 12 {
+	for i := range 13 {
 		for _, symbol := range []string{"BTC/USD", "ETH/USD"} {
 			p := fmt.Sprint(100 + i + rng.IntN(3))
 			bars = append(bars, shadowfleet.Bar{T: day663(i), Symbol: symbol, O: p, H: p, L: p, C: p, V: "10"})
@@ -434,16 +434,28 @@ func TestSmall500ReplayQuarantine(t *testing.T) {
 	check(t, os.WriteFile(o.Tape, encode663(t, bars), 0600))
 	baseline, err := shadowfleet.Run(t.Context(), o)
 	check(t, err)
-	if len(baseline) != 2 || baseline[0].ID != "btc-short-window" || baseline[1].ID != "eth-short-window" || baseline[1].Bars != 12 {
+	if len(baseline) != 2 || baseline[0].ID != "btc-short-window" || baseline[1].ID != "eth-short-window" ||
+		baseline[1].Bars != 13 || baseline[1].Freshness != "current" {
 		t.Fatal("invalid isolation control")
 	}
 	file := baseline[0].ID + ".jsonl"
 	peer := baseline[1].ID + ".jsonl"
-	good, healthy := fixtureBytes(t, o.Dir, file), fixtureBytes(t, o.Dir, peer)
-	lines := bytes.Split(good, []byte("\n"))
-	if len(lines) != 13 {
-		t.Fatal("incomplete control ledger")
+	// The source pin binds the whole tape. Seed a separate interrupted
+	// generation after 12 complete commits, with one day still to process.
+	control := o.Dir
+	o.Dir = t.TempDir()
+	const pin = "fleet.source.json"
+	check(t, os.WriteFile(filepath.Join(o.Dir, pin), fixtureBytes(t, control, pin), 0600))
+	prefix := func(name string) []byte {
+		t.Helper()
+		lines := bytes.SplitAfter(fixtureBytes(t, control, name), []byte("\n"))
+		if len(lines) != 14 || len(lines[13]) != 0 {
+			t.Fatal("incomplete control ledger", name)
+		}
+		return bytes.Join(lines[:12], nil)
 	}
+	check(t, os.WriteFile(filepath.Join(o.Dir, peer), prefix(peer), 0600))
+	lines := bytes.Split(prefix(file), []byte("\n"))
 	index := 1 + rng.IntN(10)
 	var record map[string]json.RawMessage
 	check(t, json.Unmarshal(lines[index], &record))
@@ -451,11 +463,13 @@ func TestSmall500ReplayQuarantine(t *testing.T) {
 	lines[index] = encode663(t, record)
 	bad := bytes.Join(lines, []byte("\n"))
 	check(t, os.WriteFile(filepath.Join(o.Dir, file), bad, 0600))
-	got, err := shadowfleet.Run(t.Context(), o)
-	check(t, err)
-	if len(got) != 2 || got[0].Freshness != "halted" || got[0].Bars != index || got[1].Freshness != "current" ||
-		!bytes.Equal(encode663(t, got[1]), encode663(t, baseline[1])) || !bytes.Equal(fixtureBytes(t, o.Dir, peer), healthy) ||
-		!bytes.Equal(fixtureBytes(t, o.Dir, file), bad) {
-		t.Fatal("failed to isolate damaged ledger")
+	for attempt := range 2 {
+		got, err := shadowfleet.Run(t.Context(), o)
+		check(t, err)
+		if len(got) != 2 || got[0].Freshness != "halted" || got[0].Bars != index || got[1].Freshness != "current" ||
+			got[1].Bars != 13 || !got[1].Last.Equal(day663(12)) || !bytes.Equal(encode663(t, got[1]), encode663(t, baseline[1])) ||
+			!bytes.Equal(fixtureBytes(t, o.Dir, peer), fixtureBytes(t, control, peer)) || !bytes.Equal(fixtureBytes(t, o.Dir, file), bad) {
+			t.Fatal("expected isolated halt and exactly one healthy append across retries", attempt)
+		}
 	}
 }
