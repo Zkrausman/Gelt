@@ -146,6 +146,32 @@ func (c coinbaseFeed) read(ctx context.Context, frame string, from, to time.Time
 	return frames, ctx.Err()
 }
 
+// Match only complete, single-field errors. Never echo provider-controlled
+// text, even when a response starts with a familiar message.
+func coinbaseDiagnostic(body []byte) string {
+	var compact bytes.Buffer
+	if len(body) > 512 || json.Compact(&compact, body) != nil {
+		return ""
+	}
+	switch strings.ToLower(compact.String()) {
+	case `{"message":"rate limit exceeded"}`:
+		return "Rate limit exceeded"
+	case `{"message":"too many requests"}`:
+		return "Too many requests"
+	case `{"message":"internal server error"}`:
+		return "Internal Server Error"
+	case `{"message":"service unavailable"}`:
+		return "Service unavailable"
+	case `{"message":"product not found"}`:
+		return "Product not found"
+	case `{"code":"service_unavailable"}`:
+		return "SERVICE_UNAVAILABLE"
+	case `{"code":"rate_limit_exceeded"}`:
+		return "RATE_LIMIT_EXCEEDED"
+	}
+	return ""
+}
+
 func (c coinbaseFeed) get(ctx context.Context, endpoint string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
 	defer cancel()
@@ -161,6 +187,7 @@ func (c coinbaseFeed) get(ctx context.Context, endpoint string) ([]byte, error) 
 		resp, err := c.client.Do(req) // #nosec G704 -- fixed Exchange origin and fixed product list
 		status, class, transient := 0, "transport", true
 		var retry time.Duration
+		var provider string
 		if err == nil {
 			status, class = resp.StatusCode, "http"
 			body, readErr := io.ReadAll(io.LimitReader(resp.Body, pageBytes+1))
@@ -173,6 +200,8 @@ func (c coinbaseFeed) get(ctx context.Context, endpoint string) ([]byte, error) 
 					return body, nil
 				}
 				class, transient = "body_read", true
+			} else if readErr == nil {
+				provider = coinbaseDiagnostic(body)
 			}
 			if h := resp.Header.Get("Retry-After"); h != "" {
 				if _, err := strconv.ParseUint(h, 10, 64); err != nil {
@@ -199,10 +228,15 @@ func (c coinbaseFeed) get(ctx context.Context, endpoint string) ([]byte, error) 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		slog.Warn("Coinbase candle request failed", "class", class, "status", status, "attempt", attempt+1)
 		delay := max(retry, (time.Second<<attempt)+rand.N(250*time.Millisecond)) // #nosec G404 -- retry jitter only
 		deadline, _ := ctx.Deadline()
-		if !transient || attempt == 3 || delay >= time.Until(deadline) {
+		willRetry := transient && attempt < 3 && delay < time.Until(deadline)
+		logger := slog.Default()
+		if provider != "" {
+			logger = logger.With("provider", provider)
+		}
+		logger.Warn("Coinbase candle request failed", "class", class, "status", status, "attempt", attempt+1, "retry", willRetry)
+		if !willRetry {
 			return nil, fmt.Errorf("coinbase candles stopped: class=%s status=%d attempts=%d", class, status, attempt+1)
 		}
 		if err := c.wait(ctx, delay); err != nil {

@@ -1,9 +1,12 @@
 package shadowfleet
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -162,6 +165,53 @@ func TestCoinbaseRefusals(t *testing.T) {
 		_, err := ReadCoinbase(t.Context(), "1h", a, a.Add(time.Hour), rt)
 		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("status=%d", status)) || strings.Contains(err.Error(), "private") || calls.Load() != 1 {
 			t.Fatal(err, calls.Load())
+		}
+	}
+}
+
+func TestCoinbaseFailureDiagnostics(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	defer slog.SetDefault(old)
+
+	for _, tc := range []struct {
+		body [4]string
+		want [4]string
+	}{
+		{[4]string{`{"message": "Rate limit exceeded"}`, `{"message":"Bearer invented-private"}`, `{"code":"SERVICE_UNAVAILABLE"}`, `{"message":"Internal Server Error"}`},
+			[4]string{"Rate limit exceeded", "", "SERVICE_UNAVAILABLE", "Internal Server Error"}},
+		{[4]string{`{"message":"Rate limit exceeded"} trailing`, `{"message":"Internal Server Error"}` + strings.Repeat(" ", 1024),
+			`{"message":"Rate limit exceeded","token":"invented-private"}`, `{"code":"invented-private"}`}, [4]string{}},
+	} {
+		logs.Reset()
+		var calls syncatomic.Int32
+		rt := fixtureExchange(t, func(w http.ResponseWriter, _ *http.Request) {
+			i := calls.Add(1) - 1
+			if i == 0 {
+				w.WriteHeader(429)
+			} else {
+				w.WriteHeader(503)
+			}
+			_, _ = w.Write([]byte(tc.body[i]))
+		})
+		c := coinbaseFeed{&http.Client{Transport: rt}, time.Now, func(context.Context, time.Duration) error { return nil }}
+		_, err := c.get(t.Context(), CoinbaseOrigin)
+		if err == nil || !strings.Contains(err.Error(), "class=http status=503 attempts=4") || calls.Load() != 4 ||
+			strings.Contains(logs.String()+err.Error(), "invented-private") {
+			t.Fatal("missing exhaustion details or unsafe provider data")
+		}
+		d := json.NewDecoder(&logs)
+		for i, want := range tc.want {
+			var entry struct {
+				Class, Provider string
+				Status, Attempt int
+				Retry           bool
+			}
+			if d.Decode(&entry) != nil || entry.Class != "http" || entry.Status != [4]int{429, 503, 503, 503}[i] ||
+				entry.Attempt != i+1 || entry.Retry != (i < 3) || entry.Provider != want {
+				t.Fatalf("incorrect failure diagnostic at attempt %d", i+1)
+			}
 		}
 	}
 }
