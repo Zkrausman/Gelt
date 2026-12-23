@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,15 +13,57 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"gelt/internal/shadowfleet"
 	"gelt/internal/wiring"
 )
 
+// Recognize watch-file before legacy parsing can consume it as a value.
+func watchRequested(args []string) bool {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "-watch-file" || name == "--watch-file" {
+			return true
+		}
+	}
+	return false
+}
+
+// Keep the watch-only flag out of every other operator's argument set.
+func watchedOptions(args []string, out io.Writer, tr http.RoundTripper, now time.Time) error {
+	fs := flag.NewFlagSet("collect-options", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	values := map[string]string{}
+	for _, name := range []string{"op", "out", "env-file", "watch-file"} {
+		fs.Func(name, "", func(v string) error {
+			if _, seen := values[name]; seen || strings.HasPrefix(v, "-") || v == "" && name != "watch-file" {
+				return errOperator
+			}
+			values[name] = v
+			return nil
+		})
+	}
+	fs.Bool("json", false, "compact JSON")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != "collect-options" || values["out"] == "" {
+		return errOperator
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return collectWatchedOptions(ctx, values["out"], values["env-file"], values["watch-file"], out, tr, now.UTC())
+}
+
 func main() {
-	if operatorRequested(os.Args[1:]) {
+	watch := watchRequested(os.Args[1:])
+	if watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
-		if err := operator(os.Args[1:], os.Stdout); err != nil {
+		var err error
+		if watch {
+			err = watchedOptions(os.Args[1:], os.Stdout, nil, time.Now())
+		} else {
+			err = operator(os.Args[1:], os.Stdout)
+		}
+		if err != nil {
 			slog.Error("offline operator stopped", "error", err)
 			os.Exit(1)
 		}
