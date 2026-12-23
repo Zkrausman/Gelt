@@ -17,6 +17,7 @@ import (
 )
 
 type Snapshot struct {
+	Capital     *CapitalProfile    `json:"capital_profile,omitempty"`
 	Schema      string             `json:"schema"`
 	Generated   time.Time          `json:"generated_at"`
 	Mode        string             `json:"mode"`
@@ -87,7 +88,7 @@ func restore(data []byte, mode string, p policy) (history, error) {
 }
 
 func (h *history) evaluate(f export, rows map[string]evidence, p policy, now time.Time, pin *checkpoint) (Snapshot, error) {
-	snap := Snapshot{Schema: "gelt.lifecycle.snapshot.v1", Generated: now, Mode: f.Source.Mode, Policy: p.Schema, Locked: true, Stages: map[string]string{}}
+	snap := Snapshot{Capital: p.Capital, Schema: "gelt.lifecycle.snapshot.v1", Generated: now, Mode: f.Source.Mode, Policy: p.Schema, Locked: true, Stages: map[string]string{}}
 	for _, s := range f.Fleet {
 		prior := h.latest[s.ID]
 		last, _ := prior.bar()
@@ -252,6 +253,9 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	f, rows, err := parseInputs(fleetJSON, extra)
 	if err != nil {
 		return 0, err
+	}
+	if p.Capital != nil && f.Source.Mode != "replay" {
+		return 0, errors.New("capital profile requires synthetic replay")
 	}
 	if at.IsZero() || dir == "" {
 		return 0, errors.New("state directory and as-of time required")

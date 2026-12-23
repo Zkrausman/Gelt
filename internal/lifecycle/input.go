@@ -28,22 +28,23 @@ type policy = Policy
 
 // Policy separates historical qualification from forward observation.
 type Policy struct {
-	MinShadowForwardDays int     `json:"min_shadow_forward_days,omitempty"`
-	MinShadowTrades      int     `json:"min_shadow_trades,omitempty"`
-	MinPaperDays         int     `json:"min_paper_days,omitempty"`
-	Schema               string  `json:"schema"`
-	Days                 int     `json:"min_oos_days"`
-	Trades               int     `json:"min_closed_trades"`
-	Expectancy           decimal `json:"min_net_expectancy_bps_2x"`
-	Drawdown             decimal `json:"max_drawdown_bps"`
-	Correlation          decimal `json:"max_pairwise_corr"`
-	Age                  int64   `json:"max_feed_age_seconds"`
-	Drift                decimal `json:"max_slippage_drift_bps"`
-	Allocator            string  `json:"allocator_mode"`
-	Cap                  decimal `json:"max_strategy_weight"`
-	Reserve              decimal `json:"min_cash_reserve"`
-	Locked               bool    `json:"tier3_locked"`
-	Cooldown             int     `json:"cooldown_bars,omitempty"`
+	Capital              *CapitalProfile `json:"capital_profile,omitempty"`
+	MinShadowForwardDays int             `json:"min_shadow_forward_days,omitempty"`
+	MinShadowTrades      int             `json:"min_shadow_trades,omitempty"`
+	MinPaperDays         int             `json:"min_paper_days,omitempty"`
+	Schema               string          `json:"schema"`
+	Days                 int             `json:"min_oos_days"`
+	Trades               int             `json:"min_closed_trades"`
+	Expectancy           decimal         `json:"min_net_expectancy_bps_2x"`
+	Drawdown             decimal         `json:"max_drawdown_bps"`
+	Correlation          decimal         `json:"max_pairwise_corr"`
+	Age                  int64           `json:"max_feed_age_seconds"`
+	Drift                decimal         `json:"max_slippage_drift_bps"`
+	Allocator            string          `json:"allocator_mode"`
+	Cap                  decimal         `json:"max_strategy_weight"`
+	Reserve              decimal         `json:"min_cash_reserve"`
+	Locked               bool            `json:"tier3_locked"`
+	Cooldown             int             `json:"cooldown_bars,omitempty"`
 }
 
 type export struct {
@@ -195,6 +196,13 @@ func parsePolicy(raw []byte) (policy, error) {
 		p.Reserve.Cmp(one) > 0 || strings.Contains(p.Cap.String()+p.Reserve.String(), "/")
 	if (p.Schema != "lifecycle.policy.v1" && p.Schema != "lifecycle.policy.v2") || invalidThresholds || invalidWeights {
 		return p, errors.New("invalid policy bounds")
+	}
+	if p.Capital != nil || p.Allocator == "top_k_concentrated" {
+		if p.Schema != "lifecycle.policy.v2" || p.Allocator != "top_k_concentrated" ||
+			p.Capital == nil || *p.Capital != Small500() || p.Reserve != money.MustParse("0.10") || p.Cap != one.Sub(p.Reserve) {
+			return p, errors.New("invalid small500 policy")
+		}
+		return p, nil
 	}
 	switch p.Allocator {
 	case "equal_weight", "inverse_vol", "risk_parity":

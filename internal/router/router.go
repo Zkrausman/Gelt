@@ -51,12 +51,13 @@ type Sleeve struct {
 }
 
 type Plan struct {
-	MockPaper *PaperClose       `json:"mock_paper,omitempty"`
-	Schema    string            `json:"schema"`
-	Locked    bool              `json:"tier3_locked"`
-	Floor     money.Decimal     `json:"owner_btc_floor"`
-	Inventory units             `json:"inventory"`
-	Sleeves   map[string]Sleeve `json:"sleeves"`
+	CloseDigest string            `json:"close_sha256,omitempty"`
+	MockPaper   *PaperClose       `json:"mock_paper,omitempty"`
+	Schema      string            `json:"schema"`
+	Locked      bool              `json:"tier3_locked"`
+	Floor       money.Decimal     `json:"owner_btc_floor"`
+	Inventory   units             `json:"inventory"`
+	Sleeves     map[string]Sleeve `json:"sleeves"`
 }
 
 type ledger struct{ Plan }
@@ -203,6 +204,9 @@ func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 	}
 	if snap.Schema != "gelt.lifecycle.snapshot.v1" || snap.Mode != "replay" || snap.Policy != "lifecycle.policy.v2" || len(snap.Stages) == 0 || len(snap.Stages) != len(sim.Latest) {
 		return Plan{}, errors.New("invalid simulated snapshot")
+	}
+	if snap.Capital != nil {
+		return capitalPlan(sim, positions)
 	}
 	l, err := newLedger(positions, sim)
 	if err != nil {
