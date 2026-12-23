@@ -26,11 +26,19 @@ def read(path, limit):
     return raw
 
 
-class Overlap(dict):
+class Panel(dict):
+    """Keep the full pinned universe even when proposals use a subset."""
+
+    def __init__(self, rows, meta):
+        super().__init__(rows)
+        self.universe = frozenset(meta["trainval"])
+
+
+class Overlap(Panel):
     """Observed rows only, with the pinned calendar including any edge gaps."""
 
     def __init__(self, rows, meta, gaps):
-        super().__init__(rows)
+        super().__init__(rows, meta)
         self.start, self.validation, self.end = (meta[k] for k in ("start", "validation", "end"))
         self.gaps = gaps
 
@@ -156,7 +164,7 @@ def load(root, meta, required):
             result[symbol] = rows
     if meta["venue"] == "alpaca":
         return Overlap(result, meta, gaps)
-    return result
+    return Panel(result, meta)
 
 
 def roster(root, meta):

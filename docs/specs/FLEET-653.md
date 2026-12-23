@@ -33,7 +33,9 @@ secondary manifests include two fields covered by the projection digest.
 The reader checks metadata and verifies the exact complement against the
 pinned arrays, including final buckets. It returns observed rows only.
 Legacy manifests without either field require dense arrays. Neither field
-is allowed on primary projections. The factory reads no parent objects.
+is allowed on primary projections. Before replay, both pinned projections
+must cover the same symbol set even if the proposals use only one asset.
+The factory reads no parent objects.
 
 ## Comparison
 

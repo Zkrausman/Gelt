@@ -359,6 +359,26 @@ class Factory(unittest.TestCase):
         reversed_path = dict(path, days=path["days"][::-1])
         self.assertFalse(sc.concordance(path, reversed_path)["concordant"])
 
+    def test_overlap_must_cover_registered_primary_universe(self):
+        # All proposals require only BTC. Two valid pins with the same
+        # dates must still agree on the complete projected symbol set.
+        primary = fixture(self.lake)
+        other = self.root / "secondary"
+        secondary = fixture(other, "alpaca")
+        for key in ("trainval", "source_objects"):
+            secondary[key] = {"BTC/USD": secondary[key]["BTC/USD"]}
+        parent = decode((other / "parent.json").read_bytes())
+        parent["series"] = {"BTC/USD:1Day": parent["series"]["BTC/USD:1Day"]}
+        (other / "parent.json").write_bytes(encode(parent))
+        secondary["source_sha256"] = identity(parent)
+        secondary.update(missing_buckets=0, gap_timestamps={"BTC/USD": []})
+        self.batch = [dict(self.batch[0], packet=dict(self.batch[0]["packet"], window=n))
+                      for n in (5, 10, 20)]
+        result = self.invoke(publish(self.lake, primary), "--alpaca-overlap-lake", other,
+                             "--alpaca-manifest-sha256", publish(other, secondary), code=2)
+        self.assertEqual(result["screening"], "NOT_SCORED")
+        self.assertEqual(result["reason"], "overlap symbol set mismatch")
+
     def test_gap_metadata_and_pinned_rows_must_agree(self):
         meta = fixture(self.lake, "alpaca", days=250)
         symbol = UNIVERSE[0]

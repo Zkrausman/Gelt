@@ -351,6 +351,8 @@ def gates(row, family):
 
 
 def screen(candidates, trials, primary, overlap, validation, roster=None):
+    if overlap is not None and primary.universe != overlap.universe:
+        raise ValueError("overlap symbol set mismatch")
     paths = [replay(c["packet"], primary, validation) for c in candidates]
     family, inference = metrics(paths, trials)
     rows = []
