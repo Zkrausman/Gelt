@@ -34,20 +34,22 @@ func TestOptionSleeve(t *testing.T) {
 	r.At = at
 	r.From = "shadow_active"
 	r.Reason = "HOLD"
-	for _, stage := range []string{"shadow_active", "paper_allocated", "live_allocated", "demoted"} {
+	for _, stage := range []string{"live_allocated", "shadow_active", "paper_allocated", "demoted"} {
 		r.To = stage
 		sim.Latest["a"] = r
 		sim.Snapshot.Stages["a"] = stage
+		// The unprofiled account stays at its 1000 USD reference even when
+		// the isolated shadow sleeve marks at or above 2500 USD.
 		for _, cash := range []string{"500", "2600.65", "3000"} {
 			p, err := execute(sim, fmt.Appendf(nil, optionFixture, cash))
 			if stage != "shadow_active" {
-				if err == nil || p.Sleeves != nil || stage == "live_allocated" && (!errors.Is(err, lifecycle.ErrTier3) || errors.Is(err, ErrOptionsCapital) != (cash == "500")) {
+				if err == nil || p.Sleeves != nil || stage == "live_allocated" && (!errors.Is(err, lifecycle.ErrTier3) || !errors.Is(err, ErrOptionsCapital)) {
 					t.Fatal(stage, cash, err)
 				}
 				continue
 			}
 			s := p.Sleeves["a"]
-			if err != nil || !p.Locked || p.MockPaper != nil || p.Inventory["BTC"].String() != OwnerBTCFloor || s.Route != ShadowOnly || !s.Halt || s.Options == nil || s.Options.Book.Remaining != 1 || (s.Options.LiveLock == "OPTIONS_BELOW_UNLOCK") != (cash == "500") {
+			if err != nil || !p.Locked || p.MockPaper != nil || p.Inventory["BTC"].String() != OwnerBTCFloor || s.Route != ShadowOnly || !s.Halt || s.Options == nil || s.Options.Book.Remaining != 1 || s.Options.LiveLock != "OPTIONS_BELOW_UNLOCK" {
 				t.Fatal(p, err)
 			}
 		}

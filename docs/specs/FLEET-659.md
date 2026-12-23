@@ -66,7 +66,9 @@ Example option field for a 2026-01-07T00:00:00Z preview
 `internal/router/router.go` and `internal/router/options.go` keep the
 preview shadow-only with entries halted at the execution boundary.
 The existing Small500 threshold adds a capital refusal below 2500 USD
-of simulated book equity. Tier 3 always refuses live allocation, including
+of simulated account equity. The unprofiled router uses its existing
+1000 USD account reference. Neither the reserve fraction nor the separate
+option book balance can lift the lock. Tier 3 refuses live allocation even
 at and above that threshold. Paper is unavailable. The separate capital
 tape, default routing, 0.000207247 BTC owner floor and spending gates are
 unchanged. No actual account or market data is involved.

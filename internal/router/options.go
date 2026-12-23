@@ -35,6 +35,12 @@ func optionGate(stage string, equity money.Decimal) error {
 }
 
 func previewOptions(s lifecycle.Snapshot, r lifecycle.Receipt, p position) (*OptionPreview, error) {
+	// Snapshot cash is a reserve fraction. Use the same account reference as
+	// the router sizing path, never the independently funded option tape.
+	account := s.Capital.ReferenceEquity()
+	if err := optionGate(r.To, account); err != nil {
+		return nil, err
+	}
 	var tape options.Tape
 	if err := lifecycle.DecodeSimulationInput(p.Options, &tape); err != nil {
 		return nil, err
@@ -43,11 +49,8 @@ func previewOptions(s lifecycle.Snapshot, r lifecycle.Receipt, p position) (*Opt
 	if err != nil {
 		return nil, err
 	}
-	if err = optionGate(r.To, b.Equity); err != nil {
-		return nil, err
-	}
 	if !s.Locked || r.From != "shadow_active" || !r.At.Equal(s.Generated) || len(p.Units) != 0 || p.ZeroBefore != "" || !s.Allocations[r.ID].IsZero() {
 		return nil, errors.New("invalid shadow option sleeve")
 	}
-	return &OptionPreview{Book: b, LiveLock: lifecycle.Small500().OptionsLock(b.Equity)}, nil
+	return &OptionPreview{Book: b, LiveLock: lifecycle.Small500().OptionsLock(account)}, nil
 }
