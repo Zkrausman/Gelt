@@ -353,6 +353,24 @@ class ShadowChecks(unittest.TestCase):
         with patch("builtins.open", side_effect=guarded):
             self.assertFalse(self.combined(False, self.snapshot)["checks"]["options_snapshots"])
 
+    def test_env_link_cannot_redirect_clock_reads(self):
+        self.clocks()
+        self.etf.unlink()
+        self.etf.touch(mode=0o600)
+        self.env.unlink()
+        self.env.symlink_to(self.etf)
+        alias = self.root / "alias"
+        alias.symlink_to(self.etf.parent, target_is_directory=True)
+        original = open
+
+        def guarded(path, *args, **kwargs):
+            self.assertNotEqual(Path(path), self.etf, "opened env target through ETF reader")
+            return original(path, *args, **kwargs)
+
+        for env in (self.env, alias / self.etf.name):
+            with self.subTest(env=env), patch("builtins.open", side_effect=guarded):
+                self.assertFalse(self.combined(False, env)["checks"]["env_permissions"])
+
     def test_real_cli_synthetic_root(self):
         self.clocks()
         now = datetime.now(timezone.utc)

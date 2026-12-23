@@ -263,19 +263,21 @@ def etf_forward(path):
 def env_metadata(path):
     # No open, resolution, parsing or diagnostics. Even a wrong-mode file
     # must stay excluded if it aliases one of the requested clock inputs.
-    info = None
     try:
         if not path.name or ".." in path.parts:
-            return False, None
+            raise ValueError("unsafe metadata path")
         for parent in reversed(path.parents):
             directory = parent.stat(follow_symlinks=False)
             if not stat.S_ISDIR(directory.st_mode):
-                return False, None
+                raise ValueError("unsafe metadata parent")
         info = path.stat(follow_symlinks=False)
-        return (stat.S_IMODE(directory.st_mode) == 0o700 and stat.S_ISREG(info.st_mode)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("unsafe metadata file")
+        return (stat.S_IMODE(directory.st_mode) == 0o700
                 and stat.S_IMODE(info.st_mode) == 0o600 and info.st_nlink == 1), info
-    except OSError:
-        return False, info
+    except FileNotFoundError:
+        # A genuinely absent file has no target to exclude.
+        return False, None
 
 
 def etf_balance(books):
@@ -372,12 +374,16 @@ def options_clock(folder, excluded):
 
 def all_clocks(root, env, minimum):
     now = datetime.now(timezone.utc)
-    if (".." in env.parts or ".gelt-brk150-paper" in root.absolute().parts
-            or ".gelt-brk150-paper" in env.absolute().parts):
+    try:
+        if ".gelt-brk150-paper" in root.absolute().parts or ".gelt-brk150-paper" in env.absolute().parts:
+            raise ValueError("restricted path")
+        permissions, excluded = env_metadata(env)
+    except (OSError, ValueError):
+        # A link may designate any clock input. Never resolve it or open
+        # clock files when we cannot identify the protected target.
         return {"checks": dict.fromkeys(("disk_ok", "books_conserved", "cobalt_inputs",
                                          "shadow_only", "etf_forward", "options_snapshots",
                                          "env_permissions"), False), "etf_status": "invalid"}
-    permissions, excluded = env_metadata(env)
     checks = shadow_inputs(root, minimum, now=now, excluded=excluded)
     status = etf_clock(root / "etf-forward/etf.forward.json", now, excluded)
     checks.update(etf_forward=status == "current",

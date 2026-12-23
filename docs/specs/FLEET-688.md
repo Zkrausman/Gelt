@@ -53,7 +53,9 @@ sends no requests and neither queries nor controls a running service.
 * The default `~/.config/gelt-shadow/marketdata.env` and any override use
   non-following stat calls only. Require a 0700 parent and a single-link
   0600 regular file with no symlink components. Exclude that file identity
-  from clock reads even if a caller names it as a clock input. No path,
+  from clock reads even if a caller names it as a clock input. A symlinked file or parent
+  prevents all clock reads because the target is unknown. A missing env
+  file fails its own check and leaves the other checks available. No path,
   contents or credentials are included in the JSON.
 
 ## Implementation and verification
@@ -65,7 +67,7 @@ path collisions, symlinks, malformed or oversized records, the snapshot
 count boundary, ETF reconciliation, stale and future publications,
 weekend rollover and crypto guard failures.
 
-All 19 tests passed with `python3 -m unittest ops.fleet.test_healthcheck_edges`.
+All 20 tests passed with `python3 -m unittest ops.fleet.test_healthcheck_edges`.
 The isolated `bash ops/fleet/test_fleet_ops.sh` fixtures passed. Five
 temporary synthetic ETF tapes with 120, 122, 126, 127 and 128 sessions
 were processed through compiled `gelt-shadow-fleet -op simulate-etf-shadow`.
