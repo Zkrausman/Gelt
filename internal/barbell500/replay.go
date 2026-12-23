@@ -49,16 +49,26 @@ type Result struct {
 	Runs            []Run  `json:"runs"`
 }
 
+// Mode changes only the response to a breach. Audit remains the default.
+type Mode uint8
+
+const (
+	Audit Mode = iota
+	EnforceBreaker
+)
+
 type Run struct {
-	Stress   int64            `json:"stress"`
-	Final    money.Decimal    `json:"final_equity"`
-	MaxDD    money.Decimal    `json:"max_dd"`
-	Sides    [2]int           `json:"sides"`
-	Switches [2]int           `json:"switches"`
-	Fees     [2]money.Decimal `json:"fees_usd"`
-	Hard     []string         `json:"hard"`
-	Peak     []string         `json:"peak"`
-	Dust     int              `json:"dust"`
+	Stress    int64             `json:"stress"`
+	Final     money.Decimal     `json:"final_equity"`
+	MaxDD     money.Decimal     `json:"max_dd"`
+	Sides     [2]int            `json:"sides"`
+	Switches  [2]int            `json:"switches"`
+	Fees      [2]money.Decimal  `json:"fees_usd"`
+	Hard      []string          `json:"hard"`
+	Peak      []string          `json:"peak"`
+	Dust      int               `json:"dust"`
+	Halted    bool              `json:"halted,omitempty"`
+	Flattened map[string]string `json:"flattened,omitempty"`
 }
 
 type bar struct{ open, close money.Decimal }
@@ -212,13 +222,13 @@ func (b *sleeve) value(i int) money.Decimal {
 	return b.cash.Add(b.units.Mul(b.rows[b.held][i].open))
 }
 
-func (b *sleeve) step(ts int64) error {
+func (b *sleeve) step(ts int64, halted bool) error {
 	i, ok := b.index[ts]
 	if !ok {
 		return nil
 	} // Carry the last ETF mark on closed dates.
 	old, want := b.held, ""
-	if ts != end-day {
+	if !halted && ts != end-day {
 		want = b.choose(i, old)
 	}
 	before := b.value(i)
@@ -231,6 +241,7 @@ func (b *sleeve) step(ts int64) error {
 		fee = gross.Mul(b.sell)
 		b.cash = before.Sub(fee)
 		b.held = ""
+		b.units = money.Decimal{}
 		b.sides++
 	}
 	if want != "" && b.held == "" {
@@ -264,8 +275,7 @@ type audit struct {
 	hard, peak bool
 }
 
-// Batch 9 counts entries to each breach independently and follows the
-// counterfactual path to forced liquidation. No execution is authorized.
+// Count entries into each breach independently in both modes.
 func (a *audit) record(ts int64, equity money.Decimal) error {
 	if !equity.Valid() || equity.Cmp(money.Int(50)) < 0 || (ts == start && equity != money.Int(500)) {
 		return errInvalid
@@ -293,6 +303,40 @@ func (a *audit) record(ts int64, equity money.Decimal) error {
 
 // Replay runs exactly the locked combined allocation at all three fee tiers.
 func Replay(etf, crypto Tape) (Result, error) {
+	return ReplayWithMode(etf, crypto, Audit)
+}
+
+// advance applies yesterday's latch to both sleeves before testing today's
+// combined post-cost mark. A closed sleeve keeps its position and last mark
+// until its first available open. Recovery never clears the latch.
+func (a *audit) advance(ts int64, left, right *sleeve, mode Mode) error {
+	for _, b := range []*sleeve{left, right} {
+		held := b.held
+		if err := b.step(ts, a.Halted); err != nil {
+			return err
+		}
+		if a.Halted && held != "" && b.held == "" {
+			if a.Flattened == nil {
+				a.Flattened = make(map[string]string)
+			}
+			a.Flattened[held] = time.Unix(ts, 0).UTC().Format(time.DateOnly)
+		}
+	}
+	if err := a.record(ts, money.Int(50).Add(left.mark).Add(right.mark)); err != nil {
+		return err
+	}
+	if mode == EnforceBreaker && (a.hard || a.peak) {
+		a.Halted = true
+	}
+	return nil
+}
+
+// ReplayWithMode applies an independent breaker to each cost tier. A
+// successful run always ends flat, including on a terminal-day crossing.
+func ReplayWithMode(etf, crypto Tape, mode Mode) (Result, error) {
+	if mode != Audit && mode != EnforceBreaker {
+		return Result{}, errInvalid
+	}
 	if (etf.Source != "macro" || (crypto.Source != "coinbase" && crypto.Source != "alpaca")) &&
 		(etf.Source != "synthetic" || crypto.Source != "synthetic") {
 		return Result{}, errInvalid
@@ -310,12 +354,12 @@ func Replay(etf, crypto Tape) (Result, error) {
 		left, right := book(e, stress), book(c, stress)
 		a := audit{Run: Run{Stress: stress, Hard: []string{}, Peak: []string{}}}
 		for ts := int64(start); ts < end; ts += day {
-			if left.step(ts) != nil || right.step(ts) != nil || a.record(ts, money.Int(50).Add(left.mark).Add(right.mark)) != nil {
+			if a.advance(ts, left, right, mode) != nil {
 				return Result{}, errInvalid
 			}
 		}
 		for i, b := range []*sleeve{left, right} {
-			if b.held != "" || b.sides%2 != 0 {
+			if b.held != "" || !b.units.IsZero() || b.mark != b.cash || b.sides%2 != 0 {
 				return Result{}, errInvalid
 			}
 			a.Sides[i], a.Switches[i], a.Fees[i] = b.sides, b.switches, b.fees
