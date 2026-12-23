@@ -1,0 +1,217 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"gelt/internal/barbell500"
+	"gelt/internal/money"
+)
+
+func inventedTape(spot bool) barbell500.Tape {
+	p := barbell500.Tape{Tier3Locked: true, Route: barbell500.Route, Source: "synthetic", Bars: map[string][][]string{}}
+	start := time.Date(2020, 12, 28, 0, 0, 0, 0, time.UTC)
+	symbols := []string{"GLD", "QQQ", "SMH", "SPY", "TLT", "XLE"}
+	if spot {
+		start = time.Date(2025, 7, 17, 0, 0, 0, 0, time.UTC)
+		symbols = []string{"BTC/USD", "ETH/USD"}
+	}
+	last := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for d := start; !d.After(last); d = d.AddDate(0, 0, 1) {
+		if !spot && (d.Weekday() == time.Saturday || d.Weekday() == time.Sunday) {
+			continue
+		}
+		p.Sessions = append(p.Sessions, d.Unix())
+		for _, symbol := range symbols {
+			open, closePrice := "100", "100"
+			if symbol == "GLD" || symbol == "BTC/USD" {
+				switch d.Format(time.DateOnly) {
+				case "2026-06-30", "2026-07-02", "2026-07-09":
+					closePrice = "110"
+				case "2026-07-10":
+					open = "70"
+				case "2026-07-11":
+					open = "150"
+				case "2026-07-13":
+					open = "140"
+				case "2026-07-16":
+					closePrice = "130" // new signals after recovery
+				}
+			}
+			p.Bars[symbol] = append(p.Bars[symbol], []string{open, closePrice})
+		}
+	}
+	return p
+}
+
+func TestQualifyBarbellCLI(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(dir, 0700))
+	root, err := os.OpenRoot(dir)
+	must(err)
+	defer func() { must(root.Close()) }()
+	bin := filepath.Join(dir, "gelt-shadow-fleet")
+	build := exec.CommandContext(t.Context(), "go", "build", "-p", "2", "-buildvcs=false", "-o", bin, "./cmd/gelt-shadow-fleet") // #nosec G204 -- fixed package, private test destination
+	build.Dir = "../.."
+	build.Env = append(os.Environ(), "GOPROXY=off", "GONOPROXY=none", "GOSUMDB=off", "GOTOOLCHAIN=local")
+	if b, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build %v %s", err, b)
+	}
+	write := func(name string, raw []byte) string {
+		t.Helper()
+		must(root.WriteFile(name+".json", raw, 0600))
+		return filepath.Join(dir, name+".json")
+	}
+	encode := func(v any) []byte { t.Helper(); b, err := json.Marshal(v); must(err); return b }
+	manifest, err := os.ReadFile("manifests/candidates/qualification/barbell500-225-225.json")
+	must(err)
+	e, c := inventedTape(false), inventedTape(true)
+	etf, crypto := encode(e), encode(c)
+	args := []string{"-op", "qualify-barbell500-holdout", "-manifest", write("manifest", manifest), "-etf-tape", write("etf", etf), "-crypto-tape", write("crypto", crypto), "-out", filepath.Join(dir, "result.json")}
+	call := func(a []string, success bool) []byte {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), bin, a...) // #nosec G204 -- locally built test binary, invented private inputs
+		cmd.Dir = dir
+		cmd.Env = []string{"GOMAXPROCS=2"}
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if !success {
+			if err == nil || stdout.Len() != 0 {
+				t.Fatalf("accepted %v %s", a, stdout.String())
+			}
+			return nil
+		}
+		if err != nil || stderr.Len() != 0 {
+			t.Fatalf("%v %s", err, stderr.String())
+		}
+		path := a[len(a)-1]
+		b, err := os.ReadFile(path) // #nosec G304 -- test output below t.TempDir
+		must(err)
+		info, err := os.Lstat(path)
+		must(err)
+		if info.Mode() != 0600 || len(b) > 1<<20 || stdout.String() != fmt.Sprintf("{\"sha256\":\"%x\"}\n", sha256.Sum256(b)) {
+			t.Fatal("receipt permissions, size or digest")
+		}
+		t.Log(stdout.String(), string(b))
+		return b
+	}
+	for _, extra := range [][]string{{"-manifest", args[3]}, {"--op=qualify-barbell500-holdout"}, {"-out", args[9]}, {"-json=false"}, {"-enforce-breaker"}, {"--"}, {"positional"}, {"-stress", "2"}} {
+		call(append(slices.Clone(args), extra...), false)
+	}
+	call(args[0:8], false)
+	bad := slices.Clone(manifest)
+	bad[len(bad)-1] = ' '
+	write("manifest", bad)
+	call(args, false)
+	write("manifest", manifest)
+	must(os.Chmod(args[3], 0644)) // #nosec G302 -- deliberate negative permission test
+	call(args, false)
+	must(os.Chmod(args[3], 0600))
+	must(os.Symlink(args[3], filepath.Join(dir, "link.json")))
+	must(os.Symlink(dir, filepath.Join(dir, "alias")))
+	for _, v := range []struct {
+		index int
+		path  string
+	}{
+		{3, filepath.Join(dir, "link.json")}, {5, filepath.Join(dir, "alias", "etf.json")},
+		{7, write("oversized", make([]byte, barbellLimit+1))}, {9, filepath.Join(dir, "link.json")},
+		{3, write("large", make([]byte, 65537))},
+	} {
+		a := slices.Clone(args)
+		a[v.index] = v.path
+		call(a, false)
+	}
+	for _, name := range []string{".git", ".gelt-brk150-paper"} {
+		sub := filepath.Join(t.TempDir(), name)
+		must(os.Mkdir(sub, 0700))
+		a := slices.Clone(args)
+		a[9] = filepath.Join(sub, "out.json")
+		call(a, false)
+	}
+	if _, err := os.Lstat(args[9]); !os.IsNotExist(err) {
+		t.Fatal("published on failure")
+	}
+	raw := call(args, true)
+	call(args, false)
+	after, err := os.ReadFile(args[9]) // #nosec G304 -- test output
+	must(err)
+	if !bytes.Equal(raw, after) {
+		t.Fatal("overwrote receipt")
+	}
+	var receipt qualificationReceipt
+	must(json.Unmarshal(raw, &receipt))
+	if receipt.Schema != "gelt.barbell500.holdout_qualification.v1" || !receipt.Tier3Locked || receipt.Route != "ROUTE_SHADOW_ONLY" ||
+		receipt.Candidate != "barbell500-225-225" || receipt.Source != "synthetic" || receipt.MinHoldSessions != 1 ||
+		receipt.ManifestSHA != fmt.Sprintf("%x", sha256.Sum256(manifest)) || receipt.ETFSHA != fmt.Sprintf("%x", sha256.Sum256(etf)) ||
+		receipt.CryptoSHA != fmt.Sprintf("%x", sha256.Sum256(crypto)) || !bytes.Equal(encode(receipt), raw) {
+		t.Fatal("receipt schema or pins")
+	}
+	if receipt.Gates != (barbell500.Gates{PositiveNet2x: true, NoDust: true}) {
+		t.Fatal(receipt.Gates)
+	}
+	for i, r := range receipt.Windows[1].Runs {
+		x := int64(i + 1)
+		// $225 buys at $100 inclusive of fees. Subsequent
+		// signals cannot re-enter after the two distinct exit opens.
+		sale := func(price, buy, sell int64) money.Decimal {
+			return money.Int(225 * price).Mul(money.Int(10000 - sell*x)).Quo(money.Int(100 * (10000 + buy*x)))
+		}
+		if r.Stress != x || !r.Halted || r.Dust != 0 || r.Sides != [2]int{2, 2} || r.Switches != r.Sides ||
+			!slices.Equal(r.Hard, []string{"2026-07-10"}) || !slices.Equal(r.Peak, r.Hard) ||
+			len(r.Flattened) != 2 || r.Flattened["BTC/USD"] != "2026-07-11" || r.Flattened["GLD"] != "2026-07-13" ||
+			r.Final != money.Int(50).Add(sale(140, 5, 5)).Add(sale(150, 15, 25)) {
+			t.Fatal(r)
+		}
+	}
+	// Mutate every later open and close on both tapes. Compare only
+	// the earlier window, since the top-level byte pins must change.
+	for _, p := range []barbell500.Tape{e, c} {
+		for i, ts := range p.Sessions {
+			if ts >= 1782864000 {
+				for _, rows := range p.Bars {
+					rows[i] = []string{"101", "101"}
+				}
+			}
+		}
+	}
+	write("etf", encode(e))
+	write("crypto", encode(c))
+	args[9] = filepath.Join(dir, "changed.json")
+	var before, changed struct {
+		Windows [2]json.RawMessage `json:"windows"`
+	}
+	must(json.Unmarshal(raw, &before))
+	must(json.Unmarshal(call(args, true), &changed))
+	if !bytes.Equal(before.Windows[0], changed.Windows[0]) || bytes.Equal(before.Windows[1], changed.Windows[1]) {
+		t.Fatal("isolation")
+	}
+
+	// Exercise distinct venue labels on the same invented prices. The
+	// receipt names the crypto venue and binds both original tape bytes.
+	e.Source, c.Source = "alpaca", "coinbase"
+	etf, crypto = encode(e), encode(c)
+	write("etf", etf)
+	write("crypto", crypto)
+	args[9] = filepath.Join(dir, "distinct.json")
+	var distinct qualificationReceipt
+	must(json.Unmarshal(call(args, true), &distinct))
+	if distinct.Source != "coinbase" || distinct.ETFSHA != fmt.Sprintf("%x", sha256.Sum256(etf)) ||
+		distinct.CryptoSHA != fmt.Sprintf("%x", sha256.Sum256(crypto)) || !bytes.Equal(encode(distinct.Windows), encode(changed.Windows)) {
+		t.Fatal("independent source labels changed results or lost byte provenance")
+	}
+}
