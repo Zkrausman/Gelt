@@ -209,7 +209,7 @@ def shadow_inputs(root, minimum):
 
 def etf_number(token):
     # Preserve the producer's finite decimal lexeme without binary rounding.
-    if len(token) > 4096 or not re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", token):
+    if len(token) > 4096 or not re.fullmatch(r"-?[0-9]+(?:[.][0-9]+)?", token):
         raise ValueError("invalid ETF number")
     return Fraction(token)
 

@@ -47,8 +47,9 @@ eligibility for allocation. Existing shadow-root checks remain unchanged.
   systemd-analyze verify and a synthetic executable for the ETF handoff.
   It exercises failure propagation, malformed and duplicate receipts,
   path boundaries and suppressed diagnostics.
-- `python3 -m unittest ops/fleet/test_healthcheck_edges.py` passed 12 tests,
-  including 15000000/68701 and 201825/824, a long decimal, invalid locks,
+- `python3 -m unittest ops/fleet/test_healthcheck_edges.py` passed 13 tests,
+  including 15000000/68701 and 201825/824, a long decimal, signed non-equity
+  fields, invalid locks,
   links, bad fractions and template mutations.
 
 No installation, activation, actual credentials, market data, account or

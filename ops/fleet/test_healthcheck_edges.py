@@ -235,6 +235,12 @@ class ETFForward(unittest.TestCase):
         self.assertEqual(self.path.stat().st_mtime_ns, before)
         self.assertEqual(self.path.read_text(), raw)
 
+    def test_signed_non_equity_fields(self):
+        raw = json.dumps(self.data).replace('"equity": 225', '"latest_return": -0.1, "change": -2, "equity": 225')
+        self.check(True, raw)
+        self.check(False, raw.replace('"equity": 225', '"equity": -0.1'))
+        self.check(False, raw.replace('"spy_equity": 450', '"spy_equity": -2'))
+
     def test_exact_equities(self):
         self.check(True)
         raw = json.dumps(self.data)
