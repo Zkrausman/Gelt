@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 
 from research.agent_discover.researcher import ARXIV, TOPICS
+from research.datalake import alpaca_etf as etf
 from research.datalake.lake import PROVIDERS
 from research.intake.v5_1 import PRICE, UNIVERSE
 from . import projection
@@ -182,7 +183,43 @@ def window(entries, frame, primary, synthetic):
     return start, validation, end, stop
 
 
+def partition_etf(args):
+    # The fixture contains no suffix object. Only the independent schedule
+    # spans the whole window. Never send a session panel through UTC gap logic.
+    check(args.timeframe == "1d" and args.primary is None and args.primary_sha256 is None
+          and args.out_holdout is None)
+    lake, dest = location(args.lake), location(args.out_trainval)
+    files, pins = {}, {}
+    with directory(lake) as root:
+        raw = projection.read(root / "manifest.json", 1 << 20)
+        doc = decode(raw)
+        parent = doc["manifest"]
+        check(set(doc) == {"manifest", "sha256"} and raw == encode(doc)
+              and doc["sha256"] == args.source_sha256 == identity(parent))
+        sessions, sources = etf.source_details(parent)
+        expected = sessions[:4*len(sessions)//5]
+        with directory(lake / "objects") as objects:
+            for symbol, pin in sources.items():
+                raw = projection.read(objects / (pin + ".json"), 8 << 20)
+                check(digest(raw) == pin)
+                obj = decode(raw)
+                check(set(obj) == {"symbol", "bars", "provenance"} and obj["symbol"] == symbol)
+                etf.check_provenance(obj["provenance"])
+                rows = etf.normalize(obj["bars"], expected)
+                raw = encode(dict(symbol=symbol, bars=rows, provenance=etf.provenance()))
+                pins[symbol] = digest(raw)
+                files[pins[symbol] + ".json"] = raw
+    meta = etf.metadata(parent, pins)
+    pin = identity(meta)
+    files["parent.json"] = encode(parent)
+    files["manifest.json"] = encode(dict(manifest=meta, sha256=pin))
+    publish([(dest, files)], [lake])
+    return dict(manifest_sha256=pin)
+
+
 def partition(args):
+    if args.venue == etf.VENUE:
+        return partition_etf(args)
     lake, dest = location(args.lake), location(args.out_trainval)
     inputs = [lake]
     primary = None
@@ -305,7 +342,7 @@ def main(argv=None):
         cmd.set_defaults(run=function)
         cmd.add_argument("--lake", required=True)
         if function is partition:
-            cmd.add_argument("--venue", choices=tuple(PROVIDERS), required=True)
+            cmd.add_argument("--venue", choices=(*PROVIDERS, etf.VENUE), required=True)
             cmd.add_argument("--timeframe", choices=tuple(STEP), required=True)
             cmd.add_argument("--source-sha256", required=True)
             cmd.add_argument("--out-trainval", required=True)

@@ -184,3 +184,35 @@ def candidate_manifest(packet):
                       fee_bps=max(map(cost, symbols(p))), slippage_bps=0,
                       starting_cash="10000", rules=[p]))
     return raw, digest(raw)
+
+
+def small_profile(venue, top_k):
+    """Research assumptions only. Never a broker or executable rules packet."""
+    from research.datalake import alpaca_etf as etf
+
+    if type(top_k) is not int or not 1 <= top_k <= 2:
+        raise ValueError("small account supports one or two sleeves")
+    common = dict(schema="gelt.small-account.research.v1", starting_cash="500",
+                  top_k=top_k, sleeve_usd=str(500//top_k), timeframe="1d",
+                  lookback_sessions=20, min_hold_sessions=1, venue=venue,
+                  tier3_locked=True, owner_btc_floor="0.000207247", research_only=True)
+    if venue == etf.VENUE:
+        return dict(common, assets=list(etf.SYMBOLS), fractional=True, max_switches_year=60,
+                    entry_bps=[5, 10, 15], exit_bps=[5, 10, 15])
+    if venue == "coinbase":
+        majors = ["BTC/USD", "ETH/USD"]
+        return dict(common, assets=majors, spot_only=True, max_round_trips_year=30,
+                    min_net_bps_2x=150, entry_model="maker_first", exit_model="emergency_taker",
+                    entry_bps=[15, 30, 45], exit_bps=[25, 50, 75],
+                    shadow_research_only=sorted(set(v5_1.UNIVERSE) - set(majors)))
+    raise ValueError("unsupported small account venue")
+
+
+def small_manifest(venue, top_k, selected):
+    """One asset per occupied slot. Omitted slots are cash."""
+    profile = small_profile(venue, top_k)
+    if (type(selected) is not list or len(selected) > top_k
+            or any(s not in profile["assets"] for s in selected) or len(set(selected)) != len(selected)):
+        raise ValueError("invalid concentrated sleeve")
+    sleeves = [dict(symbol=s, budget_usd=profile["sleeve_usd"]) for s in selected]
+    return dict(profile=profile, profile_sha256=identity(profile), sleeves=sleeves)

@@ -5,6 +5,7 @@ import os
 import re
 import stat
 
+from research.datalake import alpaca_etf as etf
 from research.intake.v5_1 import UNIVERSE, PRICE
 from .ledger import decode, digest, identity
 
@@ -75,6 +76,11 @@ def header(root, pin, venue):
         raise ValueError("catalog pin mismatch")
     if type(p) is not dict or p.get("schema") != "gelt.train-val.v1":
         raise ValueError("PREPARTITIONED_TRAIN_VAL_REQUIRED")
+    if venue == etf.VENUE:
+        parent = decode(read(root / "parent.json", 1 << 20))
+        if identity(etf.metadata(parent, p.get("trainval"))) != pin:
+            raise ValueError("ETF projection disagrees with source")
+        return dict(p, synthetic=True)
     optional = {"roster_sha256", "overlap_sha256", "missing_buckets", "gap_timestamps"}
     if (set(p) - optional != {"schema", "venue", "source_sha256", "source_objects",
                              "timeframe", "start", "validation", "end", "holdout_end", "trainval"}
@@ -133,12 +139,15 @@ def header(root, pin, venue):
 def load(root, meta, required):
     # No path supplied by a proposal. No legacy lake.read, slicing or fallback.
     step = STEP[meta["timeframe"]]
-    expected = range(meta["start"], meta["end"], step)
+    is_etf = meta["venue"] == etf.VENUE
+    if is_etf:
+        etf.check_provenance(meta["provenance"])
+    expected = meta["sessions"] if is_etf else range(meta["start"], meta["end"], step)
     gaps = calendar_gaps(meta)
     required = set(required)
     # A sparse manifest commits the whole panel. Verify even a gap assigned
     # to a symbol outside this proposal before accepting its calendar.
-    verify = required | set(gaps) if "gap_timestamps" in meta else required
+    verify = required | set(gaps) if is_etf or "gap_timestamps" in meta else required
     result = {}
     for symbol in sorted(verify):
         if symbol not in meta["trainval"]:
@@ -148,6 +157,11 @@ def load(root, meta, required):
         if digest(raw) != pin:
             raise ValueError("projection object pin mismatch")
         rows = decode(raw)
+        if is_etf:
+            if set(rows) != {"symbol", "bars", "provenance"} or rows["symbol"] != symbol:
+                raise ValueError("invalid ETF projection object")
+            etf.check_provenance(rows["provenance"])
+            rows = rows["bars"]
         if type(rows) is not list or len(rows) + len(gaps[symbol]) != len(expected):
             raise ValueError("incomplete projection")
         observed = (ts for ts in expected if ts not in gaps[symbol])
