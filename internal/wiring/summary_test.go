@@ -1,11 +1,13 @@
 package wiring
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"gelt/internal/accounting"
 	"gelt/internal/money"
+	"gelt/pkg/rules"
 	"gelt/pkg/store"
 )
 
@@ -39,6 +41,26 @@ func TestReconcileBeforeDisplay(t *testing.T) {
 		change(&s, &history)
 		if _, err := history.reconcile(s, 1); err == nil {
 			t.Errorf("accepted mismatched %s", name)
+		}
+	}
+}
+
+func TestNextOpenTargetBinding(t *testing.T) {
+	symbols := []string{"SOL/USD", "BTC/USD"}
+	btc := rules.AllocationV51{Symbol: "BTC/USD", Weight: 573}
+	sol := rules.AllocationV51{Symbol: "SOL/USD", Stopped: true}
+	got, err := targetWeights(symbols, []rules.AllocationV51{btc, sol})
+	if err != nil || !slices.Equal(got, []int{0, 573}) {
+		t.Fatal(got, err)
+	}
+	for _, bad := range [][]rules.AllocationV51{
+		{}, {btc}, {btc, btc}, {btc, {Symbol: "ETH/USD"}},
+		{btc, {Symbol: "SOL/USD", Weight: -1}},
+		{btc, {Symbol: "SOL/USD", Weight: 9428}},
+		{btc, {Symbol: "SOL/USD", Stopped: true, Weight: 1}},
+	} {
+		if got, err := targetWeights(symbols, bad); err == nil || got != nil {
+			t.Fatal("accepted invalid allocation", bad, got)
 		}
 	}
 }
