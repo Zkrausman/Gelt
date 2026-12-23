@@ -175,7 +175,7 @@ var packageLayers = map[string]int{
 	"gelt/pkg/options": 1, "gelt/pkg/options/offlinefixture": 1, "gelt/pkg/regime": 1,
 	"gelt/pkg/macro": 1, "gelt/pkg/sentiment": 1, "gelt/pkg/plans": 1, "gelt/pkg/thesis": 1,
 
-	"gelt/pkg/store": 2, "gelt/internal/accounting": 2, "gelt/internal/books": 2,
+	"gelt/pkg/store": 2, "gelt/internal/accounting": 2, "gelt/internal/books": 2, "gelt/internal/options": 2,
 	"gelt/internal/execsim": 2, "gelt/pkg/strategies": 2, "gelt/pkg/strategies/offlinefixture": 2,
 	"gelt/pkg/risk": 2, "gelt/pkg/portfolio": 2, "gelt/pkg/backtest": 2,
 

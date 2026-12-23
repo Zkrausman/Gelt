@@ -2,6 +2,7 @@
 package router
 
 import (
+	"encoding/json"
 	"errors"
 	"maps"
 	"regexp"
@@ -28,9 +29,10 @@ type ExecutionTarget interface {
 type units map[string]money.Decimal
 
 type position struct {
-	Digest     string `json:"rule_digest"`
-	Units      units  `json:"units"`
-	ZeroBefore string `json:"zero_before,omitempty"`
+	Options    json.RawMessage `json:"options,omitempty"`
+	Digest     string          `json:"rule_digest"`
+	Units      units           `json:"units"`
+	ZeroBefore string          `json:"zero_before,omitempty"`
 }
 
 type portfolio struct {
@@ -39,15 +41,16 @@ type portfolio struct {
 }
 
 type Sleeve struct {
-	Action     string        `json:"action"`
-	Route      string        `json:"route"`
-	Halt       bool          `json:"halt_new_entries"`
-	Weight     money.Decimal `json:"weight"`
-	Positions  units         `json:"positions"`
-	Flattened  units         `json:"flattened,omitempty"`
-	ReceiptKey string        `json:"receipt_key,omitempty"`
-	Reason     string        `json:"reason_code,omitempty"`
-	ZeroBefore string        `json:"zero_before,omitempty"`
+	Options    *OptionPreview `json:"options,omitempty"`
+	Action     string         `json:"action"`
+	Route      string         `json:"route"`
+	Halt       bool           `json:"halt_new_entries"`
+	Weight     money.Decimal  `json:"weight"`
+	Positions  units          `json:"positions"`
+	Flattened  units          `json:"flattened,omitempty"`
+	ReceiptKey string         `json:"receipt_key,omitempty"`
+	Reason     string         `json:"reason_code,omitempty"`
+	ZeroBefore string         `json:"zero_before,omitempty"`
 }
 
 type Plan struct {
@@ -105,7 +108,15 @@ func newLedger(raw []byte, sim lifecycle.Simulation) (*ledger, error) {
 				return nil, errors.New("sleeve exceeds unreserved inventory")
 			}
 		}
-		l.Sleeves[id] = Sleeve{Action: "HOLD", Route: ShadowOnly, Halt: true, Positions: pos.Units, ZeroBefore: pos.ZeroBefore}
+		s := Sleeve{Action: "HOLD", Route: ShadowOnly, Halt: true, Positions: pos.Units, ZeroBefore: pos.ZeroBefore}
+		if pos.Options != nil {
+			preview, err := previewOptions(sim.Snapshot, r, pos)
+			if err != nil {
+				return nil, err
+			}
+			s.Options = preview
+		}
+		l.Sleeves[id] = s
 	}
 	return l, nil
 }
