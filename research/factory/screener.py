@@ -369,3 +369,121 @@ def screen(candidates, trials, primary, overlap, validation, roster=None):
         row["failed_or_unproved"] = gates(row, family)
         rows.append(row)
     return dict(family=family, candidates=rows)
+
+
+def _small_trades(panel, dates, first, profile):
+    """Rank only prior closes. Keep winners until displaced, exit at the final open."""
+    assets = profile["assets"]
+    lookback = profile["lookback_sessions"]
+    if first < lookback+1 or len(dates)-first < 2:
+        raise ValueError("insufficient sessions")
+    positions, trades, switches = {}, [], []
+    for i in range(first, len(dates)):
+        chosen = []
+        if i < len(dates)-1:
+            scores = {s: F(panel[s][i-1]["c"])/F(panel[s][i-1-lookback]["c"]) for s in assets}
+            ranked = sorted((s for s in assets if scores[s] > 1), key=lambda s: (-scores[s], s))
+            chosen = ranked[:profile["top_k"]]
+        exits = positions.keys() - set(chosen)
+        entries = [s for s in chosen if s not in positions]
+        # Replacing one asset with another counts once. Cash transitions
+        # (including initial funding and terminal liquidation) also count.
+        switches.extend([dates[i]] * max(len(exits), len(entries)))
+        for s in sorted(exits):
+            j = positions.pop(s)
+            if i-j < profile["min_hold_sessions"]:
+                raise ValueError("same-session round trip")
+            trades.append((dates[i], F(panel[s][i]["o"])/F(panel[s][j]["o"])))
+        positions.update(dict.fromkeys(entries, i))
+        if i == len(dates)-2:
+            last_selection = chosen
+    return trades, switches, last_selection
+
+
+def _turnover_ok(events, start, end, limit):
+    # Check both the annualized sample and every trailing 365-day window.
+    year = 365*DAY
+    return (len(events)*year <= limit*(end-start)
+            and all(b-a >= year for a, b in zip(events, events[limit:])))
+
+
+def _report_bps(value):
+    # A long sum of exact ratios can have thousands of denominator digits.
+    # Keep the comparison exact and round only the displayed bps downward.
+    scaled = value * 10**8 // 1
+    whole, part = divmod(abs(scaled), 10**8)
+    return ("-" if scaled < 0 else "") + f"{whole}.{part:08d}".rstrip("0").rstrip(".")
+
+
+def _entry_notional(profile, buy):
+    # Carve the modeled entry cost out of the slot, never out of reserve.
+    return F(profile["sleeve_usd"]) * F(10000, 10000+buy)
+
+
+def _small_hurdles(profile, trades, switches, start, end):
+    reasons = []
+    if "max_switches_year" in profile:
+        if not _turnover_ok(switches, start, end, profile["max_switches_year"]):
+            reasons.append("switches")
+    elif not _turnover_ok([t for t, _ in trades], start, end, profile["max_round_trips_year"]):
+        reasons.append("round_trips")
+    means = []
+    if not trades:
+        reasons.append("no_completed_trades")
+    else:
+        for buy, sell in zip(profile["entry_bps"], profile["exit_bps"], strict=True):
+            notional = _entry_notional(profile, buy)
+            factor = notional * F(10000-sell, 10000) / F(profile["sleeve_usd"])
+            means.append(10000 * sum(ratio*factor-1 for _, ratio in trades) / len(trades))
+        if min(means) <= 0:
+            reasons.append("cost_stress")
+        if "min_net_bps_2x" in profile and means[1] < profile["min_net_bps_2x"]:
+            reasons.append("net_bps_2x")
+    return dict(round_trips=len(trades), switches=len(switches),
+                mean_net_bps=list(map(_report_bps, means)), failed_or_unproved=reasons)
+
+
+def screen_small(root, pin, venue, top_k=1, *, source_pin=None, calendar_pin=None):
+    """Separate descriptive screen. Never register, qualify or release a rule."""
+    from . import generator, projection
+
+    profile = generator.small_profile(venue, top_k)
+    meta = projection.header(root, pin, venue, source_pin=source_pin, calendar_pin=calendar_pin)
+    if meta["timeframe"] != "1d":
+        raise ValueError("daily projection required")
+    panel = projection.load(root, meta, profile["assets"])
+    dates = [row["ts"] for row in panel[profile["assets"][0]]]
+    first = dates.index(meta["validation"])
+    trades, switches, selected = _small_trades(panel, dates, first, profile)
+    return dict(status="NOT_QUALIFIED", emitted=0, projection_sha256=pin,
+                synthetic=meta["synthetic"], screening="MODELED_TRAIN_VAL_ONLY",
+                qualification="NOT_EVALUATED", validation_open=dates[first], liquidation_open=dates[-1],
+                last_pre_liquidation=generator.small_manifest(venue, top_k, selected),
+                **_small_hurdles(profile, trades, switches, dates[first], dates[-1]))
+
+
+def main(argv=None):
+    """Read a pinned, physically separate projection and emit aggregate evidence."""
+    import argparse
+    from research.datalake import alpaca_etf as etf
+    from .ledger import encode
+
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--venue", required=True, choices=("coinbase", etf.VENUE))
+    parser.add_argument("--lake", type=Path, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--source-sha256")
+    parser.add_argument("--calendar-sha256")
+    parser.add_argument("--top-k", type=int, choices=(1, 2), default=1)
+    args = parser.parse_args(argv)
+    try:
+        result = screen_small(args.lake, args.manifest_sha256, args.venue, args.top_k,
+                              source_pin=args.source_sha256, calendar_pin=args.calendar_sha256)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError, ArithmeticError, RecursionError):
+        parser.exit(2, "invalid small-account projection or profile\n")
+    print(encode(result).decode(), end="")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

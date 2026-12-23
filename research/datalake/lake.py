@@ -251,3 +251,18 @@ def common_days(entries, reports):
     if not spans:
         raise ValueError("no full days in common")
     return max(spans, key=lambda span: span[1] - span[0])
+
+
+def store_etf(root, schedule, calendar_pin, response, *, source_pin=None):
+    """Exclusive offline intake. Never register this fixture with crypto sync."""
+    from . import alpaca_etf
+
+    parent, objects = alpaca_etf.source_catalog(schedule, calendar_pin, response, source_pin=source_pin)
+    if ".." in root.parts or any(p.is_symlink() for p in root.parents):
+        raise ValueError("unsafe ETF destination")
+    root.mkdir(mode=0o700)
+    for pin, raw in objects.items():
+        write(root / "objects" / (pin + ".json"), raw)
+    pin = digest(encode(parent))
+    write(root / "manifest.json", encode(dict(manifest=parent, sha256=pin)))
+    return pin

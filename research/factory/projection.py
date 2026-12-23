@@ -5,6 +5,7 @@ import os
 import re
 import stat
 
+from research.datalake import alpaca_etf as etf
 from research.intake.v5_1 import UNIVERSE, PRICE
 from .ledger import decode, digest, identity
 
@@ -65,7 +66,15 @@ def calendar_gaps(meta):
     return {s: set(times) for s, times in gaps.items()}
 
 
-def header(root, pin, venue):
+class _ProviderHeader(dict):
+    """Keep the checked metadata bound to its external pins through load()."""
+
+    def __init__(self, manifest):
+        super().__init__(manifest, synthetic=False)
+        self.checked = identity(self)
+
+
+def header(root, pin, venue, *, source_pin=None, calendar_pin=None):
     """Authenticate metadata before constructing any object path."""
     meta = decode(read(root / "manifest.json", 1 << 20))
     if type(meta) is not dict or set(meta) != {"manifest", "sha256"}:
@@ -75,6 +84,17 @@ def header(root, pin, venue):
         raise ValueError("catalog pin mismatch")
     if type(p) is not dict or p.get("schema") != "gelt.train-val.v1":
         raise ValueError("PREPARTITIONED_TRAIN_VAL_REQUIRED")
+    if venue == etf.VENUE:
+        parent = decode(read(root / "parent.json", 1 << 20))
+        expected = etf.metadata(parent, p.get("trainval"), source_pin=source_pin, calendar_pin=calendar_pin)
+        if identity(expected) != pin:
+            raise ValueError("ETF projection disagrees with source")
+        if not parent["synthetic"]:
+            etf.inventory(root, {"parent.json", "manifest.json"} | {v+".json" for v in p["trainval"].values()})
+            return _ProviderHeader(p)
+        return dict(p, synthetic=True)
+    if source_pin is not None or calendar_pin is not None:
+        raise ValueError("unexpected ETF pins")
     optional = {"roster_sha256", "overlap_sha256", "missing_buckets", "gap_timestamps"}
     if (set(p) - optional != {"schema", "venue", "source_sha256", "source_objects",
                              "timeframe", "start", "validation", "end", "holdout_end", "trainval"}
@@ -133,12 +153,18 @@ def header(root, pin, venue):
 def load(root, meta, required):
     # No path supplied by a proposal. No legacy lake.read, slicing or fallback.
     step = STEP[meta["timeframe"]]
-    expected = range(meta["start"], meta["end"], step)
+    is_etf = meta["venue"] == etf.VENUE
+    if is_etf:
+        if meta["synthetic"] is False or isinstance(meta, _ProviderHeader):
+            if not isinstance(meta, _ProviderHeader) or meta.checked != identity(meta):
+                raise ValueError("expected unchanged pinned ETF header")
+        etf.check_provenance(meta["provenance"], meta["synthetic"])
+    expected = meta["sessions"] if is_etf else range(meta["start"], meta["end"], step)
     gaps = calendar_gaps(meta)
     required = set(required)
     # A sparse manifest commits the whole panel. Verify even a gap assigned
     # to a symbol outside this proposal before accepting its calendar.
-    verify = required | set(gaps) if "gap_timestamps" in meta else required
+    verify = required | set(gaps) if is_etf or "gap_timestamps" in meta else required
     result = {}
     for symbol in sorted(verify):
         if symbol not in meta["trainval"]:
@@ -148,6 +174,11 @@ def load(root, meta, required):
         if digest(raw) != pin:
             raise ValueError("projection object pin mismatch")
         rows = decode(raw)
+        if is_etf:
+            if set(rows) != {"symbol", "bars", "provenance"} or rows["symbol"] != symbol:
+                raise ValueError("invalid ETF projection object")
+            etf.check_provenance(rows["provenance"], meta["synthetic"])
+            rows = rows["bars"]
         if type(rows) is not list or len(rows) + len(gaps[symbol]) != len(expected):
             raise ValueError("incomplete projection")
         observed = (ts for ts in expected if ts not in gaps[symbol])

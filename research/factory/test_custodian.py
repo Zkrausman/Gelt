@@ -347,3 +347,207 @@ class Custodian(unittest.TestCase):
         path.write_bytes(path.read_bytes() + b" ")
         self.diagnostics(pin, reject=True)
         self.assertFalse((self.root / "diag").exists())
+
+    def test_etf_partition_and_small_cli(self):
+        from research.datalake.test_alpaca_etf import fixture
+        from research.factory import screener
+
+        schedule, calendar_pin, response = fixture()
+        root = self.root / "etf"
+        pin = lake.store_etf(root, schedule, calendar_pin, response)
+        opts = dict(venue="alpaca-etf", root=root, pin=pin)
+        self.partition("--out-holdout", self.seal, reject=True, **opts)
+        self.partition(frame="1h", reject=True, **opts)
+        self.partition("--primary", self.input, reject=True, **opts)
+        self.assertFalse(self.seal.exists())
+        projection_pin = self.partition(**opts)["manifest_sha256"]
+        meta = projection.header(self.tv, projection_pin, "alpaca-etf")
+        sessions = schedule["sessions"]
+        self.assertEqual((meta["validation"], meta["end"]), (sessions[59], sessions[79]))
+        self.assertEqual(meta["sessions"], sessions[:79])
+        self.assertEqual(meta["provenance"]["adjustment"], "all")
+        with self.assertRaises(ValueError):
+            projection.header(self.tv, projection_pin, "alpaca")
+        (root / "objects").rename(root / "unavailable")
+        panel = projection.load(self.tv, meta, ["SPY"])
+        self.assertEqual([r["ts"] for r in panel["SPY"]], sessions[:79])
+        self.assertEqual(panel["SPY"][0]["o"], "102.000000000000000001")
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(screener.main(["--lake", str(self.tv), "--manifest-sha256", projection_pin,
+                                            "--venue", "alpaca-etf", "--top-k", "2"]), 0)
+        report = decode(out.getvalue().encode())
+        self.assertEqual((report["status"], report["emitted"]), ("NOT_QUALIFIED", 0))
+        self.assertEqual(report["round_trips"], 2)
+        self.assertEqual(len(report["last_pre_liquidation"]["sleeves"]), 2)
+        self.assertTrue(report["synthetic"])
+
+    def test_etf_repin_does_not_bypass_adjustment(self):
+        from research.datalake.test_alpaca_etf import fixture
+
+        root = self.root / "etf"
+        source_pin = lake.store_etf(root, *fixture())
+        self.partition(venue="alpaca-etf", root=root, pin=source_pin)
+        parent = decode((self.tv / "parent.json").read_bytes())
+        meta = decode((self.tv / "manifest.json").read_bytes())["manifest"]
+
+        def write_manifest(path, payload):
+            new = identity(payload)
+            (path / "manifest.json").write_bytes(encode(dict(manifest=payload, sha256=new)))
+            return new
+
+        for mutate in (lambda m: m["provenance"].update(adjustment="raw"),
+                       lambda m: m.pop("provenance"), lambda m: m["sessions"].pop(),
+                       lambda m: m.update(missing_buckets=0), lambda m: m.update(validation=m["start"])):
+            changed = decode(encode(meta))
+            mutate(changed)
+            with self.assertRaises(ValueError):
+                projection.header(self.tv, write_manifest(self.tv, changed), "alpaca-etf")
+
+        # Validate even the objects outside a single-symbol proposal.
+        obj = decode((self.tv / (meta["trainval"]["ETHA"]+".json")).read_bytes())
+        for mutate in (lambda x: x["provenance"].pop("dividends"),
+                       lambda x: x["bars"].pop(5), lambda x: x.update(symbol="SPY")):
+            changed = decode(encode(obj))
+            mutate(changed)
+            key = identity(changed)
+            (self.tv / (key+".json")).write_bytes(encode(changed))
+            altered = dict(meta, trainval=dict(meta["trainval"], ETHA=key))
+            header = projection.header(self.tv, write_manifest(self.tv, altered), "alpaca-etf")
+            with self.assertRaises(ValueError):
+                projection.load(self.tv, header, ["SPY"])
+
+        # Rehash the source bytes and catalog after an object-only downgrade.
+        entry = parent["series"]["GLD"]
+        source = decode((root / "objects" / (entry["sha256"]+".json")).read_bytes())
+        source["provenance"]["adjustment"] = "split"
+        key = identity(source)
+        (root / "objects" / (key+".json")).write_bytes(encode(source))
+        altered = decode(encode(parent))
+        altered["series"]["GLD"]["sha256"] = key
+        self.partition(venue="alpaca-etf", root=root, dest=self.root / "bad",
+                       pin=write_manifest(root, altered), reject=True)
+        self.assertFalse((self.root / "bad").exists())
+
+        for mutate in (lambda p: p["series"]["SPY"]["provenance"].update(adjustment="raw"),
+                       lambda p: p["provenance"].pop("splits"), lambda p: p.update(synthetic=False)):
+            changed = decode(encode(parent))
+            mutate(changed)
+            new = write_manifest(root, changed)
+            self.partition(venue="alpaca-etf", root=root, dest=self.root / "bad", pin=new, reject=True)
+            (self.tv / "parent.json").write_bytes(encode(changed))
+            with self.assertRaises(ValueError):
+                projection.header(self.tv, write_manifest(self.tv, dict(meta, source_sha256=new)), "alpaca-etf")
+
+    def test_provider_contract_requires_independent_pins(self):
+        from research.datalake.test_alpaca_etf import provider_contract_fixture
+        from research.factory import screener
+
+        schedule, cal, response, source_pin = provider_contract_fixture()
+        root = self.root / "invented-provider-contract"
+        lake.store_etf(root, schedule, cal, response, source_pin=source_pin)
+        venue = "alpaca-etf"
+        pin = self.partition("--calendar-sha256", cal, root=root, venue=venue,
+                             pin=source_pin)["manifest_sha256"]
+        keys = dict(source_pin=source_pin, calendar_pin=cal)
+        meta = projection.header(self.tv, pin, venue, **keys)
+        self.assertIs(meta["synthetic"], False)
+        self.assertEqual(meta["provenance"], response["provenance"])
+        self.assertEqual(set(projection.load(self.tv, meta, meta["trainval"])), set(response["bars"]))
+        with patch.object(projection, "read", side_effect=AssertionError("unverified object read")):
+            with self.assertRaises(ValueError):
+                projection.load(self.tv, dict(meta), ["SPY"])
+            meta["sessions"].pop()
+            with self.assertRaises(ValueError):
+                projection.load(self.tv, meta, ["SPY"])
+        for bad in (None, "b"*64):
+            for field in keys:
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    projection.header(self.tv, pin, venue, **dict(keys, **{field: bad}))
+        with self.assertRaises(ValueError):
+            screener.screen_small(self.tv, pin, venue)
+        # Capture only in memory. No invented result is provider evidence.
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(screener.main(["--lake", str(self.tv), "--manifest-sha256", pin,
+                                            "--venue", venue, "--calendar-sha256", cal,
+                                            "--source-sha256", source_pin]), 0)
+        report = decode(out.getvalue().encode())
+        self.assertIs(report["synthetic"], False)
+        self.assertEqual((report["status"], report["emitted"]), ("NOT_QUALIFIED", 0))
+        self.assertEqual(report["last_pre_liquidation"]["cash_usd"], "50")
+
+        parent = decode((self.tv / "parent.json").read_bytes())
+        doc = decode((self.tv / "manifest.json").read_bytes())["manifest"]
+        altered = dict(doc, trainval=dict(doc["trainval"], GLD="c"*64))
+        (self.tv / "manifest.json").write_bytes(encode(dict(manifest=altered, sha256=identity(altered))))
+        with self.assertRaises(ValueError):
+            projection.header(self.tv, identity(altered), venue, **keys)
+        self.assertEqual(identity(parent), source_pin)
+
+    def test_provider_refusals_precede_object_access(self):
+        from research.datalake.test_alpaca_etf import provider_contract_fixture
+
+        schedule, cal, response, pin = provider_contract_fixture()
+        root = self.root / "invented-provider-contract"
+        lake.store_etf(root, schedule, cal, response, source_pin=pin)
+        parent = decode((root / "manifest.json").read_bytes())["manifest"]
+        original = projection.read
+
+        def metadata_only(path, limit):
+            self.assertEqual(path.name, "manifest.json")
+            return original(path, limit)
+
+        def refuse(*extra, source=pin):
+            self.partition(*extra, root=root, venue="alpaca-etf", pin=source, reject=True)
+            self.assertFalse(self.tv.exists())
+
+        with patch.object(projection, "read", side_effect=metadata_only):
+            refuse()
+            refuse("--calendar-sha256", "a"*64)
+            refuse("--calendar-sha256", cal, source="b"*64)
+            extra = root / "objects" / "unlisted.json"
+            extra.write_bytes(b"unexpected")
+            refuse("--calendar-sha256", cal)
+            extra.unlink()
+            for mutate in (lambda p: p["series"].pop("SPY"),
+                           lambda p: p.update(holdout_sha256="a"*64),
+                           lambda p: p["provenance"].update(adjustment="split"),
+                           lambda p: p["series"]["XLE"]["provenance"].update(feed="synthetic"),
+                           lambda p: p["series"]["XLE"]["provenance"].pop("dividends"),
+                           lambda p: p["series"]["XLE"].update(count=80),
+                           lambda p: p["series"]["XLE"].update(start=schedule["sessions"][1]),
+                           lambda p: p["series"]["XLE"].update(end_exclusive=schedule["sessions"][80]),
+                           lambda p: p["series"]["XLE"].update(sessions_sha256="0"*64),
+                           lambda p: p["series"]["XLE"].update(trainval_sha256=""),
+                           lambda p: p["series"]["XLE"].update(sha256="../invalid")):
+                changed = decode(encode(parent))
+                mutate(changed)
+                new = identity(changed)
+                (root / "manifest.json").write_bytes(encode(dict(manifest=changed, sha256=new)))
+                refuse("--calendar-sha256", cal, source=new)
+
+    def test_provider_object_must_match_prefix_and_feed(self):
+        from research.datalake.test_alpaca_etf import provider_contract_fixture
+
+        schedule, cal, response, pin = provider_contract_fixture()
+        for i, mutate in enumerate((
+                lambda obj: obj["bars"].append(dict(obj["bars"][-1], session=schedule["sessions"][79])),
+                lambda obj: obj["bars"][-1].update(session=schedule["sessions"][79]),
+                lambda obj: obj["provenance"].update(feed="synthetic"),
+                lambda obj: obj["provenance"].update(adjustment="raw"),
+                lambda obj: obj["bars"][0].update(h="999"))):
+            root = self.root / f"invented-contract-{i}"
+            lake.store_etf(root, schedule, cal, response, source_pin=pin)
+            parent = decode((root / "manifest.json").read_bytes())["manifest"]
+            entry = parent["series"]["SPY"]
+            path = root / "objects" / (entry["sha256"]+".json")
+            obj = decode(path.read_bytes())
+            mutate(obj)
+            path.unlink()
+            entry["sha256"] = identity(obj)
+            (root / "objects" / (entry["sha256"]+".json")).write_bytes(encode(obj))
+            new = identity(parent)
+            (root / "manifest.json").write_bytes(encode(dict(manifest=parent, sha256=new)))
+            self.partition("--calendar-sha256", cal, root=root, venue="alpaca-etf", pin=new, reject=True)
+            self.assertFalse(self.tv.exists())

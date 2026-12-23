@@ -546,3 +546,114 @@ class Factory(unittest.TestCase):
         original = list(sc.targets(p, panel))
         panel["BTC/USD"][27].update(c="2000", h="2001")
         self.assertEqual(original[:28], list(sc.targets(p, panel))[:28])
+
+    def test_small_sleeves_and_default_costs(self):
+        crypto = gen.small_profile("coinbase", 2)
+        self.assertEqual(crypto["assets"], ["BTC/USD", "ETH/USD"])
+        self.assertEqual(crypto["shadow_research_only"], ["AVAX/USD", "LINK/USD", "LTC/USD", "SOL/USD"])
+        self.assertEqual((crypto["entry_bps"], crypto["exit_bps"]), ([15, 30, 45], [25, 50, 75]))
+        for symbol in UNIVERSE:
+            self.assertEqual(gen.cost(symbol), 25 if symbol in crypto["assets"] else 50)
+        for k, assets in ((1, ["SPY"]), (2, ["ETHA", "GLD"])):
+            doc = gen.small_manifest("alpaca-etf", k, assets)
+            self.assertEqual(doc["profile_sha256"], identity(doc["profile"]))
+            self.assertEqual(doc["sleeves"], [dict(symbol=s, budget_usd=str(450//k)) for s in assets])
+            self.assertTrue(doc["profile"]["tier3_locked"])
+            self.assertTrue(doc["profile"]["research_only"])
+            self.assertNotIn("rules", doc)
+        for k, assets in ((0, []), (True, []), (3, []), (1, ["BTC/USD", "ETH/USD"]),
+                          (2, ["BTC/USD"]*2), (2, ["SOL/USD"]), (2, ["IBIT"])):
+            with self.assertRaises(ValueError):
+                gen.small_manifest("coinbase", k, assets)
+
+    def test_small_account_exact_thresholds(self):
+        from fractions import Fraction as F
+
+        etf = gen.small_profile("alpaca-etf", 1)
+        crypto = gen.small_profile("coinbase", 1)
+        self.assertEqual(etf["min_hold_sessions"], 1)
+        self.assertEqual(etf["entry_bps"], [5, 10, 15])
+        self.assertEqual(etf["exit_bps"], [5, 10, 15])
+        hurdle = F(10150, 10000) * F(10030, 9950)
+        year = 365*DAY
+        times = [i*DAY for i in range(1, 62)]
+
+        def assess(profile, count, ratio, duration=year):
+            trades = [(t, ratio) for t in times[:count]]
+            return sc._small_hurdles(profile, trades, times[:count], 0, duration)
+
+        boundary = assess(crypto, 30, hurdle)
+        self.assertEqual(boundary["failed_or_unproved"], [])
+        self.assertEqual(boundary["mean_net_bps"][1], "150")
+        self.assertEqual(assess(crypto, 31, hurdle)["failed_or_unproved"], ["round_trips"])
+        self.assertEqual(assess(crypto, 31, hurdle, 2*year)["failed_or_unproved"], ["round_trips"])
+        self.assertEqual(assess(crypto, 30, hurdle-F(1, 10**18))["failed_or_unproved"], ["net_bps_2x"])
+        self.assertEqual(assess(etf, 60, hurdle)["failed_or_unproved"], [])
+        self.assertEqual(assess(etf, 61, hurdle)["failed_or_unproved"], ["switches"])
+        self.assertEqual(assess(etf, 31, hurdle, year//2)["failed_or_unproved"], ["switches"])
+        self.assertEqual(assess(etf, 1, F(10015, 9985))["failed_or_unproved"], ["cost_stress"])
+        self.assertEqual(assess(crypto, 0, hurdle)["failed_or_unproved"], ["no_completed_trades"])
+
+    def test_long_exact_mean_is_bounded_for_reporting(self):
+        from fractions import Fraction as F
+
+        trades = [(i*DAY, F(10**18+5, 10**18+i)) for i in range(365)]
+        result = sc._small_hurdles(gen.small_profile("coinbase", 1), trades, [], 0, 365*DAY)
+        self.assertIn("round_trips", result["failed_or_unproved"])
+        self.assertIn("cost_stress", result["failed_or_unproved"])
+        self.assertTrue(all(len(mean) < 20 for mean in result["mean_net_bps"]))
+        self.assertEqual(sc._report_bps(F(-1, 10**12)), "-0.00000001")
+
+    def test_small_prior_close_overnight_and_rotation(self):
+        from fractions import Fraction as F
+
+        profile = gen.small_profile("alpaca-etf", 1)
+        dates = [DAY*i for i in range(24)]
+        panel = {s: [dict(o="10", c="10") for _ in dates] for s in profile["assets"]}
+        panel["SPY"][20]["c"] = "11"
+        panel["QQQ"][21]["c"] = "12"
+        panel["SPY"][22]["o"] = "13"
+        panel["QQQ"][23]["o"] = "9"
+        panel["IBIT"][22]["c"] = "1000"  # no buy at the terminal mark
+        trades, switches, selected = sc._small_trades(panel, dates, 21, profile)
+        self.assertEqual(trades, [(dates[22], F(13, 10)), (dates[23], F(9, 10))])
+        self.assertEqual(switches, dates[21:])
+        self.assertEqual(selected, ["QQQ"])
+        with self.assertRaises(ValueError):
+            sc._small_trades(panel, dates, 23, profile)
+
+    def test_small_crypto_screen_is_separate(self):
+        meta = fixture(self.lake)
+        pin = publish(self.lake, meta)
+        report = sc.screen_small(self.lake, pin, "coinbase", 2)
+        self.assertEqual(report["status"], "NOT_QUALIFIED")
+        self.assertEqual(report["emitted"], 0)
+        self.assertGreater(report["round_trips"], 0)
+        self.assertEqual(len(report["mean_net_bps"]), 3)
+        self.assertFalse(self.ledger.exists())
+        self.assertFalse(self.inbox.exists())
+        with self.assertRaises(ValueError):
+            sc.screen_small(self.lake, pin, "alpaca")
+        with self.assertRaises(ValueError):
+            sc.screen_small(self.lake, pin, "alpaca-etf")
+
+    def test_small_cash_reserve_after_costs_and_idle_slots(self):
+        from fractions import Fraction as F
+
+        for venue in ("alpaca-etf", "coinbase"):
+            for k, budget in ((1, 450), (2, 225)):
+                profile = gen.small_profile(venue, k)
+                self.assertEqual(profile["starting_cash"], "500")
+                self.assertEqual(profile["cash_reserve_usd"], "50")
+                self.assertEqual(profile["deployable_usd"], "450")
+                self.assertEqual(profile["sleeve_usd"], str(budget))
+                for count in range(k+1):
+                    doc = gen.small_manifest(venue, k, profile["assets"][:count])
+                    self.assertEqual(doc["cash_usd"], str(500-count*budget))
+                    for buy in profile["entry_bps"]:
+                        notional = sc._entry_notional(profile, buy)
+                        spent = notional + notional*F(buy, 10000)
+                        self.assertLess(notional, budget)
+                        self.assertEqual(spent, budget)
+                        self.assertEqual(count*spent + F(doc["cash_usd"]), 500)
+                        self.assertGreaterEqual(500-count*spent, 50)
