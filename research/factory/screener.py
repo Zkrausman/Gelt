@@ -6,10 +6,10 @@ from statistics import correlation, fmean, StatisticsError
 import math
 import sys
 
-from research.intake import v5_1
+from research.intake import v5_1, v5_2
 from research.stats.pbo import pbo
 from research.stats.spa import spa
-from .generator import V5, compile_rule, cost, symbols
+from .generator import V5, V52, compile_rule, cost, symbols
 from .projection import DAY, STEP
 
 # Existing independent vote and DSR oracles use sibling imports.
@@ -79,10 +79,44 @@ def hourly(p, bars, first=1):
         yield [10000 if entry is not None else 0]
 
 
+def _ready52(p):
+    return max(21, p["window"] + 1, p["atr_period"])
+
+
+def _targets52(packet, panel, first):
+    # Start a fresh evaluator with exactly the finite indicator history.
+    # Its first eligible decision is the validation open, so no training
+    # position, peak or stop can survive. ATR first affects the next bar,
+    # by which time even the oldest retained range has its previous close.
+    p = compile_rule(packet)
+    keys = symbols(packet)
+    start = max(0, first - _ready52(p))
+    count = len(panel[keys[0]])
+    if not 1 <= first < count or any(len(panel[s]) != count for s in keys):
+        raise ValueError("incomplete v5.2 panel")
+    for _ in range(start + 1):
+        yield [0] * len(keys)
+
+    def closed_frames():
+        for i in range(start, count - 1):
+            at = panel[keys[0]][i]["known"]
+            if any(panel[s][i+1]["ts"] != at for s in keys):
+                raise ValueError("unaligned next open")
+            yield at, [panel[s][i] for s in keys]
+
+    for rows in v5_2.evaluate(v5_2.emit(p), closed_frames()):
+        # The wire emits lexical rows even when ratio order is reversed.
+        by_symbol = {row["symbol"]: row["weight_bps"] for row in rows}
+        yield [by_symbol[s] for s in keys]
+
+
 def targets(packet, panel, first=1):
     keys = symbols(packet)
     if packet["schema"] == V5:
         yield from hourly(packet, panel[keys[0]], first)
+        return
+    if packet["schema"] == V52:
+        yield from _targets52(packet, panel, first)
         return
     # evaluate() trades every frame. Reuse its exact primitives but delay
     # selection and book updates until the first validation open.
@@ -142,6 +176,10 @@ def replay(packet, panel, validation):
         n, m = vote["n"], vote["m"]
         warmup = max(warmup, 15 if vote["kind"] == "rsi14" else
                      m+1 if vote["kind"].endswith("_cross") else n+1)
+    if packet["schema"] == V52:
+        warmup = _ready52(packet)
+        if not 0 <= first < len(bars) or bars[first]["ts"] != validation:
+            raise ValueError("invalid validation open")
     if first < warmup:
         raise ValueError("insufficient warmup")
     days, signals = [], []
@@ -157,6 +195,9 @@ def replay(packet, panel, validation):
         sides += sum(w != d for w, d in zip(target, drift))
         marked = []
         final = i == len(bars)-1
+        if final and packet["schema"] == V52:
+            # Validate the liquidation mark without making an extra decision.
+            v5_1._frame([panel[s][i] for s in keys], keys, bars[i]["known"], interval)
         for k, w in zip(keys, target):
             rows = panel[k]
             mark = rows[i]["c"] if final else rows[i+1]["o"]

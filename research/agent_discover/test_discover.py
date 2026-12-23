@@ -88,6 +88,29 @@ class Discover(unittest.TestCase):
                          validate(self.batch, self.request))
         self.assertEqual(result["qualification"], "NO_COMPATIBLE_SINGLE_SHOT_QUALIFIER")
 
+    def test_v52_local_and_offline_response(self):
+        self.data["corpus"].append(dict(canonical_url="https://arxiv.org/abs/0000.0003",
+                                        topic="trend"))
+        self.update()
+        request = self.invoke("brief")
+        for tf in ("1h", "1d"):
+            brief = dict(request, timeframe=tf)
+            batch = local(brief)
+            self.assertEqual(len(validate(batch, brief).splitlines()), 6)
+            packets = [r["packet"] for r in batch["proposals"][3:]]
+            self.assertEqual([p["feature"] for p in packets],
+                             ["regime_trend_filter", "donchian_breakout_vol", "pairs_spread_reversion"])
+            self.assertEqual(packets[-1]["symbols"], ["ETH/USD", "BTC/USD"])
+            self.assertTrue(all(p["timeframe"] == tf for p in packets))
+            packets[-1]["symbols"] = ["BTC/USD"]*2
+            with self.assertRaises(ValueError):
+                validate(batch, brief)
+        result = self.invoke()
+        self.assertEqual(result["registration"]["trials"], 6)
+        self.assertEqual(result["holdout"], "SEALED")
+        self.assertEqual(len(result["candidates"]), 6)
+        self.assertEqual((self.root / "proposals.jsonl").read_bytes(), validate(local(request), request))
+
     def test_minimal_deterministic_brief(self):
         with patch.object(cli.factory, "load", side_effect=AssertionError("loaded bars")):
             self.assertEqual(self.request, self.invoke("brief"))

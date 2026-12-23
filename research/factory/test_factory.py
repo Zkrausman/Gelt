@@ -214,6 +214,88 @@ class Factory(unittest.TestCase):
         got = list(sc.hourly(gen.compile_rule(v5()), bars))
         self.assertEqual(got[16:], [[10000 if s["Long"] else 0] for s in v5_hourly.oracle(5)])
 
+    def test_v52_wire_and_symbol_alignment(self):
+        for tf, step in proj.STEP.items():
+            for item in gen.grammar_v52(tf):
+                p = item["packet"]
+                if p["feature"] == sc.v5_2.PAIRS:
+                    p["symbols"] = ["SOL/USD", "BTC/USD"]
+                wire = sc.v5_2.emit(p)
+                self.assertEqual(encode(p), wire + b"\n")
+                self.assertNotEqual(digest(wire), identity(p))
+                self.assertEqual(gen.compile_rule(p), p)
+                if p["feature"] != sc.v5_2.PAIRS:
+                    p["symbols"].reverse()
+                keys = gen.symbols(p)
+                panel = {s: [dict(b, symbol=s, known=b["ts"]+step)
+                             for b in prices(96, step, j*7)] for j, s in enumerate(keys)}
+                frames = ((rows[0]["known"], list(rows))
+                          for rows in zip(*(panel[s][:-1] for s in keys), strict=True))
+                expected = []
+                for row in sc.v5_2.evaluate(wire, frames):
+                    weights = {a["symbol"]: a["weight_bps"] for a in row}
+                    expected.append([weights[s] for s in keys])
+                self.assertTrue(any(map(any, expected)), p)
+                self.assertEqual(list(sc.targets(p, panel))[1:], expected)
+                path = sc.replay(p, panel, panel[keys[0]][48]["ts"])
+                self.assertEqual(len(path["signals"]), 48)
+                self.assertEqual(len(path["days"]), 48*step//DAY)
+
+    def test_v52_donchian_cut(self):
+        p = dict(list(gen.grammar_v52("1d"))[1]["packet"], symbols=["SOL/USD"],
+                 window=5, target_vol_bps=10000)
+        symbol = p["symbols"][0]
+        bars = [dict(b, symbol=symbol, known=b["ts"]+DAY, o="100", h="101", l="99", c="100")
+                for b in prices(23)]
+        bars[20].update(c="110", h="111")
+        bars[21].update(c="109", h="110")
+        panel = {symbol: bars}
+        self.assertTrue(list(sc.targets(p, panel))[22][0])
+        flat = sc.replay(p, panel, bars[22]["ts"])
+        self.assertEqual((flat["signals"], flat["sides"]), ([(False,)], 0))
+        bars[21].update(c="112", h="113")
+        entry = sc.replay(p, panel, bars[22]["ts"])
+        self.assertEqual((entry["signals"], entry["sides"]), ([(True,)], 2))
+        self.assertEqual(entry["days"], [tuple(float((1-sc.F(50*k, 10000))**2-1)
+                                                for k in (1, 2, 3))])
+        with self.assertRaises(ValueError):
+            sc.replay(dict(p, window=22), panel, bars[22]["ts"])
+        bars[21]["known"] += 1
+        with self.assertRaises(ValueError):
+            sc.replay(p, panel, bars[22]["ts"])
+
+    def test_v52_hourly_three_schemas(self):
+        meta = fixture(self.lake, days=20)
+        meta["timeframe"] = "1h"
+        parent = decode((self.lake / "parent.json").read_bytes())
+        for j, symbol in enumerate(UNIVERSE):
+            entry = parent["series"].pop(symbol+":1Day")
+            parent["series"][symbol+":1Hour"] = dict(entry, timeframe="1Hour")
+            raw = encode(list(prices(16*24, 3600, j)))
+            meta["trainval"][symbol] = digest(raw)
+            (self.lake / (digest(raw)+".json")).write_bytes(raw)
+        (self.lake / "parent.json").write_bytes(encode(parent))
+        meta["source_sha256"] = identity(parent)
+        self.batch = [dict(self.batch[0], packet=v5()), self.batch[1], *gen.grammar_v52("1h")]
+        self.batch[1]["packet"]["timeframe"] = "1h"
+        result = self.invoke(publish(self.lake, meta))
+        self.assertEqual(len(result["candidates"]), 5)
+        self.assertEqual(result["holdout"], "SEALED")
+
+    def test_v52_mixed_overlap(self):
+        self.batch.extend(gen.grammar_v52("1d"))
+        other = self.root / "other"
+        meta = fixture(self.lake)
+        secondary = fixture(other, "alpaca", 13)
+        result = self.invoke(publish(self.lake, meta), "--alpaca-overlap-lake", other,
+                             "--alpaca-manifest-sha256", publish(other, secondary))
+        self.assertEqual(result["holdout"], "SEALED")
+        self.assertEqual([c["sha256"] for c in result["candidates"]],
+                         [identity(row["packet"]) for row in self.batch])
+        for row in result["candidates"][3:]:
+            self.assertEqual(row["overlap"]["overlap_days"], 40)
+            self.assertIn("venue_concordance", row["failed_or_unproved"])
+
     def test_v51_unrestricted_targets_match_intake_oracle(self):
         for item in self.batch:
             p = gen.compile_rule(item["packet"])
