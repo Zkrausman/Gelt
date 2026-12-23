@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -34,11 +35,15 @@ func operatorRequested(args []string) bool {
 var errOperator = errors.New("invalid offline operator arguments")
 
 func operator(args []string, out io.Writer) error {
+	return operatorWithTransport(args, out, nil)
+}
+
+func operatorWithTransport(args []string, out io.Writer, transport http.RoundTripper) error {
 	fs := flag.NewFlagSet("offline operator", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	compact := fs.Bool("json", false, "compact JSON")
 	values := map[string]string{}
-	for _, name := range []string{"op", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal"} {
+	for _, name := range []string{"op", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal", "base-url", "timeframe", "out", "from", "to"} {
 		fs.Func(name, "", func(v string) error {
 			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -55,11 +60,27 @@ func operator(args []string, out io.Writer) error {
 	if op != "serve-cobalt" && (values["addr"] != "" || values["paper-journal"] != "") {
 		return errOperator
 	}
+	for key := range values {
+		switch key {
+		case "base-url", "timeframe", "out", "from", "to":
+			if op != "collect-bars" {
+				return errOperator
+			}
+		default:
+			if op == "collect-bars" {
+				return errOperator
+			}
+		}
+	}
 	enc := json.NewEncoder(out)
 	if !*compact {
 		enc.SetIndent("", "  ")
 	}
 	switch op {
+	case "collect-bars":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return collectBars(ctx, values, enc, transport)
 	case "serve-cobalt":
 		for name := range values {
 			switch name {
