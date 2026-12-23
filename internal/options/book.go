@@ -111,7 +111,7 @@ func Replay(t Tape, asOf time.Time) (Book, error) {
 	}
 	var last time.Time
 	for i, f := range t.Frames {
-		if f.At.Location() != time.UTC || !f.At.After(last) || !f.At.Before(long.Expiry) || b.Remaining == 0 ||
+		if f.At.Location() != time.UTC || !f.At.After(last) || !f.At.Before(long.Expiry) ||
 			f.Long.OCC != first.Long.OCC || !f.Long.valid() || (f.Short == nil) != (first.Short == nil) {
 			return Book{}, errFixture
 		}
@@ -130,6 +130,13 @@ func Replay(t Tape, asOf time.Time) (Book, error) {
 			}
 		}
 		mark := exit.Mul(money.Int(100))
+		if !mark.Valid() {
+			return Book{}, errFixture
+		}
+		// Keep validating the tape after liquidation without trading or remarking.
+		if b.Remaining == 0 {
+			continue
+		}
 		if i == 0 {
 			if due || available < t.Contracts || entry.Sign() <= 0 {
 				return Book{}, errFixture
@@ -152,7 +159,7 @@ func Replay(t Tape, asOf time.Time) (Book, error) {
 		b.Basis = b.Debit.Mul(money.Int(b.Remaining))
 		b.Unrealized = mark.Sub(b.Debit).Mul(money.Int(b.Remaining))
 		b.Equity = b.Cash.Add(mark.Mul(money.Int(b.Remaining)))
-		if b.Cash.Sign() < 0 || !fee.Valid() || !mark.Valid() || !b.Debit.Valid() || !b.MaxLoss.Valid() || !b.Cash.Valid() || !b.Basis.Valid() || !b.Fees.Valid() ||
+		if b.Cash.Sign() < 0 || !fee.Valid() || !b.Debit.Valid() || !b.MaxLoss.Valid() || !b.Cash.Valid() || !b.Basis.Valid() || !b.Fees.Valid() ||
 			!b.Realized.Valid() || !b.Unrealized.Valid() || !b.Equity.Valid() || b.Cash.Add(b.Basis) != t.Cash.Add(b.Realized) || b.Equity != t.Cash.Add(b.Realized).Add(b.Unrealized) {
 			return Book{}, errFixture
 		}

@@ -116,3 +116,33 @@ func TestInvalidBook(t *testing.T) {
 		}
 	}
 }
+
+func TestClosedBookCarriesForward(t *testing.T) {
+	for _, single := range []bool{true, false} {
+		x := example()
+		if single {
+			x.Contracts = 1
+			for i := range x.Frames {
+				x.Frames[i].Short = nil
+			}
+		}
+		closed := play(t, x)
+		if closed.Remaining != 0 || closed.ExitPending || !closed.Basis.IsZero() {
+			t.Fatal(closed)
+		}
+		next := x.Frames[1]
+		next.At = next.At.AddDate(0, 0, 1)
+		next.Long.Bid = money.Int(3)
+		x.Frames = append(x.Frames, next)
+		next.At = next.At.Add(time.Hour)
+		next.Close = true
+		x.Frames = append(x.Frames, next)
+		if got := play(t, x); got != closed {
+			t.Fatal("closed book changed", closed, got)
+		}
+		x.Frames[2].Long.Bid = money.Int(0)
+		if _, err := Replay(x, next.At); err == nil {
+			t.Fatal("ignored invalid post-close quote")
+		}
+	}
+}
