@@ -2,12 +2,13 @@
 from contextlib import closing
 import sqlite3
 
-from research.intake import v5_1
+from research.intake import v5_1, v5_2
 from .ledger import decode, digest, encode, identity
 from .projection import read
 
 V5 = "crypto-rules/v5"
 V51 = "crypto-rules/v5.1"
+V52 = v5_2.FIXED["schema"]
 KINDS = {"sma_cross", "ema_cross", "donchian_channel", "rsi14", "atr_breakout"}
 FEATURES = {"bollinger_reversion", "keltner_reversion", "momentum_rotation"}
 
@@ -24,6 +25,25 @@ def grammar():
                       window=20, top_k=2 if rotate else 0, band_mult_bps=0 if rotate else 20000,
                       target_vol_bps=100, atr_period=14, atr_mult_bps=30000)
         yield dict(packet=packet, rationale=rationale, citations=["docs/specs/FLEET-638.md#rule-and-frame-contract"])
+
+
+def grammar_v52(timeframe):
+    """Separate opt-in family. Never change a previously frozen default batch."""
+    for feature, assets, rationale in (
+        (v5_2.REGIME, list(v5_2.UNIVERSE),
+         "Relative strength may persist when benchmark trend and volatility support risk."),
+        (v5_2.CHANNEL, list(v5_2.UNIVERSE),
+         "Range breakouts may persist when directional flows exceed prior liquidity."),
+        (v5_2.PAIRS, ["ETH/USD", "BTC/USD"],
+         "Relative dislocations between correlated assets may revert as liquidity returns."),
+    ):
+        packet = dict(v5_2.FIXED, symbols=assets, timeframe=timeframe, feature=feature,
+                      window=20, atr_period=14, atr_mult_bps=30000, target_vol_bps=100,
+                      band_mult_bps=20000 if feature == v5_2.PAIRS else 0,
+                      top_k=2 if feature == v5_2.REGIME else 0,
+                      vol_cap_bps=500 if feature == v5_2.REGIME else 0)
+        yield dict(packet=compile_rule(packet), rationale=rationale,
+                   citations=["docs/specs/FLEET-647.md#feature-definitions"])
 
 
 def corpus_rows(path, limit, batch):
@@ -87,16 +107,19 @@ def check_v5(p):
 def compile_rule(p):
     if type(p) is not dict:
         raise ValueError("expected rule object")
+    if p.get("schema") == V52:
+        return v5_2.compile_v52(encode(p))
     if p.get("schema") == V51:
         return v5_1.compile_v51(encode(p))
     return check_v5(p)
 
 
 def primitives(p):
-    if type(p) is not dict or p.get("schema") not in (V5, V51):
+    if type(p) is not dict or p.get("schema") not in (V5, V51, V52):
         raise ValueError("unsupported schema")
-    if p["schema"] == V51:
-        return [str(p[k]) for k, allowed in (("feature", FEATURES), ("sizing", {"rv20"}),
+    if p["schema"] in (V51, V52):
+        features = FEATURES if p["schema"] == V51 else {v5_2.REGIME, v5_2.CHANNEL, v5_2.PAIRS}
+        return [str(p[k]) for k, allowed in (("feature", features), ("sizing", {"rv20"}),
                                               ("stop", {"atr_trail"}), ("cash", {"zero"}))
                 if k in p and p[k] not in allowed]
     return ([s["kind"] for s in p["signals"] if s["kind"] not in KINDS] +
@@ -145,7 +168,7 @@ def intake(proposals, corpus, limit):
 
 
 def symbols(p):
-    return p["symbols"] if p["schema"] == V51 else [p["symbol"]]
+    return p["symbols"] if p["schema"] in (V51, V52) else [p["symbol"]]
 
 
 def cost(symbol):

@@ -51,9 +51,15 @@ def local(request):
     refs = request["references"]
     risk = next(k for k in refs if k.startswith("paper2agent:"))
     rows = []
-    for row in generator.grammar():
+    family = list(generator.grammar())
+    # Extend only when the brief supplies a trend reference. Preserve the
+    # original three hypotheses for existing momentum/reversion briefs.
+    if "trend" in refs.values():
+        family.extend(generator.grammar_v52(request["timeframe"]))
+    for row in family:
         p = row["packet"]
-        topic = "momentum" if p["feature"] == "momentum_rotation" else "reversion"
+        topic = {"momentum_rotation": "momentum", "regime_trend_filter": "trend",
+                 "donchian_breakout_vol": "trend"}.get(p["feature"], "reversion")
         choices = sorted(k for k in refs if refs[k] == topic)
         require(choices, "missing topic citation")
         p["timeframe"] = request["timeframe"]
