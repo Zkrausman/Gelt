@@ -1,6 +1,6 @@
 ---
 ticket: FLEET-670
-status: draft
+status: offline-verification
 tier: 1
 tier3_locked: true
 route: ROUTE_SHADOW_ONLY
@@ -17,9 +17,11 @@ min_hold_sessions: 1
 - `cmd/gelt-shadow-fleet/etf_collect.go` and `etf_collect_test.go` implement
   and exercise one read-only daily source using the FLEET-662 private
   snapshot and bounded HTTP helpers. No broker import or Rule L edit.
-- This spec records assumptions and offline evidence. Integration awaits
-  FLEET-662 for operator dispatch and FLEET-665 for Layer 2 registration.
-  The draft cannot build the command on the pre-662 base alone.
+- `cmd/gelt-shadow-fleet/operator.go` dispatches the command. The shared
+  retry helper in `options.go` labels failures as market data so ETF
+  retries are accurately described. Only the log labels change there.
+- `test/archcheck/graph_test.go` classifies the book at Layer 2.
+  `docs/specs/FLEET-670.md` records the assumptions and offline checks.
 
 ## Session provenance
 
@@ -32,7 +34,7 @@ closures before use. Refuse unsupported dates or missing time zone data.
 Count a session at 16:00 Eastern or 13:00 on an early close. Timestamps
 identify the session by its New York midnight in UTC, including DST.
 
-The proposed `-op collect-etf-bars --out DIR [--env-file FILE]` accepts no
+The command `-op collect-etf-bars --out DIR [--env-file FILE]` accepts no
 URL, symbol, date or clock override. Request adjusted IEX 1Day bars from
 the fixed Alpaca stock bars origin. The six histories fit in one page.
 Reject continuations, unexpected symbols, gaps including shared omissions,
@@ -48,7 +50,7 @@ backoff and bounded Retry-After. Do not follow redirects.
 ## Hypothetical accounting
 
 Require at least 120 complete rows per symbol. The first signal needs
-121 closes for 120 elapsed intervals. Rank strictly positive close ratios
+121 closes for 120 elapsed intervals. Rank close ratios strictly above one
 at index 120 and every five sessions thereafter. Resolve ties alphabetically.
 Cash is the empty symbol. SPY is a gross buy-and-hold comparator from the
 first eligible execution open. A last-day signal remains pending until its
@@ -60,8 +62,8 @@ losses and buy fractional shares with fees inside the cap. Require $100
 entry notional and $25 incremental value per asset. With no same-symbol
 resizing, new positions start at zero and the higher floor dominates.
 Neither threshold traps an exit. Mark remaining holdings at the latest
-close. Keep exact fractions in the journal. This is a new shadow replay,
-not a replication of the FLEET-667 historical return series. Adjusted
+close. Keep exact fractions in the journal. This shadow replay uses its own start date and does
+not reproduce the FLEET-667 historical series. Adjusted
 history may be revised by the source.
 
 No paid calls, routing, real or Paper orders, activation, timers, manifests
@@ -73,12 +75,11 @@ Synthetic tests cover the calendar, 119/120/121 boundaries, pending
 signals, ties, switches, cash, hold and entry constraints, lock refusal,
 per-side fees and conservation. Loopback and injected transports verify
 the query, output permissions, malformed responses, redirects, retries
-and credential isolation. No provider request or credential file was used.
+and credential isolation. All ETF requests use synthetic credentials and fixed test transports.
 
-On base `5edeebd`, the internal package passed. The requested three-package
-run failed at the missing FLEET-662 helpers and one unclassified package,
-`gelt/internal/etfshadow`. In a disposable checkout with only the unmodified
-`options.go` from FLEET-662 `8bb65fe` added to this draft, focused race
-tests, package vet and new-findings lint passed. This does not verify the
-operator, architecture gate or final merged source. Repeat the requested
-three-package run and delivery gates after both dependencies land.
+On the merged FLEET-665 and FLEET-662 base `5fca71c`, the focused run
+`go test -p 2 -v ./internal/etfshadow/... ./cmd/gelt-shadow-fleet/... ./test/archcheck/...`
+passed. Architecture reported zero unclassified packages, zero inversions,
+nine existing islands and zero new islands. M1, M2, W and 17 each had
+zero findings. The single existing L finding was unchanged. This evidence
+does not establish provider entitlement, coverage or operational readiness.

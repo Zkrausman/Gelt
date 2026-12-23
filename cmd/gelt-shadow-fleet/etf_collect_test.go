@@ -78,7 +78,7 @@ func TestETFCollector(t *testing.T) {
 	})
 	dir := collectorScratch(t)
 	var out bytes.Buffer
-	if err := collectETF(t.Context(), dir, "", &out, rt, now); err != nil {
+	if err := operatorAt([]string{"-op", "collect-etf-bars", "--out", dir}, &out, rt, now); err != nil {
 		t.Fatal(err)
 	}
 	files, err := os.ReadDir(dir)
@@ -130,7 +130,7 @@ func TestETFRefusals(t *testing.T) {
 			return &http.Response{StatusCode: status, Header: http.Header{"Location": {"https://invalid.invalid/"}, "Content-Type": {"application/json"}, "Retry-After": {"120"}}, Body: io.NopCloser(strings.NewReader(fakeETFKey + fakeETFSecret))}, nil
 		})
 		var out bytes.Buffer
-		err := collectETF(t.Context(), dir, "", &out, rt, now)
+		err := operatorAt([]string{"-op", "collect-etf-bars", "--out", dir}, &out, rt, now)
 		files, readErr := os.ReadDir(dir)
 		want := 1
 		if status == 0 {
@@ -158,5 +158,15 @@ func TestETFPrivateInputs(t *testing.T) {
 	}
 	if collectETF(t.Context(), dir, "", io.Discard, rt, now) == nil {
 		t.Fatal("unsafe directory")
+	}
+}
+
+func TestETFOperatorIsolation(t *testing.T) {
+	rt := collectTransport(func(*http.Request) (*http.Response, error) { t.Fatal("unexpected request"); return nil, nil })
+	dir := collectorScratch(t)
+	for _, flags := range [][]string{nil, {"--out", dir, "--base-url", etfOrigin}, {"--out", dir, "--as-of", "2026-01-01"}, {"--out", dir, "--tape", "x"}, {"--out", dir, "--out", dir}, {"--out", dir, "--paper-journal", dir}} {
+		if err := operatorWithTransport(append([]string{"-op", "collect-etf-bars"}, flags...), io.Discard, rt); err != errOperator {
+			t.Fatalf("accepted invalid flags %v", flags)
+		}
 	}
 }
