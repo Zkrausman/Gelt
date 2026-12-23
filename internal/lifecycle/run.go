@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -44,8 +45,51 @@ func (r Receipt) safetyChange(prior Receipt) bool {
 	return (r.From == paper || r.From == live) && r.To == demoted || r.Reason == "SAFETY_REQUEST" && (r.From == demoted && r.To == paused || r.From == paused && r.To == retired)
 }
 
-func restore(data []byte, mode string, p policy) (history, error) {
+// ReplayHistory belongs to one Forward reconstruction. Only strict decodes
+// of complete on-disk receipts are retained, never speculative evaluations,
+// checkpoint state or generated batches. The zero value is ready for use.
+type ReplayHistory struct {
+	mu           sync.RWMutex
+	dir, binding string
+	data         []byte
+	verified     history
+}
+
+// Both callers have already read and verified the journal under flock. Match
+// every byte, including newlines, before extending the verified chain. A
+// replacement, truncation or different binding takes the full validation path.
+func (c *ReplayHistory) restore(dir, binding string, data []byte, mode string, p policy) (history, error) {
 	h := history{latest: map[string]Receipt{}, keys: map[string]bool{}}
+	if c == nil || mode != "replay" || dir == "" {
+		return h.extend(data, mode, p)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	suffix := data
+	if c.dir == dir && c.binding == binding && bytes.HasPrefix(data, c.data) {
+		h = c.verified
+		suffix = data[len(c.data):]
+	}
+	h, err := h.extend(suffix, mode, p)
+	if err != nil {
+		// Even a rejected suffix may have updated the working indexes.
+		c.dir, c.binding, c.data, c.verified = "", "", nil, history{}
+		return history{}, err
+	}
+	c.dir, c.binding, c.data, c.verified = dir, binding, data, h
+
+	// evaluate mutates its indexes and Preview exposes even historical
+	// metrics to its caller. Neither may alias the verified prefix.
+	out := history{rows: make([]Receipt, len(h.rows)), latest: make(map[string]Receipt, len(h.latest)), keys: maps.Clone(h.keys)}
+	for i, r := range h.rows {
+		r.Metrics = maps.Clone(r.Metrics)
+		out.rows[i] = r
+		out.latest[r.ID] = r
+	}
+	return out, nil
+}
+
+func (h history) extend(data []byte, mode string, p policy) (history, error) {
 	for len(data) > 0 {
 		line, rest, found := bytes.Cut(data, []byte("\n"))
 		if !found {
@@ -247,6 +291,11 @@ func verify(dir, binding string, data []byte, missing bool, pin *checkpoint) err
 // Run commits one observation per strategy and returns the number of new
 // receipts. Use a private, trusted directory per policy and fleet source.
 func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, error) {
+	return (*ReplayHistory)(nil).Run(dir, policyJSON, fleetJSON, extra, at)
+}
+
+// Run preserves Run's exclusive lock and independent checkpoint verification.
+func (c *ReplayHistory) Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, error) {
 	p, err := parsePolicy(policyJSON)
 	if err != nil {
 		return 0, err
@@ -286,7 +335,7 @@ func Run(dir string, policyJSON, fleetJSON, extra []byte, at time.Time) (int, er
 	if err = verify(dir, binding, data, missing, &pin); err != nil {
 		return 0, err
 	}
-	h, err := restore(data, f.Source.Mode, p)
+	h, err := c.restore(dir, binding, data, f.Source.Mode, p)
 	if err != nil {
 		return 0, err
 	}
