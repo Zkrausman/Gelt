@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/barbell500"
 	"gelt/internal/lifecycle"
 	"gelt/internal/shadowfleet"
 	"gelt/internal/wiring"
@@ -25,7 +26,7 @@ import (
 func operatorRequested(args []string) bool {
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
-		if name == "-op" || name == "--op" {
+		if name == "-op" || name == "--op" || name == "-enforce-breaker" || name == "--enforce-breaker" {
 			return true
 		}
 	}
@@ -46,6 +47,14 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	fs := flag.NewFlagSet("offline operator", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	compact := fs.Bool("json", false, "compact JSON")
+	mode := barbell500.Audit
+	fs.BoolFunc("enforce-breaker", "halt and flatten the barbell after a breach", func(v string) error {
+		if v != "true" || mode != barbell500.Audit {
+			return errOperator
+		}
+		mode = barbell500.EnforceBreaker
+		return nil
+	})
 	values := map[string]string{}
 	for _, name := range []string{"op", "etf-tape", "crypto-tape", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal", "base-url", "timeframe", "out", "from", "to", "env-file"} {
 		fs.Func(name, "", func(v string) error {
@@ -62,12 +71,16 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	op := values["op"]
 	delete(values, "op")
 	if op == "replay-barbell500" {
-		if len(values) != 3 || values["etf-tape"] == "" || values["crypto-tape"] == "" || values["out"] == "" || fs.NFlag() != 4 {
+		wantFlags := 4
+		if mode == barbell500.EnforceBreaker {
+			wantFlags++
+		}
+		if len(values) != 3 || values["etf-tape"] == "" || values["crypto-tape"] == "" || values["out"] == "" || fs.NFlag() != wantFlags {
 			return errOperator
 		}
-		return replayBarbell(values["etf-tape"], values["crypto-tape"], values["out"], out)
+		return replayBarbell(values["etf-tape"], values["crypto-tape"], values["out"], mode, out)
 	}
-	if values["etf-tape"] != "" || values["crypto-tape"] != "" {
+	if mode != barbell500.Audit || values["etf-tape"] != "" || values["crypto-tape"] != "" {
 		return errOperator
 	}
 	if op == "simulate-etf-shadow" {

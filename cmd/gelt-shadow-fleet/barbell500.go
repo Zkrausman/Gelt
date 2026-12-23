@@ -47,7 +47,7 @@ func barbellTape(path string) (barbell500.Tape, error) {
 	return t, nil
 }
 
-func replayBarbell(etfPath, cryptoPath, path string, w io.Writer) error {
+func replayBarbell(etfPath, cryptoPath, path string, mode barbell500.Mode, w io.Writer) error {
 	root, err := barbellRoot(path)
 	if err != nil {
 		return errOperator
@@ -65,7 +65,7 @@ func replayBarbell(etfPath, cryptoPath, path string, w io.Writer) error {
 	if err != nil {
 		return errOperator
 	}
-	result, err := barbell500.Replay(etf, crypto)
+	result, err := barbell500.ReplayWithMode(etf, crypto, mode)
 	if err != nil {
 		return errOperator
 	}

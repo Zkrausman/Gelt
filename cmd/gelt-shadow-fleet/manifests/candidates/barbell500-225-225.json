@@ -1,0 +1,43 @@
+{
+  "schema": "gelt.barbell500.qualification.v1",
+  "candidate": "barbell500-225-225",
+  "tier3_locked": true,
+  "route": "ROUTE_SHADOW_ONLY",
+  "starting_cash_usd": "500.00",
+  "reserve_usd": "50.00",
+  "min_hold_sessions": 1,
+  "cost_multipliers": [1, 2, 3],
+  "fill": "next_session_open",
+  "terminal": "last_open_flat",
+  "etf": {
+    "strategy": "macro-6",
+    "symbols": ["GLD", "QQQ", "SMH", "SPY", "TLT", "XLE"],
+    "exclude": ["SPY"],
+    "momentum_sessions": 120,
+    "rotation_sessions": 5,
+    "anchor": "first_2021_session",
+    "cap_usd": "225.00",
+    "entry_floor_usd": "100.00",
+    "deadband_usd": "25.00",
+    "entry_bps": 5,
+    "exit_bps": 5
+  },
+  "crypto": {
+    "strategy": "spot_close_breakout",
+    "symbols": ["BTC/USD", "ETH/USD"],
+    "entry_sessions": 55,
+    "exit_sessions": 20,
+    "cap_usd": "225.00",
+    "entry_floor_usd": "150.00",
+    "deadband_usd": "50.00",
+    "entry_bps": 15,
+    "exit_bps": 25
+  },
+  "breaker": {
+    "equity_floor_usd": "425.00",
+    "drawdown_pct": "-15.00",
+    "inclusive": true,
+    "action": "halt_and_flatten_next_available_open",
+    "reentry": false
+  }
+}

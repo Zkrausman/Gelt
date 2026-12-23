@@ -2,12 +2,20 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"gelt/internal/barbell500"
+	"gelt/internal/money"
 )
 
 func TestBarbellPaths(t *testing.T) {
@@ -102,5 +110,144 @@ func TestBarbellPaths(t *testing.T) {
 		if strings.HasPrefix(entry.Name(), ".barbell-") {
 			t.Fatal("stale temporary")
 		}
+	}
+}
+
+func weekendTape(t *testing.T, spot bool) string {
+	t.Helper()
+	tape := barbell500.Tape{Source: "synthetic", Tier3Locked: true, Route: barbell500.Route, Bars: map[string][][]string{}}
+	first := time.Date(2021, 1, 4, 0, 0, 0, 0, time.UTC)
+	symbols := []string{"SPY", "GLD", "QQQ", "TLT", "SMH", "XLE"}
+	if spot {
+		first = time.Date(2023, 3, 5, 0, 0, 0, 0, time.UTC)
+		symbols = []string{"BTC/USD", "ETH/USD"}
+	}
+	end := time.Date(2025, 9, 11, 0, 0, 0, 0, time.UTC)
+	for at := first; at.Before(end); at = at.AddDate(0, 0, 1) {
+		if !spot && (at.Weekday() == time.Saturday || at.Weekday() == time.Sunday) {
+			continue
+		}
+		tape.Sessions = append(tape.Sessions, at.Unix())
+		for _, s := range symbols {
+			o, c := "100", "100"
+			switch at.Format(time.DateOnly) {
+			case "2023-04-28":
+				if s == "GLD" {
+					c = "110"
+				}
+			case "2023-04-30":
+				if s == "BTC/USD" {
+					c = "110"
+				}
+			case "2023-05-05":
+				// Friday's mark trips both rules. Closes would support re-entry.
+				if s == "GLD" || s == "BTC/USD" {
+					o, c = "70", "120"
+				}
+			case "2023-05-06":
+				if s == "BTC/USD" {
+					o, c = "150", "150"
+				}
+			case "2023-05-07":
+				if s == "BTC/USD" {
+					o, c = "160", "160"
+				}
+			case "2023-05-08":
+				if s == "GLD" {
+					o = "140"
+				}
+			}
+			tape.Bars[s] = append(tape.Bars[s], []string{o, c})
+		}
+	}
+	path := collectorPath(t)
+	if err := os.WriteFile(path, forwardJSON(t, tape), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestBarbellWeekendHalt(t *testing.T) {
+	etf, crypto := weekendTape(t, false), weekendTape(t, true)
+	path := filepath.Join(collectorScratch(t), "halt.json")
+	args := []string{"-op", "replay-barbell500", "-etf-tape", etf, "-crypto-tape", crypto, "-out", path}
+	for _, flags := range [][]string{{"-enforce-breaker=false"}, {"-enforce-breaker", "-enforce-breaker"}, {"-enforce-breaker", "-json"}} {
+		if operator(append(slices.Clone(args), flags...), io.Discard) == nil {
+			t.Fatal("accepted", flags)
+		}
+	}
+	if !operatorRequested([]string{"--enforce-breaker"}) || operator([]string{"-op", "dossier", "-dir", "absent", "-enforce-breaker"}, io.Discard) != errOperator {
+		t.Fatal("enforcement leaked outside replay")
+	}
+	var receipt bytes.Buffer
+	if err := operator(append(args, "-enforce-breaker"), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Clean(path))
+	if err != nil || receipt.String() != fmt.Sprintf("{\"sha256\":\"%x\"}\n", sha256.Sum256(data)) {
+		t.Fatal("bad receipt", err)
+	}
+	var report barbell500.Result
+	if json.Unmarshal(data, &report) != nil || !report.Tier3Locked || report.Route != "ROUTE_SHADOW_ONLY" || report.MinHoldSessions != 1 || len(report.Runs) != 3 {
+		t.Fatal("unsafe report")
+	}
+	for i, r := range report.Runs {
+		friday := []string{"2023-05-05"}
+		if !r.Halted || !slices.Equal(r.Hard, friday) || !slices.Equal(r.Peak, friday) ||
+			len(r.Flattened) != 2 || r.Flattened["BTC/USD"] != "2023-05-06" || r.Flattened["GLD"] != "2023-05-08" ||
+			r.Dust != 0 || r.Sides != [2]int{2, 2} || r.Switches != [2]int{2, 2} {
+			t.Fatalf("unexpected exits %+v", r)
+		}
+		// Both entered Monday at 100. A profitable Saturday exit recovers
+		// above both thresholds before Monday's ETF liquidation.
+		want := money.Int(50)
+		for j, prices := range [][3]int64{{5, 5, 140}, {15, 25, 150}} {
+			tier := int64(i + 1)
+			units := money.Int(22500).Quo(money.Int(10000 + tier*prices[0]))
+			gross := units.Mul(money.Int(prices[2]))
+			exitFee := gross.Mul(money.Int(prices[1] * tier)).Quo(money.Int(10000))
+			entryFee := money.Int(225).Sub(units.Mul(money.Int(100)))
+			if r.Fees[j] != entryFee.Add(exitFee) {
+				t.Fatal("fee mismatch", r)
+			}
+			want = want.Add(gross.Sub(exitFee))
+		}
+		if r.Final != want || r.Stress != int64(i+1) {
+			t.Fatal("liquidation conservation", r)
+		}
+	}
+}
+
+func TestBarbellQualificationManifest(t *testing.T) {
+	const pin = "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069"
+	raw, err := os.ReadFile("manifests/candidates/barbell500-225-225.json")
+	if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != pin {
+		t.Fatal("qualification manifest pin mismatch", err)
+	}
+	// Compare the entire object, including key spelling, value types and
+	// array order. No extra tuning fields or executable strategy envelope.
+	want := map[string]any{
+		"schema": "gelt.barbell500.qualification.v1", "candidate": "barbell500-225-225",
+		"tier3_locked": true, "route": barbell500.Route, "starting_cash_usd": "500.00",
+		"reserve_usd": "50.00", "min_hold_sessions": 1, "cost_multipliers": []int{1, 2, 3},
+		"fill": "next_session_open", "terminal": "last_open_flat",
+		"etf": map[string]any{
+			"strategy": "macro-6", "symbols": []string{"GLD", "QQQ", "SMH", "SPY", "TLT", "XLE"},
+			"exclude": []string{"SPY"}, "momentum_sessions": 120, "rotation_sessions": 5, "anchor": "first_2021_session",
+			"cap_usd": "225.00", "entry_floor_usd": "100.00", "deadband_usd": "25.00", "entry_bps": 5, "exit_bps": 5,
+		},
+		"crypto": map[string]any{
+			"strategy": "spot_close_breakout", "symbols": []string{"BTC/USD", "ETH/USD"},
+			"entry_sessions": 55, "exit_sessions": 20, "cap_usd": "225.00", "entry_floor_usd": "150.00",
+			"deadband_usd": "50.00", "entry_bps": 15, "exit_bps": 25,
+		},
+		"breaker": map[string]any{"equity_floor_usd": "425.00", "drawdown_pct": "-15.00",
+			"inclusive": true, "action": "halt_and_flatten_next_available_open", "reentry": false},
+	}
+	var got map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if _, err := decodeChainPage(raw); err != nil || dec.Decode(&got) != nil || !bytes.Equal(forwardJSON(t, got), forwardJSON(t, want)) {
+		t.Fatal("unexpected qualification schema or parameters")
 	}
 }

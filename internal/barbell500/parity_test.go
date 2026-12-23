@@ -85,7 +85,7 @@ func TestEntryAndExitBoundaries(t *testing.T) {
 	for _, delta := range []int64{-1, 0} {
 		b := book(p, 1)
 		b.cash = b.floor.Mul(one.Add(b.buy)).Add(money.Int(delta))
-		if b.step(start+56*day) != nil || (b.held == "BTC/USD") != (delta == 0) {
+		if b.step(start+56*day, false) != nil || (b.held == "BTC/USD") != (delta == 0) {
 			t.Fatal("entry floor after fees")
 		}
 	}
@@ -94,11 +94,11 @@ func TestEntryAndExitBoundaries(t *testing.T) {
 		b.held = "BTC/USD"
 		b.units = money.Int(gross).Quo(money.Int(70))
 		b.entered = 57
-		if b.step(start+57*day) == nil {
+		if b.step(start+57*day, false) == nil {
 			t.Fatal("same-session exit")
 		}
 		b.entered = 56
-		if (b.step(start+57*day) == nil) != (gross == 10) {
+		if (b.step(start+57*day, false) == nil) != (gross == 10) {
 			t.Fatal("exit floor")
 		}
 	}
