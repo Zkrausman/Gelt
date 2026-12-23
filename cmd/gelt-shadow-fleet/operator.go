@@ -61,6 +61,14 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	}
 	op := values["op"]
 	delete(values, "op")
+	if op == "simulate-etf-shadow" {
+		if len(values) != 2 || values["tape"] == "" || values["out"] == "" {
+			return errOperator
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return simulateETF(ctx, values["tape"], values["out"], out, now)
+	}
 	if op == "collect-options" || op == "collect-etf-bars" {
 		if values["out"] == "" {
 			return errOperator
