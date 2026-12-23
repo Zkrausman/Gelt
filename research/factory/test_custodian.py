@@ -1,0 +1,263 @@
+"""Only invented candles, local consumer boundaries and temporary directories."""
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
+from io import StringIO
+from pathlib import Path
+import socket
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from research.agent_discover import researcher
+from research.datalake import lake
+from research.factory import __main__ as factory, custodian, projection
+from research.factory.ledger import decode, digest, encode, identity
+from research.factory.projection import DAY
+from research.intake.v5_1 import UNIVERSE
+
+START = 1577836800
+DAYS = 53
+
+
+def stamp(ts):
+    return lake.stamp(datetime.fromtimestamp(ts, timezone.utc))
+
+
+def source(root, venue="coinbase", frame="1d", offset=0, mutate=None):
+    step = projection.STEP[frame]
+    entries = {}
+    for i, symbol in enumerate(UNIVERSE):
+        rows = []
+        for ts in range(START + offset*DAY, START + DAYS*DAY, step):
+            value = 100 + i + (ts - START)//DAY
+            rows.append(dict(t=stamp(ts), o=value, h=value+1, l=value-1, c=value, v=0))
+        if mutate and not i:
+            mutate(rows)
+        period = custodian.FRAMES[frame]
+        entries[symbol + ":" + period] = lake.store(
+            root, rows, symbol=symbol, timeframe=period, source="fixture:" + venue,
+            feed="synthetic", start=stamp(START + offset*DAY), end=stamp(START + DAYS*DAY),
+            fetched_at=stamp(START + DAYS*DAY))
+    parent = dict(schema_version=1, synthetic=True, series=entries)
+    pin = identity(parent)
+    lake.write(root / "manifest.json", lake.encode(dict(manifest=parent, sha256=pin)))
+    return pin
+
+
+class Custodian(unittest.TestCase):
+    def setUp(self):
+        for name in ("socket", "create_connection", "getaddrinfo"):
+            self.enterContext(patch.object(socket, name, side_effect=AssertionError("offline")))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.input, self.tv, self.seal = (self.root / name for name in ("input", "tv", "sealed"))
+        self.pin = source(self.input)
+        self.refs = dict(paper2agent_sha256="a"*64, corpus=[
+            dict(canonical_url="https://arxiv.org/abs/0000.0001", topic="momentum"),
+            dict(canonical_url="https://arxiv.org/abs/0000.0002", topic="reversion")])
+
+    def invoke(self, *argv, reject=False):
+        out, err = StringIO(), StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            if reject:
+                with self.assertRaises(SystemExit) as caught:
+                    custodian.main(list(map(str, argv)))
+                self.assertEqual(caught.exception.code, 2)
+                self.assertNotIn(str(self.root), err.getvalue())
+                self.assertEqual(out.getvalue(), "")
+                return
+            self.assertEqual(custodian.main(list(map(str, argv))), 0)
+        return decode(out.getvalue().encode())
+
+    def partition(self, *extra, dest=None, root=None, pin=None, venue="coinbase",
+                  frame="1d", reject=False):
+        return self.invoke("partition", "--lake", root or self.input, "--source-sha256", pin or self.pin,
+                           "--venue", venue, "--timeframe", frame, "--out-trainval", dest or self.tv,
+                           *extra, reject=reject)
+
+    def diagnostics(self, pin, name="diag", approved=None, reject=False):
+        return self.invoke("diagnostics", "--lake", self.tv, "--manifest-sha256", pin,
+                           "--references", encode(self.refs).decode(),
+                           "--references-sha256", approved or identity(self.refs),
+                           "--out-diagnostics", self.root / name, reject=reject)
+
+    def test_physical_split_and_brief(self):
+        result = self.partition("--out-holdout", self.seal)
+        pin = result["manifest_sha256"]
+        meta = projection.header(self.tv, pin, "coinbase")
+        self.assertEqual([meta[k] for k in ("start", "validation", "end", "holdout_end")],
+                         [START + d*DAY for d in (0, 31, 42, 53)])
+        manifest = decode((self.tv / "manifest.json").read_bytes())
+        self.assertEqual((self.tv / "manifest.json").read_bytes(), encode(manifest))
+        self.assertEqual(pin, identity(manifest["manifest"]))
+        parent = decode((self.input / "manifest.json").read_bytes())["manifest"]
+        self.assertEqual((self.tv / "parent.json").read_bytes(), encode(parent))
+        names = {p + ".json" for p in meta["trainval"].values()}
+        self.assertEqual({p.name for p in self.tv.iterdir()}, names | {"parent.json", "manifest.json"})
+        self.assertEqual({p.name for p in self.seal.iterdir()}, {"manifest.json", "tape.json"})
+        sealed = decode((self.seal / "manifest.json").read_bytes())
+        self.assertEqual(sealed["sha256"], result["holdout_manifest_sha256"])
+        self.assertEqual(identity(sealed["manifest"]), sealed["sha256"])
+        tape = (self.seal / "tape.json").read_bytes()
+        self.assertEqual(digest(tape), sealed["manifest"]["tape_sha256"])
+        suffixes = decode(tape)
+        for s in UNIVERSE:
+            key = meta["trainval"][s]
+            raw = (self.tv / (key + ".json")).read_bytes()
+            self.assertEqual(digest(raw), key)
+            prefix = decode(raw)
+            self.assertEqual(raw, encode(prefix))
+            self.assertEqual([r["ts"] for r in prefix], list(range(START, meta["end"], DAY)))
+            self.assertEqual([r["ts"] for r in suffixes[s]],
+                             list(range(meta["end"], meta["holdout_end"], DAY)))
+            original = lake.read(self.input, parent["series"][s + ":1Day"])
+            self.assertEqual(prefix + suffixes[s],
+                             [dict(ts=START + i*DAY, **{k: str(row[k]) for k in "ohlc"})
+                              for i, row in enumerate(original)])
+        # Neither the mixed source nor the sealed tape is available to diagnostics.
+        self.input.rename(self.root / "hidden")
+        self.seal.rename(self.root / "hidden-seal")
+        allowed = {(self.tv / n).resolve() for n in names | {"manifest.json", "parent.json"}}
+        real = projection.read
+
+        def guarded(path, limit):
+            self.assertIn(path.resolve(), allowed)
+            return real(path, limit)
+
+        with patch.object(projection, "read", guarded):
+            evidence = self.diagnostics(pin)["evidence_sha256"]
+            self.assertEqual(self.diagnostics(pin, "again")["evidence_sha256"], evidence)
+        path = self.root / "diag" / "diagnostics.json"
+        self.assertEqual(path.read_bytes(), (self.root / "again" / path.name).read_bytes())
+        self.assertEqual(path.read_bytes(), encode(decode(path.read_bytes())))
+        self.assertEqual(path.with_suffix(".sha256").read_text(), evidence + "\n")
+        brief = researcher.brief(path, evidence, meta, pin)
+        self.assertEqual((brief["regime"], brief["volatility"]), ("trend", "low"))
+        self.assertNotIn("holdout", encode(brief).decode())
+        researcher.validate(researcher.local(brief), brief)
+
+    def test_aligned_secondary_factory_intake_without_scoring(self):
+        primary = self.partition()["manifest_sha256"]
+        other, dest = self.root / "secondary", self.root / "overlap"
+        options = ("--primary", self.tv, "--primary-sha256", primary)
+        pin = source(other, "alpaca", offset=4)
+        overlap = self.partition(*options, venue="alpaca", root=other, dest=dest,
+                                 pin=pin)["manifest_sha256"]
+        meta = projection.header(dest, overlap, "alpaca")
+        self.assertEqual(meta["start"], START + 4*DAY)
+        argv = ["run", "--lake", self.tv, "--manifest-sha256", primary,
+                "--alpaca-overlap-lake", dest, "--alpaca-manifest-sha256", overlap,
+                "--ledger", self.root / "test.jsonl", "--out-manifests", self.root / "inactive"]
+        with patch.object(factory, "screen", side_effect=ValueError("stop before scoring")) as gate:
+            report = factory.run(factory.arguments(list(map(str, argv))))
+        gate.assert_called_once()
+        self.assertEqual(report["screening"], "NOT_SCORED")
+        self.assertEqual(report["overlap_source_sha256"], pin)
+        for panel in gate.call_args.args[2:4]:
+            self.assertEqual(set(panel), set(UNIVERSE))
+            self.assertEqual(panel["BTC/USD"][-1]["known"], meta["end"])
+        for offset, change in ((12, None), (4, lambda rows: rows.pop(32))):
+            pin = source(other, "alpaca", offset=offset, mutate=change)
+            self.partition(*options, venue="alpaca", root=other, dest=self.seal, pin=pin, reject=True)
+        self.partition(*options, venue="alpaca", root=other, dest=self.seal,
+                       frame="1h", pin=pin, reject=True)
+        self.assertFalse(self.seal.exists())
+
+    def test_hourly_and_exact_thresholds(self):
+        pin = source(self.input, frame="1h")
+        result = self.partition(pin=pin, frame="1h")
+        meta = projection.header(self.tv, result["manifest_sha256"], "coinbase")
+        rows = projection.load(self.tv, meta, UNIVERSE)
+        self.assertEqual(len(rows["BTC/USD"]), 42*24)
+        self.assertEqual(custodian.classify(rows, "1h"), ("trend", "low"))
+        for prices, expected in [
+                (["100", "100.999999999999999999"], ("trend", "low")),
+                (["100", "101"], ("trend", "normal")),
+                (["100", "103"], ("trend", "high")),
+                (["100", "105", "100"], ("range", "high")),
+                (["100", "103", "102"], ("mixed", "normal"))]:
+            self.assertEqual(custodian.classify({"s": [{"c": c} for c in prices]}, "1d"), expected)
+
+    def test_reject_locations(self):
+        link = self.root / "alias"
+        link.symlink_to(self.root)
+        repo = self.root / "repo"
+        repo.mkdir()
+        with patch.object(custodian, "REPO", repo):
+            self.partition(dest=repo / "forbidden", reject=True)
+        for path in (self.input, self.input / "nested", self.root,
+                     link / "escaped", self.root / "x" / ".." / "escaped", link):
+            self.partition(dest=path, reject=True)
+        for path in (self.tv, self.tv / "nested", self.input / "nested", link / "escaped"):
+            self.partition("--out-holdout", path, reject=True)
+        self.partition(root=link / "input", reject=True)
+        self.assertFalse(self.tv.exists())
+        self.assertFalse((self.root / "escaped").exists())
+        self.tv.mkdir()
+        self.partition(reject=True)
+        self.assertFalse(list(self.tv.iterdir()))
+
+    def test_reject_source(self):
+        self.partition(pin="0"*64, reject=True)
+        self.partition(root=self.root / "absent", reject=True)
+        for change in (lambda r: r.pop(2), lambda r: r.pop(-2),
+                       lambda r: r[1].update(t=r[0]["t"]), lambda r: r[1].update(l=500),
+                       lambda r: r[0].update(c=True), lambda r: r[0].update(c="100"),
+                       lambda r: r[0].update(v=-1), lambda r: r[0].update(extra=1)):
+            pin = source(self.input, mutate=change)
+            self.partition(pin=pin, reject=True)
+            self.assertFalse(self.tv.exists())
+        pin = source(self.input)
+        obj = next(iter(lake.catalog(self.input).values()))["sha256"]
+        path = self.input / "objects" / (obj + ".json")
+        data = path.read_bytes()
+        path.write_bytes(data + b" ")
+        self.partition(pin=pin, reject=True)
+        path.unlink()
+        self.partition(pin=pin, reject=True)
+        backup = self.root / "backup"
+        backup.write_bytes(data)
+        path.symlink_to(backup)
+        self.partition(pin=pin, reject=True)
+        self.assertFalse(self.tv.exists())
+
+    def test_pinned_decimal_tokens_and_metadata(self):
+        manifest = self.input / "manifest.json"
+        parent = decode(manifest.read_bytes())["manifest"]
+        entry = parent["series"][UNIVERSE[0] + ":1Day"]
+        base = (self.input / "objects" / (entry["sha256"] + ".json")).read_bytes()
+
+        def repin(raw):
+            entry["sha256"] = digest(raw)
+            (self.input / "objects" / (entry["sha256"] + ".json")).write_bytes(raw)
+            pin = identity(parent)
+            manifest.write_bytes(encode(dict(manifest=parent, sha256=pin)))
+            return pin
+
+        for bad in (b'1e999999', b'1e-19', b'NaN', b'100,"c":100'):
+            self.partition(pin=repin(base.replace(b'"c":100,', b'"c":' + bad + b',', 1)),
+                           reject=True)
+        entry["extra"] = {"unapproved": "metadata"}
+        self.partition(pin=repin(base), reject=True)
+        del entry["extra"]
+        self.assertFalse(self.tv.exists())
+        raw = base.replace(b'"c":100,', b'"c":100.000000000000000001,', 1)
+        raw = raw.replace(b'"v":0', b'"v":1e-8')
+        pin = self.partition(pin=repin(raw))["manifest_sha256"]
+        meta = projection.header(self.tv, pin, "coinbase")
+        rows = projection.load(self.tv, meta, [UNIVERSE[0]])[UNIVERSE[0]]
+        self.assertEqual(rows[0]["c"], "100.000000000000000001")
+
+    def test_reject_evidence(self):
+        pin = self.partition()["manifest_sha256"]
+        self.diagnostics("0"*64, reject=True)
+        self.diagnostics(pin, approved="0"*64, reject=True)
+        self.diagnostics(pin, name="tv/subdir", reject=True)
+        original = self.refs["corpus"][0]["canonical_url"]
+        self.refs["corpus"][0]["canonical_url"] = "https://example.invalid"
+        self.diagnostics(pin, reject=True)
+        self.refs["corpus"][0]["canonical_url"] = original
+        obj = next(iter(projection.header(self.tv, pin, "coinbase")["trainval"].values()))
+        path = self.tv / (obj + ".json")
+        path.write_bytes(path.read_bytes() + b" ")
+        self.diagnostics(pin, reject=True)
+        self.assertFalse((self.root / "diag").exists())
