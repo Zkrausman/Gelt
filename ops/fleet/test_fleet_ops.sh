@@ -116,6 +116,11 @@ import subprocess
 import sys
 
 root = Path(sys.argv[1])
+timer = (root / "gelt-options-snapshot.timer").read_text().splitlines()
+assert timer[2:] == ["", "[Timer]", "OnCalendar=Mon..Fri *-*-* 15:00:00 UTC",
+                    "OnCalendar=Mon..Fri *-*-* 19:45:00 UTC", "Persistent=false",
+                    "Unit=gelt-options-snapshot.service", "", "[Install]", "WantedBy=timers.target"]
+assert timer[0] == "[Unit]" and timer[1].startswith("Description=")
 for path in root.glob("*.service"):
     config = ConfigParser(interpolation=None, strict=True)
     config.read(path)
@@ -126,6 +131,19 @@ for path in root.glob("*.service"):
     assert service["WorkingDirectory"] == "%h/.local/state/gelt-shadow"
     for key in ("ProtectHome", "PrivateDevices", "ReadWritePaths", "CapabilityBoundingSet"):
         assert key not in service
+    if path.stem == "gelt-options-snapshot":
+        assert set(config) == {"DEFAULT", "Unit", "Service"} and set(config["Unit"]) == {"description"}
+        assert set(service) == {"type", "statedirectory", "statedirectorymode", "workingdirectory",
+                                "execstart", "timeoutstartsec", "nonewprivileges", "protectsystem",
+                                "privatetmp", "umask"}
+        assert service["Type"] == "oneshot" and service["TimeoutStartSec"] == "4min"
+        assert service["StateDirectory"] == "gelt-shadow/options-snapshots"
+        assert service["StateDirectoryMode"] == "0700"
+        assert service["ExecStart"] == (
+            ':/usr/bin/env -i ./gelt-shadow-fleet -op collect-options '
+            '-out "%h/.local/state/gelt-shadow/options-snapshots" '
+            '-env-file "%h/.gelt-brk150-paper/paper.env"')
+        continue
     if path.stem != "gelt-shadow-cobalt":
         leaf = "tape" if path.stem == "gelt-shadow-collect" else "state"
         assert service["StateDirectory"] == "gelt-shadow/" + leaf
@@ -179,7 +197,7 @@ if command -v systemd-analyze >/dev/null; then
     touch "$tree/usr/bin/env"
     chmod 755 "$tree/usr/bin/env"
     env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
-        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service}
+        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service} gelt-options-snapshot.{service,timer}
 fi
 sed -i 's/127.0.0.1/0.0.0.0/' "$units/gelt-shadow-cobalt.service"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
