@@ -9,8 +9,8 @@ import sys
 from research.intake import v5_1, v5_2
 from research.stats.pbo import pbo
 from research.stats.spa import spa
-from .generator import V5, V52, compile_rule, cost, symbols
-from .projection import DAY, STEP
+from .generator import V5, V51, V52, compile_rule, cost, symbols
+from .projection import DAY, STEP, Overlap
 
 # Existing independent vote and DSR oracles use sibling imports.
 with localcontext():
@@ -165,23 +165,77 @@ def targets(packet, panel, first=1):
         yield weights
 
 
-def replay(packet, panel, validation):
-    """Train warms latches. Start validation flat and liquidate at its last close."""
-    keys = symbols(packet)
-    bars = panel[keys[0]]
-    interval = STEP[packet["timeframe"]]
-    first = (validation-bars[0]["ts"])//interval
+def _warmup(packet):
     warmup = max(21, packet.get("window", 0), packet["atr_period"])
     for vote in packet.get("signals", []):
         n, m = vote["n"], vote["m"]
         warmup = max(warmup, 15 if vote["kind"] == "rsi14" else
                      m+1 if vote["kind"].endswith("_cross") else n+1)
     if packet["schema"] == V52:
-        warmup = _ready52(packet)
-        if not 0 <= first < len(bars) or bars[first]["ts"] != validation:
-            raise ValueError("invalid validation open")
-    if first < warmup:
+        return _ready52(packet)
+    return warmup
+
+
+def replay(packet, panel, validation):
+    """Only a validated secondary calendar may break into separate books."""
+    keys = symbols(packet)
+    step = STEP[packet["timeframe"]]
+    if isinstance(panel, Overlap):
+        if validation != panel.validation:
+            raise ValueError("unaligned overlap validation")
+        gaps = set().union(*(panel.gaps[s] for s in keys))
+        if gaps:
+            return _overlap_runs(packet, panel, validation, gaps)
+    return _run(packet, panel, validation, step)
+
+
+def _overlap_runs(packet, panel, validation, gaps):
+    """Restart every leg after any required bucket is absent. Never backfill."""
+    keys = symbols(packet)
+    step = STEP[packet["timeframe"]]
+    by_time = {s: {b["ts"]: b for b in panel[s]} for s in keys}
+    result = dict(days=[], signals=[], sides=0, dates=[])
+    start = panel.start
+    warmup = _warmup(packet)
+    # The v5.1 score consumes prior closes/ranges before appending the
+    # decision bar. An hourly ATR breakout likewise needs the prior ATR.
+    if packet["schema"] == V51:
+        warmup = max(warmup, packet["window"]+1, packet["atr_period"]+1)
+    if any(v["kind"] == "atr_breakout" for v in packet.get("signals", [])):
+        warmup = max(warmup, packet["atr_period"]+1)
+    # The final observed bar before an outage cannot earn an open-to-open
+    # return. Keep only complete UTC days, including their next-open marks.
+    for stop in sorted(gaps) + [panel.end]:
+        ready = start + warmup*step
+        first = max(validation, (ready + DAY - 1)//DAY * DAY)
+        end = stop if stop == panel.end else (stop-step)//DAY * DAY
+        if first < end:
+            run = {s: [by_time[s][ts] for ts in range(start, end, step)] for s in keys}
+            # Charge liquidation at the last eligible mark. Only the actual
+            # validation boundary uses the final close instead of a next open.
+            mark = None if end == panel.end else {s: by_time[s][end]["o"] for s in keys}
+            path = _run(packet, run, first, step, mark)
+            for k in ("days", "signals", "dates"):
+                result[k].extend(path[k])
+            result["sides"] += path["sides"]
+        start = stop + step
+    return result
+
+
+def _run(packet, panel, validation, interval, terminal_open=None):
+    keys = symbols(packet)
+    bars = panel[keys[0]]
+    first = (validation-bars[0]["ts"])//interval
+    if first < _warmup(packet):
         raise ValueError("insufficient warmup")
+    if not 0 <= first < len(bars) or bars[first]["ts"] != validation:
+        raise ValueError("invalid validation open")
+    start = bars[0]["ts"]
+    for s in keys:
+        if len(panel[s]) != len(bars) or any(
+                b["ts"] != start+i*interval or b["known"] != start+(i+1)*interval
+                for i, b in enumerate(panel[s])):
+            raise ValueError("unaligned or incomplete run")
     days, signals = [], []
     drift = [F(0)] * len(keys)
     daily = [F(1)]*3
@@ -200,7 +254,10 @@ def replay(packet, panel, validation):
             v5_1._frame([panel[s][i] for s in keys], keys, bars[i]["known"], interval)
         for k, w in zip(keys, target):
             rows = panel[k]
-            mark = rows[i]["c"] if final else rows[i+1]["o"]
+            if final:
+                mark = rows[i]["c"] if terminal_open is None else terminal_open[k]
+            else:
+                mark = rows[i+1]["o"]
             marked.append(w*F(mark)/F(rows[i]["o"]))
         gross = 1-sum(target)+sum(marked)
         drift = [x/gross for x in marked]
@@ -214,7 +271,8 @@ def replay(packet, panel, validation):
             daily = [F(1)]*3
     if not days or len(days)*DAY != interval*len(signals):
         raise ValueError("incomplete validation")
-    return dict(days=days, signals=signals, sides=sides)
+    return dict(days=days, signals=signals, sides=sides,
+                dates=[validation+i*DAY for i in range(len(days))])
 
 
 def corr(a, b):
@@ -228,12 +286,28 @@ def corr(a, b):
 def concordance(primary, overlap):
     # Count only active signals. Shared cash days cannot manufacture agreement.
     a, b = primary["signals"], overlap["signals"]
-    if len(a) != len(b) or len(primary["days"]) != len(overlap["days"]):
+    days = primary["days"]
+    if "dates" in primary or "dates" in overlap:
+        dates = overlap["dates"]
+        if (not days or len(primary["dates"]) != len(days) or len(dates) != len(overlap["days"])
+                or dates != sorted(set(dates)) or primary["dates"] != sorted(set(primary["dates"]))):
+            raise ValueError("unaligned overlap calendar")
+        if not dates:
+            return dict(signal_agreement=None, net_correlation=None, overlap_days=0,
+                        overlap_sides=0, overlap_expectancies=[], concordant=False)
+        stride, remainder = divmod(len(a), len(days))
+        positions = {ts: i for i, ts in enumerate(primary["dates"])}
+        if remainder or not stride or not set(dates) <= positions.keys():
+            raise ValueError("unaligned overlap dates")
+        indices = [positions[ts] for ts in dates]
+        days = [days[i] for i in indices]
+        a = [signal for i in indices for signal in a[i*stride:(i+1)*stride]]
+    if len(a) != len(b) or len(days) != len(overlap["days"]):
         raise ValueError("unaligned overlap")
     union = sum(any(x) or any(y) for x, y in zip(a, b))
     matched = sum(x == y and any(x) for x, y in zip(a, b))
     agreement = matched/union if union else None
-    r = corr([d[0] for d in primary["days"]], [d[0] for d in overlap["days"]])
+    r = corr([d[0] for d in days], [d[0] for d in overlap["days"]])
     means = list(map(fmean, zip(*overlap["days"])))
     proved = (len(overlap["days"]) >= 160 and overlap["sides"] >= 15 and
               agreement is not None and agreement >= .8 and r is not None and r >= .8
@@ -277,6 +351,8 @@ def gates(row, family):
 
 
 def screen(candidates, trials, primary, overlap, validation, roster=None):
+    if overlap is not None and primary.universe != overlap.universe:
+        raise ValueError("overlap symbol set mismatch")
     paths = [replay(c["packet"], primary, validation) for c in candidates]
     family, inference = metrics(paths, trials)
     rows = []

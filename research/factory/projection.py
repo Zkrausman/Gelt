@@ -26,6 +26,45 @@ def read(path, limit):
     return raw
 
 
+class Panel(dict):
+    """Keep the full pinned universe even when proposals use a subset."""
+
+    def __init__(self, rows, meta):
+        super().__init__(rows)
+        self.universe = frozenset(meta["trainval"])
+
+
+class Overlap(Panel):
+    """Observed rows only, with the pinned calendar including any edge gaps."""
+
+    def __init__(self, rows, meta, gaps):
+        super().__init__(rows, meta)
+        self.start, self.validation, self.end = (meta[k] for k in ("start", "validation", "end"))
+        self.gaps = gaps
+
+
+def calendar_gaps(meta):
+    """Bound missing UTC buckets on the union, never dilute by symbol count."""
+    fields = {"missing_buckets", "gap_timestamps"} & meta.keys()
+    if not fields:  # Legacy projections must still be completely dense.
+        return {s: set() for s in meta["trainval"]}
+    gaps = meta.get("gap_timestamps")
+    count = meta.get("missing_buckets")
+    if (meta["venue"] != "alpaca" or type(count) is not int or type(gaps) is not dict
+            or gaps.keys() != meta["trainval"].keys()):
+        raise ValueError("invalid gap metadata")
+    expected = range(meta["start"], meta["end"], STEP[meta["timeframe"]])
+    missing = set()
+    for times in gaps.values():
+        if (type(times) is not list or any(type(t) is not int or t not in expected for t in times)
+                or times != sorted(set(times))):
+            raise ValueError("invalid gap timestamps")
+        missing.update(times)
+    if count != len(missing) or 200 * count > len(expected):
+        raise ValueError("invalid or excessive overlap gaps")
+    return {s: set(times) for s, times in gaps.items()}
+
+
 def header(root, pin, venue):
     """Authenticate metadata before constructing any object path."""
     meta = decode(read(root / "manifest.json", 1 << 20))
@@ -36,8 +75,9 @@ def header(root, pin, venue):
         raise ValueError("catalog pin mismatch")
     if type(p) is not dict or p.get("schema") != "gelt.train-val.v1":
         raise ValueError("PREPARTITIONED_TRAIN_VAL_REQUIRED")
-    if (set(p) - {"roster_sha256", "overlap_sha256"} != {"schema", "venue", "source_sha256", "source_objects", "timeframe",
-                   "start", "validation", "end", "holdout_end", "trainval"}
+    optional = {"roster_sha256", "overlap_sha256", "missing_buckets", "gap_timestamps"}
+    if (set(p) - optional != {"schema", "venue", "source_sha256", "source_objects",
+                             "timeframe", "start", "validation", "end", "holdout_end", "trainval"}
             or p["venue"] != venue or p["timeframe"] not in STEP
             or not SHA.fullmatch(p["source_sha256"])
             or type(p["trainval"]) is not dict or not p["trainval"]
@@ -54,6 +94,7 @@ def header(root, pin, venue):
             or not times[0] < times[1] < times[2] < times[3]
             or (times[2] - times[0]) // STEP[p["timeframe"]] > 24000):
         raise ValueError("invalid or excessive projection interval")
+    calendar_gaps(p)
     # The sidecar is only catalog metadata. Never open any parent object.
     parent = decode(read(root / "parent.json", 1 << 20))
     fixture = parent.get("synthetic") is True
@@ -93,8 +134,13 @@ def load(root, meta, required):
     # No path supplied by a proposal. No legacy lake.read, slicing or fallback.
     step = STEP[meta["timeframe"]]
     expected = range(meta["start"], meta["end"], step)
+    gaps = calendar_gaps(meta)
+    required = set(required)
+    # A sparse manifest commits the whole panel. Verify even a gap assigned
+    # to a symbol outside this proposal before accepting its calendar.
+    verify = required | set(gaps) if "gap_timestamps" in meta else required
     result = {}
-    for symbol in sorted(required):
+    for symbol in sorted(verify):
         if symbol not in meta["trainval"]:
             raise ValueError("missing projected symbol " + symbol)
         pin = meta["trainval"][symbol]
@@ -102,9 +148,10 @@ def load(root, meta, required):
         if digest(raw) != pin:
             raise ValueError("projection object pin mismatch")
         rows = decode(raw)
-        if type(rows) is not list or len(rows) != len(expected):
+        if type(rows) is not list or len(rows) + len(gaps[symbol]) != len(expected):
             raise ValueError("incomplete projection")
-        for ts, row in zip(expected, rows, strict=True):
+        observed = (ts for ts in expected if ts not in gaps[symbol])
+        for ts, row in zip(observed, rows, strict=True):
             if (type(row) is not dict or set(row) != {"ts", "o", "h", "l", "c"}
                     or type(row["ts"]) is not int or row["ts"] != ts
                     or not all(PRICE.fullmatch(row[k]) for k in "ohlc")):
@@ -113,8 +160,11 @@ def load(root, meta, required):
             if not 0 < low <= min(o, close) <= max(o, close) <= h:
                 raise ValueError("invalid OHLC")
             row.update(symbol=symbol, known=ts+step)
-        result[symbol] = rows
-    return result
+        if symbol in required:
+            result[symbol] = rows
+    if meta["venue"] == "alpaca":
+        return Overlap(result, meta, gaps)
+    return Panel(result, meta)
 
 
 def roster(root, meta):
