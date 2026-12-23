@@ -167,6 +167,73 @@ func parseTree(t *testing.T, src sources, mode parser.Mode) *tree {
 	return g
 }
 
+var packageLayers = map[string]int{
+	"gelt/internal/money": 0, "gelt/internal/metrics": 0, "gelt/pkg/config": 0,
+	"gelt/pkg/telemetry": 0, "gelt/pkg/reportdir": 0,
+
+	"gelt/pkg/rules": 1, "gelt/pkg/data": 1, "gelt/pkg/signals": 1, "gelt/pkg/pricing": 1,
+	"gelt/pkg/options": 1, "gelt/pkg/options/offlinefixture": 1, "gelt/pkg/regime": 1,
+	"gelt/pkg/macro": 1, "gelt/pkg/sentiment": 1, "gelt/pkg/plans": 1, "gelt/pkg/thesis": 1,
+
+	"gelt/pkg/store": 2, "gelt/internal/accounting": 2, "gelt/internal/books": 2,
+	"gelt/internal/execsim": 2, "gelt/pkg/strategies": 2, "gelt/pkg/strategies/offlinefixture": 2,
+	"gelt/pkg/risk": 2, "gelt/pkg/portfolio": 2, "gelt/pkg/backtest": 2,
+
+	"gelt/internal/shadowfleet": 3, "gelt/internal/lifecycle": 3, "gelt/internal/router": 3,
+	"gelt/internal/brk150": 3, "gelt/internal/brk150/inventory": 3,
+	"gelt/internal/brk150/sampling": 3, "gelt/pkg/shadow": 3,
+
+	"gelt/pkg/broker": 4, "gelt/pkg/robinhood": 4, "gelt/pkg/notify": 4, "gelt/pkg/health": 4,
+	"gelt/pkg/server": 4, "gelt/pkg/server/auth": 4, "gelt/pkg/ai": 4, "gelt/pkg/agent": 4,
+	"gelt/pkg/orchestrator": 4, "gelt/internal/aismoke": 4, "gelt/internal/aistage1": 4,
+	"gelt/internal/observer": 4, "gelt/internal/wiring": 4,
+}
+
+func layerOf(pkg string) (int, bool) {
+	if strings.HasPrefix(pkg, "gelt/cmd/") {
+		return 5, true
+	}
+	rank, ok := packageLayers[pkg]
+	return rank, ok
+}
+
+// Include isolated packages and dependencies with no source vertex of their own.
+func (g graph) inversions() (edges, unknown []string) {
+	missing := set{}
+	for from, deps := range g.edges {
+		a, known := layerOf(from)
+		if !known {
+			missing[from] = true
+		}
+		for to := range deps {
+			b, ok := layerOf(to)
+			if !ok {
+				missing[to] = true
+			}
+			if known && ok && a < b {
+				edges = append(edges, from+" -> "+to)
+			}
+		}
+	}
+	slices.Sort(edges)
+	return edges, slices.Sorted(maps.Keys(missing))
+}
+
+func newInversions(base, head []string) []string {
+	budget := map[string]int{}
+	for _, edge := range base {
+		budget[edge]++
+	}
+	var added []string
+	for _, edge := range head {
+		budget[edge]--
+		if budget[edge] < 0 {
+			added = append(added, edge)
+		}
+	}
+	return added
+}
+
 func (g graph) islands() (set, int, error) {
 	if !maps.Equal(g.main, roots) {
 		return nil, 0, fmt.Errorf("unexpected or missing command roots: %v", slices.Sorted(maps.Keys(g.main)))
@@ -261,6 +328,17 @@ func TestArchitecture(t *testing.T) {
 	prior := now
 	if !maps.EqualFunc(old, head, bytes.Equal) {
 		prior = parseTree(t, old, parser.ImportsOnly)
+	}
+	started := time.Now()
+	upward, unknown := now.inversions()
+	if len(unknown) > 0 {
+		t.Fatalf("LAYER unclassified=%d %v", len(unknown), unknown)
+	}
+	previous, _ := prior.inversions()
+	added := newInversions(previous, upward)
+	t.Logf("LAYER base=%s unclassified=0 pre-existing=%v current=%v new=%v elapsed=%s", base, previous, upward, added, time.Since(started))
+	for _, edge := range added {
+		t.Errorf("NEW LAYER %s", edge)
 	}
 	oldDebt, oldTotal, err := prior.islands()
 	if err != nil {

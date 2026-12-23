@@ -2,6 +2,7 @@ package archcheck
 
 import (
 	"go/ast"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -160,5 +161,62 @@ func TestRetryAssignmentState(t *testing.T) {
 				t.Fatalf("classification for %s: got %v, want marked=%t", tc.observe, s.hits, tc.marked)
 			}
 		})
+	}
+}
+
+func TestLayerClassification(t *testing.T) {
+	g := graph{edges: map[string]set{
+		"gelt/internal/new": {},
+		"gelt/pkg/rules":    {"gelt/pkg/missing": true, "gelt/pkg/options/unknown": true},
+		"gelt/cmd/new":      {"gelt/pkg/rules": true},
+	}}
+	_, unknown := g.inversions()
+	want := []string{"gelt/internal/new", "gelt/pkg/missing", "gelt/pkg/options/unknown"}
+	if !slices.Equal(unknown, want) {
+		t.Fatalf("unclassified=%v want %v", unknown, want)
+	}
+	for rank, pkg := range []string{"gelt/internal/money", "gelt/pkg/options/offlinefixture", "gelt/internal/books", "gelt/internal/brk150/inventory", "gelt/internal/wiring", "gelt/cmd/new"} {
+		if got, ok := layerOf(pkg); !ok || got != rank {
+			t.Errorf("%s rank=%d known=%t", pkg, got, ok)
+		}
+	}
+}
+
+func TestLayerRatchet(t *testing.T) {
+	edges := func(from string, to ...string) []string {
+		t.Helper()
+		deps := set{}
+		for _, name := range to {
+			deps[name] = true
+		}
+		got, unknown := (graph{edges: map[string]set{from: deps}}).inversions()
+		if len(unknown) > 0 {
+			t.Fatal(unknown)
+		}
+		return got
+	}
+	const rules, signals, store, risk, money = "gelt/pkg/rules", "gelt/pkg/signals", "gelt/pkg/store", "gelt/pkg/risk", "gelt/internal/money"
+	if got := edges(rules, money, signals); len(got) != 0 {
+		t.Fatal("downward or equal", got)
+	}
+	old := edges(rules, store)
+	if !slices.Equal(old, []string{rules + " -> " + store}) {
+		t.Fatal(old)
+	}
+	for _, tc := range []struct {
+		name             string
+		base, head, want []string
+	}{
+		{"new", nil, old, old},
+		{"unchanged", old, old, nil},
+		{"removed", old, nil, nil},
+		{"replace destination", old, edges(rules, risk), []string{rules + " -> " + risk}},
+		{"replace importer", old, edges(signals, store), []string{signals + " -> " + store}},
+		{"smaller total", edges(rules, store, risk), edges(money, signals), []string{money + " -> " + signals}},
+		{"after removal", nil, edges(rules, store), old},
+	} {
+		if got := newInversions(tc.base, tc.head); !slices.Equal(got, tc.want) {
+			t.Errorf("%s new=%v want %v", tc.name, got, tc.want)
+		}
 	}
 }
