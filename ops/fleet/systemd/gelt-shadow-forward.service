@@ -4,17 +4,15 @@ After=gelt-shadow-collect.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/var/local/gelt-shadow-%U
+StateDirectory=gelt-shadow/state
+StateDirectoryMode=0700
+WorkingDirectory=%h/.local/state/gelt-shadow
 ExecStart=/usr/bin/env -i ./gelt-shadow-fleet -mode live-forward -spine -manifests manifests -state state -tape tape/bars.json
 TimeoutStartSec=15min
-ReadWritePaths=/var/local/gelt-shadow-%U/state
 PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 StandardOutput=null
 NoNewPrivileges=yes
 ProtectSystem=strict
-ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
-CapabilityBoundingSet=
 UMask=0077

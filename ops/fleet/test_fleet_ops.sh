@@ -3,6 +3,9 @@ set -euo pipefail
 umask 077
 work=$(mktemp -d /tmp/fleet-test.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
+# Build before switching HOME to retain the caller's offline compiler cache.
+# The parent verification runner owns the heavy-test lock.
+GOPROXY=off go build -buildvcs=false -p 2 -o "$work/gelt-shadow-fleet" ./cmd/gelt-shadow-fleet
 export HOME="$work" TMPDIR="$work"
 tool=ops/fleet/backup_restore.sh
 src=$work/source
@@ -117,10 +120,16 @@ for path in root.glob("*.service"):
     config = ConfigParser(interpolation=None, strict=True)
     config.read(path)
     service = config["Service"]
-    for key in ("NoNewPrivileges", "PrivateTmp", "ProtectHome"):
+    for key in ("NoNewPrivileges", "PrivateTmp"):
         assert service[key] == "yes"
     assert service["ProtectSystem"] == "strict" and service["UMask"] == "0077"
-    assert service["WorkingDirectory"] == "/var/local/gelt-shadow-%U"
+    assert service["WorkingDirectory"] == "%h/.local/state/gelt-shadow"
+    for key in ("ProtectHome", "PrivateDevices", "ReadWritePaths", "CapabilityBoundingSet"):
+        assert key not in service
+    if path.stem != "gelt-shadow-cobalt":
+        leaf = "tape" if path.stem == "gelt-shadow-collect" else "state"
+        assert service["StateDirectory"] == "gelt-shadow/" + leaf
+        assert service["StateDirectoryMode"] == "0700"
     assert "EnvironmentFile" not in service and "Environment" not in service
     cmd = service["ExecStart"]
     assert "-paper" not in cmd and "-base-url" not in cmd
@@ -132,15 +141,28 @@ for path in root.glob("*.service"):
         subprocess.run(["/bin/sh", "-n", "-c", script], check=True)
         assert shlex.split(script) == ["exec", "./gelt-shadow-fleet", "-op", "collect-bars",
             "-timeframe", "1d", "-from", "$(/usr/bin/cat start.utc)", "-to",
-            "$(/usr/bin/date -u +%FT00:00:00Z)", "-out", "/var/local/gelt-shadow-%U/tape/bars.json"]
+            "$(/usr/bin/date -u +%FT00:00:00Z)", "-out", "$PWD/tape/bars.json"]
+        # Run only a local argument recorder. No collector binary is present here.
+        fake = root.parent / "private home"
+        fake.mkdir()
+        (fake / "start.utc").write_text("2025-01-01T00:00:00Z\n")
+        stub = fake / "gelt-shadow-fleet"
+        stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        stub.chmod(0o700)
+        recorded = subprocess.check_output(["/usr/bin/env", "-i", "/bin/sh", "-ec", script],
+                                           cwd=fake, text=True).splitlines()
+        assert recorded[-2:] == ["-out", str(fake / "tape/bars.json")]
+        assert recorded[4:6] == ["-from", "2025-01-01T00:00:00Z"]
     else:
         assert args[:3] == ["/usr/bin/env", "-i", "./gelt-shadow-fleet"]
         if path.stem == "gelt-shadow-forward":
+            assert service["RestrictAddressFamilies"] == "AF_UNIX"
             assert service["Type"] == "oneshot" and service["PrivateNetwork"] == "yes"
             assert args[3:] == ["-mode", "live-forward", "-spine", "-manifests", "manifests",
                                 "-state", "state", "-tape", "tape/bars.json"]
         else:
-            assert "ReadWritePaths" not in service
+            assert service["RestrictAddressFamilies"] == "AF_INET AF_UNIX"
+            assert "StateDirectory" not in service
             assert args[3:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
                                 "-fleet", "state/forward/current/fleet.export.json",
                                 "-lifecycle", "state/forward/current/snapshot.json"]
@@ -161,4 +183,40 @@ if command -v systemd-analyze >/dev/null; then
 fi
 sed -i 's/127.0.0.1/0.0.0.0/' "$units/gelt-shadow-cobalt.service"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+# Exercise only the finite, offline spine. Never run the collector or listener.
+stage="$HOME/.local/state/gelt-shadow"
+mkdir -p "$stage"/{manifests,state,tape}
+mv "$work/gelt-shadow-fleet" "$stage/"
+cp cmd/gelt-shadow-fleet/manifests/daily/{btc,eth}-daily.json "$stage/manifests/"
+python3 -IS - "$stage" <<'PY'
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+
+today = datetime.now(timezone.utc).date()
+frames = []
+for n in range(6, 0, -1):
+    opened = today - timedelta(days=n)
+    bars = [dict(Symbol=coin + "/USD", T=str(opened) + "T00:00:00Z", Closed=True,
+                 Timeframe="1d", O="100", H="102", L="98", C=str(99 + n % 3), V="1")
+            for coin in ("AVAX", "BTC", "ETH", "LINK", "LTC", "SOL")]
+    frames.append(dict(as_of=str(opened + timedelta(days=1)) + "T00:00:00Z", bars=bars))
+(Path(sys.argv[1]) / "tape/bars.json").write_text(json.dumps(frames))
+PY
+(
+    cd "$stage"
+    for pass in first restart; do
+        /usr/bin/env -i ./gelt-shadow-fleet -mode live-forward -spine -manifests manifests \
+            -state state -tape tape/bars.json > "$work/$pass"
+    done
+    cmp "$work/first" "$work/restart"
+    python3 -IS - <<'PY'
+import json
+from pathlib import Path
+data = json.loads(Path("state/forward/current/fleet.export.json").read_bytes())
+assert {b["strategy_id"]: b["Bars"] for b in data["Fleet"]} == {"btc-daily": 6, "eth-daily": 6}
+PY
+)
+python3 -IS ops/fleet/healthcheck.py --shadow-root "$stage"
 echo 'fleet ops fixtures PASS'
