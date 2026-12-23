@@ -185,6 +185,17 @@ class ShadowChecks(unittest.TestCase):
         units = self.root / "units"
         shutil.copytree(Path(__file__).with_name("systemd"), units)
         self.assertTrue(healthcheck.templates(units))
+        extra = units / "unexpected.timer"
+        extra.write_bytes((units / "gelt-options-snapshot.timer").read_bytes())
+        self.assertFalse(healthcheck.templates(units))
+        extra.unlink()
+        for suffix in ("service", "timer"):
+            path = units / ("gelt-options-snapshot." + suffix)
+            raw = path.read_bytes()
+            path.unlink()
+            self.assertFalse(healthcheck.templates(units))
+            path.write_bytes(raw)
+        self.assertTrue(healthcheck.templates(units))
         for unit in units.iterdir():
             raw = unit.read_bytes()
             if unit.suffix == ".service":

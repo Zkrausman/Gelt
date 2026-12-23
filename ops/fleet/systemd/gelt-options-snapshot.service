@@ -1,0 +1,14 @@
+[Unit]
+Description=Collect indicative option snapshots for offline shadow replay
+
+[Service]
+Type=oneshot
+StateDirectory=gelt-shadow/options-snapshots
+StateDirectoryMode=0700
+WorkingDirectory=%h/.local/state/gelt-shadow
+ExecStart=:/usr/bin/env -i ./gelt-shadow-fleet -op collect-options -out "%h/.local/state/gelt-shadow/options-snapshots" -env-file "%h/.config/gelt-shadow/marketdata.env"
+TimeoutStartSec=4min
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+UMask=0077

@@ -1,0 +1,11 @@
+[Unit]
+Description=Record weekday indicative option snapshots at fixed UTC times
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 15:00:00 UTC
+OnCalendar=Mon..Fri *-*-* 19:45:00 UTC
+Persistent=false
+Unit=gelt-options-snapshot.service
+
+[Install]
+WantedBy=timers.target
