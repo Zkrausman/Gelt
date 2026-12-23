@@ -37,6 +37,11 @@ func barbellTape(path string) (barbell500.Tape, error) {
 	if err != nil {
 		return t, errOperator
 	}
+	return decodeBarbellTape(raw)
+}
+
+func decodeBarbellTape(raw []byte) (barbell500.Tape, error) {
+	var t barbell500.Tape
 	// Reject duplicate keys, case aliases, trailing values and deep nesting
 	// before decoding the aligned [open,close] arrays.
 	obj, err := decodeChainPage(raw)

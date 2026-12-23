@@ -111,11 +111,19 @@ func calendarOK(ts []int64, spot, synthetic bool) bool {
 }
 
 func parse(t Tape, spot bool) (panel, error) {
+	if !calendarOK(t.Sessions, spot, t.Source == "synthetic") {
+		return panel{}, errInvalid
+	}
+	return parseRows(t, spot)
+}
+
+// parseRows shares the price, universe and lock checks across validated calendars.
+func parseRows(t Tape, spot bool) (panel, error) {
 	p := panel{symbols: funds, spot: spot, rows: map[string][]bar{}, index: map[int64]int{}, anchor: -1}
 	if spot {
 		p.symbols = pair
 	}
-	if !t.Tier3Locked || t.Route != Route || len(t.Bars) != len(p.symbols) || !calendarOK(t.Sessions, spot, t.Source == "synthetic") {
+	if !t.Tier3Locked || t.Route != Route || len(t.Bars) != len(p.symbols) {
 		return panel{}, errInvalid
 	}
 	for i, ts := range t.Sessions {
@@ -202,10 +210,11 @@ type sleeve struct {
 	cash, mark, units, fees  money.Decimal
 	held                     string
 	entered, sides, switches int
+	lastOpen                 int64
 }
 
 func book(p panel, stress int64) *sleeve {
-	b := &sleeve{panel: p, cash: capUSD, mark: capUSD, floor: money.Int(100), band: money.Int(25)}
+	b := &sleeve{panel: p, lastOpen: end - day, cash: capUSD, mark: capUSD, floor: money.Int(100), band: money.Int(25)}
 	entry, exit := int64(5), int64(5)
 	if p.spot {
 		entry, exit, b.floor, b.band = 15, 25, money.Int(150), money.Int(50)
@@ -228,7 +237,7 @@ func (b *sleeve) step(ts int64, halted bool) error {
 		return nil
 	} // Carry the last ETF mark on closed dates.
 	old, want := b.held, ""
-	if !halted && ts != end-day {
+	if !halted && ts != b.lastOpen {
 		want = b.choose(i, old)
 	}
 	before := b.value(i)

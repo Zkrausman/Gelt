@@ -26,7 +26,8 @@ import (
 func operatorRequested(args []string) bool {
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
-		if name == "-op" || name == "--op" || name == "-enforce-breaker" || name == "--enforce-breaker" {
+		if name == "-op" || name == "--op" || name == "-manifest" || name == "--manifest" ||
+			name == "-enforce-breaker" || name == "--enforce-breaker" {
 			return true
 		}
 	}
@@ -56,7 +57,7 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 		return nil
 	})
 	values := map[string]string{}
-	for _, name := range []string{"op", "etf-tape", "crypto-tape", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal", "base-url", "timeframe", "out", "from", "to", "env-file"} {
+	for _, name := range []string{"op", "manifest", "etf-tape", "crypto-tape", "tape", "manifests", "sha256", "period", "as-of", "fleet", "lifecycle", "store", "research", "dir", "addr", "paper-journal", "base-url", "timeframe", "out", "from", "to", "env-file"} {
 		fs.Func(name, "", func(v string) error {
 			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -70,6 +71,16 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	}
 	op := values["op"]
 	delete(values, "op")
+	if op == "qualify-barbell500-holdout" {
+		if fs.NFlag() != 5 || len(values) != 4 || values["manifest"] == "" || values["etf-tape"] == "" ||
+			values["crypto-tape"] == "" || values["out"] == "" || args[len(args)-1] == "--" {
+			return errOperator
+		}
+		return qualifyBarbell(values["manifest"], values["etf-tape"], values["crypto-tape"], values["out"], out)
+	}
+	if values["manifest"] != "" {
+		return errOperator
+	}
 	if op == "replay-barbell500" {
 		wantFlags := 4
 		if mode == barbell500.EnforceBreaker {
