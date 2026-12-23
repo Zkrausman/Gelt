@@ -359,6 +359,101 @@ class Factory(unittest.TestCase):
         reversed_path = dict(path, days=path["days"][::-1])
         self.assertFalse(sc.concordance(path, reversed_path)["concordant"])
 
+    def test_gap_metadata_and_pinned_rows_must_agree(self):
+        meta = fixture(self.lake, "alpaca", days=250)
+        symbol = UNIVERSE[0]
+        gaps = {s: [] for s in UNIVERSE}
+        ts = meta["validation"] + DAY
+        gaps[symbol] = [ts]
+        sparse = dict(meta, gap_timestamps=gaps, missing_buckets=1)
+        for bad in (dict(meta, missing_buckets=0), dict(meta, gap_timestamps=gaps),
+                    dict(sparse, missing_buckets=True), dict(sparse, missing_buckets=0),
+                    dict(sparse, gap_timestamps={symbol: [ts]}),
+                    dict(sparse, missing_buckets=2, gap_timestamps={**gaps, UNIVERSE[1]: [ts+DAY]}),
+                    *(dict(sparse, gap_timestamps={**gaps, symbol: times}) for times in
+                      ([ts, ts], [ts+DAY, ts], [True], [ts+1], [meta["end"]], None))):
+            with self.assertRaises(ValueError):
+                proj.header(self.lake, publish(self.lake, bad), "alpaca")
+        # Even a correctly signed metadata claim must match each object.
+        pin = publish(self.lake, sparse)
+        with self.assertRaises(ValueError):
+            proj.load(self.lake, proj.header(self.lake, pin, "alpaca"), [UNIVERSE[1]])
+        rows = decode((self.lake / (meta["trainval"][symbol]+".json")).read_bytes())
+        rows.pop(152)  # Same count, wrong timestamp.
+        raw = encode(rows)
+        meta["trainval"][symbol] = digest(raw)
+        (self.lake / (digest(raw)+".json")).write_bytes(raw)
+        for claimed in (meta, sparse):
+            with self.assertRaises(ValueError):
+                proj.load(self.lake, proj.header(self.lake, publish(self.lake, claimed),
+                                                 "alpaca"), [symbol])
+        primary = fixture(self.root / "primary", days=250)
+        primary.update(missing_buckets=1, gap_timestamps=gaps)
+        with self.assertRaises(ValueError):
+            proj.header(self.root / "primary", publish(self.root / "primary", primary), "coinbase")
+
+    def test_gap_edge_resets_all_legs_and_counts_only_adjacent_marks(self):
+        # A missing BTC day breaks the entire ordered SOL/BTC book. A
+        # thousandfold change across the break must have no return effect.
+        keys = ["SOL/USD", "BTC/USD"]
+        packet = dict(list(gen.grammar_v52("1d"))[2]["packet"], symbols=keys)
+        meta = fixture(self.lake, "alpaca", days=250)
+        gap = meta["start"] + 160*DAY
+        meta.update(missing_buckets=1, gap_timestamps={k: [gap] if k == keys[1] else []
+                                                      for k in UNIVERSE})
+        for key in keys:
+            rows = []
+            for ts in range(meta["start"], meta["end"], DAY):
+                if key == keys[1] and ts == gap:
+                    continue
+                price = "100" if ts < gap else "100000"
+                rows.append(dict(ts=ts, o=price, h=price, l=price, c=price))
+            raw = encode(rows)
+            meta["trainval"][key] = digest(raw)
+            (self.lake / (digest(raw)+".json")).write_bytes(raw)
+        header = proj.header(self.lake, publish(self.lake, meta), "alpaca")
+        panel = proj.load(self.lake, header, keys)
+
+        def invested(p, run, first):
+            self.assertEqual(list(run), keys)
+            self.assertGreaterEqual(first, 21)
+            self.assertEqual([r["ts"] for r in run[keys[0]]], [r["ts"] for r in run[keys[1]]])
+            return [[10000, 0]] * len(run[keys[0]])
+
+        with patch.object(sc, "targets", side_effect=invested) as decisions:
+            path = sc.replay(packet, panel, meta["validation"])
+        self.assertEqual(decisions.call_count, 2)
+        self.assertEqual(path["dates"], [meta["start"]+i*DAY for i in
+                                         [*range(150, 159), *range(182, 200)]])
+        self.assertEqual(path["sides"], 4)
+        for i, daily in enumerate(path["days"]):
+            for stress, net in enumerate(daily, 1):
+                self.assertEqual(net, -stress*50/10000 if i in (0, 8, 9, 26) else 0)
+        with self.assertRaises(ValueError):
+            sc.replay(packet, dict(panel), meta["validation"])
+
+    def test_concordance_matches_calendar_and_requires_160_clean_days(self):
+        dates = [1577836800+i*DAY for i in range(161)]
+        days = [(.03,.02,.01), (.04,.03,.02)]*80
+        active = [(True, False)]*24
+        # The outlier and conflicting signals occur only on the omitted day.
+        primary = dict(dates=dates, days=days[:80]+[(-.99,)*3]+days[80:],
+                       signals=active*80+[(False,True)]*24+active*80, sides=30)
+        for n in (159, 160):
+            overlap = dict(dates=(dates[:80]+dates[81:])[:n], days=days[:n],
+                           signals=active*n, sides=20)
+            got = sc.concordance(primary, overlap)
+            self.assertEqual(got["overlap_days"], n)
+            self.assertEqual(got["signal_agreement"], 1)
+            self.assertAlmostEqual(got["net_correlation"], 1)
+            self.assertEqual(got["concordant"], n == 160)
+        for invalid in (dates[:159]+[dates[158]], dates[:159]+[dates[-1]+DAY]):
+            with self.assertRaises(ValueError):
+                sc.concordance(primary, dict(overlap, dates=invalid))
+        none = sc.concordance(primary, dict(dates=[], days=[], signals=[], sides=0))
+        self.assertFalse(none["concordant"])
+        self.assertIsNone(none["net_correlation"])
+
     def test_family_statistics_and_strict_cutoffs(self):
         paths = [dict(days=[((i%j-2)*.001,) for i in range(160)], sides=18) for j in (5,6,7)]
         family, inference = sc.metrics(paths, 3)

@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
+import json
 import socket
 import tempfile
 import unittest
@@ -23,21 +24,22 @@ def stamp(ts):
     return lake.stamp(datetime.fromtimestamp(ts, timezone.utc))
 
 
-def source(root, venue="coinbase", frame="1d", offset=0, mutate=None):
+def source(root, venue="coinbase", frame="1d", offset=0, mutate=None, days=DAYS, price_at=None):
     step = projection.STEP[frame]
     entries = {}
     for i, symbol in enumerate(UNIVERSE):
         rows = []
-        for ts in range(START + offset*DAY, START + DAYS*DAY, step):
-            value = 100 + i + (ts - START)//DAY
+        for ts in range(START + offset*DAY, START + days*DAY, step):
+            day = (ts - START)//DAY
+            value = price_at(i, day) if price_at else 100 + i + day
             rows.append(dict(t=stamp(ts), o=value, h=value+1, l=value-1, c=value, v=0))
         if mutate and not i:
             mutate(rows)
         period = custodian.FRAMES[frame]
         entries[symbol + ":" + period] = lake.store(
             root, rows, symbol=symbol, timeframe=period, source="fixture:" + venue,
-            feed="synthetic", start=stamp(START + offset*DAY), end=stamp(START + DAYS*DAY),
-            fetched_at=stamp(START + DAYS*DAY))
+            feed="synthetic", start=stamp(START + offset*DAY), end=stamp(START + days*DAY),
+            fetched_at=stamp(START + days*DAY))
     parent = dict(schema_version=1, synthetic=True, series=entries)
     pin = identity(parent)
     lake.write(root / "manifest.json", lake.encode(dict(manifest=parent, sha256=pin)))
@@ -160,6 +162,84 @@ class Custodian(unittest.TestCase):
             self.partition(*options, venue="alpaca", root=other, dest=self.seal, pin=pin, reject=True)
         self.partition(*options, venue="alpaca", root=other, dest=self.seal,
                        frame="1h", pin=pin, reject=True)
+        self.assertFalse(self.seal.exists())
+
+    def test_three_missing_hours_through_both_clis(self):
+        # 680 Train+Val days, of which 517 have secondary coverage.
+        # Use a repeatable channel breakout and reversal on the first asset.
+        def cycle(i, day):
+            phase = day % 20
+            # The first series retreats before its reset. The second
+            # loses the whole upswing at reset and must fail after costs.
+            return 1000 + 10*(min(phase, 32-phase) if not i else phase) + i
+
+        missing = [START + 180*DAY, START + 522*DAY + 12*3600, START + 680*DAY - 3600]
+
+        def sparse(rows):
+            rows[:] = [r for r in rows if custodian.utc(r["t"]) not in missing]
+
+        other, dest = self.root / "secondary", self.root / "overlap"
+        pin = source(self.input, frame="1h", days=850, price_at=cycle)
+        primary = self.partition(frame="1h", pin=pin)["manifest_sha256"]
+        pin = source(other, "alpaca", "1h", offset=163, days=850, mutate=sparse, price_at=cycle)
+        secondary = self.partition("--primary", self.tv, "--primary-sha256", primary,
+                                   venue="alpaca", frame="1h", root=other, dest=dest,
+                                   pin=pin)["manifest_sha256"]
+        meta = projection.header(dest, secondary, "alpaca")
+        self.assertEqual((meta["end"]-meta["start"])//3600, 12408)
+        self.assertEqual(meta["missing_buckets"], 3)
+        self.assertEqual(meta["gap_timestamps"], {s: missing if not i else []
+                                                 for i, s in enumerate(UNIVERSE)})
+        observed = projection.load(dest, meta, UNIVERSE)
+        self.assertEqual([len(observed[s]) for s in UNIVERSE], [12405]+[12408]*5)
+        self.assertFalse(set(missing) & {r["ts"] for r in observed[UNIVERSE[0]]})
+
+        packet = dict(schema="crypto-rules/v5", venue="alpaca", timeframe="1h",
+                      symbol=UNIVERSE[0], position="LONG", cash="zero", min_hold_hours=0,
+                      cooldown_hours=0, session_utc_start=0, session_utc_end=0,
+                      atr_period=0, atr_trail_mult_bps=0)
+        proposals = self.root / "batch.jsonl"
+        proposals.write_bytes(b"".join(encode(dict(
+            packet=dict(packet, symbol=UNIVERSE[int(n == 4)],
+                        signals=[dict(kind="donchian_channel", n=n, m=1)]),
+            rationale="Invented breakout", citations=["invented"])) for n in (2, 3, 4)))
+        argv = ["run", "--lake", self.tv, "--manifest-sha256", primary,
+                "--alpaca-overlap-lake", dest, "--alpaca-manifest-sha256", secondary,
+                "--ledger", self.root / "ledger.jsonl", "--proposals", proposals,
+                "--out-manifests", self.root / "inactive"]
+        output = StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(factory.main(list(map(str, argv))), 0, output.getvalue())
+        report = json.loads(output.getvalue())
+        self.assertEqual((report["holdout"], report["emitted"], report["source"]),
+                         ("SEALED", 0, "SYNTHETIC"))
+        self.assertEqual(len(report["candidates"]), 3)
+        for i, row in enumerate(report["candidates"]):
+            overlap = row["overlap"]
+            self.assertEqual((row["days"], overlap["overlap_days"]), (170, 167 if i < 2 else 170))
+            self.assertGreater(overlap["signal_agreement"], .9)
+            self.assertGreater(overlap["net_correlation"], .8)
+            self.assertEqual(overlap["concordant"], i < 2, overlap)
+            self.assertGreater(overlap["overlap_expectancies"][0],
+                               overlap["overlap_expectancies"][2])
+
+    def test_gap_cap_and_primary_rejection(self):
+        # Exactly one of 200 expected days, including a missing last bucket.
+        pin = source(self.input, days=250)
+        primary = self.partition(pin=pin)["manifest_sha256"]
+        other = self.root / "secondary"
+        options = ("--primary", self.tv, "--primary-sha256", primary)
+        pin = source(other, "alpaca", mutate=lambda rows: rows.pop(199), days=250)
+        dest = self.root / "allowed"
+        result = self.partition(*options, venue="alpaca", root=other, dest=dest, pin=pin)
+        meta = projection.header(dest, result["manifest_sha256"], "alpaca")
+        self.assertEqual(meta["missing_buckets"], 1)
+        self.assertEqual(meta["gap_timestamps"][UNIVERSE[0]], [START + 199*DAY])
+        self.assertEqual(len(projection.load(dest, meta, UNIVERSE)[UNIVERSE[0]]), 199)
+        pin = source(other, "alpaca", mutate=lambda rows: (rows.pop(199), rows.pop(198)), days=250)
+        self.partition(*options, venue="alpaca", root=other, dest=self.seal, pin=pin, reject=True)
+        pin = source(self.input, mutate=lambda rows: rows.pop(199), days=250)
+        self.partition(dest=self.seal, pin=pin, reject=True)
         self.assertFalse(self.seal.exists())
 
     def test_hourly_and_exact_thresholds(self):

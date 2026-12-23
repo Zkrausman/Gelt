@@ -196,7 +196,7 @@ def partition(args):
         check(args.primary is None and args.primary_sha256 is None)
     frame, step = args.timeframe, STEP[args.timeframe]
     holdout = location(args.out_holdout) if args.out_holdout is not None else None
-    files, tape, pins = {}, {}, {}
+    files, tape, pins, gaps = {}, {}, {}, {}
     with directory(lake) as root:
         parent, entries, synthetic = catalog(root, args.source_sha256, args.venue, frame)
         start, validation, end, stop = window(entries, frame, primary, synthetic)
@@ -204,16 +204,22 @@ def partition(args):
         with directory(lake / "objects") as objects:
             for symbol, entry in entries.items():
                 prefix, suffix = [], []
-                cursor = start
+                suffix_count = 0
                 for row in bars(objects, entry, step):
-                    if start <= row["ts"] < until:
-                        check(row["ts"] == cursor)
-                        cursor += step
-                        if row["ts"] < end:
-                            prefix.append(row)
-                        elif holdout:
+                    if start <= row["ts"] < end:
+                        prefix.append(row)
+                    elif end <= row["ts"] < until:
+                        suffix_count += 1
+                        if holdout:
                             suffix.append(row)
-                check(cursor == until)
+                # bars() already enforces strictly increasing, aligned UTC
+                # observations. Only the secondary Train+Val prefix may be sparse.
+                observed = {row["ts"] for row in prefix}
+                gaps[symbol] = [ts for ts in range(start, end, step) if ts not in observed]
+                if primary is None:
+                    check(not gaps[symbol])
+                if until > end:
+                    check(suffix_count == (until - end) // step)
                 raw = encode(prefix)
                 check(len(raw) <= 8 << 20)
                 pins[symbol] = digest(raw)
@@ -224,6 +230,9 @@ def partition(args):
     meta = dict(schema="gelt.train-val.v1", venue=args.venue, source_sha256=args.source_sha256,
                 timeframe=frame, start=start, validation=validation, end=end, holdout_end=stop,
                 source_objects={s: e["sha256"] for s, e in entries.items()}, trainval=pins)
+    if primary is not None:
+        meta.update(missing_buckets=len(set().union(*gaps.values())), gap_timestamps=gaps)
+        projection.calendar_gaps(meta)
     files["parent.json"] = encode(parent)
     pin = identity(meta)
     files["manifest.json"] = encode(dict(manifest=meta, sha256=pin))
