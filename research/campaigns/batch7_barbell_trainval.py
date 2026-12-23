@@ -93,6 +93,12 @@ def inputs():
         for (name, pins), venue in zip(PINS.items(), (etf.VENUE, "coinbase", "alpaca"), strict=True):
             root = stack.enter_context(directory(BASE / name))
             checked.append((root, header(root, venue, *pins)))
+        # Authenticate all three inventories before decoding the first bar.
+        # Consumers recheck the bytes they decode, including after preflight.
+        for directory_root, meta in checked:
+            for pin in meta["trainval"].values():
+                raw = p.read(directory_root / (pin + ".json"), 8 << 20)
+                require(digest(raw) == pin, "payload mismatch during preflight")
         (root, m), primary, secondary = checked
         return (p.load(root, m, etf.SYMBOLS), m["validation"],
                 crypto(*primary), crypto(*secondary), primary[1]["validation"])

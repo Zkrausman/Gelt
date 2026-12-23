@@ -108,3 +108,21 @@ class Batch7(unittest.TestCase):
         self.assertFalse(b.concordance(path, path)["concordant"])
         data["BTC/USD"][-1]["c"] = "90"
         self.assertEqual(b.sleeve(data, 56*b.p.DAY, "B", 225), (stats, dd, path))
+
+    def test_last_bad_digest_blocks_every_decoder(self):
+        with patch.object(b, "BASE", self.root), patch.object(b, "header") as header, \
+                patch.object(b.p, "load", return_value={}) as load, \
+                patch.object(b, "crypto", return_value={}) as crypto:
+            manifests = []
+            for index, name in enumerate(b.PINS):
+                root = self.root / name
+                root.mkdir()
+                payload = encode(dict(invented=index))
+                pin = b.digest(payload)
+                (root / (pin+".json")).write_bytes(payload if index < 2 else b"wrong")
+                manifests.append(dict(trainval={"fixture": pin}, validation=0))
+            header.side_effect = manifests
+            with self.assertRaisesRegex(ValueError, "payload"):
+                b.inputs()
+            load.assert_not_called()
+            crypto.assert_not_called()
