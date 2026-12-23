@@ -52,9 +52,13 @@ type observation struct {
 type checkpoint struct {
 	Input observation
 	Added map[string][]byte
+	Paper *router.PaperClose `json:",omitempty"`
 }
 
 type forward struct {
+	ctx               context.Context
+	fixture           *PaperFixture
+	paperBook         router.PaperBook
 	dir, work, source string
 	db                *store.FleetStore
 	registry          shadowfleet.ManifestRegistry
@@ -86,7 +90,11 @@ func digest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 // Forward consumes a finite, explicitly clocked synthetic tape. It never
 // selects shadowfleet.Run's network feed. Only the SQLite commit advances
 // the durable cursor. The lifecycle scratch journal is rebuilt on each open.
-func Forward(ctx context.Context, o shadowfleet.Options) (result Result, err error) {
+func Forward(ctx context.Context, o shadowfleet.Options) (Result, error) {
+	return runForward(ctx, o, nil)
+}
+
+func runForward(ctx context.Context, o shadowfleet.Options, fixture *PaperFixture) (result Result, err error) {
 	if err = ctx.Err(); err != nil {
 		return Result{}, err
 	}
@@ -105,7 +113,7 @@ func Forward(ctx context.Context, o shadowfleet.Options) (result Result, err err
 	if err != nil {
 		return Result{}, err
 	}
-	f := forward{dir: filepath.Join(root, "forward"), books: map[string]*forwardBook{}}
+	f := forward{ctx: ctx, fixture: fixture, dir: filepath.Join(root, "forward"), books: map[string]*forwardBook{}}
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return Result{}, err
 	}
@@ -366,6 +374,9 @@ func (f *forward) restore(ctx context.Context) (map[time.Time]string, error) {
 				return nil, errors.New("invalid stored enrollments")
 			}
 		}
+		if (c.Paper != nil) != (f.fixture != nil) {
+			return nil, errors.New("forward journal mode mismatch")
+		}
 		expected, err := f.step(c)
 		if err != nil {
 			return nil, err
@@ -469,7 +480,7 @@ func (f *forward) step(c checkpoint) ([]byte, error) {
 		return nil, errors.New("stale, incomplete or gapped forward frame")
 	}
 	if f.source == "" {
-		anchor, err := json.Marshal(c)
+		anchor, err := json.Marshal(checkpoint{Input: c.Input, Added: c.Added})
 		if err != nil {
 			return nil, err
 		}
@@ -518,7 +529,7 @@ func (f *forward) step(c checkpoint) ([]byte, error) {
 	if len(f.states) == 0 {
 		return nil, errors.New("missing forward books")
 	}
-	if err = f.route(c, &rows); err != nil {
+	if err = f.route(c, &rows, frame); err != nil {
 		return nil, err
 	}
 	f.last = at
@@ -846,7 +857,7 @@ func (f *forward) evidence(o observation) ([]byte, error) {
 	return json.Marshal(records)
 }
 
-func (f *forward) route(c checkpoint, rows *batch) error {
+func (f *forward) route(c checkpoint, rows *batch, frame map[string]shadowfleet.Bar) error {
 	var err error
 	f.fleet, err = json.Marshal(row{"Schema": "gelt.synthetic.replay.v1", "Source": row{"Mode": "replay", "SHA256": f.source}, "Fleet": f.states})
 	if err != nil {
@@ -898,13 +909,22 @@ func (f *forward) route(c checkpoint, rows *batch) error {
 	if json.Unmarshal(raw, &snap) != nil || !snap.Locked || !f.plan.Locked || n != len(f.states) || len(snap.Recent) < n || len(f.plan.Sleeves) != n {
 		return errors.New("incomplete locked forward decision")
 	}
-	for i, rec := range snap.Recent[len(snap.Recent)-n:] {
+	recent := snap.Recent[len(snap.Recent)-n:]
+	for i, rec := range recent {
 		s := f.states[i]
 		route := f.plan.Sleeves[s.ID]
 		if rec.ID != s.ID || rec.Digest != s.Config || !rec.At.Equal(at) || route.ReceiptKey != "" && route.ReceiptKey != rec.Key || rec.To == "live_allocated" {
 			return errors.New("unbound simulated route")
 		}
-		record := closeRecord{Metrics: rec.Metrics, State: s, Route: route}
+	}
+	if f.fixture != nil {
+		if err := f.paperClose(&c, snap, frame); err != nil {
+			return err
+		}
+	}
+	for i, rec := range recent {
+		s := f.states[i]
+		record := closeRecord{Metrics: rec.Metrics, State: s, Route: f.plan.Sleeves[s.ID]}
 		if i == 0 {
 			record.Checkpoint = &c
 		}
