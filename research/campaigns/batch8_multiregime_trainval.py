@@ -14,6 +14,8 @@ from research.factory.screener import concordance
 MACRO = "trainval-macro-etf-6-1d"
 PIN = "165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf"
 CALENDAR = "646ba1549c9265aa65affe52fc86fe5885258a2ccc1b3c087b808bea8e24e8f7"
+# Canonical 1,288-session prefix from the original externally pinned manifest.
+SESSION_PIN = "e23a50e1dacba71c99d59689fa6a3b4a2072da4dc29ab6d1eddeba37f3a15bbd"
 FUNDS = {"SPY", "QQQ", "SMH", "TLT", "GLD", "XLE"}
 BREAKOUTS = ((20, 10), (30, 15), (55, 20))
 require = prior.require
@@ -27,6 +29,7 @@ def macro_header(root):
             and m["schema"] == "gelt.macro-etf-train-val.v1", "macro pin mismatch")
     etf.check_provenance(m["provenance"], False)
     dates = m["sessions"]
+    require(identity(dates) == SESSION_PIN, "macro session digest mismatch")
     pins = m["trainval"]
     require(len(dates) == 1288 and dates == sorted(set(dates))
             and dates[0] == m["start"] and dates[-1] < m["end"]

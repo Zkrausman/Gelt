@@ -90,3 +90,23 @@ class Batch8(unittest.TestCase):
             del rows[50]
         with self.assertRaisesRegex(ValueError, "gap"):
             b.simulate(data, 225, 1, 20, 10)
+
+    def test_repin_does_not_replace_calendar(self):
+        from research.factory.ledger import encode
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        dates = [i*b.p.DAY for i in range(1288)]
+        expected = b.identity(dates)
+        pins = {s: b.digest(s.encode()) for s in b.FUNDS}
+        for pin in pins.values():
+            (root/(pin+".json")).touch()
+        dates[500] += b.p.DAY
+        del dates[501]
+        dates.append(1288*b.p.DAY)
+        m = dict(sessions=dates, calendar_sha256=b.CALENDAR, start=0, end=1290*b.p.DAY,
+                 holdout_materialized=False, schema="gelt.macro-etf-train-val.v1",
+                 provenance=b.etf.provenance(False), trainval=pins)
+        pin = b.identity(m)
+        (root/"manifest.json").write_bytes(encode(dict(manifest=m, sha256=pin)))
+        with patch.object(b, "PIN", pin), patch.object(b, "SESSION_PIN", expected):
+            with self.assertRaisesRegex(ValueError, "session digest"):
+                b.macro_header(root)

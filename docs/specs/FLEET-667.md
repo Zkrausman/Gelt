@@ -55,7 +55,10 @@ stresses. Drawdowns are positive loss magnitudes. A dash means no exit.
 
 The adjusted IEX prefix had 1,288 sessions from July 27, 2020 through
 September 10, 2025. The pinned manifest binds the session list and calendar
-digest. The full external calendar was not independently reconstructed.
+digest. A separate canonical prefix hash (SESSION_PIN) was derived from
+the original authenticated 1,288 dates and checked again without scoring.
+It binds those dates even if the manifest pin changes. The full external
+calendar was not independently reconstructed.
 There were 111 warm-up sessions before 2021. Thus 120-day momentum stayed
 in cash for the first two decisions and the SMA gate for the first 18.
 The validation boundary of May 29, 2024 did not reset positions. G denotes
