@@ -30,7 +30,8 @@ Net cannot be below −100 and maximum drawdown must be in [0, 100].
 Values are checked before rounding to two places for the wire. All
 fields are required. The only alternative evidence tag is `published`,
 for an operator-supplied historical aggregate. The tag describes the
-source's assertion. It does not authenticate the underlying experiment.
+source's assertion. The strip labels these metrics “Operator supplied ·
+unverified” because Cobalt cannot authenticate the underlying experiment.
 
 ```json
 {
@@ -88,6 +89,8 @@ locally. Both cards fit in the viewport. The indicative label stayed on
 one line. The fixture's −50/3 and 20/3 rendered as −16.67% and 6.67%.
 The strip had no controls or links. A 0644 replacement mode removed all
 results and 0600 restored them via desktop events and mobile polling.
+The runner also checks the published tag with the same invented metrics
+and requires the unverified source label before restoring the fixture.
 Only GET /, /api/state and /events were observed. No page or console
 errors or warnings. The existing portfolio preview remains synthetic.
 No running console, real reports, credentials, market data or sealed

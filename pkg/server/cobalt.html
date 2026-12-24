@@ -515,7 +515,7 @@ function benchStatus(v){
  const title=add(header,"div",null,"scope");
  add(title,"h2","Qualification & Bench Status");
  add(title,"span",ok?"NOT_QUALIFIED":"UNAVAILABLE","badge warn");
- if(ok && v.evidence==="synthetic")add(title,"span","Synthetic fixture","evidence");
+ if(ok)add(title,"span",v.evidence==="synthetic"?"Synthetic fixture":"Operator supplied · unverified","evidence");
  const locks=add(header,"div",null,"locks");
  add(locks,"span","tier3_locked: true");
  add(locks,"span","ROUTE_SHADOW_ONLY");

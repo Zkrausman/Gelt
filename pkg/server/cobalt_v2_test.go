@@ -669,7 +669,12 @@ func TestCobaltBenchStartup(t *testing.T) {
 	}
 	opsRequest(t, enabled, "GET", "/api/bench", http.StatusNotFound)
 	opsRequest(t, enabled, "GET", "/api/promote", http.StatusNotFound)
-	after, err := os.ReadFile(path)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	after, err := root.ReadFile("private-bench.json")
 	if err != nil || string(after) != benchFixture {
 		t.Fatal("console changed the publication")
 	}

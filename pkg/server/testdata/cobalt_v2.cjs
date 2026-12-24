@@ -74,7 +74,7 @@ function benchFixture(dir) {
   return name;
 }
 
-async function checkBench(page,loaded) {
+async function checkBench(page,loaded,source="Synthetic fixture") {
   const card=page.getByRole("complementary",{name:"Qualification & Bench Status"});
   const text=await card.innerText();
   for(const label of ["tier3_locked: true","ROUTE_SHADOW_ONLY","OwnerBTCFloor · separate"])
@@ -82,7 +82,7 @@ async function checkBench(page,loaded) {
   assert.equal(await card.locator("button,input,form,select,textarea,a,[contenteditable],[onclick],[role=button]").count(),0);
   assert.doesNotMatch(text,/private-bench|50\/3|NaN|undefined/);
   if(loaded){
-    for(const label of ["NOT_QUALIFIED","Synthetic fixture","f8dc7ebc","Strict Unseen Holdout FAIL",
+    for(const label of ["NOT_QUALIFIED",source,"f8dc7ebc","Strict Unseen Holdout FAIL",
       "Volcap + lowvol","Train+Val only","Batch 17","Batch 18","Batch 20"])
       assert(text.includes(label),text);
     assert.deepEqual(await card.locator(".result b").allTextContents(),
@@ -221,8 +221,15 @@ async function run() {
             const strip=page.locator("#bench");
             await strip.getByText("UNAVAILABLE",{exact:true}).waitFor({timeout:15000});
             await checkBench(page,false);
+            // Even the published tag is only a claim. Reuse invented values.
+            const original=fs.readFileSync(bench,"utf8");
+            fs.writeFileSync(bench,original.replace('"synthetic"','"published"'));
             fs.chmodSync(bench,0o600);
-            await strip.getByText("NOT_QUALIFIED",{exact:true}).waitFor({timeout:15000});
+            const label="Operator supplied · unverified";
+            await strip.getByText(label,{exact:true}).waitFor({timeout:15000});
+            await checkBench(page,true,label);
+            fs.writeFileSync(bench,original);
+            await strip.getByText("Synthetic fixture",{exact:true}).waitFor({timeout:15000});
             await checkBench(page,true);
           }
           console.log({loaded,width,requests,errors});
