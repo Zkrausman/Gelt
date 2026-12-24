@@ -17,9 +17,13 @@ import (
 
 const optionsReplayOp = "replay-options-snapshots"
 
-// Route even mixed invocations to the read-only parser before any other
-// operator can consume the replay request as a flag value.
+// Reserve both offline option modes before another operator can consume
+// the request as a flag value. Their strict parsers reject mixed invocations.
 func optionsReplayRequested(args []string) bool {
+	return requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp)
+}
+
+func requestedOptionsOp(args []string, op string) bool {
 	for i, arg := range args {
 		name, value, inline := strings.Cut(arg, "=")
 		if name != "-op" && name != "--op" {
@@ -28,7 +32,7 @@ func optionsReplayRequested(args []string) bool {
 		if !inline && i+1 < len(args) {
 			value = args[i+1]
 		}
-		if value == optionsReplayOp {
+		if value == op {
 			return true
 		}
 	}
@@ -36,10 +40,42 @@ func optionsReplayRequested(args []string) bool {
 }
 
 func replayOptionsSnapshots(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet(optionsReplayOp, flag.ContinueOnError)
+	if requestedOptionsOp(args, optionsWatchOp) {
+		return syncOptionsWatch(args, out)
+	}
+	req, err := parseOptionsRequest(args, optionsReplayOp)
+	if err != nil {
+		return err
+	}
+	records, err := loadOptionsSnapshots(req.dir, req.observed)
+	if err != nil {
+		return err
+	}
+	replay, err := options.ReplaySnapshots(records, req.root, req.spot, req.cash, req.fee, req.closeDTE)
+	if err != nil {
+		return errSnapshot
+	}
+	return json.NewEncoder(out).Encode(struct {
+		Feed string `json:"feed"`
+		options.SnapshotReplay
+	}{"indicative", replay})
+}
+
+type optionsRequest struct {
+	dir, observed, root, watchOut string
+	spot, cash, fee               money.Decimal
+	closeDTE                      int
+}
+
+func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
+	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
-	for _, key := range []string{"op", "dir", "root", "spot", "cash", "fee", "close-dte", "observed-at-file"} {
+	keys := []string{"op", "dir", "root", "spot", "cash", "fee", "close-dte", "observed-at-file"}
+	if op == optionsWatchOp {
+		keys = append(keys, "watch-out")
+	}
+	for _, key := range keys {
 		fs.Func(key, "", func(v string) error {
 			if values[key] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -48,32 +84,25 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 			return nil
 		})
 	}
-	if fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != optionsReplayOp || values["dir"] == "" {
-		return errOperator
+	if fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != op || values["dir"] == "" {
+		return optionsRequest{}, errOperator
 	}
 	root := values["root"]
 	if root != "SPY" && root != "QQQ" && root != "IBIT" {
-		return errOperator
+		return optionsRequest{}, errOperator
 	}
 	spot, se := money.Parse(values["spot"])
 	cash, ce := money.Parse(values["cash"])
 	fee, fe := money.Parse(values["fee"])
 	closeDTE, err := strconv.Atoi(values["close-dte"])
 	if se != nil || ce != nil || fe != nil || err != nil || spot.Sign() <= 0 || cash.Sign() <= 0 || fee.Sign() < 0 || closeDTE < 2 || closeDTE >= 45 {
-		return errOperator
+		return optionsRequest{}, errOperator
 	}
-	records, err := loadOptionsSnapshots(values["dir"], values["observed-at-file"])
-	if err != nil {
-		return err
+	if op == optionsWatchOp && (values["observed-at-file"] == "" || values["watch-out"] == "") {
+		return optionsRequest{}, errOperator
 	}
-	replay, err := options.ReplaySnapshots(records, root, spot, cash, fee, closeDTE)
-	if err != nil {
-		return errSnapshot
-	}
-	return json.NewEncoder(out).Encode(struct {
-		Feed string `json:"feed"`
-		options.SnapshotReplay
-	}{"indicative", replay})
+	return optionsRequest{dir: values["dir"], observed: values["observed-at-file"], root: root,
+		watchOut: values["watch-out"], spot: spot, cash: cash, fee: fee, closeDTE: closeDTE}, nil
 }
 
 // The sidecar is owner-supplied capture evidence. Never substitute a quote
@@ -110,6 +139,10 @@ func readObservationTimes(path string) (map[string]time.Time, error) {
 }
 
 func loadOptionsSnapshots(path, observedFile string) ([]options.Snapshot, error) {
+	return loadOptionsSeries(path, observedFile, 2)
+}
+
+func loadOptionsSeries(path, observedFile string, minimum int) ([]options.Snapshot, error) {
 	root, err := snapshotRoot(path)
 	if err != nil {
 		return nil, errSnapshot
@@ -121,7 +154,7 @@ func loadOptionsSnapshots(path, observedFile string) ([]options.Snapshot, error)
 	}
 	defer func() { _ = dir.Close() }()
 	names, err := dir.Readdirnames(257)
-	if err != nil || len(names) < 2 || len(names) > 256 {
+	if err != nil || len(names) < minimum || len(names) > 256 {
 		return nil, errSnapshot
 	}
 	var observed map[string]time.Time
@@ -175,7 +208,7 @@ func loadOptionsSnapshots(path, observedFile string) ([]options.Snapshot, error)
 // This is a calendar lookup, not an as-of price or observation clock.
 func consecutiveSnapshots(records []options.Snapshot) bool {
 	sessions, err := etfshadow.Sessions(time.Date(2027, 12, 31, 23, 59, 59, 0, time.UTC))
-	if err != nil || len(records) < 2 {
+	if err != nil || len(records) == 0 {
 		return false
 	}
 	var previous time.Time
