@@ -30,7 +30,7 @@ func watchRequested(args []string) bool {
 	return false
 }
 
-// Keep the watch-only flag out of every other operator's argument set.
+// Keep collection flags separate from the read-only digest.
 func watchedOptions(args []string, out io.Writer, tr http.RoundTripper, now time.Time) error {
 	fs := flag.NewFlagSet("collect-options", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -59,6 +59,8 @@ func main() {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case requestedOptionsOp(os.Args[1:], "daily-digest"):
+			err = dailyDigest(os.Args[1:], os.Stdout, time.Now().UTC())
 		case barbellBenchRequested(os.Args[1:]):
 			err = replayBarbellBench(os.Args[1:], os.Stdout)
 		case optionsReplayRequested(os.Args[1:]):
