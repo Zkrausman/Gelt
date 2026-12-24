@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–22
+# Hypothesis ledger · Batches 1–23
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -30,13 +30,14 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [20 · SPY-scaled barbell](batch20-spyscale-barbell-plateau.md) | rejected | Lower net in 12/12 cases without a maximum DD improvement over the unscaled pair. |
 | [21 · Vintage readiness](batch21-vintage-macro-readiness.md) | active | AWAITING_POINT_IN_TIME_DATA. Synthetic CFTC and CPI parser checks only. No empirical score. |
 | [22 · Trail and switch margin](batch22-chandelier-hysteresis.md) | active | Combined center raised net in 9/12 cases and DD in 12/12. No consistent improvement or qualification. |
+| [23 · BTC gate and sleeve split](batch23-btcgate-invvol.md) | active | No ETH vetoes. The 20-day split lowered maximum DD in 12/12 cases and raised net in 5/12. No selection or qualification. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
 named proposal failed its screen or subsequent qualification. These
 labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
-for machine matching. Its history covers 3–20 and 22. Batch 21 awaits release evidence.
+for machine matching. Its history covers 3–20 and 22–23. Batch 21 awaits release evidence.
 A card passing intake has no implied score.
 
 ## The frozen $500 decision
