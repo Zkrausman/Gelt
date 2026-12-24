@@ -191,7 +191,10 @@ class ShadowChecks(unittest.TestCase):
         original = unit.read_text()
         setting = "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json"
         options = "GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots"
-        self.assertIn(f'ExecStart=/usr/bin/env -i "{setting}" "{options}" ./gelt-shadow-fleet ', original)
+        low = "GELT_COBALT_ETF_LOWVOL=%h/.local/state/gelt-shadow/etf-forward/etf.lowvol.forward.json"
+        bench = "GELT_COBALT_BENCH_SUMMARY=%h/.local/state/gelt-shadow/bench/cobalt.bench.json"
+        self.assertIn(f'ExecStart=/usr/bin/env -i "{setting}" "{options}" "{low}" "{bench}" '
+                      './gelt-shadow-fleet ', original)
         self.assertEqual(original.count("GELT_COBALT_OPTIONS_DIR="), 1)
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         for bad in ("", "GELT_COBALT_ETF_FORWARD=etf.forward.json",
@@ -204,6 +207,18 @@ class ShadowChecks(unittest.TestCase):
             with self.subTest(setting=bad):
                 unit.write_text(original.replace(options, bad))
                 self.assertFalse(healthcheck.templates(units))
+        for flag in (low, bench):
+            key, path = flag.split("=")
+            self.assertEqual(original.count(key + "="), 1)
+            for bad in ("", key + "=relative", key + "=/tmp/other", key + "=" + path + "/../other",
+                        flag + '" "' + flag, flag + ".bak"):
+                with self.subTest(setting=bad):
+                    unit.write_text(original.replace(flag, bad))
+                    self.assertFalse(healthcheck.templates(units))
+                    # A future accidental re-pin alone must not allow a different opt-in.
+                    changed = hashlib.sha256(unit.read_bytes()).hexdigest()
+                    with patch.dict(healthcheck.UNITS, {unit.name: changed}):
+                        self.assertFalse(healthcheck.templates(units))
         unit.write_text(original)
         report = self.root / ".local/state/gelt-shadow/etf-forward/etf.forward.json"
         report.parent.mkdir(parents=True)
@@ -218,6 +233,24 @@ class ShadowChecks(unittest.TestCase):
         self.assertFalse(healthcheck.templates(units))
         with patch.object(Path, "home", return_value=Path("relative")):
             self.assertFalse(healthcheck.templates(units))
+
+    def test_optional_lowvol_template_metadata(self):
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        units = Path(__file__).with_name("systemd")
+        folder = self.root / ".local/state/gelt-shadow/etf-forward"
+        folder.mkdir(mode=0o700, parents=True)
+        path = folder / "etf.lowvol.forward.json"
+        self.assertTrue(healthcheck.templates(units))
+        path.symlink_to(folder / "missing")
+        self.assertFalse(healthcheck.templates(units))
+        path.unlink()
+        path.touch(mode=0o600)
+        self.assertTrue(healthcheck.templates(units))
+        path.chmod(0o644)
+        self.assertFalse(healthcheck.templates(units))
+        path.chmod(0o600)
+        os.link(path, folder / "alias")
+        self.assertFalse(healthcheck.templates(units))
 
     def test_options_template_metadata_only(self):
         units = Path(__file__).with_name("systemd")
@@ -316,7 +349,7 @@ class ShadowChecks(unittest.TestCase):
         path.write_bytes(raw)
         return path
 
-    def combined(self, healthy, env=None, *, companion=None):
+    def combined(self, healthy, env=None, *, companion=None, bench=None):
         output = io.StringIO()
         args = ["healthcheck", "--all-clocks", str(self.root), "--min-free-bytes", "0"]
         if env:
@@ -329,6 +362,9 @@ class ShadowChecks(unittest.TestCase):
         self.assertIs(result["healthy"], healthy)
         expected = {"disk_ok", "books_conserved", "cobalt_inputs", "shadow_only",
                     "etf_forward", "options_snapshots", "env_permissions"}
+        if bench is not None:
+            expected.add("cobalt_bench")
+            self.assertIs(result["checks"]["cobalt_bench"], bench)
         if companion is not None:
             expected.add("etf_lowvol")
             self.assertIs(result["checks"]["etf_lowvol"], companion)
@@ -351,6 +387,44 @@ class ShadowChecks(unittest.TestCase):
                     status="NOT_QUALIFIED")
         self.lowvol.write_text(json.dumps(data))
         return data
+
+    def test_bench_is_independent_of_paired_clocks(self):
+        self.paired_clocks()
+        baseline = self.combined(True, companion=True)
+        summary = self.root / "bench/cobalt.bench.json"
+        summary.parent.mkdir(mode=0o700)
+        summary.parent.chmod(0o755)
+        self.assertEqual(self.combined(True, companion=True), baseline)
+        summary.touch(mode=0o600)
+        summary.write_bytes(bench_fixture())
+        self.combined(False, companion=True, bench=False)
+        summary.parent.chmod(0o700)
+        for valid, raw in ((True, bench_fixture()), (False, b"{}"), (True, bench_fixture())):
+            summary.write_bytes(raw)
+            result = self.combined(valid, companion=True, bench=valid)
+            del result["checks"]["cobalt_bench"]
+            self.assertEqual(result["checks"], baseline["checks"])
+            self.assertEqual(result["etf_lowvol_status"], baseline["etf_lowvol_status"])
+            self.assertEqual(result["etf_status"], baseline["etf_status"])
+        summary.chmod(0o644)
+        self.combined(False, companion=True, bench=False)
+        summary.unlink()
+        self.assertEqual(self.combined(True, companion=True), baseline)
+
+    def test_bench_excludes_supplied_env_before_open(self):
+        self.clocks()
+        summary = self.root / "bench/cobalt.bench.json"
+        summary.parent.mkdir(mode=0o700)
+        summary.touch(mode=0o600)
+        original = os.open
+
+        def guarded(path, *args, **kwargs):
+            self.assertNotEqual(Path(path).name, summary.name)
+            return original(path, *args, **kwargs)
+
+        with patch("os.open", side_effect=guarded):
+            result = self.combined(False, summary, bench=False)
+            self.assertTrue(result["checks"]["env_permissions"])
 
     def test_companion_status(self):
         data = self.paired_clocks()
@@ -643,6 +717,22 @@ class ShadowChecks(unittest.TestCase):
         self.assertEqual(first.stdout, second.stdout)
         self.assertEqual(first.stderr+second.stderr, b"")
         self.assertTrue(json.loads(first.stdout)["healthy"])
+        summary = self.root / "bench/cobalt.bench.json"
+        summary.parent.mkdir(mode=0o700)
+        summary.touch(mode=0o600)
+        for raw, valid in ((bench_fixture(), True), (bench_fixture(status="private-canary"), False)):
+            summary.write_bytes(raw)
+            run = subprocess.run(args, env={"HOME": str(self.root)}, capture_output=True)
+            self.assertEqual(run.returncode, int(not valid))
+            self.assertFalse(run.stderr)
+            self.assertNotIn(str(self.root).encode(), run.stdout)
+            self.assertNotIn(b"private-canary", run.stdout)
+            self.assertNotIn(b"f8dc7ebc", run.stdout)
+            result = json.loads(run.stdout)
+            self.assertIs(result["healthy"], valid)
+            self.assertIs(result["checks"].pop("cobalt_bench"), valid)
+            self.assertEqual(result["checks"], json.loads(first.stdout)["checks"])
+        summary.unlink()
         self.options.chmod(0o750)
         unsafe = subprocess.run(args, env={"HOME": str(self.root)}, capture_output=True)
         self.assertEqual(unsafe.returncode, 1)
@@ -658,6 +748,183 @@ class ShadowChecks(unittest.TestCase):
             conflict = subprocess.run(args+extra, env={"HOME": str(self.root)}, capture_output=True)
             self.assertEqual(conflict.returncode, 2)
             self.assertFalse(conflict.stdout)
+
+
+def bench_fixture(**changes):
+    doc = dict(schema="gelt.cobalt.bench.v1", evidence="synthetic", status="NOT_QUALIFIED",
+               tier3_locked=True, route="ROUTE_SHADOW_ONLY", owner_btc_floor="0.000207247",
+               lead_id="f8dc7ebc", holdout_result="FAIL", bench_scope="Train+Val only",
+               bench="volcap + lowvol",
+               results={name: dict(net_pct="-50/3", max_dd_pct="19.25")
+                        for name in ("lead", "batch17", "batch18", "batch20")})
+    return json.dumps({**doc, **changes}, separators=(",", ":")).encode()
+
+
+class BenchChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name).resolve() / "synthetic home"
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        self.units = Path(__file__).with_name("systemd")
+        self.root = home / ".local/state/gelt-shadow"
+        self.folder = self.root / "bench"
+        self.path = self.folder / "cobalt.bench.json"
+
+    def publish(self, raw=None):
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.path.touch(mode=0o600)
+        self.path.write_bytes(bench_fixture() if raw is None else raw)
+
+    def check(self, want):
+        self.assertIs(healthcheck.bench_check(self.root), want)
+        self.assertIs(healthcheck.templates(self.units), want is not False)
+
+    def test_absence_and_size_boundary(self):
+        self.check(None)
+        self.assertFalse(self.root.exists())
+        self.folder.mkdir(mode=0o700, parents=True)
+        self.folder.chmod(0o755)
+        self.check(None)
+        (self.folder / "not-the-summary.json").write_text("broken")
+        self.check(None)
+        self.assertFalse(self.path.exists())
+        self.publish()
+        with patch.object(healthcheck, "bounded", side_effect=AssertionError("unsafe directory read")):
+            self.assertFalse(healthcheck.bench_check(self.root))
+        self.check(False)
+        self.folder.chmod(0o700)
+        limit = 64 << 10
+        for evidence in ("synthetic", "published"):
+            raw = bench_fixture(evidence=evidence).ljust(limit)
+            self.publish(raw)
+            self.check(True)
+            self.assertEqual(self.path.read_bytes(), raw)
+            self.path.write_bytes(raw + b" ")
+            with patch.object(healthcheck, "bounded", side_effect=AssertionError("oversize read")):
+                self.assertFalse(healthcheck.bench_check(self.root))
+            self.check(False)
+        self.path.unlink()
+        self.check(None)
+
+    def test_invalid_schema_or_locks(self):
+        for key, value in (("schema", "gelt.cobalt.bench.v2"), ("tier3_locked", False),
+                           ("tier3_locked", 1), ("tier3_locked", "true"), ("status", "PASS"),
+                           ("route", "other"), ("owner_btc_floor", "0"), ("lead_id", "other"),
+                           ("holdout_result", "PASS"), ("evidence", "private"),
+                           ("bench_scope", "all"), ("bench", "other"), ("results", {}),
+                           ("results", []), ("extra", "private")):
+            with self.subTest(key=key, value=value):
+                self.publish(bench_fixture(**{key: value}))
+                self.check(False)
+        self.publish()
+        self.check(True)
+
+    def test_corrupt_and_ambiguous_documents(self):
+        valid = bench_fixture()
+        for raw in (b"", b"{", b"null", b"[]", b"["*1500, valid + b"{}", valid + b"\xff",
+                    b'{"tier3_locked":false,' + valid[1:],
+                    valid.replace(b'"net_pct"', b'"net_pct":"1","net_pct"', 1),
+                    valid.replace(b'"batch18"', b'"other"', 1),
+                    valid.replace(b'"net_pct"', b'"other"', 1),
+                    valid.replace(b'"-50/3"', b'0'), valid.replace(b'"19.25"', b'null')):
+            with self.subTest(size=len(raw)):
+                self.assertNotEqual(raw, valid)
+                self.publish(raw)
+                self.check(False)
+
+    def test_metrics_match_exact_console_bounds(self):
+        valid = bench_fixture()
+        for net, dd, ok in (("-100", "100", True), ("0", "1/3", True),
+                            ("-100.000000000000000001", "0", False),
+                            ("1", "100.000000000000000001", False),
+                            ("1", "-1/10000", False), ("1/0", "1", False),
+                            ("9"*125 + ".994", "0", True), ("9"*125 + ".995", "0", False),
+                            ("1e1", "0", False), ("1", "NaN", False), ("1"*513, "0", False)):
+            with self.subTest(net=net, dd=dd):
+                self.publish(valid.replace(b"-50/3", net.encode()).replace(b"19.25", dd.encode()))
+                self.check(ok)
+
+    def test_private_modes_owner_and_links(self):
+        self.publish()
+        self.check(True)
+        with patch.object(os, "geteuid", return_value=os.geteuid()+1):
+            self.check(False)
+        for path, modes in ((self.path, (0o400, 0o640, 0o644, 0o700, 0o4600)),
+                            (self.folder, (0o750, 0o755, 0o1700))):
+            for mode in modes:
+                with self.subTest(path=path.name, mode=oct(mode)):
+                    path.chmod(mode)
+                    self.check(False)
+            path.chmod(0o600 if path == self.path else 0o700)
+            self.check(True)
+        alias = self.folder / "alias"
+        os.link(self.path, alias)
+        self.check(False)
+        self.path.unlink()
+        self.path.symlink_to(alias)
+        self.check(False)
+        alias.unlink()
+        self.check(False)
+        self.path.unlink()
+        os.mkfifo(self.path, 0o600)
+        self.check(False)
+        self.path.unlink()
+        self.path.mkdir()
+        self.check(False)
+
+    def test_no_ancestor_links_or_traversal(self):
+        self.publish()
+        for path in (self.folder, self.root, self.root.parent):
+            saved = path.rename(path.with_name("saved"))
+            path.symlink_to(saved)
+            self.check(False)
+            path.unlink()
+            saved.rename(path)
+            self.check(True)
+        self.assertFalse(healthcheck.bench_check(self.root / ".." / self.root.name))
+        self.assertFalse(healthcheck.bench_check(Path("relative")))
+        with patch("os.open", side_effect=AssertionError("opened restricted path")):
+            for component in (".gelt-brk150-paper", "gelt-datalake", "sealed-holdout-fixture"):
+                self.assertFalse(healthcheck.bench_check(self.root / component))
+        self.folder.rename(self.root / "saved")
+        self.folder.symlink_to(self.root / "absent")
+        self.check(False)
+
+    def test_replaced_before_open(self):
+        self.publish()
+        original = healthcheck.bounded
+
+        def replace(*args, **kwargs):
+            self.path.rename(self.folder / "first")
+            self.publish()
+            with patch("builtins.open", side_effect=AssertionError("opened replacement")):
+                return original(*args, **kwargs)
+
+        with patch.object(healthcheck, "bounded", side_effect=replace):
+            self.assertFalse(healthcheck.bench_check(self.root))
+
+    def test_withdrawal_or_replacement_is_not_legacy_absence(self):
+        original = healthcheck.bounded
+        for change in ("withdraw", "replace", "directory", "edit"):
+            self.publish()
+
+            def mutate(*args, **kwargs):
+                raw = original(*args, **kwargs)
+                if change == "directory":
+                    self.folder.rename(self.root / "old")
+                    self.publish()
+                elif change == "edit":
+                    self.path.write_bytes(b"{}")
+                elif change == "replace":
+                    self.path.rename(self.folder / "saved")
+                    self.publish()
+                else:
+                    self.path.unlink()
+                return raw
+
+            with self.subTest(change=change), patch.object(healthcheck, "bounded", side_effect=mutate):
+                self.assertFalse(healthcheck.bench_check(self.root))
 
 
 class ETFForward(unittest.TestCase):

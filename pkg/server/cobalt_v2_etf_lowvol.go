@@ -82,9 +82,8 @@ func readLowVol(path string) []byte {
 }
 
 // The barbell owns its primary read and all breaker state. Bracket that
-// read and the digest lookup with inode and ctime checks. Moving a whole
-// directory out and back changes the directory, not its child file.
-// Include the path components as well as the publication in the guard.
+// read and the digest lookup with the full chain of directory identities
+// followed by the private primary publication.
 func (c *console) primaryIdentity() []os.FileInfo {
 	const name = "etf.forward.json"
 	dir := filepath.Dir(c.etfPath)
@@ -119,6 +118,17 @@ func (c *console) primaryIdentity() []os.FileInfo {
 	return append(chain, info)
 }
 
+func primaryUnchanged(before, after []os.FileInfo) bool {
+	// Creating a sibling can change the size and ctime of a shared
+	// ancestor such as /tmp. Still reject any replaced path component.
+	// Keep strict ctime checks for the private directory (including a
+	// move out and back) and for edits to the primary file itself.
+	leaf := len(before) - 2
+	return leaf >= 0 && len(before) == len(after) &&
+		slices.EqualFunc(before[:leaf], after[:leaf], os.SameFile) &&
+		slices.EqualFunc(before[leaf:], after[leaf:], clockUnchanged)
+}
+
 func (c *console) lowVolSummary(before []os.FileInfo, primary barbellView, now time.Time) lowVolView {
 	if before == nil || (primary.ETFStatus != "current" && primary.ETFStatus != "stale") {
 		return unavailableLowVol()
@@ -129,7 +139,7 @@ func (c *console) lowVolSummary(before []os.FileInfo, primary barbellView, now t
 	}
 	main, _ := etfPublication(c.etfPath)
 	after := c.primaryIdentity()
-	if !slices.EqualFunc(before, after, clockUnchanged) {
+	if !primaryUnchanged(before, after) {
 		return unavailableLowVol()
 	}
 	return decodeLowVol(raw, main, now)
