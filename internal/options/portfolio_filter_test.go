@@ -76,6 +76,16 @@ func TestPortfolioContractGuard(t *testing.T) {
 		got.Marks[0].OpenRisk != money.Int(125) || got.Marks[1].Cash != money.Int(215) || !got.Marks[1].OpenRisk.IsZero() {
 		t.Fatal(got, err)
 	}
+	for _, encoded := range []string{
+		`{"multiplier":"\u003100","deliverable_shares":"100","adjusted":false}`,
+		`{"multiplier":"100","deliverable_shares":"1\u00300","adjusted":false}`,
+	} {
+		terms := testTerms(t, map[string]json.RawMessage{long: json.RawMessage(encoded), short: json.RawMessage(standardRow)})
+		replay, err := terms.ReplayPortfolioFiltered(records, spots, roots, cash, fee, 2, limits)
+		if err != nil || !reflect.DeepEqual(replay, got) {
+			t.Errorf("escaped terms changed replay: %s, got %+v, %v", encoded, replay, err)
+		}
+	}
 	// Same verified entry and wide held quotes. Losing either attestation
 	// on the exit date must invalidate the entire receipt before marking.
 	for _, lost := range []string{long, short} {

@@ -38,8 +38,10 @@ func ParseContractTerms(data []byte) (ContractTerms, error) {
 		if err != nil {
 			return ContractTerms{}, err
 		}
-		terms.standard[symbol] = len(fields) == 3 && string(fields["multiplier"]) == `"100"` &&
-			string(fields["deliverable_shares"]) == `"100"` && string(fields["adjusted"]) == "false"
+		var multiplier, shares string
+		terms.standard[symbol] = len(fields) == 3 && string(fields["adjusted"]) == "false" &&
+			json.Unmarshal(fields["multiplier"], &multiplier) == nil && multiplier == "100" &&
+			json.Unmarshal(fields["deliverable_shares"], &shares) == nil && shares == "100"
 	}
 	return terms, nil
 }
