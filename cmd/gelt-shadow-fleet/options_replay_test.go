@@ -495,3 +495,103 @@ func TestOptionsWatchLifecycleDriver(t *testing.T) {
 	}
 	fmt.Printf("options-lifecycle %s", raw)
 }
+
+func portfolioFlags(dir string) []string {
+	return []string{"-op", "replay-options-portfolio", "-dir", dir,
+		"-roots", "SPY,QQQ,IBIT", "-spots", "QQQ=201,IBIT=51,SPY=101",
+		"-cash", "5000.00", "-fee", "0.65", "-close-dte", "2"}
+}
+
+func TestPortfolioOperatorCLI(t *testing.T) {
+	dir := privateReplayDir(t)
+	var times strings.Builder
+	for _, day := range []string{"2025-02-10", "2025-02-07"} {
+		stamp := day + "T19:45:00Z"
+		record := chainRecord{day, "indicative", []chainQuote{
+			{"IBIT250221C00050000", "2", "2.224", stamp},
+			{"IBIT250221C00055000", "1", "1.1", stamp},
+			{"QQQ250221C00200000", "2", "2.224", stamp},
+			{"QQQ250221C00205000", "1", "1.1", stamp},
+			{"SPY250221C00100000", "2", "2.224", stamp},
+			{"SPY250221C00105000", "1", "1.1", stamp},
+		}}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("%x.json", sha256.Sum256(raw))
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(&times, "%s=%s\n", name, stamp)
+	}
+	args := portfolioFlags(dir)
+	refuseOptionsReplay(t, args...) // Daytime quotes cannot supply their own observation clock.
+	args = append(args, "-observed-at-file", observationFile(t, times.String()))
+	raw := runOperatorCLI(t, 0, args...)
+	var got struct {
+		Feed string `json:"feed"`
+		options.PortfolioReplay
+	}
+	if err := json.Unmarshal(raw, &got); err != nil || got.Feed != "indicative" || !got.Tier3Locked ||
+		got.Route != "ROUTE_SHADOW_ONLY" || got.OptionsLiveUnlockUSD != "2500.00" || got.RiskCap != money.Int(250) ||
+		got.Committed != money.Int(250) || got.InitialCash != money.Int(5000) || got.CloseDTE != 2 ||
+		len(got.SkippedRoots) != 1 || got.SkippedRoots[0] != "SPY" || len(got.Marks) != 2 {
+		t.Fatal(string(raw), err)
+	}
+	first, last := got.Marks[0], got.Marks[1]
+	if first.At.Format(time.RFC3339) != "2025-02-07T19:45:00Z" || len(first.Positions) != 2 ||
+		first.Positions[0].Root != "IBIT" || first.Positions[1].Root != "QQQ" ||
+		first.ExitReserve != money.MustParse("2.60") || last.Cash != money.Int(4930) || !last.OpenRisk.IsZero() {
+		t.Fatal(got)
+	}
+	want, err := json.Marshal(got)
+	if err != nil || !bytes.Equal(raw, append(want, '\n')) {
+		t.Fatal("noncanonical receipt", err)
+	}
+	args[5] = "QQQ,SPY,IBIT"
+	if !bytes.Equal(raw, runOperatorCLI(t, 0, append(args[2:], "--op=replay-options-portfolio")...)) {
+		t.Fatal("CLI depends on root order")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+		t.Fatal("inventory changed", err)
+	}
+	if out := runOperatorCLI(t, 1, append(args, "-op", "sync-options-watch")...); len(out) != 0 {
+		t.Fatal(string(out))
+	}
+}
+
+func TestPortfolioStrictArguments(t *testing.T) {
+	dir := privateReplayDir(t)
+	writeReplayDay(t, dir, 15, "00:00:00")
+	writeReplayDay(t, dir, 14, "00:00:00")
+	args := portfolioFlags(dir)
+	args[5], args[7] = "SPY", "SPY=101"
+	var out bytes.Buffer
+	if err := replayOptionsSnapshots(args, &out); err != nil || !json.Valid(out.Bytes()) {
+		t.Fatal(err, out.String())
+	}
+	for i := 2; i < len(args); i += 2 {
+		without := append([]string{}, args[:i]...)
+		refuseOptionsReplay(t, append(without, args[i+2:]...)...)
+		refuseOptionsReplay(t, append(args, args[i]+"="+args[i+1])...)
+	}
+	for _, tc := range []struct {
+		index int
+		value string
+	}{
+		{3, "relative"}, {5, "SPY,SPY"}, {5, "SPY,"}, {5, "spy"}, {5, "DIA"}, {5, "SPY,IBIT"},
+		{7, "SPY=101,SPY=101"}, {7, "QQQ=101"}, {7, "SPY=101,QQQ=101"},
+		{7, "101"}, {7, "SPY=0"}, {7, "SPY=-1"}, {7, "SPY=1e2"}, {7, "SPY=101,"},
+		{9, "0"}, {9, "+250"}, {11, "-1"}, {11, "1/3"}, {13, "1"}, {13, "45"}, {13, "+2"},
+	} {
+		bad := append([]string{}, args...)
+		bad[tc.index] = tc.value
+		refuseOptionsReplay(t, bad...)
+	}
+	for _, flag := range []string{"-root=SPY", "-spot=101", "-watch-file=/unused", "-watch-out=/unused",
+		"-op=replay-options-snapshots", "-op=collect-options", "-env-file=/unused", "-max-spread-pct=25", "--", "extra"} {
+		refuseOptionsReplay(t, append(args, flag)...)
+	}
+	refuseOptionsReplay(t, append(replayFlags(dir), "-roots", "SPY")...)
+}
