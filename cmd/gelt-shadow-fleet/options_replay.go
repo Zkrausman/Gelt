@@ -57,6 +57,9 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 		return err
 	}
 	if op == optionsPortfolioOp {
+		if req.termsFile != "" {
+			return req.filteredPortfolio(records, out)
+		}
 		portfolio, err := options.ReplayPortfolio(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE)
 		if err != nil {
 			return errSnapshot
@@ -78,6 +81,8 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 
 type optionsRequest struct {
 	dir, observed, root, watchOut string
+	termsFile                     string
+	limits                        options.SpreadLimits
 	roots                         []string
 	spots                         map[string]money.Decimal
 	spot, cash, fee               money.Decimal
@@ -90,7 +95,14 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 	values := map[string]string{}
 	keys := []string{"op", "dir", "cash", "fee", "close-dte", "observed-at-file"}
 	if op == optionsPortfolioOp {
-		keys = append(keys, "roots", "spots")
+		keys = append(keys, "roots", "spots", "contract-terms-file", "max-spread-pct", "max-spread-width")
+		fs.BoolFunc("filter-spreads", "", func(value string) error {
+			if values["filter-spreads"] != "" || (value != "true" && value != "false") {
+				return errOperator
+			}
+			values["filter-spreads"] = value
+			return nil
+		})
 	} else {
 		keys = append(keys, "root", "spot")
 	}
@@ -122,7 +134,8 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 		watchOut: values["watch-out"], cash: cash, fee: fee, closeDTE: closeDTE}
 	if op == optionsPortfolioOp {
 		if slices.Contains(args, "--") || !optionPrice.MatchString(values["cash"]) || !optionPrice.MatchString(values["fee"]) ||
-			strconv.Itoa(closeDTE) != values["close-dte"] || !req.parsePortfolio(values["roots"], values["spots"]) {
+			strconv.Itoa(closeDTE) != values["close-dte"] || !req.parsePortfolio(values["roots"], values["spots"]) ||
+			!req.parseSpreadFlags(values) {
 			return optionsRequest{}, errOperator
 		}
 		return req, nil
@@ -133,6 +146,54 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 		return optionsRequest{}, errOperator
 	}
 	return req, nil
+}
+
+func (req *optionsRequest) parseSpreadFlags(values map[string]string) bool {
+	path := values["contract-terms-file"]
+	if values["filter-spreads"] != "true" {
+		return path == "" && values["max-spread-pct"] == "" && values["max-spread-width"] == ""
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return false
+	}
+	req.termsFile = path
+	req.limits = options.DefaultSpreadLimits()
+	for key, dst := range map[string]*money.Decimal{
+		"max-spread-pct": &req.limits.Percent, "max-spread-width": &req.limits.Width,
+	} {
+		if raw := values[key]; raw != "" {
+			value, err := money.Parse(raw)
+			if err != nil || !optionPrice.MatchString(raw) {
+				return false
+			}
+			*dst = value
+		}
+	}
+	return req.limits.Valid()
+}
+
+func (req optionsRequest) filteredPortfolio(records []options.Snapshot, out io.Writer) error {
+	root, err := snapshotRoot(filepath.Dir(req.termsFile))
+	if err != nil {
+		return errSnapshot
+	}
+	defer func() { _ = root.Close() }()
+	raw, err := readPrivate(root, filepath.Base(req.termsFile), snapshotLimit)
+	if err != nil {
+		return errSnapshot
+	}
+	terms, err := options.ParseContractTerms(raw)
+	if err != nil {
+		return errSnapshot
+	}
+	portfolio, err := terms.ReplayPortfolioFiltered(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE, req.limits)
+	if err != nil {
+		return errSnapshot
+	}
+	return json.NewEncoder(out).Encode(struct {
+		Feed string `json:"feed"`
+		options.FilteredPortfolioReplay
+	}{"indicative", portfolio})
 }
 
 func optionRoot(root string) bool {
