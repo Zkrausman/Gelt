@@ -41,22 +41,13 @@ type barbellBenchReport struct {
 // Scan the entire invocation so mixed operations reach the strict parser
 // even if the bench op occurs after a positional argument or another op.
 func barbellBenchRequested(args []string) bool {
-	for i, arg := range args {
-		key, value, inline := strings.Cut(arg, "=")
-		if key != "-op" && key != "--op" {
-			continue
-		}
-		if !inline && i+1 < len(args) {
-			value = args[i+1]
-		}
-		if value == barbellBenchOp {
-			return true
-		}
-	}
-	return false
+	return requestedOptionsOp(args, barbellBenchOp) || requestedOptionsOp(args, benchExportOp)
 }
 
 func replayBarbellBench(args []string, out io.Writer) error {
+	if requestedOptionsOp(args, benchExportOp) {
+		return exportCobaltBench(args, out)
+	}
 	fs := flag.NewFlagSet(barbellBenchOp, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
