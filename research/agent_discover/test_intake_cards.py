@@ -153,6 +153,27 @@ class Intake(unittest.TestCase):
                 self.assertEqual(ids, [identity(card()["packet"])])
                 self.assertEqual([g["missing"] for g in gaps], [[row["packet"]["feature"]]])
 
+    def test_batch18_and_19_signatures(self):
+        for batch, feature in ((18, "volcap_lowvol_plateau"),
+                               (18, "crypto_55_20_volcap_macro6_lowvol_60"),
+                               (19, "crypto_55_20_volcap_maker_limit"),
+                               (19, "macro6_lowvol_60_crisis_vol_target")):
+            self.assertIn(feature, intake.HISTORY[batch].split())
+        for feature in ("volcap_lowvol_plateau", "crypto4416volcap", "crypto_66_24_volcap",
+                        "macro6_lowvol_144", "crypto_55_20_volcap_macro6_lowvol_60",
+                        "maker_crisis_alpha", "crypto_maker_limit", "crypto5520volcapmakerlimit",
+                        "crisis_vol_target", "macro6_lowvol_60_crisis_vol_target"):
+            for row in (variant(feature=feature), card(requires=[feature]),
+                        etf(packet=dict(etf()["packet"], feature=feature))):
+                with self.subTest(feature=feature), self.assertRaisesRegex(
+                        ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        proposals, gaps, _ = intake.screen(encode([
+            card(), variant(feature="crypto_70_25_volcap"), variant(feature="macro6_lowvol_180")]))
+        self.assertEqual(len(proposals), 1)
+        self.assertEqual(sorted(g["missing"] for g in gaps),
+                         [["crypto_70_25_volcap"], ["macro6_lowvol_180"]])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],
