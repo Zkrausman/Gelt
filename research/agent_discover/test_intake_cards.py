@@ -188,6 +188,22 @@ class Intake(unittest.TestCase):
         self.assertEqual(len(proposals), 1)
         self.assertEqual(gaps[0]["missing"], ["spyscale_dispersion"])
 
+    def test_batch22_trailing_exit_and_switch_margin(self):
+        for name in ("crypto_55_chandelier_volcap", "macro6_lowvol_hyst5",
+                     "macro6_lowvol_hyst5_defensive_fallback"):
+            self.assertIn(name, intake.HISTORY[22].split())
+        for name in ("crypto55chandeliervolcap", "crypto_55_range_trail_volcap",
+                     "macro6_lowvol_hyst_5", "macro6lowvolhysteresis5",
+                     "macro6_lowvol_hyst5_fallback", "macro6lowvolhyst5defensivefallback",
+                     "crypto_55_chandelier_volcap_macro6_lowvol_hyst5"):
+            for row in (variant(feature=name), card(requires=[name]),
+                        etf(packet=dict(etf()["packet"], feature=name))):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        accepted, gaps, _ = intake.screen(encode([card(), variant(feature="chandelier_dispersion")]))
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(gaps[0]["missing"], ["chandelier_dispersion"])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],

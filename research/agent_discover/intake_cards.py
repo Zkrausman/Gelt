@@ -44,6 +44,11 @@ HISTORY = {
         "spy_vol_scaled_macro6_lowvol_60 macro6_lowvol_60_spyscale "
         "volcap_lowvol_spyscale crypto_55_20_volcap_spy_vol_scaled_macro6_lowvol_60 "
         "crypto_55_20_volcap_macro6_lowvol_60_spyscale",
+    22: "crypto_55_chandelier_volcap 55_chandelier_volcap chandelier_volcap "
+        "crypto_55_range_trail_volcap macro6_lowvol_hyst5 macro6_lowvol_hysteresis5 "
+        "macro6_lowvol_hyst5_defensive macro6_lowvol_hyst5_fallback "
+        "macro6_lowvol_hyst5_defensive_fallback chandelier_hysteresis "
+        "crypto_55_chandelier_volcap_macro6_lowvol_hyst5",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 

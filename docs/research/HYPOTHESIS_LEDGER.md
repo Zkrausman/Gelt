@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–20
+# Hypothesis ledger · Batches 1–22
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -28,13 +28,15 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [18 · Sensitivity](batch18-volcap-lowvol-plateau.md) | active | Reference for capped crypto plus low-volatility ETFs. No winner selected. |
 | [19 · Friction and crisis sizing](batch19-maker-crisis-alpha.md) | rejected | Maker limits lost at 70% and 85% conditional fills. Standalone SPY sizing continued to 20. |
 | [20 · SPY-scaled barbell](batch20-spyscale-barbell-plateau.md) | rejected | Lower net in 12/12 cases without a maximum DD improvement over the unscaled pair. |
+| [21 · Vintage readiness](batch21-vintage-macro-readiness.md) | active | AWAITING_POINT_IN_TIME_DATA. Synthetic CFTC and CPI parser checks only. No empirical score. |
+| [22 · Trail and switch margin](batch22-chandelier-hysteresis.md) | active | Combined center raised net in 9/12 cases and DD in 12/12. No consistent improvement or qualification. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
 named proposal failed its screen or subsequent qualification. These
 labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
-for machine matching. Its history covers 3–20.
+for machine matching. Its history covers 3–20 and 22. Batch 21 awaits release evidence.
 A card passing intake has no implied score.
 
 ## The frozen $500 decision
@@ -324,3 +326,21 @@ net was −5.784584% (2024-12-18 to 2025-06-18). Removing the bands changed
 no central scaled result. In the [full grid](batch20-spyscale-barbell-plateau.json),
 226/485 neighbors cleared every case under 10% DD with no trips, 470/485
 under 15%. Worst DD reached 16.932719%. No tuning or qualification.
+
+### Batches 21–22 · Readiness and exit rules
+
+**Batch 21.** The [vintage harness](batch21-vintage-macro-readiness.json)
+requires original BTC leveraged-money releases and CPI first prints.
+Historical net, DD and breaker counts remain unreported.
+
+**Batch 22.** On the common window at Batch 20 taker costs, the
+Chandelier and 5% margin center had zero breaker episodes. At 2× and
+zero extra lag, Coinbase net fell from 91.81% to 83.99% and DD rose
+from 7.69% to 9.76%. Alpaca net rose from 96.25% to 108.25% while DD
+rose from 7.73% to 11.79%. ETF changes fell from 53 to 43 without
+delay but rose to 57 with one extra session. Both fallback modes had
+24/24 neighbors below 15% DD without trips across all 12 cases.
+The [full matrix](batch22-chandelier-hysteresis.json) includes the
+2022 standalone $225 ETF test. At 2× without delay the defensive
+variant returned 13.42% with 14.13% account DD and no trips, against
+15.83% with 14.44% DD for the control. No winner selected.
