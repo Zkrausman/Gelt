@@ -50,7 +50,10 @@ The UTF-8 JSON manifest is a closed object with these fields.
   `last_month` (YYYY-MM-01), and `first_prints` with one record per month.
   Each record and each source row has `observation_date`, `realtime_start`
   and a positive decimal string `value`. Optional row-level `series_id`
-  must match. The source is CSV, a JSON array or a JSON object with
+  must match. Optional source `realtime_end` dates are inclusive, must
+  precede cutoff and cannot precede their start or overlap the next
+  vintage. Open-ended future sentinels are outside this bounded contract.
+  The source is CSV, a JSON array or a JSON object with
   `series_id` and `observations`. Check every revision before discarding it.
   The earliest unique release must match the ledger date and exact value.
   Even a same-month revision cannot fill an omitted first print.
@@ -91,7 +94,7 @@ and 8 MiB each for the ledger, optional prices and normalized bundle.
 - `docs/specs/FLEET-720.md` records the contract and limitations.
 
 `python3 -m unittest research/datalake/test_vintage_ingest.py research/campaigns/test_batch21_vintage_macro_signals.py`
-passed 25 tests. The CLI's emitted bytes drove Batch 21 directly with
+passed 26 tests. The CLI's emitted bytes drove Batch 21 directly with
 invented opens. Both sleeves first entered on March 10 in the synthetic
 2023 window. No CPI signal was available on the March 9 release date.
 Reordered vintages, altered originals, duplicate keys, omitted evidence,

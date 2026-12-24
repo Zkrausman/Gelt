@@ -52,16 +52,26 @@ def originals(ledger):
 
 def normalize(raw, ledger):
     expected = originals(ledger)
-    earliest, seen = {}, set()
+    earliest, intervals = {}, {}
     for row in observations(raw):
-        period, day, value = observation(row)
-        require(period in expected and (period, day) not in seen, "unknown or ambiguous vintage")
-        seen.add((period, day))
+        require(type(row) is dict, "vintage row")
+        fields = row.copy()
+        end = calendar_date(fields.pop("realtime_end")) if "realtime_end" in fields else None
+        period, day, value = observation(fields)
+        history = intervals.setdefault(period, {})
+        require(period in expected and day not in history, "unknown or ambiguous vintage")
+        require(end is None or day <= end, "invalid vintage interval")
+        history[day] = end
         if period not in earliest or day < earliest[period][0]:
             earliest[period] = (day, value, row["value"])
     require(earliest.keys() == expected.keys(), "missing CPI period")
     result = []
     for period, (day, value, text) in sorted(earliest.items()):
+        # ALFRED validity ends are inclusive. Never use them as release dates.
+        history = intervals[period]
+        starts = sorted(history)
+        for start, following in zip(starts, starts[1:]):
+            require(history[start] is None or history[start] < following, "overlapping vintages")
         require((day, value) == expected[period], "first-print mismatch")
         result.append(dict(series_id="CPIAUCNS", date=period.isoformat(),
                            realtime_start=day.isoformat(), value=text, release_kind="initial"))

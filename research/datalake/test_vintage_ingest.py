@@ -142,6 +142,18 @@ class Reports(unittest.TestCase):
         next_day = book.as_of(batch.cftc.utc("2023-03-10T00:00:00Z"))
         self.assertEqual((next_day.yoy, next_day.prior_yoy), (Fraction(1, 25), Fraction(3, 100)))
 
+    def test_optional_vintage_end(self):
+        rows, ledger = monthly()
+        expected = alfred.normalize(encode(rows), ledger)
+        for row in rows:
+            row["realtime_end"] = row["realtime_start"]
+        rows[0]["realtime_end"] = "2023-04-20"
+        self.assertEqual(alfred.normalize(csv_bytes(rows), ledger), expected)
+        self.assertEqual(alfred.normalize(encode(rows[::-1]), ledger), expected)
+        for bad in ("2023-03-09", "2023-04-21", "2025-09-11", "9999-12-31", "", None):
+            with self.subTest(end=bad), self.assertRaises(ValueError):
+                alfred.normalize(encode([dict(rows[0], realtime_end=bad), *rows[1:]]), ledger)
+
     def test_independent_coverage(self):
         rows, ledger = monthly()
         # A same-month revision alone still fits the downstream date check.
