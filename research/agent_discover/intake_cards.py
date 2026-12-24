@@ -33,6 +33,8 @@ HISTORY = {
     13: "pullback_etf pullback_etf_robustness",
     14: "defensive_regime_gld_tlt_xle macro6_dual_60_120 macro6_lowvol_60",
     15: "crypto_donchian_80_30 crypto_55_20_volcap crypto_dual_30_90_mom",
+    16: "joint_downside joint_downside_etf joint_downside60 joint_downside_etf60",
+    17: "decorrelation spy_decorrelation momentum20 decorrelation20 spy_decorrelation20",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 
@@ -47,6 +49,8 @@ def historical(packet, asset):
     window = packet["window"]
     if feature in TESTED or feature.removeprefix("crypto") in TESTED:
         return True
+    if feature.removeprefix("crypto") == "momentum" and asset == "crypto":
+        return window == 20 and packet["timeframe"] == "1d"
     if re.fullmatch(r"(?:crypto)?(?:breakout|donchian(?:channel)?)(?:2010|2412|3015|5520|8030)", feature):
         return True
     if feature in {"momentumrotation", "macro6", "etfrotation", "macro6momentum"}:

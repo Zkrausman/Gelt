@@ -126,6 +126,33 @@ class Intake(unittest.TestCase):
                     variant(feature="momentum_rotation", symbols=list(v5_1.UNIVERSE),
                             top_k=2, band_mult_bps=0, window=30))
 
+    def test_batch16_and_17_signatures(self):
+        for feature in ("joint_downside", "joint_downside_etf", "jointdownsideetf",
+                        "joint_downside_60", "joint_downside_etf_60", "decorrelation",
+                        "spy_decorrelation", "spydecorrelation", "crypto_spy_decorrelation_20",
+                        "decorrelation20", "momentum20", "crypto_momentum_20"):
+            for row in (variant(feature=feature), card(requires=[feature]),
+                        etf(packet=dict(etf()["packet"], feature=feature))):
+                with self.subTest(feature=feature, row=row), self.assertRaisesRegex(
+                        ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        for feature in ("momentum", "crypto_momentum"):
+            with self.subTest(feature=feature), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                intake.screen(encode(variant(feature=feature, window=20)))
+        with self.assertRaises(SystemExit):
+            self.run_cli(encode([card(), variant(feature="spy_decorrelation")]))
+        self.assertFalse(self.out.exists())
+
+    def test_novel_neighbors_still_route(self):
+        for row in (variant(feature="joint_downside_etf_61"), variant(feature="decorrelation_21"),
+                    variant(feature="momentum21"), variant(feature="momentum", window=21),
+                    variant(feature="momentum", window=20, timeframe="1h")):
+            with self.subTest(row=row):
+                proposals, gaps, ids = intake.screen(encode([row, card()]))
+                self.assertEqual(len(proposals), 1)
+                self.assertEqual(ids, [identity(card()["packet"])])
+                self.assertEqual([g["missing"] for g in gaps], [[row["packet"]["feature"]]])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],
