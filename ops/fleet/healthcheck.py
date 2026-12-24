@@ -99,7 +99,7 @@ UNITS = {
     "gelt-shadow-cobalt.service": "db997e208ddc7b378d5a12e748d7afa48d06d4c45f4a2b2a8dca3ace55554e41",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
-    "gelt-shadow-etf.service": "3bbb5aae077fed4e007d2567df5873ced4dc6f34cc5e52b702c11b67cf35d1c4",
+    "gelt-shadow-etf.service": "6a93ffbc8d3ef1a6fd226f6d5470c3c10dcc0dddf3475944fd05e104bfc5e01c",
     "gelt-shadow-etf.timer": "1a91bd5729ca2d7117cd975bccf86d5f04e4fedfeef969d26bdd38e089ac8326",
     "gelt-shadow-forward.service": "dd83f60ec771781e69a962e5099dffb125895ca6405a68ff650e459ee66782e0",
 }
@@ -305,8 +305,8 @@ INPUT_ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError, Overfl
 
 def etf_forward(path):
     try:
-        etf_document(path)
-        return True
+        primary = etf_document(path)
+        return etf_companion(path, primary, None) is not False
     except INPUT_ERRORS:
         return False
 
@@ -377,28 +377,120 @@ def etf_balance(books):
     return not expected
 
 
-def etf_clock(path, now, excluded):
+def paired_etf_books(primary, companion):
+    """Reconcile the common session schedule and benchmark across both grids."""
+    as_of = utc_stamp(primary["as_of"])
+    marks, opens, schedule = {}, {}, set()
+    for books in (primary["books"], companion["books"]):
+        if not etf_balance(books):
+            return False
+        for b in books:
+            cap, bps = b["sleeve"], b["bps"]
+            if type(cap) is not Fraction or type(bps) is not Fraction:
+                return False
+            spy = Fraction(b["spy_equity"]) / cap
+            if marks.setdefault("SPY", spy) != spy:
+                return False
+            d = b["latest_decision"]
+            if d is None:
+                schedule.add(None)
+                continue
+            signal = utc_stamp(d["signal_session"])
+            execution = utc_stamp(d["execution_session"]) if "execution_session" in d else None
+            schedule.add((d["signal_session"], d.get("execution_session")))
+            if signal > as_of or (execution is not None and not signal < execution <= as_of):
+                return False
+            held = b["held"]
+            cash, shares, bought, sold = (Fraction(d[k]) for k in
+                                           ("cash", "shares", "bought_notional", "sold_notional"))
+            if held:
+                mark = (Fraction(b["equity"]) - cash) / shares
+                if marks.setdefault(held, mark) != mark:
+                    return False
+            if execution is None:
+                if bought or sold:
+                    return False
+                continue
+            factor = 1 + bps / 10000
+            if not held:
+                if b["target"] and cash >= 100 * factor:
+                    return False
+            elif held != b["target"] or (sold and not bought):
+                return False
+            elif bought:
+                price = bought / shares
+                if (cash and bought * factor != cap) or opens.setdefault(held, price) != price:
+                    return False
+    return len(schedule) == 1
+
+
+def utc_stamp(stamp):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?Z", stamp):
+        raise ValueError("invalid UTC stamp")
+    return Timestamp.fromisoformat(stamp[:-1]+"+00:00")
+
+
+def etf_companion(path, primary, excluded):
+    """None means absent on a legacy installation. Unsafe entries fail closed."""
+    sibling = path.with_name("etf.lowvol.forward.json")
+    try:
+        try:
+            info = plain(sibling).stat(follow_symlinks=False)
+        except FileNotFoundError:
+            return None
+        parent = sibling.parent.stat(follow_symlinks=False)
+        if (info.st_uid != os.geteuid() or info.st_mode != (stat.S_IFREG | 0o600)
+                or parent.st_uid != os.geteuid() or parent.st_mode != (stat.S_IFDIR | 0o700)):
+            return False
+        fd = os.open(sibling.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if not os.path.samestat(parent, os.fstat(fd)):
+                return False
+            raw = bounded(Path(sibling.name), 512 << 10, excluded, dir_fd=fd)
+            if not os.path.samestat(info, os.stat(sibling.name, dir_fd=fd, follow_symlinks=False)):
+                return False
+        finally:
+            os.close(fd)
+        doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique,
+                         parse_int=etf_number, parse_float=etf_number, parse_constant=etf_number)
+        return bool(doc["schema"] == "gelt.etf.lowvol.forward.v1"
+                    and doc["strategy"] == "macro6_lowvol_60" and doc["status"] == "NOT_QUALIFIED"
+                    and doc["tier3_locked"] is True and doc["route"] == "ROUTE_SHADOW_ONLY"
+                    and doc["calendar"] == primary["calendar"] == "NYSE-2025-2027-v1"
+                    and doc["as_of"] == primary["as_of"]
+                    and doc["tape_sha256"] == primary["tape_sha256"]
+                    and re.fullmatch("[0-9a-f]{64}", doc["tape_sha256"])
+                    and isinstance(doc["books"], list) and len(doc["books"]) == 6
+                    and all(etf_equity(b["equity"]) and etf_equity(b["spy_equity"])
+                            for b in doc["books"])
+                    and paired_etf_books(primary, doc))
+    except INPUT_ERRORS:
+        return False
+
+
+def etf_report(path, now, excluded):
     try:
         try:
             plain(path).stat(follow_symlinks=False)
         except FileNotFoundError:
-            return "pending_first_tick"
+            return "pending_first_tick", None
         data = etf_document(path, excluded)
-        stamp = data["as_of"]
-        if (not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{1,9})?Z", stamp)
-                or data["calendar"] != "NYSE-2025-2027-v1"
+        published = utc_stamp(data["as_of"])
+        if (data["calendar"] != "NYSE-2025-2027-v1" or published > now
                 or not re.fullmatch("[0-9a-f]{64}", data["tape_sha256"])
                 or not etf_balance(data["books"])):
-            return "invalid"
-        published = Timestamp.fromisoformat(stamp[:-1]+"+00:00")
+            return "invalid", None
         due = now.replace(hour=22, minute=5, second=0, microsecond=0)
         while due > now or due.weekday() >= 5:
             due -= timedelta(days=1)
-        if published > now:
-            return "invalid"
-        return "current" if published >= due else "stale"
+        status = "current" if published >= due else "stale"
+        return status, etf_companion(path, data, excluded)
     except INPUT_ERRORS:
-        return "invalid"
+        return "invalid", None
+
+
+def etf_clock(path, now, excluded):
+    return etf_report(path, now, excluded)[0]
 
 
 @contextmanager
@@ -449,13 +541,17 @@ def all_clocks(root, env, minimum):
         # clock files when we cannot identify the protected target.
         return {"checks": dict.fromkeys(("disk_ok", "books_conserved", "cobalt_inputs",
                                          "shadow_only", "etf_forward", "options_snapshots",
-                                         "env_permissions"), False), "etf_status": "invalid"}
+                                         "env_permissions"), False), "etf_status": "invalid",
+                "etf_lowvol_status": "unavailable"}
     checks = shadow_inputs(root, minimum, now=now, excluded=excluded)
-    status = etf_clock(root / "etf-forward/etf.forward.json", now, excluded)
+    status, companion = etf_report(root / "etf-forward/etf.forward.json", now, excluded)
+    if companion is not None:
+        checks["etf_lowvol"] = companion
     checks.update(etf_forward=status == "current",
                   options_snapshots=options_clock(root / "options-snapshots", excluded),
                   env_permissions=permissions)
-    return {"checks": checks, "etf_status": status}
+    return {"checks": checks, "etf_status": status,
+            "etf_lowvol_status": status if companion else "unavailable"}
 
 
 def main():

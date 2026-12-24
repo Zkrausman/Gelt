@@ -169,7 +169,7 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
         snapshots, forward = stage / "etf-snapshots", stage / "etf-forward"
         collect = ["-op", "collect-etf-bars", "-out", str(snapshots), "-env-file",
                    str(home / ".config/gelt-shadow/marketdata.env")]
-        replay = ["-op", "simulate-etf-shadow", "-tape", str(snapshots / (digest + ".json")),
+        replay = ["-op", "simulate-etf-shadow", "-lowvol", "-tape", str(snapshots / (digest + ".json")),
                   "-out", str(forward)]
         for receipt, status, rc in [(valid, 0, 0), (valid, 1, 1), ("private-canary", 0, 1),
                                     (valid * 2, 0, 1), (valid.replace(digest, "../bad"), 0, 1),
@@ -374,6 +374,43 @@ for data in (report, receipt):
     assert data["tier3_locked"] is True and data["route"] == "ROUTE_SHADOW_ONLY"
     assert data["status"] == "NOT_QUALIFIED"
 PY
+
+# Pair the real offline publisher with the standalone healthcheck. An
+# unchanged primary remains readable even if its optional sibling is invalid.
+mkdir "$private/etf-forward"
+python3 -IS - "$private/daily.json" <<'PY'
+from datetime import date, timedelta
+import json
+from pathlib import Path
+import sys
+
+dates = []
+day = date(2025, 1, 1)
+while day <= date(2025, 7, 8):
+    if day.weekday() < 5 and (day.month, day.day) not in {
+            (1, 1), (1, 9), (1, 20), (2, 17), (4, 18), (5, 26), (6, 19), (7, 4)}:
+        dates.append(str(day) + ("T05:00:00Z" if day < date(2025, 3, 9) else "T04:00:00Z"))
+    day += timedelta(days=1)
+assert len(dates) == 127
+bars = {s: [dict(t=t, o=103, c=100) for t in dates] for s in ("GLD", "QQQ", "SMH", "SPY", "TLT", "XLE")}
+bars["GLD"][120]["c"] = 110
+bars["QQQ"][119]["c"] = 80
+bars["QQQ"][120]["c"] = 120
+bars["GLD"][125]["c"] = 112
+tape = dict(as_of="2025-07-08T20:00:00Z", calendar="NYSE-2025-2027-v1", tier3_locked=True,
+            route="ROUTE_SHADOW_ONLY", bars=bars)
+Path(sys.argv[1]).write_text(json.dumps(tape))
+PY
+primary="$private/etf-forward/etf.forward.json"
+secondary="$private/etf-forward/etf.lowvol.forward.json"
+/usr/bin/env -i "$bin" -op simulate-etf-shadow -lowvol -tape "$private/daily.json" \
+    -out "$private/etf-forward" > "$work/etf-receipt"
+test -s "$secondary"
+python3 -IS ops/fleet/healthcheck.py --etf-forward "$primary"
+sed -i 's/"tape_sha256":"[0-9a-f]*"/"tape_sha256":"split"/' "$secondary"
+reject python3 -IS ops/fleet/healthcheck.py --etf-forward "$primary"
+mv "$secondary" "$work/split-generation"
+python3 -IS ops/fleet/healthcheck.py --etf-forward "$primary"
 
 # Exercise only the finite, offline spine. Never run the collector or listener.
 stage="$HOME/.local/state/gelt-shadow"

@@ -316,7 +316,7 @@ class ShadowChecks(unittest.TestCase):
         path.write_bytes(raw)
         return path
 
-    def combined(self, healthy, env=None):
+    def combined(self, healthy, env=None, *, companion=None):
         output = io.StringIO()
         args = ["healthcheck", "--all-clocks", str(self.root), "--min-free-bytes", "0"]
         if env:
@@ -327,11 +327,129 @@ class ShadowChecks(unittest.TestCase):
             self.assertEqual(healthcheck.main(), int(not healthy), output.getvalue())
         result = json.loads(output.getvalue())
         self.assertIs(result["healthy"], healthy)
-        self.assertEqual(set(result["checks"]), {"disk_ok", "books_conserved", "cobalt_inputs",
-                                                "shadow_only", "etf_forward", "options_snapshots",
-                                                "env_permissions"})
+        expected = {"disk_ok", "books_conserved", "cobalt_inputs", "shadow_only",
+                    "etf_forward", "options_snapshots", "env_permissions"}
+        if companion is not None:
+            expected.add("etf_lowvol")
+            self.assertIs(result["checks"]["etf_lowvol"], companion)
+        self.assertEqual(set(result["checks"]), expected)
         self.assertNotIn(str(self.root), output.getvalue())
         return result
+
+    def paired_clocks(self):
+        self.clocks()
+        self.etf.parent.chmod(0o700)
+        self.etf.chmod(0o600)
+        for book in self.ledger["books"]:
+            book["latest_decision"].update(signal_session="2024-02-27T05:00:00Z",
+                                           execution_session="2024-02-28T05:00:00Z")
+        self.etf.write_text(json.dumps(self.ledger))
+        self.lowvol = self.etf.with_name("etf.lowvol.forward.json")
+        self.lowvol.touch(mode=0o600)
+        data = json.loads(self.etf.read_text())
+        data.update(schema="gelt.etf.lowvol.forward.v1", strategy="macro6_lowvol_60",
+                    status="NOT_QUALIFIED")
+        self.lowvol.write_text(json.dumps(data))
+        return data
+
+    def test_companion_status(self):
+        data = self.paired_clocks()
+        before = self.lowvol.stat().st_mtime_ns
+        good = self.combined(True, companion=True)
+        self.assertEqual(good["etf_lowvol_status"], "current")
+        self.assertTrue(healthcheck.etf_forward(self.etf))
+        self.assertEqual(self.lowvol.stat().st_mtime_ns, before)
+        # A different target from the primary is valid. Exact recurring
+        # marks must agree within the strategy across both sleeve sizes.
+        for book in data["books"]:
+            book["held"] = book["target"] = "XLE"
+            book["latest_decision"].update(held="XLE", target="XLE")
+            book["equity"] = str(healthcheck.Fraction(book["sleeve"] * 8, 7))
+        self.lowvol.write_text(json.dumps(data))
+        self.combined(True, companion=True)
+        self.ledger["as_of"] = data["as_of"] = "2024-02-29T22:04:59Z"
+        self.etf.write_text(json.dumps(self.ledger))
+        self.lowvol.write_text(json.dumps(data))
+        stale = self.combined(False, companion=True)
+        self.assertEqual(stale["etf_lowvol_status"], "stale")
+        self.assertTrue(stale["checks"]["etf_lowvol"])
+        self.lowvol.unlink()
+        self.assertTrue(healthcheck.etf_forward(self.etf))
+        self.assertEqual(self.combined(False)["etf_lowvol_status"], "unavailable")
+
+    def test_companion_rejections_preserve_primary(self):
+        data = self.paired_clocks()
+        book = data["books"][-1]
+        d = book["latest_decision"]
+        for obj, key, value in (
+                (data, "status", "QUALIFIED"), (data, "strategy", "private-sentinel"),
+                (data, "schema", "gelt.etf.forward.v1"), (data, "tier3_locked", 1),
+                (data, "route", "ROUTE_PAPER"), (data, "tape_sha256", "b"*64),
+                (data, "calendar", "unknown"), (data, "as_of", "2024-02-29T22:05:01Z"),
+                (data, "books", data["books"][:5]), (book, "bps", 5),
+                (book, "equity", "3151/7"), (book, "spy_equity", 451),
+                (d, "cash", -1), (d, "shares", 0), (d, "fees", 1),
+                (d, "bought_notional", -1), (d, "sold_notional", 1),
+                (d, "execution_session", "2024-02-27T02:00:00Z"),
+                (d, "signal_session", "2024-02-26T05:00:00Z")):
+            with self.subTest(field=key, value=value):
+                old, obj[key] = obj[key], value
+                self.lowvol.write_text(json.dumps(data))
+                self.assertFalse(healthcheck.etf_forward(self.etf))
+                got = self.combined(False, companion=False)
+                self.assertEqual(got["etf_lowvol_status"], "unavailable")
+                self.assertEqual(got["etf_status"], "current")
+                self.assertTrue(all(v for k, v in got["checks"].items() if k != "etf_lowvol"))
+                self.assertNotIn("private-sentinel", json.dumps(got))
+                obj[key] = old
+
+    def test_companion_conservation(self):
+        data = self.paired_clocks()
+        # A different but internally uniform GLD mark cannot match the tape.
+        for book in data["books"]:
+            book["equity"] *= 2
+        self.lowvol.write_text(json.dumps(data))
+        self.combined(False, companion=False)
+        for book in data["books"]:
+            book["equity"] //= 2
+        d = data["books"][0]["latest_decision"]
+        for change in (dict(bought_notional=225, fees="9/80"),
+                       dict(bought_notional=90, fees="9/200"),
+                       dict(sold_notional=2000, fees=1)):
+            old = d.copy()
+            d.update(change)
+            raw = json.dumps(data).replace('"9/80"', "0.1125").replace('"9/200"', "0.045")
+            self.lowvol.write_text(raw)
+            self.combined(False, companion=False)
+            d.update(old)
+        # A one-unit difference in the eighteenth decimal place is material.
+        self.lowvol.write_text(json.dumps(data).replace('"equity": 225', '"equity": 225.000000000000000001', 1))
+        self.combined(False, companion=False)
+
+    def test_companion_private_and_bounded(self):
+        data = self.paired_clocks()
+        raw = json.dumps(data)
+        for bad in ("{", '{"strategy":"macro6_lowvol_60",' + raw[1:], raw + " "*(512 << 10)):
+            self.lowvol.write_text(bad)
+            self.combined(False, companion=False)
+        self.lowvol.write_text(raw)
+        self.lowvol.chmod(0o640)
+        self.combined(False, companion=False)
+        self.lowvol.chmod(0o600)
+        self.etf.parent.chmod(0o750)
+        self.combined(False, companion=False)
+        self.etf.parent.chmod(0o700)
+        self.assertFalse(healthcheck.etf_companion(self.etf, self.ledger, self.lowvol.stat()))
+        # A present link, even a dangling one, is never an absent companion.
+        self.lowvol.unlink()
+        for target in (self.root / "missing", self.etf):
+            self.lowvol.symlink_to(target)
+            self.combined(False, companion=False)
+            self.lowvol.unlink()
+        self.lowvol.hardlink_to(self.etf)
+        self.assertFalse(healthcheck.etf_forward(self.etf))
+        self.lowvol.unlink()
+        self.combined(True)
 
     def test_combined_clocks(self):
         self.clocks()
