@@ -657,3 +657,196 @@ class Factory(unittest.TestCase):
                         self.assertEqual(spent, budget)
                         self.assertEqual(count*spent + F(doc["cash_usd"]), 500)
                         self.assertGreaterEqual(500-count*spent, 50)
+
+
+class TrialIntegrity(unittest.TestCase):
+    """Ledger-only fixtures. No projections or market data are opened."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / "screen.jsonl"
+        self.head = self.root / "screen.jsonl.head"
+
+    def registration(self, n, **kwargs):
+        row = dict(batch_id=f"batch-{n}", trials=3, holdout=f"reserved-{n}",
+                   projection=dict(start=10*n, end=10*n+5),
+                   sealed=dict(end=10*n+5, holdout_end=10*n+8))
+        return dict(row, **kwargs)
+
+    def append(self, n, **kwargs):
+        with experiment(self.path, self.registration(n, **kwargs)) as result:
+            result.update(status="NOT_QUALIFIED", screening="NOT_SCORED")
+
+    def rows(self):
+        return list(map(decode, self.path.read_bytes().splitlines()))
+
+    def counts(self):
+        return [r["dsr_trials"] for r in decode(self.head.read_bytes())["batches"]]
+
+    def test_counts_preregistered_exactly_once(self):
+        self.append(1, trials=4)
+        with experiment(self.path, self.registration(2, dsr_trials=7)) as report:
+            self.assertEqual(self.counts(), [4, 7])
+            self.assertEqual(decode(self.head.read_bytes())["sha256"], self.rows()[-1]["sha256"])
+            report.update(trials=3, dsr_trials=7, batch_id="batch-2")
+        self.append(3, trials=3)
+        rows = self.rows()
+        self.assertEqual(self.counts(), [4, 7, 10])
+        self.assertEqual([r["data"]["trials"] for r in rows[::2]], [4, 3, 3])
+        self.assertEqual(decode(self.head.read_bytes())["sha256"], rows[-1]["sha256"])
+        self.assertEqual(self.head.stat().st_mode & 0o777, 0o600)
+
+    def test_bad_counts_and_duplicate_batch_ids_cannot_reserve(self):
+        self.append(1, family="family-A")
+        before = self.path.read_bytes(), self.head.read_bytes()
+        for change in (dict(batch_id="batch-1"), dict(family="family-A"),
+                       dict(batch_id=""), dict(batch_id=" batch-2"), dict(batch_id=True),
+                       dict(trials=0), dict(trials=-1), dict(trials=True), dict(trials="3"),
+                       dict(dsr_trials=True), dict(dsr_trials=3), dict(dsr_trials=5),
+                       dict(dsr_trials=7)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.append(2, **change)
+            self.assertEqual((self.path.read_bytes(), self.head.read_bytes()), before)
+        self.append(2)
+
+    def test_factory_family_is_the_default_batch_id(self):
+        proposals = self.root / "cards.jsonl"
+        batch = list(gen.grammar())
+        batch[0]["requires"] = ["missing_feature"]
+        proposals.write_bytes(b"".join(map(encode, batch)))
+        candidates, missing, trials = gen.intake(proposals, None, 3)
+        missing.append(dict(corpus_id="reference", missing=["other"]))
+        family = identity(sorted(c["sha256"] for c in candidates) +
+                          sorted(identity(row) for row in missing))
+        data = self.registration(1, candidates=candidates, missing=missing,
+                                 family=family, protocol="factory.v1")
+        del data["batch_id"]
+        self.assertEqual((len(candidates), len(missing), trials), (2, 2, 3))
+        for count in (2, 4):
+            with self.assertRaisesRegex(ValueError, "trial count"):
+                with experiment(self.path, dict(data, trials=count)):
+                    self.fail("screened the wrong family size")
+        with experiment(self.path, data) as result:
+            result.update(family_sha256=family)
+        with self.assertRaisesRegex(ValueError, "duplicate batch"):
+            with experiment(self.path, dict(data, holdout="other")):
+                self.fail("renamed reservation bypassed family guard")
+        self.assertEqual(self.counts(), [3])
+
+    def test_complete_prefix_and_empty_rollbacks_are_rejected(self):
+        self.append(1)
+        prefix = self.path.read_bytes()
+        self.append(2)
+        original = self.path.read_bytes()
+        head = self.head.read_bytes()
+        for truncated in (prefix, b"", original[:-1], original[:-32]):
+            self.path.write_bytes(truncated)
+            with self.assertRaises(ValueError):
+                self.append(3)
+            self.assertEqual(self.path.read_bytes(), truncated)
+            self.assertEqual(self.head.read_bytes(), head)
+        self.path.write_bytes(original)
+        self.head.unlink()
+        with self.assertRaisesRegex(ValueError, "checkpoint"):
+            self.append(3)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_rechained_inconsistent_history_never_advances(self):
+        self.append(1)
+        self.append(2)
+        original = self.path.read_bytes()
+        original_head = self.head.read_bytes()
+        for field, value in (("total", 3), ("total", 7), ("batch", "batch-1"), ("trials", 2)):
+            head = decode(original_head)
+            rows = list(map(decode, original.splitlines()))
+            if field == "batch":
+                rows[2]["data"]["batch_id"] = value
+            elif field == "trials":
+                rows[2]["data"]["trials"] = value
+            else:
+                head["batches"][1]["dsr_trials"] = value
+            previous = rows[1]["sha256"]
+            for row in rows[2:]:
+                row.pop("sha256")
+                row["previous"] = previous
+                if row["event"] == "RESULT":
+                    row["registration"] = previous
+                previous = row["sha256"] = identity(row)
+            raw = b"".join(map(encode, rows))
+            self.path.write_bytes(raw)
+            head["sha256"] = previous
+            self.head.write_bytes(encode(head))
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(ValueError, "checkpoint|duplicate"):
+                self.append(3)
+            self.assertEqual(self.path.read_bytes(), raw)
+
+    def test_bad_result_burns_the_reserved_attempt(self):
+        with self.assertRaisesRegex(ValueError, "trial count"):
+            with experiment(self.path, self.registration(1)) as result:
+                result.update(dsr_trials=2)
+        self.assertEqual(self.counts(), [3])
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            self.append(2)
+
+    def test_no_symlink_or_hardlink_checkpoint_replacement(self):
+        self.append(1)
+        before = self.path.read_bytes()
+        target = self.root / "other"
+        self.head.rename(target)
+        saved = target.read_bytes()
+        self.head.symlink_to(target)
+        with self.assertRaises(OSError):
+            self.append(2)
+        self.head.unlink()
+        self.head.hardlink_to(target)
+        with self.assertRaises(ValueError):
+            self.append(2)
+        self.assertEqual(target.read_bytes(), saved)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_truncation_while_screening_cannot_commit_a_result(self):
+        self.append(1)
+        prefix = self.path.read_bytes()
+        with self.assertRaisesRegex(ValueError, "changed during screen"):
+            with experiment(self.path, self.registration(2)):
+                self.path.write_bytes(prefix)
+        self.assertEqual(self.path.read_bytes(), prefix)
+        with self.assertRaisesRegex(ValueError, "truncation"):
+            self.append(3)
+
+    def test_checkpoint_failure_does_not_allow_a_fresh_attempt(self):
+        with patch("research.factory.ledger.os.replace", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                self.append(1)
+        self.assertEqual([row["event"] for row in self.rows()], ["REGISTER"])
+        self.assertFalse(self.head.exists())
+        with self.assertRaisesRegex(ValueError, "missing ledger checkpoint"):
+            self.append(2)
+
+    def test_caller_cannot_change_the_reserved_count_during_screening(self):
+        data = self.registration(1)
+        with self.assertRaisesRegex(ValueError, "trial count"):
+            with experiment(self.path, data) as report:
+                data["trials"] = 1
+                report.update(trials=1)
+        self.assertEqual([r["event"] for r in self.rows()], ["REGISTER"])
+        self.assertEqual(self.counts(), [3])
+
+    def test_family_can_span_distinct_projections_but_not_repeat_a_batch(self):
+        self.append(1, family="family", projection_pin="first")
+        self.append(2, family="family", projection_pin="second")
+        with self.assertRaisesRegex(ValueError, "duplicate batch"):
+            self.append(3, family="family", projection_pin="first")
+        with self.assertRaisesRegex(ValueError, "duplicate batch"):
+            self.append(4, batch_id="batch-1", family="different", projection_pin="third")
+        self.assertEqual(self.counts(), [3, 6])
+        self.assertEqual([len(row) for row in self.rows()], [4, 5, 4, 5])
+
+    def test_more_screened_candidates_than_reserved_burns_attempt(self):
+        with self.assertRaisesRegex(ValueError, "exceeds registered trial count"):
+            with experiment(self.path, self.registration(1, trials=1)) as report:
+                report.update(screening="SCORED", candidates=[{"sha256": "a"}, {"sha256": "b"}])
+        self.assertEqual([r["event"] for r in self.rows()], ["REGISTER"])
+        self.assertEqual(self.counts(), [1])
+        with self.assertRaisesRegex(ValueError, "unresolved"):
+            self.append(2)
