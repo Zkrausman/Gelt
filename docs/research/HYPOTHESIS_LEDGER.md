@@ -1,0 +1,288 @@
+# Hypothesis ledger · Batches 1–18
+
+**NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
+
+Check the economic rule here before proposing a card. The frozen $500
+barbell failed its single shot. The volatility-capped combination has
+only descriptive Train+Val evidence. Neither permits activation.
+
+| Batch and source | Status | Decision for the next hypothesis |
+|---|---|---|
+| [1 · Paper sweep](paper-sweep-gap-report.md) | superseded | 17 papers, two daily transfers. No faithful hourly translation. |
+| [2 · Long-only](long-only-shortlist-batch2.md) | superseded | Nine more studies. The later v4 screen rejected all 19 pooled variants. |
+| [3 · Six coins](batch3-cross-asset-campaign.md) | rejected | No robust selection among 60 daily trials. |
+| [4 · Ensemble](batch4-real-ensemble-report.md) | rejected | Hourly breakout and rotation overlay lost to the AB control on risk and Sharpe. |
+| [5 · Decay](batch5-real-regime-report.md) | superseded | Asset monitor only. All 18 forward returns were negative. |
+| [6 · Hourly v5.2](../specs/FLEET-655.md) | superseded | Blocked before scoring. No empirical conclusion. |
+| [7 · Separate sleeves](../specs/FLEET-658.md) | superseded | Only six secondary crypto sides. Different validation windows. |
+| [8 · Multi-regime](../specs/FLEET-667.md) | superseded | Rotation and 55/20 inputs to Batch 9. Legacy spot history crosses the cutoff. |
+| [9 · $500 allocations](../specs/FLEET-671.md) | superseded | Parallel $225 books became the frozen baseline. See the single-shot decision below. |
+| [10 · Timing](../specs/FLEET-674.md) | rejected | Phase and lag checks did not establish qualification for that baseline. |
+| [11 · Defensive rules](../specs/FLEET-678.md) | rejected | No consistent drawdown diversification. |
+| [12 · Non-momentum](../specs/FLEET-679.md) | superseded | Crypto dip failed. See Batch 13 before considering `pullback_etf`. |
+| [13 · Pullback](../specs/FLEET-681.md) | rejected | `pullback_etf` breached under delay. The third sleeve never funded. |
+| [14 · ETF rotation](../specs/FLEET-683.md) | superseded | `macro6_lowvol_60` carried into 16–18. Standalone 2022 risk remains. |
+| [15 · Crypto filters](../specs/FLEET-684.md) | superseded | `crypto_55_20_volcap` carried into 16–18. Sparse trades. |
+| [16 · Joint downside](batch16-joint-downside-etf.md) | rejected | `joint_downside` / `joint_downside_etf` failed 14 of 24 comparisons. |
+| [17 · Decorrelation](batch17-decorrelation-volcap-bench.md) | rejected | `decorrelation`, `spy_decorrelation` and `momentum20` failed. Separate barbell comparison continues in 18. |
+| [18 · Sensitivity](batch18-volcap-lowvol-plateau.md) | active | Reference for capped crypto plus low-volatility ETFs. No winner selected. |
+
+**Status key.** Active means current research reference only. Superseded
+means a later study or protocol takes precedence. Rejected means the
+named proposal failed its screen or subsequent qualification. These
+labels guide intake and do not change historical receipts. Do not resubmit
+tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
+for machine matching. Its history covers 3–17. Batch 18 stressed existing
+rules. A card passing intake has no implied score.
+
+## The frozen $500 decision
+
+**Single-shot Holdout · status: rejected · NOT_QUALIFIED.** The owner
+reported failure for manifest
+`f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069`.
+This is the original ungated `macro6_120` plus uncapped BTC/ETH 55/20,
+$225 each with $50 idle. Do not rerun the test or transfer that result
+to the different Batch 18 combination.
+
+[Qualification protocol](../specs/FLEET-682.md) and
+[breaker contract](../specs/FLEET-680.md) identify the book and rules.
+The protocol records synthetic verification only. The owner-disclosed
+verdict is separate from those tests. Real 1× / 2× / 3× net, maximum
+drawdown, breaker counts, failing gate and last common date are
+**unreported** in those documents. Do not substitute synthetic figures.
+
+- 2025-09-11 through 2026-06-30 is retrospective overlap with Batches 7–8.
+- The deciding window begins 2026-07-01. Each cost tier starts flat.
+  Require positive 2× net, zero trips and dust, and drawdown below 15%
+  at every tier. A breaker halts entries and liquidates at the next
+  available opens. Earlier descriptive audits continued after breaches.
+- For new work use only authorized pinned **Train+Val < 2025-09-11 UTC**.
+  The older windows below are citations only. Never inspect sealed data
+  or overlapping catalogs to fill a gap.
+
+## Reading the numbers
+
+Returns are cumulative net percentages after the source's modeled costs.
+DD denotes maximum drawdown as a positive percentage. Triples run
+**1× / 2× / 3×** in that order. H and P count distinct $425 floor and
+15% peak-loss episodes, respectively. Zero means reported zero, while
+**unreported** means the cited evidence supplies no figure. A completed
+trade is separate from a breaker trip. Rows below identify specific
+books, not averages across different hypotheses. Follow the linked
+reports for the full grids. Dates are inclusive unless marked exclusive.
+
+### Batches 1–6 · prior screens and legacy clocks
+
+**Batch 1.** The original BTC/USD hourly screen and the
+[v5 review](v5-hourly-unlock-report.md) produced no faithful trade traces
+from 17 crypto papers. Native window, net, DD and trips are unreported.
+Two daily Alpaca BTC transfers used annual resets in 2022 through
+2026-12-20 after 2021 warmup. EMA 6/95 net was 49.65% and 47.13% under
+doubled slippage, with 29.13% base DD. SMA 7/21 returned 12.40% and
+7.13%, with 53.64% base DD. A third tier and trips are unreported for
+that replay.
+
+**Batch 2.** Nine spot-compatible studies covering single-coin arms
+including BTC, ETH and XMR had no v2 shortlist. Original replay window,
+net, DD and trips are unreported. The [later v4 screen](v4-corpus-qualification-report.md)
+combined both batches on daily Alpaca BTC and ETH. Its [five reused folds](v4-corpus-qualification-report.json)
+start testing 2022-09-20 and end before 2026-12-21. With 25 bp taker
+plus 5 / 10 / 15 bp adverse slippage per side, BTC RSI14 with a 35%
+stop returned −7.48 / −8.58 / −9.67%. ETH log 100 returned
+10.66 / 7.07 / 3.60%. DD and trips for those rows are unreported in the
+summary. No native verification followed.
+
+**Batch 3.** Coinbase BTC, ETH, SOL, AVAX, LTC and LINK against USD,
+daily 2021-09-30 through 2026-12-21. Validation began 2024-11-18.
+This campaign's own historical split began its final segment on
+2025-12-05. It differs from the frozen $500 test. Each coin ran SMA,
+EMA, BRK150, Donchian, RSI with and without stop, two log means and two
+blends. Of 60, 38 were fragile and 22 mixed. The [published matrix](batch3-cross-asset-campaign.json)
+gives BTC SMA20/100 net −30.41 / −30.55 / −30.69% and 1× DD 34.06%.
+Higher-cost DD and breaker trips are unreported. The tiers vary slippage
+only. The original Alpaca run lacked complete coverage.
+
+**Batch 4.** Same six coins on Coinbase with Alpaca coverage checks,
+hourly and derived daily, 2024-10-25 through 2025-10-24. The historical
+run supersedes the [synthetic exercise](batch4-ensemble-report.md).
+The four trials were hourly BTC Donchian 24/12, rotation, mix and overlay.
+The overlay failed against the BTC SMA / ETH breakout control at every
+cost. Breaker counts are unreported.
+
+| Book | Net % | DD % |
+|---|---|---|
+| Hourly | −43.15 / −71.58 / −85.82 | 55.78 / 77.42 / 88.49 |
+| Rotation | −25.15 / −33.64 / −41.20 | 61.17 / 62.93 / 66.46 |
+| Mix | −34.15 / −52.61 / −63.51 | 55.73 / 66.69 / 73.21 |
+| Overlay | 0.89 / −10.86 / −18.72 | 27.57 / 33.05 / 37.17 |
+| AB control | 35.93 / 30.88 / 26.08 | 13.67 / 14.51 / 15.33 |
+
+**Batch 5.** Daily buy-and-hold decay diagnostics on the same six coins.
+The 160-day history (2026-02-05 through 2026-07-14) and forward replay
+(2026-07-15 through 2026-12-21) both reused Batch 3's final segment.
+BTC history net −11.51 / −12.04 / −12.57%, forward −31.18 / −31.59 /
+−32.00%. DD and trips unreported. A HEALTHY detector label did not add
+any name to the [roster](real-6coin-qualified-roster.md).
+
+**Batch 6.** Six hourly Coinbase and Alpaca symbols as above. Planned
+start 2023-03-05 and validation 2024-10-04 through 2025-04-14.
+`regime_trend_filter`, `donchian_breakout_vol` and ETH/BTC
+`pairs_spread_reversion` compiled. Separate pinned inputs and an approved
+brief were unavailable. NOT_SCORED. Net, DD and trips unreported.
+
+### Batches 7–8 · separate sleeve histories
+
+**Batch 7.** ETF rotation ranked IBIT, ETHA, QQQ, SMH, GLD, TLT and XLE
+against a SPY control from 2026-01-05 through 2026-06-30. BTC/ETH 55/20
+ran from 2025-06-15 through 2026-03-19. Do not sum the sleeve returns.
+The crypto sample completed only three trades on each venue. Breaker
+trips unreported.
+
+**Batch 8.** Macro-6 means SPY, QQQ, SMH, GLD, TLT and XLE. SPY was the
+control or trend gate. ETF decisions ran from the first 2021 session
+through 2025-09-10 after 2020 warmup. Tested 20, 60 and 120 sessions
+with and without the gate. BTC/ETH 20/10, 30/15 and 55/20 used
+2023-03-05 through 2026-03-19 on both venues. Breaker trips unreported.
+
+| Batch and sleeve | Net % | DD % |
+|---|---|---|
+| 7 · ETF 20 | 60.15 / 59.19 / 58.24 | 13.60 / 13.63 / 13.65 |
+| 7 · Coinbase | 19.42 / 18.15 / 16.87 | 26.91 / 27.58 / 28.25 |
+| 7 · Alpaca | 19.67 / 18.39 / 17.12 | 26.77 / 27.44 / 28.11 |
+| 8 · Macro-6 120 ungated | 133.94 / 130.99 / 128.05 | 24.80 / 24.89 / 24.99 |
+| 8 · Coinbase 55/20 | 113.91 / 108.48 / 103.07 | 17.05 / 17.75 / 18.48 |
+| 8 · Alpaca 55/20 | 123.27 / 118.20 / 113.16 | 16.38 / 17.02 / 17.69 |
+
+### Batches 9–13 · the $500 benchmark and alternatives
+
+The **common window** for Batches 9–18 is 921 daily UTC opens from
+2023-03-05 through 2025-09-10. Macro-6 uses adjusted ETF sessions.
+Crypto uses BTC/USD and ETH/USD on Coinbase and Alpaca. Mark at opens,
+carry ETFs across closures and exclude owner BTC. Standard barbell
+weights are $225 ETF, $225 crypto and $50 idle. Modeled ETF entry/exit
+costs start at 5/5 bp and crypto at 15/25 bp. All subsequent figures
+are Train+Val. Rows use zero extra lag unless specified. H and P are
+zero at all three costs where shown as a single zero.
+
+**Batch 9.** Every fifth ETF session, rank positive 120-session returns
+excluding SPY. Pair with daily 55/20 breakout. Both 225/225 and 270/180
+cleared the audit. Both $450 standalone alternatives breached the peak
+limit under stress. **Batch 10** kept 225/225 and checked five ETF
+start phases plus one extra tradable session of lag. The phase rows
+pair median net with worst DD across phases, which can be different paths.
+
+| Batch and case | Net % | DD % | H | P |
+|---|---|---|---:|---:|
+| 9 · Coinbase 225/225 | 102.88 / 99.85 / 96.84 | 10.48 / 10.59 / 10.70 | 0 | 0 |
+| 9 · Alpaca 225/225 | 107.04 / 104.18 / 101.33 | 10.49 / 10.60 / 10.71 | 0 | 0 |
+| 10 · Coinbase phases | 96.02 / 92.87 / 89.72 | 12.56 / 12.68 / 12.80 | 0 | 0 |
+| 10 · Alpaca phases | 100.18 / 97.20 / 94.22 | 12.56 / 12.68 / 12.81 | 0 | 0 |
+| 10 · Coinbase lag | 98.32 / 95.29 / 92.27 | 12.16 / 12.28 / 12.49 | 0 | 0 |
+| 10 · Alpaca lag | 101.39 / 98.53 / 95.67 | 12.16 / 12.28 / 12.51 | 0 | 0 |
+
+**Batch 11.** Standalone $450 plus $50 on the common window. Defensive
+Macro-6 variants restricted selection to TLT and GLD in weak regimes.
+BTC/ETH EMA and volatility rules also failed to diversify consistently.
+No 2× drawdown correlation fell below 0.45.
+
+**Batch 12.** Same standalone budget and window. The SPY-filtered
+pullback and TLT/GLD safe haven had low drawdown correlation. BTC/ETH
+dip reversion failed venue concordance. At 2× the sample mean was
+15 bp per trade on Coinbase and −17 bp on Alpaca.
+
+**Batch 13.** Repeated the pullback test on the common window and
+2020-07-27 through 2025-09-10, including warmup. The table shows the
+longer window. A separate $125/$100/$225 trial left the $100 pullback
+sleeve idle on every attempt because fees put it below the entry floor.
+Its lower DD cannot establish a funded diversification benefit.
+
+| Batch and account | Net % | DD % | H | P |
+|---|---|---|---|---|
+| 11 · defensive60 | 68.64 / 66.46 / 64.29 | 20.97 / 21.18 / 21.40 | 0 | 6 / 10 / 7 |
+| 11 · defensive120 | 69.43 / 67.35 / 65.26 | 20.88 / 21.08 / 21.28 | 0 | 5 / 7 / 7 |
+| 11 · ema20_50 Coinbase | 42.28 / 41.03 / 39.79 | 38.51 / 38.51 / 38.51 | 2 / 2 / 2 | 15 / 15 / 15 |
+| 11 · vol40 Coinbase | 41.64 / 29.53 / 16.23 | 30.06 / 32.78 / 35.52 | 5 / 5 / 3 | 6 / 9 / 15 |
+| 12 · pullback_etf | 32.23 / 27.34 / 22.46 | 10.28 / 10.60 / 10.94 | 0 | 0 |
+| 12 · safe_haven_tlt_gld | 9.76 / 8.96 / 8.17 | 6.48 / 6.87 / 7.25 | 0 | 0 |
+| 12 · crypto_dip_mr Coinbase | 5.98 / −1.76 / −8.98 | 34.34 / 36.59 / 38.74 | 5 / 6 / 3 | 6 / 6 / 3 |
+| 12 · crypto_dip_mr Alpaca | 2.64 / −11.67 / −23.47 | 37.81 / 42.27 / 46.62 | 6 / 3 / 2 | 4 / 3 / 1 |
+| 13 · pullback_etf | 47.49 / 40.51 / 33.54 | 11.84 / 12.40 / 12.98 | 0 | 0 |
+| 13 · pullback_etf +1 session | 40.10 / 33.07 / 26.00 | 14.97 / 15.79 / 16.60 | 0 | 0 / 2 / 3 |
+
+### Batches 14–18 · what changed in the barbell
+
+**Batch 14.** On the common window and full ETF history from 2020-07-27,
+compare defensive GLD/TLT/XLE, dual 60/120 and low volatility. Despite
+its name, `macro6_lowvol_60` ranks positive **120-session gain divided
+by 20-session population volatility**. SPY is excluded from that ranking.
+All three $450 standalone variants exceeded 15% DD in 2022 at 2×,
+normal timing. The table below pairs low volatility with uncapped 55/20.
+
+**Batch 15.** Common-window BTC/ETH alternatives included 80/30,
+30/90 dual momentum and `crypto_55_20_volcap`. The last requires a
+strictly sub-4% population standard deviation of 20 daily returns at
+entry. With Macro-6 120, 2× account net/DD was 101.67%/10.49% Coinbase
+and 106.03%/10.49% Alpaca, zero trips. The $450 Coinbase standalone cap
+had 125.29% net, 15.11% DD and two peak episodes at 2×. The original
+table reports only 2×. Its 1× and 3× values are unreported there.
+Batch 17 supplies the matched three-tier comparison below. The slower
+breakout had only 12 Alpaca sides. Dual momentum breached both venues'
+peak limits in the combined 2× case.
+
+**Batch 16.** Monthly joint downside ranked all six ETFs plus cash
+against each crypto sleeve on the common window. Only three ETF entries
+per path. No breaker episodes in 24 cases, yet 14 failed the comparison.
+The joint selector trailed the lead by 32.81–41.25 percentage points.
+Low volatility earned more with smaller DD in every case.
+[Decision rule and checks](../specs/FLEET-690.md).
+
+| Batch and combined account | Net % | DD % | H | P |
+|---|---|---|---:|---:|
+| 14 · Low vol + 55/20 Coinbase | 95.52 / 90.96 / 86.43 | 7.50 / 7.68 / 7.85 | 0 | 0 |
+| 14 · Low vol + 55/20 Alpaca | 99.68 / 95.29 / 90.92 | 7.54 / 7.72 / 7.90 | 0 | 0 |
+| 15 rule in 17 · Macro-6 120 + capped Coinbase | 104.52 / 101.67 / 98.83 | 10.39 / 10.49 / 10.58 | 0 | 0 |
+| 16 · Joint + 55/20 Coinbase | 61.63 / 59.36 / 57.11 | 11.46 / 11.92 / 12.38 | 0 | 0 |
+
+**Batch 17.** Alternate-Friday changes in BTC/ETH correlation with
+SPY and the same-cadence momentum control both failed. At 2× only
+one of four decorrelation cases reached 150 net bp per trade. All four
+breached the peak limit. Here net and DD apply to the **$225 sleeve**,
+while H and P apply to the **account with $275 idle**.
+
+| Rule and venue | Net % | DD % | H | P |
+|---|---|---|---:|---|
+| Decorrelation Coinbase | 41.01 / 32.85 / 24.68 | 28.37 / 29.83 / 31.38 | 0 | 6 / 4 / 6 |
+| Decorrelation Alpaca | 10.52 / 3.27 / −3.90 | 33.88 / 36.63 / 39.46 | 0 | 5 / 4 / 5 |
+| Momentum20 Coinbase | 113.87 / 104.73 / 95.65 | 33.29 / 35.06 / 36.91 | 0 | 3 / 3 / 2 |
+| Momentum20 Alpaca | 113.63 / 104.49 / 95.42 | 33.35 / 35.13 / 36.98 | 0 | 3 / 3 / 2 |
+
+Separately, **0 of 24** full barbell cases breached either limit across
+two ETF rules, both venues, three costs and two lags. The low-volatility
+pair accounts for 12 of those cases. Its 2× DD was 7.27–7.72% across
+venues and delays. [Batch 17 protocol](../specs/FLEET-691.md).
+
+**Batch 18.** The [full results](batch18-volcap-lowvol-plateau.json)
+and [frozen grid](../specs/FLEET-698.md) revisit that pair on the same
+common window. Below, net and DD are for the **whole account**.
+
+| Capped 55/20 + low volatility | Net % | DD % | H | P |
+|---|---|---|---:|---:|
+| Coinbase | 97.16 / 92.78 / 88.42 | 7.51 / 7.68 / 7.86 | 0 | 0 |
+| Alpaca | 101.36 / 97.14 / 92.94 | 7.55 / 7.72 / 7.90 | 0 | 0 |
+| Coinbase +1 session | 99.28 / 94.93 / 90.58 | 7.20 / 7.27 / 7.40 | 0 | 0 |
+| Alpaca +1 session | 102.38 / 98.19 / 94.02 | 7.20 / 7.27 / 7.33 | 0 | 0 |
+
+- **80/80 ±20% neighbors** had DD below 15% and zero breaker trips in
+  all 12 cases. The worst reached **14.635810%**. The 81 settings include
+  the center and vary paired channels, volatility cap, gain and volatility
+  windows. No parameters were selected.
+- **737 overlapping six-month slices per case** reuse the same positions
+  and cash. Each slice resets its peak. No slice breached. Lowest net
+  was −4.115413% from 2023-04-04 to 2023-10-04. These are dependent
+  observations, with no new independent test period.
+- **2022 standalone ETF only.** With $225 active and $275 idle,
+  `macro6_lowvol_60` at 2× and zero added lag had **+15.83% account net,
+  14.44% DD and 0 breaker trips**. The ETF sleeve alone had 24.11% DD.
+  With $450 active and $50 idle the account had 29.34% net, 22.72% DD
+  and five peak episodes at that same setting. All six $450 cases
+  breached. No combined crypto/ETF result for 2022 was established.
