@@ -61,6 +61,8 @@ func main() {
 		switch {
 		case requestedOptionsOp(os.Args[1:], "daily-digest"):
 			err = dailyDigest(os.Args[1:], os.Stdout, time.Now().UTC())
+		case requestedOptionsOp(os.Args[1:], barbellForwardOp):
+			err = simulateBarbellForward(os.Args[1:], os.Stdout, time.Now().UTC())
 		case barbellBenchRequested(os.Args[1:]):
 			err = replayBarbellBench(os.Args[1:], os.Stdout)
 		case optionsReplayRequested(os.Args[1:]):
