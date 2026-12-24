@@ -35,6 +35,11 @@ HISTORY = {
     15: "crypto_donchian_80_30 crypto_55_20_volcap crypto_dual_30_90_mom",
     16: "joint_downside joint_downside_etf joint_downside60 joint_downside_etf60",
     17: "decorrelation spy_decorrelation momentum20 decorrelation20 spy_decorrelation20",
+    18: "volcap_lowvol_plateau crypto_55_20_volcap_macro6_lowvol_60 "
+        "crypto_44_16_volcap crypto_66_24_volcap macro6_lowvol_96 macro6_lowvol_120 macro6_lowvol_144",
+    19: "maker_crisis_alpha maker_limit maker_limit_volcap crypto_55_20_volcap_maker "
+        "crypto_55_20_volcap_maker_limit crisis_vol_target crisis_vol_targeted "
+        "macro6_lowvol_60_crisis macro6_lowvol_60_vol_target macro6_lowvol_60_crisis_vol_target",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 
