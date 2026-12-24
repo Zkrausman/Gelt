@@ -7,15 +7,29 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"gelt/internal/money"
 	"gelt/internal/options"
 )
+
+// Compiler scratch can be inside a Git checkout. Keep test data private
+// under testing's own cleanup, outside the checkout on Linux.
+func privateReplayDir(t *testing.T) string {
+	t.Helper()
+	t.Setenv("GOTMPDIR", "/tmp")
+	dir, err := os.MkdirTemp(t.TempDir(), "private-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 
 func replayFlags(dir string) []string {
 	return []string{"-op", optionsReplayOp, "-dir", dir, "-root", "SPY", "-spot", "101", "-cash", "250", "-fee", "0.65", "-close-dte", "2"}
@@ -49,9 +63,11 @@ func writeReplayDay(t *testing.T, dir string, dte int, clock string) string {
 }
 
 func TestOptionsReplayCLI(t *testing.T) {
-	dir := collectorScratch(t)
-	for dte := 1; dte <= 15; dte++ {
-		writeReplayDay(t, dir, dte, "00:00:00")
+	dir := privateReplayDir(t)
+	// February 17 was a holiday. Include only the NYSE sessions.
+	days := []int{6, 7, 10, 11, 12, 13, 14, 18, 19, 20}
+	for _, day := range days {
+		writeReplayDay(t, dir, 21-day, "00:00:00")
 	}
 	args := replayFlags(dir)
 	raw := runOperatorCLI(t, 0, args...)
@@ -60,25 +76,25 @@ func TestOptionsReplayCLI(t *testing.T) {
 		options.SnapshotReplay
 	}
 	if err := json.Unmarshal(raw, &receipt); err != nil || receipt.Feed != "indicative" || !receipt.Tier3Locked ||
-		receipt.Route != "ROUTE_SHADOW_ONLY" || receipt.OptionsLiveUnlockUSD != "2500.00" || receipt.CloseDTE != 2 || len(receipt.Marks) != 15 {
+		receipt.Route != "ROUTE_SHADOW_ONLY" || receipt.OptionsLiveUnlockUSD != "2500.00" || receipt.CloseDTE != 2 || len(receipt.Marks) != len(days) {
 		t.Fatal(string(raw), err)
 	}
 	for i, mark := range receipt.Marks {
-		if mark.At != time.Date(2025, 2, 6+i, 0, 0, 0, 0, time.UTC) || (i < 13) != (mark.Book.Remaining == 1) {
+		if mark.At != time.Date(2025, 2, days[i], 0, 0, 0, 0, time.UTC) || (days[i] < 19) != (mark.Book.Remaining == 1) {
 			t.Fatal(mark)
 		}
 	}
 	m := receipt.Marks
-	if m[0].Book.Debit != money.MustParse("247.4") || m[7].Book.Unrealized != money.MustParse("-7.4") ||
-		m[13].Book.Remaining != 0 || m[13].Book.Fees != money.MustParse("2.6") || m[13].Book.Realized != money.Int(40) ||
-		m[13].Book != m[14].Book {
+	if m[0].Book.Debit != money.MustParse("247.4") || m[5].Book.Unrealized != money.MustParse("-7.4") ||
+		m[8].Book.Remaining != 0 || m[8].Book.Fees != money.MustParse("2.6") || m[8].Book.Realized != money.Int(40) ||
+		m[8].Book != m[9].Book {
 		t.Fatal(receipt)
 	}
 	want, err := json.Marshal(receipt)
 	if err != nil || !bytes.Equal(raw, append(want, '\n')) || !bytes.Equal(raw, runOperatorCLI(t, 0, append(args[2:], "--op="+optionsReplayOp)...)) {
 		t.Fatal("noncanonical receipt", err)
 	}
-	if files, err := os.ReadDir(dir); err != nil || len(files) != 15 {
+	if files, err := os.ReadDir(dir); err != nil || len(files) != len(days) {
 		t.Fatal("changed inventory", err)
 	}
 }
@@ -92,7 +108,7 @@ func refuseOptionsReplay(t *testing.T, args ...string) {
 }
 
 func TestOptionsReplayArguments(t *testing.T) {
-	dir := collectorScratch(t)
+	dir := privateReplayDir(t)
 	writeReplayDay(t, dir, 15, "00:00:00")
 	writeReplayDay(t, dir, 14, "00:00:00")
 	for key, bad := range map[string][]string{
@@ -117,7 +133,7 @@ func TestOptionsReplayArguments(t *testing.T) {
 }
 
 func TestOptionsReplayDirectoryOrder(t *testing.T) {
-	dir := collectorScratch(t)
+	dir := privateReplayDir(t)
 	// Both valid consecutive captures have midnight quotes. The later
 	// date sorts first by digest, regardless of filesystem enumeration.
 	write := func(day, ask string) string {
@@ -145,7 +161,7 @@ func TestOptionsReplayDirectoryOrder(t *testing.T) {
 		r.Marks[0].Name != earlier || r.Marks[1].Name != later {
 		t.Fatal(r, err)
 	}
-	records, err := loadOptionsSnapshots(dir)
+	records, err := loadOptionsSnapshots(dir, "")
 	if err != nil || len(records) != 2 {
 		t.Fatal(err)
 	}
@@ -169,7 +185,7 @@ func TestOptionsReplayDates(t *testing.T) {
 		{"future", 14, "00:00:00.000000001"}, {"daytime", 14, "15:00:00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := collectorScratch(t)
+			dir := privateReplayDir(t)
 			writeReplayDay(t, dir, 15, "00:00:00")
 			writeReplayDay(t, dir, tc.dte, tc.clock)
 			if raw := runOperatorCLI(t, 1, replayFlags(dir)...); len(raw) != 0 {
@@ -180,7 +196,7 @@ func TestOptionsReplayDates(t *testing.T) {
 }
 
 func TestOptionsReplayPrivateInventory(t *testing.T) {
-	dir := collectorScratch(t)
+	dir := privateReplayDir(t)
 	refuseOptionsReplay(t, replayFlags(dir)...)
 	writeReplayDay(t, dir, 15, "00:00:00")
 	refuseOptionsReplay(t, replayFlags(dir)...)
@@ -188,7 +204,7 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 	if err := replayOptionsSnapshots(replayFlags(dir), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	alias := filepath.Join(collectorScratch(t), "alias")
+	alias := filepath.Join(privateReplayDir(t), "alias")
 	if err := os.Symlink(dir, alias); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +222,7 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	target := filepath.Join(collectorScratch(t), "target")
+	target := filepath.Join(privateReplayDir(t), "target")
 	if err := os.Rename(second, target); err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +231,7 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 	}
 	refuseOptionsReplay(t, replayFlags(dir)...)
 
-	parent := collectorScratch(t)
+	parent := privateReplayDir(t)
 	child := filepath.Join(parent, "captures")
 	if err := os.Mkdir(child, 0700); err != nil {
 		t.Fatal(err)
@@ -227,7 +243,7 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 	}
 	refuseOptionsReplay(t, replayFlags(child)...)
 
-	many := collectorScratch(t)
+	many := privateReplayDir(t)
 	for i := 0; i < 257; i++ {
 		if err := os.WriteFile(filepath.Join(many, fmt.Sprintf("%064x.json", i)), []byte("{}"), 0600); err != nil {
 			t.Fatal(err)
@@ -235,7 +251,7 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 	}
 	refuseOptionsReplay(t, replayFlags(many)...)
 	for _, name := range []string{"bad.json", strings.Repeat("f", 64) + ".json"} {
-		bad := collectorScratch(t)
+		bad := privateReplayDir(t)
 		writeReplayDay(t, bad, 15, "00:00:00")
 		valid := writeReplayDay(t, bad, 14, "00:00:00")
 		if err := os.Rename(valid, filepath.Join(bad, name)); err != nil {
@@ -243,11 +259,239 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 		}
 		refuseOptionsReplay(t, replayFlags(bad)...)
 	}
-	bad := collectorScratch(t)
+	bad := privateReplayDir(t)
 	writeReplayDay(t, bad, 15, "00:00:00")
 	raw := []byte("{")
 	if err := os.WriteFile(filepath.Join(bad, fmt.Sprintf("%x.json", sha256.Sum256(raw))), raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	refuseOptionsReplay(t, replayFlags(bad)...)
+}
+
+func observedPair(t *testing.T, day1, day2, quote1, quote2 string) (string, string, string) {
+	t.Helper()
+	dir := privateReplayDir(t)
+	write := func(day, clock string) string {
+		t.Helper()
+		at := day + "T" + clock + "Z"
+		raw, err := json.Marshal(chainRecord{day, "indicative", []chainQuote{
+			{"SPY270115C00100000", "3", "3.1", at},
+			{"SPY270115C00105000", "1", "1.1", at},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := fmt.Sprintf("%x.json", sha256.Sum256(raw))
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	return dir, write(day1, quote1), write(day2, quote2)
+}
+
+func observationFile(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(privateReplayDir(t), "observed.txt")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestOptionsObservedSessions(t *testing.T) {
+	for _, tc := range []struct {
+		name, first, second string
+		valid               bool
+	}{
+		{"weekend", "2026-12-18", "2026-12-21", true},
+		{"four dates over 96 hours", "2026-12-24", "2026-12-28", true},
+		{"adjacent", "2026-12-22", "2026-12-23", true},
+		{"missing open Wednesday", "2026-12-22", "2026-12-24", false},
+		{"holiday as endpoint", "2026-12-24", "2026-12-25", false},
+		{"Saturday as endpoint", "2026-12-19", "2026-12-21", false},
+		{"five dates", "2026-12-23", "2026-12-28", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, a, b := observedPair(t, tc.first, tc.second, "14:45:00", "19:44:59.999999999")
+			first := tc.first + "T15:00:00Z"
+			second := tc.second + "T19:45:00Z"
+			// A mapping's line order is independent of capture order.
+			path := observationFile(t, b+"="+second+"\n"+a+"="+first+"\n")
+			args := append(replayFlags(dir), "-observed-at-file", path)
+			if !tc.valid {
+				refuseOptionsReplay(t, args...)
+				return
+			}
+			var r options.SnapshotReplay
+			raw := runOperatorCLI(t, 0, args...)
+			if err := json.Unmarshal(raw, &r); err != nil || len(r.Marks) != 2 ||
+				r.Marks[0].Name != a || r.Marks[1].Name != b ||
+				r.Marks[0].At.Format(time.RFC3339Nano) != first || r.Marks[1].At.Format(time.RFC3339Nano) != second {
+				t.Fatalf("unexpected observations %s: %v", raw, err)
+			}
+		})
+	}
+	// Schedules outside the reviewed NYSE calendar must not extrapolate.
+	for _, year := range []int{2024, 2028} {
+		monday := time.Date(year, 1, 3, 19, 45, 0, 0, time.UTC)
+		if consecutiveSnapshots([]options.Snapshot{{At: monday}, {At: monday.AddDate(0, 0, 1)}}) {
+			t.Fatal("accepted unsupported calendar", year)
+		}
+	}
+}
+
+func TestOptionsObservedFreshness(t *testing.T) {
+	for _, stamp := range []string{"19:29:59.999999999", "19:45:00.000000001"} {
+		dir, a, b := observedPair(t, "2026-12-22", "2026-12-23", "19:45:00", stamp)
+		path := observationFile(t, a+"=2026-12-22T19:45:00Z\n"+b+"=2026-12-23T19:45:00Z")
+		refuseOptionsReplay(t, append(replayFlags(dir), "-observed-at-file", path)...)
+	}
+	dir, a, b := observedPair(t, "2026-12-22", "2026-12-22", "15:00:00", "19:45:00")
+	path := observationFile(t, a+"=2026-12-22T15:00:00Z\n"+b+"=2026-12-22T19:45:00Z")
+	refuseOptionsReplay(t, append(replayFlags(dir), "-observed-at-file", path)...)
+}
+
+func TestOptionsObservedMapping(t *testing.T) {
+	dir, a, b := observedPair(t, "2026-12-22", "2026-12-23", "19:45:00", "19:45:00")
+	const first = "2026-12-22T19:45:00Z"
+	const second = "2026-12-23T19:45:00.000000001Z"
+	row := a + "=" + first + "\n"
+	body := row + b + "=" + second
+	args := append(replayFlags(dir), "-observed-at-file")
+	valid := observationFile(t, body)
+	raw := runOperatorCLI(t, 0, append(args, valid)...)
+	if !bytes.Contains(raw, []byte(second)) {
+		t.Fatal("lost timestamp precision")
+	}
+	refuseOptionsReplay(t, replayFlags(dir)...)
+	refuseOptionsReplay(t, append(args, valid, "-observed-at-file", valid)...)
+	refuseOptionsReplay(t, append(args, "relative.txt")...)
+	refuseOptionsReplay(t, append(args, filepath.Dir(valid)+"/./observed.txt")...)
+	other := strings.Repeat("a", 64) + ".json"
+	for name, bad := range map[string]string{
+		"empty": "", "missing": row, "duplicate": row + body, "extra": body + "\n" + other + "=" + second,
+		"unknown": row + other + "=" + second, "wrong day": row + b + "=" + first, "missing equals": row + b + second,
+		"wrong key": row + "../" + b + "=" + second, "blank line": row + "\n" + b + "=" + second,
+		"offset": row + b + "=2026-12-23T14:45:00-05:00", "invalid date": row + b + "=2026-12-32T19:45:00Z",
+		"overprecision": row + b + "=2026-12-23T19:45:00.0000000001Z",
+	} {
+		t.Run(name, func(t *testing.T) {
+			refuseOptionsReplay(t, append(args, observationFile(t, bad))...)
+		})
+	}
+	var oversized strings.Builder
+	for i := range 190 {
+		fmt.Fprintf(&oversized, "%064x.json=%s\n", i, first)
+	}
+	if oversized.Len() <= 16<<10 {
+		t.Fatal("fixture not oversized")
+	}
+	if _, err := readObservationTimes(observationFile(t, oversized.String())); err == nil {
+		t.Fatal("accepted oversized sidecar")
+	}
+	link := filepath.Join(privateReplayDir(t), "link")
+	if err := os.Symlink(valid, link); err != nil {
+		t.Fatal(err)
+	}
+	refuseOptionsReplay(t, append(args, link)...)
+	repo := observationFile(t, body)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(repo), ".git"), []byte("gitdir: synthetic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refuseOptionsReplay(t, append(args, repo)...)
+	if err := os.Chmod(valid, 0644); err != nil { // #nosec G302 -- deliberately invalid synthetic permissions
+		t.Fatal(err)
+	}
+	refuseOptionsReplay(t, append(args, valid)...)
+}
+
+// TestOptionsWatchLifecycleDriver is the test-only bridge for shadow_e2e.
+// The collector lives in package main. Keep transport injection entirely
+// in this test binary and use the real main dispatch for replay.
+func TestOptionsWatchLifecycleDriver(t *testing.T) {
+	const long = "SPY261218C00100000"
+	const short = "SPY261218C00105000"
+	dir := privateReplayDir(t)
+	inputs := privateReplayDir(t)
+	write := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(inputs, name)
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	// The existing loopback transport checks both synthetic values before
+	// dispatching to httptest. Neither the broker nor an env lookup is used.
+	keys := write("synthetic", "APCA_API_KEY_ID="+fixtureID+"\nAPCA_API_SECRET_KEY="+fixtureSecret+"\n")
+	watch := write("watch", long+"\n"+short+"\n")
+	var observations strings.Builder
+	for _, day := range []int{3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 17} {
+		at := time.Date(2026, 12, day, 19, 45, 0, 0, time.UTC)
+		stamp := at.Add(-time.Minute).Format(time.RFC3339Nano)
+		quote := func(symbol, bid, ask string) string {
+			return fmt.Sprintf(`%q:{"latestQuote":{"bp":%s,"ap":%s,"t":%q}}`, symbol, bid, ask, stamp)
+		}
+		bid, ask := "3", "3.474"
+		switch day {
+		case 10: // 8 DTE
+			bid, ask = "3.5", "4"
+		case 16: // 2 DTE
+			bid, ask = "4", "4.5"
+		case 17: // 1 DTE, after liquidation
+			bid, ask = "1.1", "1.2"
+		}
+		pair := quote(long, bid, ask) + "," + quote(short, "1", "1.1")
+		var batches atomic.Int32
+		tr := localOptionTransport(t, func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			root := q.Get("root_symbol")
+			if q.Get("feed") != "indicative" {
+				t.Error("unexpected feed")
+			}
+			var rows string
+			if root == "" {
+				batches.Add(1)
+				if day <= 4 || q.Get("symbols") != long+","+short {
+					t.Error("unexpected watch batch")
+				}
+				rows = pair
+			} else {
+				if q.Get("expiration_date_gte") != at.AddDate(0, 0, 14).Format(time.DateOnly) ||
+					q.Get("expiration_date_lte") != at.AddDate(0, 0, 45).Format(time.DateOnly) {
+					t.Error("incorrect discovery window")
+				}
+				rows = quote(root+"270108C00100000", "2", "2.1")
+				if root == "SPY" && day <= 4 {
+					rows = pair
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"snapshots":{%s},"next_page_token":null}`, rows) // #nosec G705 -- synthetic JSON, validated root on loopback
+		}, true)
+		var out bytes.Buffer
+		args := []string{"-op", "collect-options", "-out", dir, "-env-file", keys, "-watch-file", watch}
+		if err := watchedOptions(args, &out, tr, at); err != nil {
+			t.Fatalf("collect %s: %v", at, err)
+		}
+		var capture struct {
+			Digest string `json:"sha256"`
+			Count  int    `json:"quotes"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &capture); err != nil {
+			t.Fatal(err)
+		}
+		if day <= 4 && (batches.Load() != 0 || capture.Count != 4) ||
+			day > 4 && (batches.Load() != 1 || capture.Count != 5) {
+			t.Fatalf("day %d: %d batches, %d quotes", day, batches.Load(), capture.Count)
+		}
+		fmt.Fprintf(&observations, "%s.json=%s\n", capture.Digest, at.Format(time.RFC3339Nano))
+	}
+	sidecar := write("observations", observations.String())
+	raw := runOperatorCLI(t, 0, append(replayFlags(dir), "-observed-at-file", sidecar)...)
+	if len(raw) == 0 {
+		t.Fatal("missing lifecycle receipt")
+	}
+	fmt.Printf("options-lifecycle %s", raw)
 }
