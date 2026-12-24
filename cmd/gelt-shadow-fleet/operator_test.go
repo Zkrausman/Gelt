@@ -279,3 +279,25 @@ func TestServeCobaltShutdown(t *testing.T) {
 		})
 	}
 }
+
+func TestLowVolOperatorIsolation(t *testing.T) {
+	tr := collectTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unexpected network call")
+		return nil, nil
+	})
+	for _, args := range [][]string{
+		{"-mode", "live-forward", "--lowvol"},
+		{"positional", "--lowvol=false"},
+		{"-op", "collect-etf-bars", "-out", "unused", "-lowvol"},
+		{"-op", "collect-options", "-out", "unused", "-lowvol=false"},
+		{"-op", "replay-barbell500", "-lowvol"},
+		{"-op", "simulate-etf-shadow", "-tape", "unused", "-out", "unused", "-lowvol", "--lowvol=false"},
+		{"-op", "simulate-etf-shadow", "-tape", "unused", "-out", "unused", "-lowvol=1"},
+		{"-op", "simulate-etf-shadow", "-tape", "unused", "-out", "unused", "-lowvol", "-enforce-breaker"},
+	} {
+		var out bytes.Buffer
+		if !operatorRequested(args) || operatorAt(args, &out, tr, time.Time{}) != errOperator || out.Len() != 0 {
+			t.Fatalf("unsafe flags %v", args)
+		}
+	}
+}

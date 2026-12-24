@@ -155,7 +155,7 @@ func TestETFForwardRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = root.Close() }()
-	original, err := readForward(root)
+	original, err := readForward(root, forwardName)
 	if err != nil || !bytes.Contains(original, []byte(`"latest_decision":null`)) {
 		t.Fatal("warmup")
 	}
@@ -191,10 +191,10 @@ func TestETFForwardRefusals(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if simulateETF(ctx, path, dir, io.Discard, v.AsOf) == nil {
+	if simulateETF(ctx, path, dir, io.Discard, v.AsOf, false) == nil {
 		t.Fatal("canceled publication")
 	}
-	current, e := readForward(root)
+	current, e := readForward(root, forwardName)
 	if e != nil || !bytes.Equal(current, original) || receipt == "" {
 		t.Fatal("prior ledger changed")
 	}
@@ -315,7 +315,7 @@ func TestETFForwardFirstCommit(t *testing.T) {
 	}
 	defer func() { _ = dir.Close() }()
 	const tmp = ".etf-test"
-	if root.WriteFile(tmp, []byte("first"), 0600) != nil || commitForward(dir, tmp, true) != nil {
+	if root.WriteFile(tmp, []byte("first"), 0600) != nil || commitForward(dir, tmp, forwardName, true) != nil {
 		t.Fatal("first commit")
 	}
 	// Inspect the immediate post-commit state before any caller cleanup.
@@ -325,10 +325,147 @@ func TestETFForwardFirstCommit(t *testing.T) {
 	if data, err := readPrivate(root, forwardName, forwardLimit); err != nil || string(data) != "first" {
 		t.Fatal("not a single private file")
 	}
-	if root.WriteFile(tmp, []byte("competing"), 0600) != nil || !os.IsExist(commitForward(dir, tmp, true)) {
+	if root.WriteFile(tmp, []byte("competing"), 0600) != nil || !os.IsExist(commitForward(dir, tmp, forwardName, true)) {
 		t.Fatal("lost no-replace guard")
 	}
 	if data, err := readPrivate(root, forwardName, forwardLimit); err != nil || string(data) != "first" {
 		t.Fatal("existing ledger replaced")
+	}
+}
+
+func TestETFCompanionReplacement(t *testing.T) {
+	dir := collectorScratch(t)
+	path := collectorPath(t)
+	publish := func(n int, flags ...string) string {
+		t.Helper()
+		v := forwardFixture(t, n)
+		raw := forwardJSON(t, etfSnapshot{etfOrigin, "iex", "all", "1Day", v, []etfshadow.Book{{Equity: money.Int(99)}}})
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := runForward(t, path, filepath.Join(dir, forwardName), v.AsOf, flags...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	root := watchTestRoot(t, dir)
+	if got := publish(126, "-lowvol=false"); strings.Contains(got, "lowvol") {
+		t.Fatal(got)
+	}
+	if _, err := root.Lstat(lowVolName); !os.IsNotExist(err) {
+		t.Fatal("disabled companion")
+	}
+	first := publish(126, "--lowvol=true")
+	initial, err := readForward(root, lowVolName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc lowVolForward
+	if json.Unmarshal(initial, &doc) != nil || doc.Books[0].Held != "GLD" || doc.Books[0].Target != "QQQ" ||
+		doc.Books[0].Latest == nil || doc.Books[0].Latest.Execution != nil {
+		t.Fatal("incorrect pending companion")
+	}
+	f, err := root.Open(lowVolName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	original, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publish(126, "-lowvol") != first {
+		t.Fatal("receipt changed")
+	}
+	if after, err := root.Stat(lowVolName); err != nil || !os.SameFile(original, after) {
+		t.Fatal("replaced unchanged companion")
+	}
+	if publish(127, "-lowvol") == first {
+		t.Fatal("unchanged receipt after new session")
+	}
+	current, err := readForward(root, lowVolName)
+	if err != nil || json.Unmarshal(current, &doc) != nil || doc.Books[0].Held != "QQQ" || doc.Books[0].Latest.Execution == nil {
+		t.Fatal("no rotation")
+	}
+	if old, err := io.ReadAll(f); err != nil || !bytes.Equal(old, initial) {
+		t.Fatal("overwrote prior inode")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 2 {
+		t.Fatal("temporary debris")
+	}
+}
+
+func TestETFCompanionRefusals(t *testing.T) {
+	v := forwardFixture(t, 126)
+	path := collectorPath(t)
+	raw := forwardJSON(t, v)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	main, extra, err := forwardRecords(raw, v.AsOf, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"symlink", "hardlink", "mode", "schema", "status", "locked", "oversized", "wrong-primary"} {
+		t.Run(kind, func(t *testing.T) {
+			dir := collectorScratch(t)
+			dest := filepath.Join(dir, lowVolName)
+			data := extra
+			switch kind {
+			case "schema":
+				data = main
+			case "status":
+				data = bytes.Replace(extra, []byte(lowVolStatus), []byte("QUALIFIED"), 1)
+			case "locked":
+				data = bytes.Replace(extra, []byte(`"tier3_locked":true`), []byte(`"tier3_locked":false`), 1)
+			case "wrong-primary":
+				dest = filepath.Join(dir, forwardName)
+			case "oversized":
+				data = bytes.Repeat([]byte("x"), forwardLimit+1)
+			}
+			if kind == "symlink" || kind == "hardlink" {
+				target := collectorPath(t)
+				if err := os.WriteFile(target, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				link := os.Link
+				if kind == "symlink" {
+					link = os.Symlink
+				}
+				if err := link(target, dest); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.WriteFile(dest, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "mode" {
+				if err := os.Chmod(dest, 0400); err != nil {
+					t.Fatal(err)
+				}
+			}
+			info, err := os.Lstat(dest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if receipt, err := runForward(t, path, dir, v.AsOf, "-lowvol"); err == nil || receipt != "" {
+				t.Fatal("unsafe write")
+			}
+			if files, err := os.ReadDir(dir); err != nil || len(files) != 1 {
+				t.Fatal("partial publication or temporary debris")
+			}
+			if after, err := os.Lstat(dest); err != nil || !os.SameFile(info, after) {
+				t.Fatal("unsafe destination changed")
+			}
+		})
+	}
+	dir := collectorScratch(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if writeForward(ctx, dir, main, extra) == nil {
+		t.Fatal("published after cancellation")
+	}
+	if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+		t.Fatal("cancelled output")
 	}
 }
