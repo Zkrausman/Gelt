@@ -1,5 +1,6 @@
 // Pass an absolute path to the standalone Cobalt v2 binary.
 const { chromium } = require("../../../tests/research-browser/node_modules/playwright");
+const { createHash } = require("node:crypto");
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
@@ -7,6 +8,51 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
+
+// Exercise the actual directory reader. File times and quote timestamps
+// have no role in deciding which date should appear on the card.
+function optionsFixture(dir){
+  const folder = path.join(dir,"captures");
+  fs.mkdirSync(folder,{mode:0o700});
+  const today = new Date().toISOString().slice(0,10);
+  function write(day,size,clock) {
+    const expiry = new Date(Date.parse(day)+21*86400000).toISOString().slice(2,10).replaceAll("-","");
+    const quotes = ["IBIT","QQQ","SPY"].flatMap(root =>
+      Array.from({length:size},(_,i)=>({
+        symbol:root+expiry+"C"+String(100000+i*1000).padStart(8,"0"),
+        bid:"1.10",ask:"1.25",timestamp:day+"T"+clock+"Z"
+      })));
+    const raw=JSON.stringify({utc_date:day,feed:"indicative",quotes});
+    const name=createHash("sha256").update(raw).digest("hex")+".json";
+    fs.writeFileSync(path.join(folder,name),raw,{mode:0o600});
+    return name;
+  }
+  const current=[write(today,200,"00:00:00"),write(today,228,"00:00:01")];
+  const yesterday=new Date(Date.parse(today)-86400000).toISOString().slice(0,10);
+  write(yesterday,1,"19:45:00");
+  return {folder,today,yesterday,current};
+}
+
+async function checkOptions(page,loaded,today) {
+  const card=page.locator("#options-clock");
+  const text=await card.innerText();
+  for(const label of ["Options Snapshot Clock","Indicative ≠ OPRA","SHADOW ONLY","Live locked · $2,500.00"]){
+    assert(text.includes(label),text);
+  }
+  assert.equal(await card.locator("button,input,form,select,textarea,a,[contenteditable]").count(),0);
+  if(loaded){
+    for(const value of [today,"CURRENT","SPY","QQQ","IBIT","1,284","2 captures"])assert(text.includes(value),text);
+    assert.doesNotMatch(text,/00:00|19:45|\.json|Unavailable/i);
+  }else{
+    assert.match(text,/UNAVAILABLE/);
+    assert.doesNotMatch(text,/SPY|QQQ|IBIT|CURRENT|\d{4}-\d{2}-\d{2}|1,284/);
+  }
+  assert(await card.evaluate(el=>{
+    const r=el.getBoundingClientRect();
+    return r.top>=0 && r.bottom<=innerHeight && r.left>=0 && r.right<=innerWidth &&
+      [...el.querySelectorAll("*")].every(n=>n.scrollWidth<=n.clientWidth+1);
+  }),"clock must be fully visible without overflow");
+}
 
 async function run() {
   const binary = process.argv[2];
@@ -19,6 +65,7 @@ async function run() {
   const replay = JSON.parse(fs.readFileSync(fixture("fleet.export.json")));
   replay.Fleet[0].Legs[0].Realized = "-50/3";
   replay.Fleet[0].Legs[0].Cash = "1000000000000001/3";
+  const {folder,today,yesterday,current}=optionsFixture(dir);
   const browser = await chromium.launch({channel:"chrome", chromiumSandbox:true});
   try {
     for (const loaded of [false,true]) {
@@ -31,7 +78,9 @@ async function run() {
       const args = loaded ? ["-fleet",fleet,"-audit",fixture("alerts.jsonl"),"-observer",observer,
         "-funnel",fixture("funnel.json"),"-lifecycle",fixture("snapshot.json"),
         "-benchmark",path.join(__dirname,"leaderboard.json")] : [];
-      const child=spawn(binary,["-port",String(port),...args],{cwd:dir,env:{HOME:dir,PATH:dir}});
+      const env={HOME:dir,PATH:dir};
+      if(loaded)env.GELT_COBALT_OPTIONS_DIR=folder;
+      const child=spawn(binary,["-port",String(port),...args],{cwd:dir,env});
       try {
         for(let i=0;i<60;i++){
           if(child.exitCode!=null)throw Error("console exited");
@@ -91,8 +140,20 @@ async function run() {
             for(const node of await page.locator("section").all()) assert.match(await node.innerText(),/Unavailable/i);
           }
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+          await checkOptions(page,loaded,today);
           if(process.argv[3])await page.screenshot({path:path.join(process.argv[3],
             (loaded?"populated":"unavailable")+"-"+width+".png")});
+          if(loaded){
+            // Only change the temporary fixture. Desktop refreshes through
+            // events and mobile uses the existing polling fallback.
+            for(const name of current)fs.renameSync(path.join(folder,name),path.join(dir,name));
+            const clock=page.locator("#options-clock");
+            await clock.getByText("stale",{exact:true}).waitFor({timeout:15000});
+            const stale=await clock.innerText();
+            assert(stale.includes(yesterday) && stale.includes("1 capture"),stale);
+            assert.doesNotMatch(stale,/CURRENT|1,284/);
+            for(const name of current)fs.renameSync(path.join(dir,name),path.join(folder,name));
+          }
           console.log({loaded,width,requests,errors});
           assert.deepEqual(errors,[]);
           await page.close();

@@ -3,11 +3,13 @@ package server
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -346,4 +348,239 @@ func TestBarbellForward(t *testing.T) {
 		t.Fatal(err)
 	}
 	unavailable()
+}
+
+const clockSetting = "GELT_COBALT_OPTIONS_DIR"
+
+func clockFixtureDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(t.TempDir(), "clock-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func clockFixture(day time.Time, roots ...string) []byte {
+	var rows []string
+	for i, root := range roots {
+		rows = append(rows, fmt.Sprintf(`{"symbol":"%s%sC%08d","bid":"1.23","ask":"1.45","timestamp":"%sT00:00:00Z"}`,
+			root, day.AddDate(0, 0, 21).Format("060102"), 100000+i, day.Format(time.DateOnly)))
+	}
+	return []byte(fmt.Sprintf(`{"utc_date":"%s","feed":"indicative","quotes":[%s]}`, day.Format(time.DateOnly), strings.Join(rows, ",")))
+}
+
+func writeClock(t *testing.T, dir string, raw []byte) string {
+	t.Helper()
+	name := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(raw)))
+	if err := os.WriteFile(name, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return name
+}
+
+func readClockState(t *testing.T, h http.Handler, query string) optionsView {
+	t.Helper()
+	body := opsRequest(t, h, "GET", "/api/state"+query, 200)
+	var state struct {
+		Options optionsView `json:"options"`
+	}
+	if err := json.Unmarshal([]byte(body), &state); err != nil {
+		t.Fatal(err)
+	}
+	v := state.Options
+	if !v.Tier3Locked || v.Unlock != "$2,500.00" || v.Route != "ROUTE_SHADOW_ONLY" || v.Feed != "indicative" || v.Disclaimer != "Indicative ≠ OPRA" {
+		t.Fatal(v)
+	}
+	for _, bad := range []string{"private-marker", "clock-", ".json", "timestamp", "C00100000", "1.23", "1.45"} {
+		if strings.Contains(body, bad) {
+			t.Fatalf("unexpected snapshot detail %q", bad)
+		}
+	}
+	return v
+}
+
+func requireClockAbsent(t *testing.T, v optionsView) {
+	t.Helper()
+	if v.Status != "unavailable" || v.Date != "" || len(v.Roots) != 0 || v.Quotes != 0 || v.Captures != 0 {
+		t.Fatalf("unexpected clock: %+v", v)
+	}
+}
+
+func TestCobaltOptionsStartup(t *testing.T) {
+	dir := clockFixtureDir(t)
+	day := time.Now().UTC()
+	writeClock(t, dir, clockFixture(day, "QQQ", "SPY"))
+	// Place the valid directory next to the explicitly configured export.
+	fleet := filepath.Join(filepath.Dir(dir), "fleet.forward.json")
+	if err := os.WriteFile(fleet, []byte(opsFixture(t, "fleet.export.json")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(clockSetting, "")
+	files := CobaltFiles{Fleet: fleet}
+	off := NewCobaltConsole(files)
+	t.Setenv(clockSetting, dir)
+	on := NewCobaltConsole(files)
+	t.Setenv(clockSetting, filepath.Join(dir, "missing"))
+	requireClockAbsent(t, readClockState(t, off, "?options="+dir))
+	v := readClockState(t, on, "?options=/unused")
+	if v.Status != "current" || v.Date != day.Format(time.DateOnly) || strings.Join(v.Roots, ",") != "SPY,QQQ" || v.Quotes != 2 || v.Captures != 1 {
+		t.Fatal(v)
+	}
+	opsRequest(t, on, "POST", "/api/state", 405)
+	opsRequest(t, on, "GET", "/api/options", 404)
+}
+
+func TestCobaltOptionsUTCDate(t *testing.T) {
+	dir := clockFixtureDir(t)
+	t.Setenv(clockSetting, dir)
+	c := NewCobaltConsole(CobaltFiles{}).(*console)
+	day := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	requireClockAbsent(t, c.stateAt(day).Options)
+	writeClock(t, dir, clockFixture(day, "IBIT", "SPY"))
+	writeClock(t, dir, clockFixture(day, "QQQ", "SPY", "SPY"))
+	older := writeClock(t, dir, clockFixture(day.AddDate(0, 0, -1), "IBIT"))
+	if err := os.Chtimes(older, day, day.AddDate(0, 0, 10)); err != nil {
+		t.Fatal(err)
+	}
+	// Neither the newest mtime nor the local calendar date ranks records.
+	beforeMidnight := day.Add(24*time.Hour - time.Nanosecond).In(time.FixedZone("east", 9*3600))
+	v := c.stateAt(beforeMidnight).Options
+	if v.Status != "current" || v.Date != "2026-12-22" || v.Captures != 2 || v.Quotes != 5 || strings.Join(v.Roots, ",") != "SPY,QQQ,IBIT" {
+		t.Fatal(v)
+	}
+	v = c.stateAt(beforeMidnight.Add(time.Nanosecond)).Options
+	if v.Status != "stale" || v.Quotes != 5 || v.Date != "2026-12-22" {
+		t.Fatal(v)
+	}
+	requireClockAbsent(t, c.stateAt(day.Add(-time.Second)).Options)
+}
+
+func TestCobaltOptionsUnsafe(t *testing.T) {
+	day := time.Now().UTC()
+	valid := clockFixture(day, "SPY")
+	dir := clockFixtureDir(t)
+	path := writeClock(t, dir, valid)
+	check := func(folder string) {
+		t.Helper()
+		t.Setenv(clockSetting, folder)
+		requireClockAbsent(t, readClockState(t, NewCobaltConsole(CobaltFiles{}), ""))
+	}
+	for _, bad := range []string{"relative", dir + "/.", dir + "/../" + filepath.Base(dir), path, filepath.Join(dir, "missing")} {
+		check(bad)
+	}
+	link := filepath.Join(t.TempDir(), "ancestor")
+	if err := os.Symlink(filepath.Dir(dir), link); err != nil {
+		t.Fatal(err)
+	}
+	check(filepath.Join(link, filepath.Base(dir)))
+	for _, kind := range []string{"file symlink", "hard link", "subdirectory", "bad mode", "bad hash", "bad name", "oversize", "overcount", "overbudget"} {
+		t.Run(kind, func(t *testing.T) {
+			bad := clockFixtureDir(t)
+			writeClock(t, bad, clockFixture(day, "IBIT"))
+			target := filepath.Join(bad, filepath.Base(path))
+			var err error
+			switch kind {
+			case "file symlink":
+				err = os.Symlink(path, target)
+			case "hard link":
+				err = os.Link(path, target)
+			case "subdirectory":
+				err = os.Mkdir(target, 0700)
+			case "bad mode":
+				err = os.Chmod(writeClock(t, bad, valid), 0644) // #nosec G302 -- intentional refusal case
+			case "bad hash":
+				err = os.WriteFile(target, clockFixture(day, "QQQ"), 0600)
+			case "bad name":
+				err = os.WriteFile(filepath.Join(bad, "private-marker"), valid, 0600)
+			case "oversize":
+				err = os.Truncate(writeClock(t, bad, valid), 8<<20+1)
+			case "overcount", "overbudget":
+				n, size := 256, int64(1)
+				if kind == "overbudget" {
+					n, size = 16, 8<<20
+				}
+				for i := range n {
+					f := filepath.Join(bad, fmt.Sprintf("%064x.json", i))
+					if err = os.WriteFile(f, []byte("x"), 0600); err != nil {
+						break
+					}
+					if err = os.Truncate(f, size); err != nil {
+						break
+					}
+				}
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			check(bad)
+		})
+	}
+	if err := os.Chmod(dir, 0755); err != nil { // #nosec G302 -- intentional refusal case
+		t.Fatal(err)
+	}
+	check(dir)
+}
+
+func TestCobaltOptionsWire(t *testing.T) {
+	day := time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC)
+	valid := string(clockFixture(day, "SPY"))
+	for name, raw := range map[string]string{
+		"malformed": "{", "empty": string(clockFixture(day)),
+		"opra":          strings.Replace(valid, "indicative", "opra", 1),
+		"unknown root":  string(clockFixture(day, "ABC")),
+		"bad date":      strings.Replace(valid, "2026-12-22", "2026-12-32", 1),
+		"bad timestamp": strings.Replace(valid, "00:00:00Z", "24:00:00Z", 1),
+		"duplicate":     strings.Replace(valid, `"feed":`, `"feed":"opra","feed":`, 1),
+		"extra":         strings.Replace(valid, `"feed":`, `"private-marker":"ignored","feed":`, 1),
+		"crossed":       strings.Replace(valid, "1.23", "2.23", 1),
+		"unsorted":      string(clockFixture(day, "SPY", "IBIT")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := clockFixtureDir(t)
+			writeClock(t, dir, []byte(raw))
+			writeClock(t, dir, clockFixture(day.AddDate(0, 0, -1), "SPY"))
+			t.Setenv(clockSetting, dir)
+			requireClockAbsent(t, readClockState(t, NewCobaltConsole(CobaltFiles{}), ""))
+		})
+	}
+	roots := strings.Split(strings.Repeat("SPY,", 15064)+"SPY", ",")
+	for _, n := range []int{15064, 15065} {
+		row, ok := decodeClockCapture(clockFixture(day, roots[:n]...))
+		if (n == 15064 && (!ok || row.count != n)) || (n > 15064 && ok) {
+			t.Fatal("quote cap", n, ok)
+		}
+	}
+}
+
+func TestCobaltOptionsRefresh(t *testing.T) {
+	dir := clockFixtureDir(t)
+	t.Setenv(clockSetting, dir)
+	c := NewCobaltConsole(CobaltFiles{}).(*console)
+	first := c.fingerprint()
+	day := time.Now().UTC()
+	path := writeClock(t, dir, clockFixture(day, "SPY"))
+	c.checked = time.Time{}
+	if second := c.fingerprint(); first == second || readClockState(t, c, "").Quotes != 1 {
+		t.Fatal("missing options refresh")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, clockFixture(day, "QQQ"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	requireClockAbsent(t, readClockState(t, c, ""))
+	writeClock(t, dir, clockFixture(day, "SPY"))
+	if readClockState(t, c, "").Status != "current" {
+		t.Fatal("did not recover")
+	}
+	if err := os.Chmod(path, 0644); err != nil { // #nosec G302 -- invalidate previously accepted capture
+		t.Fatal(err)
+	}
+	requireClockAbsent(t, readClockState(t, c, ""))
 }
