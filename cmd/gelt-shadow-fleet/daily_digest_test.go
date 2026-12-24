@@ -330,3 +330,42 @@ func TestDigestLowVolPrivateInputs(t *testing.T) {
 		})
 	}
 }
+
+func TestBarbellForwardDigest(t *testing.T) {
+	root := collectorScratch(t)
+	etf := forwardFixture(t, 2)
+	now := etf.AsOf.AddDate(0, 0, 1)
+	read := func(count int) morningDigest {
+		t.Helper()
+		d, err := readDigest(root, "", now)
+		if err != nil || len(d.Barbell) != count || len(d.Qualification) != 4 {
+			t.Fatalf("unexpected digest %+v %v", d, err)
+		}
+		return d
+	}
+	original := read(0)
+	if bytes.Contains(forwardJSON(t, original), []byte("barbell_forward")) || strings.Contains(original.markdown(), "Barbell ") {
+		t.Fatal("phantom forward clock")
+	}
+	for i, name := range []string{fixedForwardName, inverseForwardName} {
+		r, err := barbellRecord(forwardJSON(t, etf), forwardJSON(t, daily734(now.Truncate(24*time.Hour))), i == 1, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		digestFixture(t, root, name, forwardJSON(t, r))
+		d := read(i + 1)
+		if d.Barbell[i].Mode != r.Mode || !strings.Contains(d.markdown(), "Barbell "+r.Mode+" — 2025-01-04 · warmup · equity $500.00 · NOT_QUALIFIED") {
+			t.Fatal(d.markdown())
+		}
+	}
+	digestFixture(t, root, fixedForwardName, []byte("{}"))
+	if d := read(1); d.Barbell[0].Mode != "invvol" {
+		t.Fatalf("companion suppressed %+v", d)
+	}
+	if err := os.Chmod(filepath.Join(root, inverseForwardName), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if d := read(0); !bytes.Equal(forwardJSON(t, d), forwardJSON(t, original)) || d.markdown() != original.markdown() {
+		t.Fatal("invalid receipts changed unrelated summaries")
+	}
+}

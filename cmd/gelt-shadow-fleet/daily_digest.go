@@ -85,6 +85,14 @@ type optionsClock struct {
 	LatestQuote string   `json:"latest_quote_utc_date,omitempty"`
 	Freshness   string   `json:"quote_freshness"`
 }
+type barbellClock struct {
+	Mode   string            `json:"mode"`
+	AsOf   time.Time         `json:"as_of"`
+	State  string            `json:"state"`
+	Equity money.WireDecimal `json:"equity"`
+	Status string            `json:"status"`
+}
+
 type morningDigest struct {
 	Tier3Locked   bool           `json:"tier3_locked"`
 	Route         string         `json:"route"`
@@ -96,6 +104,7 @@ type morningDigest struct {
 	Disclaimer    string         `json:"disclaimer"`
 	Unlock        string         `json:"options_live_unlock_usd"`
 	Qualification []digestPin    `json:"qualification"`
+	Barbell       []barbellClock `json:"barbell_forward,omitempty"`
 }
 
 func dailyDigest(args []string, out io.Writer, now time.Time) error {
@@ -150,6 +159,9 @@ func (d morningDigest) markdown() string {
 		fmt.Fprintf(&b, " · %s · %d quotes · latest %s", strings.Join(o.Roots, ", "), o.Quotes, o.LatestQuote)
 	}
 	fmt.Fprintf(&b, " · quote freshness %s\n", o.Freshness)
+	for _, book := range d.Barbell {
+		fmt.Fprintf(&b, "- Barbell %s — %s · %s · equity $%s · %s\n", book.Mode, book.AsOf.Format(time.DateOnly), book.State, book.Equity.String(), book.Status)
+	}
 	if d.Watch != nil {
 		fmt.Fprintf(&b, "- Active watch — %d\n", *d.Watch)
 	}
@@ -227,6 +239,11 @@ func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 			return d, err
 		}
 		d.Watch = &count
+	}
+	for _, name := range []string{fixedForwardName, inverseForwardName} {
+		if r, _, err := readBarbellForward(root, name); err == nil && !r.AsOf.After(now) {
+			d.Barbell = append(d.Barbell, barbellClock{r.Mode, r.AsOf, r.State, r.Equity, r.Status})
+		}
 	}
 	var due string
 	if sessions, err := etfshadow.Sessions(now); err == nil {
