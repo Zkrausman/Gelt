@@ -221,6 +221,21 @@ class Intake(unittest.TestCase):
         self.assertEqual(len(accepted), 1)
         self.assertEqual(gaps[0]["missing"], ["invvol_dispersion"])
 
+    def test_batch24_throttle_and_threshold_aliases(self):
+        self.assertIn("dd_throttle", intake.HISTORY[24].split())
+        for name in ("dd_throttle", "drawdownthrottle", "sleeve_dd_throttle",
+                     "sleeve_drawdown_throttle", "barbell500_dd_throttle",
+                     "crypto_55_20_volcap_dd_throttle", "macro6_lowvol_60_dd_throttle",
+                     "crypto_55_20_volcap_macro6_lowvol_60_dd_throttle",
+                     *(f"dd_throttle_{n}bps" for n in (640, 720, 800, 880, 960))):
+            for row in (variant(feature=name), card(requires=[name]),
+                        etf(packet=dict(etf()["packet"], feature=name))):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        accepted, gaps, _ = intake.screen(encode([card(), variant(feature="drawdown_dispersion")]))
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(gaps[0]["missing"], ["drawdown_dispersion"])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],

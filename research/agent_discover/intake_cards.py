@@ -54,6 +54,9 @@ HISTORY = {
         "barbell500_bounded_inverse_vol btcgate_invvol "
         "crypto_55_20_volcap_btcgate_macro6_lowvol_60 "
         "crypto_55_20_volcap_btcgate_barbell500_invvol_bounded",
+    24: "dd_throttle drawdown_throttle sleeve_dd_throttle sleeve_drawdown_throttle "
+        "barbell500_dd_throttle crypto_55_20_volcap_dd_throttle macro6_lowvol_60_dd_throttle "
+        "crypto_55_20_volcap_macro6_lowvol_60_dd_throttle",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 
@@ -71,6 +74,9 @@ def historical(packet, asset):
     if re.fullmatch(r"crypto5520volcapbtcgate(?:sma)?(?:80|90|100|110|120)", feature):
         return True
     if re.fullmatch(r"barbell500(?:inv|inverse)volbounded(?:16|18|20|22|24)", feature):
+        return True
+    if re.fullmatch(r"(?:sleeve|barbell500|crypto5520volcap|macro6lowvol60)?"
+                    r"(?:dd|drawdown)throttle(?:640|720|800|880|960)(?:bp|bps)?", feature):
         return True
     if feature.removeprefix("crypto") == "momentum" and asset == "crypto":
         return window == 20 and packet["timeframe"] == "1d"
