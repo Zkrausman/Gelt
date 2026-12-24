@@ -123,8 +123,9 @@ UMask=0077
 ## Daily public shadow clock (FLEET-546 and FLEET-661)
 
 These are source templates for a dedicated, credential-free Linux user.
-**Only the first block is an offline morning review.** The remaining commands
-are for Zack after separate authorization. Never apply them to an existing
+The morning review uses disposable inputs. The offline replay examples
+require a separate, private workspace. Installation, activation and
+operational checks are for Zack after separate authorization. Never apply them to an existing
 trading user, service directory or account. Do not enable lingering, change
 permissions on system directories or substitute an existing fleet database.
 
@@ -138,20 +139,121 @@ checks syntax with placeholder targets and an inert executable in an isolated
 root. It cannot establish user namespace support or installed configuration.
 
 ```bash
-flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh && python3 -B -m unittest ops/fleet/test_healthcheck_edges.py && python3 -IS ops/fleet/healthcheck.py --templates ops/fleet/systemd
+python3 -B -m unittest ops.fleet.test_healthcheck_edges -v && flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh
 ```
 
-Review the complete unit templates and their byte pins in healthcheck.py together.
-Cobalt receives only the explicit ETF opt-in after `/usr/bin/env -i`,
-`GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json`.
-Systemd expands `%h` at startup. The read-only console stays on
-`127.0.0.1:8090` and does not search for other reports. Run `--templates`
-as the intended service user with the matching absolute home. It checks
-the pinned unit bytes and rejects symlink components or a nonregular or
-multiply linked report. It allows a missing report before first publication.
-This metadata check cannot establish report freshness or the running
-process environment. A template change takes effect only at a separately
-approved service start.
+The shell check also exercises the two offline commands below with synthetic
+inputs. It verifies the cleared environment using an inert substitute.
+It never launches Cobalt, starts a timer or requests a market-data update.
+
+### Cobalt inputs and clock evidence
+
+Review the complete unit templates with the SHA-256 pins in
+`ops/fleet/healthcheck.py`. The Cobalt command clears inherited variables
+with `/usr/bin/env -i` and passes exactly two startup assignments.
+
+```text
+GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json
+GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots
+```
+
+Systemd expands `%h`. The console reads only the selected sources and stays
+on `127.0.0.1:8090`. A template edit does not change the running process.
+Any deployment or service start needs separate approval.
+
+Use these read-only checks only for an authorized, quiescent staging
+tree, as the intended user with the matching absolute home. The first
+checks all eight templates and both paths. It permits absent publications
+before the collector creates them. It rejects symlink components, unsafe
+ETF report types or links, and an existing options directory unless it is
+owned by the user and exactly 0700. It never enumerates that inventory.
+
+```bash
+python3 -IS ops/fleet/healthcheck.py --templates ops/fleet/systemd
+python3 -IS ops/fleet/healthcheck.py --all-clocks "$HOME/.local/state/gelt-shadow"
+```
+
+The second command also checks the crypto generation, ETF ledger and
+environment file permissions (metadata only). It requires a nonempty
+`options-snapshots` directory under the supplied absolute root within the
+user's home. Exit 1 means insufficient evidence. Check the individual
+booleans and `etf_status`. Neither probe queries a running unit.
+
+Keep three kinds of evidence separate.
+
+1. **Timer tick.** The options timer requests 15:00 and 19:45 UTC on
+   weekdays. It does not consult exchange holidays or confirm publication.
+   On December 24, 2026, 15:00 UTC could be in session, while 19:45 UTC
+   falls after the 18:00 UTC early close. December 25 is closed even
+   if a weekday tick fires.
+2. **Inventory.** The options health flag checks directory metadata,
+   bounded files, SHA-256 names and the indicative feed. Cobalt also
+   requires private 0600 files and validates capture structure. Its
+   `current` means the latest UTC date equals today. Counts and roots
+   combine captures on that date. Neither result proves a specific tick,
+   an eligible session or a usable quote. Indicative data is not OPRA.
+3. **Usable legs.** Require independent, trusted capture times and an
+   eligible session. Each leg needs its own quote timestamp no later than
+   the observation and at most 15 minutes old. A recent trade, timer,
+   filter, file time or dashboard date cannot supply that evidence.
+   Missing or stale legs mean hold. Never infer fills.
+
+### Offline watch and barbell bench
+
+Use an absolute path `bin` to a reviewed `gelt-shadow-fleet` binary and
+an absolute directory `private` for disposable synthetic inputs. Use
+link-free 0700 directories outside Git and single-link 0600 files. Keep
+`output/` separate from `series/`. Run the examples in Bash with both
+variables set. The example spot, cash and fee are synthetic.
+
+```bash
+(
+    set -eu
+    umask 077
+    : "${bin:?set the reviewed binary path}" "${private:?set the offline workspace}"
+    /usr/bin/env -i "$bin" -op sync-options-watch \
+        -dir "$private/series" -observed-at-file "$private/observed.txt" \
+        -watch-out "$private/output/watch.txt" -root SPY -spot 101 -cash 250 -fee 0.65 -close-dte 2
+)
+```
+
+Use one SHA-256-named JSON capture per consecutive pinned NYSE session,
+starting with the entry. If two captures exist on a date, select one with
+verified observation evidence in a separate series and preserve both
+originals. Duplicate dates fail. Use 1–256 captures, at most 8 MiB each
+and 128 MiB combined. Supply exactly one `<digest>.json=<RFC3339Nano-UTC>`
+line per file in the 16 KiB sidecar. The instant must match its UTC date.
+Keep the same entry parameters and full history on every sync.
+
+`sync-options-watch` can start with one capture. It replaces only the
+dedicated watch file. Expect two sorted OCC lines while open and one LF
+when closed. Verify `active_watch_count` and the indicative receipt.
+A failed command needs inspection before reuse. The separate
+`replay-options-snapshots` command requires at least two captures and
+can liquidate at tape end. The supplied collector template does **not**
+consume this watch automatically. Passing `-watch-file` to
+`collect-options` requires separate online authorization.
+
+```bash
+(
+    set -eu
+    umask 077
+    : "${bin:?set the reviewed binary path}" "${private:?set the offline workspace}"
+    /usr/bin/env -i "$bin" -op replay-barbell500-bench \
+        -etf-tape "$private/etf.json" -crypto-tape "$private/crypto.json" \
+        -out "$private/output/bench.json" -enforce-breaker
+    sha256sum "$private/output/bench.json"
+)
+```
+
+Supply the two aligned synthetic barbell tapes described in
+[FLEET-704](../specs/FLEET-704.md). Use a new output filename each time.
+Compare the stdout digest with the file hash and verify
+`enforce_breaker=true` and three stress tiers. Both exercises require
+`NOT_QUALIFIED`, `tier3_locked=true` and `ROUTE_SHADOW_ONLY`. Neither
+command collects data, places orders or authorizes activation.
+
+### Daily crypto schedule
 
 The timer requests a daily collection at 00:05 UTC. Successful completion
 queues the finite forward job. The console independently reads the published
@@ -173,7 +275,7 @@ or alternate endpoints. Losing `-spine` would select a different feed.
   It must be outside every Git checkout, including home-directory repositories.
   If this location is unavailable, hold installation. Use 0700 directories,
   a reviewed 0700 executable named `gelt-shadow-fleet`, a private `units/`
-  copy of just these four files, private `manifests/`, and initially empty
+  copy of all eight pinned templates, private `manifests/`, and initially empty
   `tape/` and `state/` directories. No other writers. Only the tape directory
   is declared writable for collection and only state for the spine via
   StateDirectory under ProtectSystem=strict. Confirm actual write access
@@ -189,7 +291,7 @@ or alternate endpoints. Losing `-spine` would select a different feed.
 
 ### Owner installation and first start
 
-In Bash from the same reviewed root, link only the staged files. Inspect
+In Bash from the same reviewed root, link only the four named units. Inspect
 the effective commands and isolation before approving launch.
 
 ```bash

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -189,12 +190,20 @@ class ShadowChecks(unittest.TestCase):
         unit = units / "gelt-shadow-cobalt.service"
         original = unit.read_text()
         setting = "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json"
-        self.assertIn(f'ExecStart=/usr/bin/env -i "{setting}" ./gelt-shadow-fleet ', original)
+        options = "GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots"
+        self.assertIn(f'ExecStart=/usr/bin/env -i "{setting}" "{options}" ./gelt-shadow-fleet ', original)
+        self.assertEqual(original.count("GELT_COBALT_OPTIONS_DIR="), 1)
         self.enterContext(patch.object(Path, "home", return_value=self.root))
         for bad in ("", "GELT_COBALT_ETF_FORWARD=etf.forward.json",
                     "GELT_COBALT_ETF_FORWARD=/tmp/other.json", setting + "/../other.json"):
             unit.write_text(original.replace(setting, bad))
             self.assertFalse(healthcheck.templates(units))
+        for bad in ("", "GELT_COBALT_OPTIONS_DIR=options-snapshots",
+                    "GELT_COBALT_OPTIONS_DIR=/tmp/options-snapshots",
+                    options + "/../other", options + '-copy', options + '" "' + options):
+            with self.subTest(setting=bad):
+                unit.write_text(original.replace(options, bad))
+                self.assertFalse(healthcheck.templates(units))
         unit.write_text(original)
         report = self.root / ".local/state/gelt-shadow/etf-forward/etf.forward.json"
         report.parent.mkdir(parents=True)
@@ -208,6 +217,42 @@ class ShadowChecks(unittest.TestCase):
         report.parent.symlink_to(self.root, target_is_directory=True)
         self.assertFalse(healthcheck.templates(units))
         with patch.object(Path, "home", return_value=Path("relative")):
+            self.assertFalse(healthcheck.templates(units))
+
+    def test_options_template_metadata_only(self):
+        units = Path(__file__).with_name("systemd")
+        self.enterContext(patch.object(Path, "home", return_value=self.root))
+        folder = self.root / ".local/state/gelt-shadow/options-snapshots"
+        self.assertTrue(healthcheck.templates(units))
+        self.assertFalse(folder.exists())
+        folder.mkdir(mode=0o700, parents=True)
+        # An unrelated malformed entry is irrelevant to template preflight.
+        (folder / "unpublished").touch()
+        scan = os.scandir
+
+        def units_only(path):
+            self.assertEqual(Path(path), units)
+            return scan(path)
+
+        with patch("os.scandir", side_effect=units_only):
+            self.assertTrue(healthcheck.templates(units))
+        for mode in (0o755, 0o770, 0o500, 0o1700, 0o2700):
+            with self.subTest(mode=oct(mode)):
+                folder.chmod(mode)
+                self.assertFalse(healthcheck.templates(units))
+        folder.chmod(0o700)
+        real = folder.rename(folder.with_name("private"))
+        folder.symlink_to(real, target_is_directory=True)
+        self.assertFalse(healthcheck.templates(units))
+        folder.unlink()
+        folder.symlink_to(self.root / "absent")
+        self.assertFalse(healthcheck.templates(units))
+        folder.unlink()
+        folder.touch(mode=0o700)
+        self.assertFalse(healthcheck.templates(units))
+        folder.unlink()
+        self.assertTrue(healthcheck.templates(units))
+        with patch.object(Path, "home", return_value=self.root / ".." / self.root.name):
             self.assertFalse(healthcheck.templates(units))
 
     def test_exact_templates(self):
@@ -250,7 +295,7 @@ class ShadowChecks(unittest.TestCase):
         self.env.parent.mkdir(mode=0o700, parents=True)
         self.env.touch(mode=0o600)
         self.options = self.root / "options-snapshots"
-        self.options.mkdir()
+        self.options.mkdir(mode=0o700)
         self.snapshot = self.record(b'{"feed":"indicative","utc_date":"2024-02-29"}')
         self.etf = self.root / "etf-forward/etf.forward.json"
         self.etf.parent.mkdir()
@@ -342,6 +387,63 @@ class ShadowChecks(unittest.TestCase):
             f.truncate((8 << 20)+1)
         self.combined(False)
 
+    def test_options_directory_rejected_before_scan(self):
+        self.clocks()
+        self.combined(True)
+        with patch("os.scandir", side_effect=AssertionError("scanned unsafe inventory")):
+            for mode in (0o750, 0o707, 0o1700, 0o500):
+                with self.subTest(mode=oct(mode)):
+                    self.options.chmod(mode)
+                    checks = self.combined(False)["checks"]
+                    self.assertEqual([key for key, ok in checks.items() if not ok], ["options_snapshots"])
+            self.options.chmod(0o700)
+            with patch("os.geteuid", return_value=self.options.stat().st_uid + 1):
+                self.assertFalse(self.combined(False)["checks"]["options_snapshots"])
+            real = self.options.rename(self.root / "stored")
+            self.assertFalse(self.combined(False)["checks"]["options_snapshots"])
+            self.options.symlink_to(real, target_is_directory=True)
+            self.assertFalse(self.combined(False)["checks"]["options_snapshots"])
+            self.options.unlink()
+            self.options.touch(mode=0o700)
+            self.assertFalse(self.combined(False)["checks"]["options_snapshots"])
+
+    def test_options_home_boundary(self):
+        self.clocks()
+        home = self.root / "home"
+        home.mkdir()
+        link = home / "alias"
+        link.symlink_to(self.root, target_is_directory=True)
+        with patch.object(Path, "home", return_value=home), \
+                patch("os.scandir", side_effect=AssertionError("scanned outside home")):
+            for folder in (Path("options-snapshots"), self.options,
+                           home / ".." / "options-snapshots", link / "options-snapshots",
+                           self.root / "home-copy/options-snapshots", home / "other"):
+                with self.subTest(folder=folder):
+                    self.assertFalse(healthcheck.options_clock(folder, None))
+
+    def test_options_inventory_pins_directory(self):
+        self.clocks()
+        old = self.root / "previous"
+        scan = os.scandir
+        original = healthcheck.bounded
+        reads = []
+
+        def swap(fd):
+            self.options.rename(old)
+            self.options.mkdir(mode=0o700)
+            return scan(fd)
+
+        def read(*args, **kwargs):
+            raw = original(*args, **kwargs)
+            reads.append(raw)
+            return raw
+
+        expected = self.snapshot.read_bytes()
+        with patch.object(Path, "home", return_value=self.root), \
+                patch("os.scandir", side_effect=swap), patch.object(healthcheck, "bounded", side_effect=read):
+            self.assertFalse(healthcheck.options_clock(self.options, None))
+        self.assertEqual(reads, [expected])
+
     def test_snapshot_count_bound(self):
         self.clocks()
         for i in range(255):
@@ -376,7 +478,7 @@ class ShadowChecks(unittest.TestCase):
         original = open
 
         def guarded(path, *args, **kwargs):
-            self.assertNotEqual(Path(path), self.snapshot)
+            self.assertNotEqual(Path(path).name, self.snapshot.name)
             return original(path, *args, **kwargs)
 
         with patch("builtins.open", side_effect=guarded):
@@ -423,6 +525,13 @@ class ShadowChecks(unittest.TestCase):
         self.assertEqual(first.stdout, second.stdout)
         self.assertEqual(first.stderr+second.stderr, b"")
         self.assertTrue(json.loads(first.stdout)["healthy"])
+        self.options.chmod(0o750)
+        unsafe = subprocess.run(args, env={"HOME": str(self.root)}, capture_output=True)
+        self.assertEqual(unsafe.returncode, 1)
+        self.assertFalse(unsafe.stderr)
+        self.assertNotIn(str(self.root).encode(), unsafe.stdout)
+        self.assertFalse(json.loads(unsafe.stdout)["checks"]["options_snapshots"])
+        self.options.chmod(0o700)
         self.etf.unlink()
         pending = subprocess.run(args, env={"HOME": str(self.root)}, capture_output=True)
         self.assertEqual(pending.returncode, 1)

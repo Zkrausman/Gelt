@@ -245,10 +245,22 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
         else:
             assert service["RestrictAddressFamilies"] == "AF_INET AF_UNIX"
             assert "StateDirectory" not in service
-            assert args[:4] == ["/usr/bin/env", "-i",
+            assert path.stem == "gelt-shadow-cobalt" and service["Type"] == "exec"
+            assert service["Restart"] == "on-failure" and service["RestartSec"] == "30s"
+            assert args[:5] == ["/usr/bin/env", "-i",
                                 "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json",
+                                "GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots",
                                 "./gelt-shadow-fleet"]
-            assert args[4:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
+            # Exercise the cleared environment with an inert substitute, never the listener.
+            home = root.parent / "Cobalt home"
+            stage = home / ".local/state/gelt-shadow"
+            prefix = [a.replace("%h", str(home)) for a in args[:4]]
+            observed = subprocess.check_output([*prefix, "/usr/bin/env", "-0"],
+                                               env={"UNRELATED": "synthetic"})
+            assert sorted(observed.rstrip(b"\0").decode().split("\0")) == [
+                f"GELT_COBALT_ETF_FORWARD={stage}/etf-forward/etf.forward.json",
+                f"GELT_COBALT_OPTIONS_DIR={stage}/options-snapshots"]
+            assert args[5:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
                                 "-fleet", "state/forward/current/fleet.export.json",
                                 "-lifecycle", "state/forward/current/snapshot.json"]
 PY
@@ -270,6 +282,20 @@ cobalt="$units/gelt-shadow-cobalt.service"
 sed -i 's|GELT_COBALT_ETF_FORWARD=%h/|GELT_COBALT_ETF_FORWARD=|' "$cobalt"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
 cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
+sed -i 's|GELT_COBALT_OPTIONS_DIR=%h/|GELT_COBALT_OPTIONS_DIR=|' "$cobalt"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
+inventory="$HOME/.local/state/gelt-shadow/options-snapshots"
+mkdir -p "$inventory"
+python3 -IS ops/fleet/healthcheck.py --templates "$units"
+chmod 750 "$inventory"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+chmod 700 "$inventory"
+mv "$inventory" "$work/private-captures"
+ln -s "$work/private-captures" "$inventory"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+unlink "$inventory"
+mv "$work/private-captures" "$inventory"
 report="$HOME/.local/state/gelt-shadow/etf-forward/etf.forward.json"
 mkdir -p "${report%/*}"
 ln -s "$work/etf.forward.json" "$report"
@@ -278,6 +304,77 @@ unlink "$report"
 python3 -IS ops/fleet/healthcheck.py --templates "$units"
 sed -i 's/127.0.0.1/0.0.0.0/' "$units/gelt-shadow-cobalt.service"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+# Exercise the runbook against an isolated, invented entry and flat price tapes.
+# No service, network collector, broker, credential file or listener is involved.
+private="$work/offline inputs"
+mkdir -p "$private"/{series,output}
+python3 -IS - "$private" <<'PY'
+from datetime import date, timedelta
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+stamp = "2025-02-06T19:44:00Z"
+quotes = [dict(symbol="SPY250221C00100000", bid="3", ask="3.474", timestamp=stamp),
+          dict(symbol="SPY250221C00105000", bid="1", ask="1.1", timestamp=stamp)]
+record = dict(utc_date="2025-02-06", feed="indicative", quotes=quotes)
+raw = json.dumps(record, separators=(",", ":")).encode()
+name = hashlib.sha256(raw).hexdigest() + ".json"
+(root / "series" / name).write_bytes(raw)
+(root / "observed.txt").write_text(name + "=2025-02-06T19:45:00Z\n")
+
+def tape(name, start, symbols, weekdays):
+    sessions = []
+    while start <= date(2025, 9, 10):
+        if not weekdays or start.weekday() < 5:
+            sessions.append((start - date(1970, 1, 1)).days * 86400)
+        start += timedelta(days=1)
+    bars = {symbol: [["100", "100"]] * len(sessions) for symbol in symbols}
+    data = dict(tier3_locked=True, route="ROUTE_SHADOW_ONLY", source="synthetic",
+                sessions=sessions, bars=bars)
+    (root / name).write_text(json.dumps(data))
+
+tape("etf.json", date(2021, 1, 4), ["GLD", "QQQ", "SMH", "SPY", "TLT", "XLE"], True)
+tape("crypto.json", date(2023, 3, 5), ["BTC/USD", "ETH/USD"], False)
+PY
+
+bin="$work/gelt-shadow-fleet"
+/usr/bin/env -i "$bin" -op sync-options-watch \
+    -dir "$private/series" -observed-at-file "$private/observed.txt" \
+    -watch-out "$private/output/watch.txt" -root SPY -spot 101 -cash 250 -fee 0.65 -close-dte 2 \
+    > "$work/watch-receipt"
+/usr/bin/env -i "$bin" -op replay-barbell500-bench \
+    -etf-tape "$private/etf.json" -crypto-tape "$private/crypto.json" \
+    -out "$private/output/bench.json" -enforce-breaker > "$work/bench-receipt"
+
+python3 -IS - "$work" "$private/output" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import stat
+import sys
+
+work, out = map(Path, sys.argv[1:])
+watch, bench = out / "watch.txt", out / "bench.json"
+for path in (watch, bench):
+    assert path.lstat().st_mode == stat.S_IFREG | 0o600
+assert watch.read_bytes() == b"SPY250221C00100000\nSPY250221C00105000\n"
+receipt = json.loads((work / "watch-receipt").read_bytes())
+assert receipt["feed"] == "indicative" and receipt["active_watch_count"] == 2
+assert receipt["options_live_unlock_usd"] == "2500.00"
+raw = bench.read_bytes()
+assert json.loads((work / "bench-receipt").read_bytes()) == {"sha256": hashlib.sha256(raw).hexdigest()}
+report = json.loads(raw)
+assert report["candidate"] == "barbell500-volcap-lowvol" and report["enforce_breaker"] is True
+assert [(r["stress"], r["final_equity"], r["dust"]) for r in report["runs"]] == [
+    (1, 500, 0), (2, 500, 0), (3, 500, 0)]
+for data in (report, receipt):
+    assert data["tier3_locked"] is True and data["route"] == "ROUTE_SHADOW_ONLY"
+    assert data["status"] == "NOT_QUALIFIED"
+PY
+
 # Exercise only the finite, offline spine. Never run the collector or listener.
 stage="$HOME/.local/state/gelt-shadow"
 mkdir -p "$stage"/{manifests,state,tape}

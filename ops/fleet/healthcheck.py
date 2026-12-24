@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read a shadowfleet forward export and local Linux health indicators."""
 import argparse
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from datetime import datetime as Timestamp
 from fractions import Fraction
@@ -95,7 +96,7 @@ def probe(args):
 UNITS = {
     "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
-    "gelt-shadow-cobalt.service": "10275d4bb0bc7ac7804d54cddc960b085ab8f479f5006d47ab3d653285a17d7f",
+    "gelt-shadow-cobalt.service": "db997e208ddc7b378d5a12e748d7afa48d06d4c45f4a2b2a8dca3ace55554e41",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
     "gelt-shadow-etf.service": "3bbb5aae077fed4e007d2567df5873ced4dc6f34cc5e52b702c11b67cf35d1c4",
@@ -110,14 +111,20 @@ def plain(path):
     return path
 
 
-def bounded(path, limit, excluded=None):
-    info = plain(path).stat()
+def bounded(path, limit, excluded=None, *, dir_fd=None):
+    if dir_fd is None:
+        info = plain(path).stat()
+    else:
+        # The options inventory passes a validated basename and its open directory.
+        if path.name != str(path):
+            raise ValueError("expected a single entry")
+        info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
     if excluded is not None and os.path.samestat(info, excluded):
         raise ValueError("reserved input")
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
         raise ValueError("invalid input file")
     with open(path, "rb", opener=lambda name, flags: os.open(
-            name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)) as stream:
         if not os.path.samestat(info, os.fstat(stream.fileno())):
             raise ValueError("input replaced")
         raw = stream.read(limit + 1)
@@ -142,12 +149,39 @@ def cobalt_report_path():
         return True  # The ETF clock may not have published yet.
 
 
+def options_metadata(folder):
+    # Validate the caller's explicit shadow root under the service home.
+    # Never resolve a link or inspect a child before checking its parent.
+    home = Path.home()
+    if (not home.is_absolute() or not folder.is_absolute() or ".." in folder.parts
+            or home not in folder.parents or folder.name != "options-snapshots"):
+        raise ValueError("unsafe options path")
+    for parent in reversed(folder.parents):
+        if not stat.S_ISDIR(parent.stat(follow_symlinks=False).st_mode):
+            raise ValueError("unsafe options parent")
+    info = folder.stat(follow_symlinks=False)
+    if (not stat.S_ISDIR(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o700
+            or info.st_uid != os.geteuid()):
+        raise ValueError("unsafe options directory")
+    return info
+
+
+def cobalt_options_path():
+    # The collector can create its StateDirectory on the first tick.
+    # Template preflight never enumerates or creates the inventory.
+    try:
+        options_metadata(Path.home() / ".local/state/gelt-shadow/options-snapshots")
+    except FileNotFoundError:
+        pass
+    return True
+
+
 def templates(directory):
     try:
         return ({p.name for p in plain(directory).iterdir()} == UNITS.keys()
                 and all(hashlib.sha256(bounded(directory / name, 4096)).hexdigest() == pin
                         for name, pin in UNITS.items())
-                and cobalt_report_path())
+                and cobalt_report_path() and cobalt_options_path())
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -367,16 +401,31 @@ def etf_clock(path, now, excluded):
         return "invalid"
 
 
+@contextmanager
+def options_inventory(folder):
+    directory = options_metadata(folder)
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if not os.path.samestat(directory, os.fstat(fd)):
+            raise ValueError("options directory replaced")
+        with os.scandir(fd) as entries:
+            yield fd, entries
+        if not os.path.samestat(directory, options_metadata(folder)):
+            raise ValueError("options directory changed")
+    finally:
+        os.close(fd)
+
+
 def options_clock(folder, excluded):
     # Same directory, per-record and aggregate limits as collect-options.
     total = count = 0
     try:
-        with os.scandir(plain(folder)) as entries:
+        with options_inventory(folder) as (fd, entries):
             for entry in entries:
                 count += 1
                 if count > 256 or not re.fullmatch(r"[0-9a-f]{64}[.]json", entry.name):
                     return False
-                raw = bounded(folder / entry.name, min(8 << 20, (128 << 20)-total), excluded)
+                raw = bounded(Path(entry.name), min(8 << 20, (128 << 20)-total), excluded, dir_fd=fd)
                 total += len(raw)
                 if hashlib.sha256(raw).hexdigest()+".json" != entry.name:
                     return False
@@ -385,7 +434,7 @@ def options_clock(folder, excluded):
                 if record["feed"] != "indicative":
                     return False
         return count > 0
-    except INPUT_ERRORS:
+    except INPUT_ERRORS + (RuntimeError,):
         return False
 
 
