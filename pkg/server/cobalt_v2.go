@@ -24,6 +24,7 @@ type CobaltFiles struct {
 type console struct {
 	files          CobaltFiles
 	etfPath        string
+	options        optionsClock
 	slots          chan struct{}
 	mu             sync.Mutex
 	checked        time.Time
@@ -36,9 +37,12 @@ type console struct {
 // NewCobaltConsole deliberately has a separate mux from the telemetry server.
 // No account, control, theme, static file or authentication routes are mounted.
 func NewCobaltConsole(paths CobaltFiles) http.Handler {
-	// The optional report is independent of the fleet export. Capture it
-	// once so requests and event refreshes use the same startup choice.
-	return &console{files: paths, etfPath: os.Getenv("GELT_COBALT_ETF_FORWARD"), slots: make(chan struct{}, 16)}
+	// Capture independent opt-ins once for both requests and event refreshes.
+	return &console{
+		files: paths, slots: make(chan struct{}, 16),
+		etfPath: os.Getenv("GELT_COBALT_ETF_FORWARD"),
+		options: optionsClock{path: os.Getenv("GELT_COBALT_OPTIONS_DIR")},
+	}
 }
 
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -119,6 +123,7 @@ func (c *console) fingerprint() string {
 	// Refresh even at a clock boundary with unchanged files.
 	raw, status := etfPublication(c.etfPath)
 	_, _ = fmt.Fprintf(h, "etf:%s:%x:%d", status, sha256.Sum256(raw), time.Now().Unix()/60)
+	_ = json.NewEncoder(h).Encode(c.options.summary(time.Now().UTC()))
 	c.hash = hex.EncodeToString(h.Sum(nil))
 	c.checked = time.Now()
 	return c.hash
@@ -154,6 +159,7 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	Options      optionsView `json:"options"`
 	Barbell      barbellView `json:"barbell500"`
 	Fleet        []fleetCard
 	Lifecycle    *allocationView
@@ -175,6 +181,7 @@ func snapshot[T any](path string, decode func([]byte) *T) *T {
 func (c *console) stateAt(now time.Time) consoleState {
 	p := c.files
 	var s consoleState
+	s.Options = c.options.summary(now)
 	raw, status := readReport(p.Fleet, leaderboardLimit)
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {
 		s.Fleet = *rows
