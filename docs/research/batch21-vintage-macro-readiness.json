@@ -1,0 +1,53 @@
+{
+  "btc": {
+    "cap_usd": 225,
+    "first_friday_phase": "2023-03-10",
+    "floor_usd": 150,
+    "max_trips_365d": 30,
+    "minimum_whole_gross_bp": 253,
+    "net_target_bp": 150,
+    "required_fields": [
+      "long",
+      "market",
+      "open_interest",
+      "published_utc",
+      "release_kind",
+      "report_date",
+      "short",
+      "trader_class"
+    ],
+    "side_bp": 50,
+    "target_gross_bp": "50150/199",
+    "zero_net_gross_bp": "20000/199"
+  },
+  "end_exclusive": "2025-09-11T00:00:00Z",
+  "etf": {
+    "cap_usd": 225,
+    "floor_per_leg_usd": 100,
+    "max_leg_switches_365d": 60,
+    "required_fields": [
+      "date",
+      "realtime_start",
+      "release_kind",
+      "series_id",
+      "value"
+    ],
+    "weights": {
+      "GLD": "1/2",
+      "XLE": "1/2"
+    },
+    "zero_net_gross_bp": {
+      "10": "20000/999",
+      "20": "20000/499",
+      "30": "60000/997"
+    }
+  },
+  "historical_results": null,
+  "holdout_accessed": false,
+  "inputs_loaded": false,
+  "readiness": "AWAITING_POINT_IN_TIME_DATA",
+  "route": "ROUTE_SHADOW_ONLY",
+  "scope": "Train+Val",
+  "status": "NOT_QUALIFIED",
+  "tier3_locked": true
+}
