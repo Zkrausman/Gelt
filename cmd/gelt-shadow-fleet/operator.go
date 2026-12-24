@@ -27,7 +27,7 @@ func operatorRequested(args []string) bool {
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
 		if name == "-op" || name == "--op" || name == "-manifest" || name == "--manifest" ||
-			name == "-enforce-breaker" || name == "--enforce-breaker" {
+			name == "-enforce-breaker" || name == "--enforce-breaker" || name == "-lowvol" || name == "--lowvol" {
 			return true
 		}
 	}
@@ -48,6 +48,14 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	fs := flag.NewFlagSet("offline operator", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	compact := fs.Bool("json", false, "compact JSON")
+	var lowVol, lowVolSet bool
+	fs.BoolFunc("lowvol", "also publish the low-volatility ETF shadow book", func(v string) error {
+		if lowVolSet || (v != "true" && v != "false") {
+			return errOperator
+		}
+		lowVol, lowVolSet = v == "true", true
+		return nil
+	})
 	mode := barbell500.Audit
 	fs.BoolFunc("enforce-breaker", "halt and flatten the barbell after a breach", func(v string) error {
 		if v != "true" || mode != barbell500.Audit {
@@ -71,6 +79,9 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	}
 	op := values["op"]
 	delete(values, "op")
+	if lowVolSet && op != "simulate-etf-shadow" {
+		return errOperator
+	}
 	if op == "qualify-barbell500-holdout" {
 		if fs.NFlag() != 5 || len(values) != 4 || values["manifest"] == "" || values["etf-tape"] == "" ||
 			values["crypto-tape"] == "" || values["out"] == "" || args[len(args)-1] == "--" {
@@ -100,7 +111,7 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return simulateETF(ctx, values["tape"], values["out"], out, now)
+		return simulateETF(ctx, values["tape"], values["out"], out, now, lowVol)
 	}
 	if op == "collect-options" || op == "collect-etf-bars" {
 		if values["out"] == "" {
