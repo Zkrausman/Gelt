@@ -125,3 +125,39 @@ func TestBarbellForwardWarmupAndRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestBarbellForwardBelowMinimum(t *testing.T) {
+	for _, inverse := range []bool{false, true} {
+		// On Saturday BTC gaps below the sale minimum. It stays below
+		// through Monday, when the ETF can liquidate independently.
+		for extra := 3; extra <= 4; extra++ {
+			end := time.Date(2025, 7, 12+extra, 0, 0, 0, 0, time.UTC)
+			e, c := forwardFixture734(t, end, 90+extra)
+			for i := 90; i < 93; i++ {
+				c.Bars[pair[0]][i] = []string{"1", "1"}
+			}
+			got, err := SimulateForward(e, c, inverse)
+			if err != nil || got.State != "breaker_halted" || got.BreakerTrips != 1 || got.ETFHeld != "" {
+				t.Fatalf("day %d inverse=%t: %+v %v", extra, inverse, got, err)
+			}
+			cryptoRate := money.MustParse("1.0015")
+			if inverse {
+				cryptoRate = money.MustParse("1.0025")
+			}
+			units := capUSD.Quo(cryptoRate).Quo(money.Int(100))
+			etfProceeds := capUSD.Quo(money.MustParse("1.0005")).Mul(money.MustParse("0.9995"))
+			expected := money.Int(50).Add(etfProceeds)
+			held := pair[0]
+			if extra == 3 {
+				expected = expected.Add(units)
+			} else {
+				// Tuesday's recovered open permits the deferred sale.
+				expected = expected.Add(units.Mul(money.Int(100)).Mul(money.MustParse("0.9975")))
+				held = ""
+			}
+			if got.CryptoHeld != held || got.Equity != expected {
+				t.Fatalf("day %d inverse=%t held=%q equity=%s want %q %s", extra, inverse, got.CryptoHeld, got.Equity, held, expected)
+			}
+		}
+	}
+}

@@ -57,7 +57,9 @@ $150 crypto, with $25 and $50 deadbands respectively.
 
 Every mark includes reserve, sleeve cash and marked positions after fees.
 Equity at or below $425 or drawdown of at least 15% latches a single trip.
-Each position exits at its next available open, even after recovery.
+Each position exits at its next eligible open, even after recovery.
+If a gap leaves a holding worth less than $10, continue marking the units
+and retry the sale each open without blocking the other sleeve's exit.
 A halted receipt can still show a holding pending that open. Replaying a
 shorter or older history or clearing a recorded halt cannot replace it.
 

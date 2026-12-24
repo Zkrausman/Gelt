@@ -140,5 +140,26 @@ func TestBarbellForward734(t *testing.T) {
 	files, err := os.ReadDir(out)
 	check(t, err)
 	require(t, len(files) == 2 && time.Since(start) < 5*time.Second, "residue or timeout", files, time.Since(start))
+	// A deeper gap leaves BTC below the sale minimum. Start each mode
+	// from a separate active publication and require a visible halted mark.
+	dustDir := matrixDir(t)
+	dustArgs := []string{"-op", "simulate-barbell-forward", "-crypto-tape", cp, "-etf-tape", ep, "-out", dustDir, "-json"}
+	for _, mode := range [][]string{nil, {"-invvol"}} {
+		data := op.run(t, append(dustArgs, mode...)...)
+		require(t, bytes.Contains(data, []byte(`"state":"active"`)), string(data))
+	}
+	for i := 91; i < 96; i++ {
+		b := &frames[i].Bars[0]
+		b.O, b.H, b.L, b.C = "1", "1", "1", "1"
+	}
+	matrixWrite(t, input, "daily.json", matrixJSON(t, frames))
+	for name, mode := range map[string][]string{"barbell.forward.json": nil, "barbell.invvol.forward.json": {"-invvol"}} {
+		data := op.run(t, append(dustArgs, mode...)...)
+		saved, err := os.ReadFile(filepath.Clean(filepath.Join(dustDir, name)))
+		check(t, err)
+		require(t, bytes.Equal(bytes.TrimSpace(data), saved) && bytes.Contains(saved, []byte(`"state":"breaker_halted"`)) &&
+			bytes.Contains(saved, []byte(`"crypto_held":"BTC/USD"`)) && bytes.Contains(saved, []byte(`"etf_held":""`)), string(saved))
+	}
+	require(t, time.Since(start) < 5*time.Second, "compiled fixture timeout")
 	t.Logf("compiled forward fixtures %s", time.Since(start))
 }

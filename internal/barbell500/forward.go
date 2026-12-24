@@ -72,6 +72,21 @@ func forwardETF(t ForwardETF, through time.Time) (panel, []time.Time, error) {
 	return p, dates, nil
 }
 
+// A forward book can wait for a saleable open. Keep marking any position
+// below the minimum instead of inventing proceeds or losing the latch.
+// Freeze resizing on a blocked exit so it cannot fund a replacement or
+// top up the unwanted holding. The other sleeve can still exit normally.
+func (books invBooks) executeForward(index [2]int, targets [2]string, limits invLimits, resize bool) error {
+	for j, b := range books {
+		i := index[j]
+		if i >= 0 && b.held != "" && targets[j] != b.held && b.units.Mul(b.rows[b.held][i].open).Cmp(money.Int(10)) < 0 {
+			targets[j] = b.held
+			resize = false
+		}
+	}
+	return books.execute(index, targets, limits, resize)
+}
+
 // SimulateForward uses only synthetic starting cash. No owner inventory is
 // credited. Both modes enforce the combined latch at the 1x cost tier.
 func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error) {
@@ -126,7 +141,7 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 				if completed >= 60 && i >= 55 {
 					signal = c.choose(i, signal)
 				}
-				if err := control.execute(index, [2]string{targets[0], signal}, equal, false); err != nil {
+				if err := control.executeForward(index, [2]string{targets[0], signal}, equal, false); err != nil {
 					return Forward{}, err
 				}
 				for k, b := range control {
@@ -136,7 +151,7 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 		}
 		// execute checks cash, units and pre/post-fee conservation, carrying
 		// the last ETF mark through weekends and exchange closures.
-		if err := books.execute(index, targets, limits, resize); err != nil {
+		if err := books.executeForward(index, targets, limits, resize); err != nil {
 			return Forward{}, err
 		}
 		if err := a.record(ts, books.equity(index)); err != nil {
