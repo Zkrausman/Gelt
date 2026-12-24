@@ -235,9 +235,7 @@ func TestBarbellForward(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
-	if err := os.Mkdir(root+"/alternate", 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Mkdir(root+"/alternate", 0700))
 	other := root + "/alternate/etf.forward.json"
 	write(other, strings.Replace(etf, `"equity":325`, `"equity":300`, 1))
 	c = start(other)
@@ -314,43 +312,23 @@ func TestBarbellForward(t *testing.T) {
 		t.Fatal(v)
 	}
 	write(path, etf)
-	if err := os.Chmod(path, 0644); err != nil { // #nosec G302 -- synthetic public file must be refused inside t.TempDir.
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Chmod(path, 0644)) // #nosec G302 -- synthetic public file must be refused inside t.TempDir.
 	unavailable()
-	if err := os.Chmod(path, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Link(path, path+".link"); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Chmod(path, 0600))
+	mustCobalt(t, os.Link(path, path+".link"))
 	unavailable()
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(path+".link", path); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Remove(path))
+	mustCobalt(t, os.Symlink(path+".link", path))
 	unavailable()
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Remove(path))
 	write(path, etf+strings.Repeat(" ", 512<<10))
 	unavailable()
 	write(path, etf)
-	if err := os.Chmod(dir, 0755); err != nil { // #nosec G302 -- synthetic public directory must be refused inside t.TempDir.
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Chmod(dir, 0755)) // #nosec G302 -- synthetic public directory must be refused inside t.TempDir.
 	unavailable()
-	if err := os.Chmod(dir, 0700); err != nil { // #nosec G302 -- restore private directory before the symlink test.
-		t.Fatal(err)
-	}
-	if err := os.Rename(dir, dir+"-real"); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(dir+"-real", dir); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Chmod(dir, 0700)) // #nosec G302 -- restore private directory before the symlink test.
+	mustCobalt(t, os.Rename(dir, dir+"-real"))
+	mustCobalt(t, os.Symlink(dir+"-real", dir))
 	unavailable()
 }
 
@@ -697,28 +675,18 @@ func TestCobaltBenchUnsafe(t *testing.T) {
 	reject(dir)
 	reject(dir + "/./private-bench.json")
 	link := filepath.Join(dir, "link")
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Symlink(path, link))
 	reject(link)
 	ancestor := filepath.Join(t.TempDir(), "alias")
-	if err := os.Symlink(dir, ancestor); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Symlink(dir, ancestor))
 	reject(filepath.Join(ancestor, filepath.Base(path)))
 	for _, perm := range []os.FileMode{0400, 0640, 0644, 0700} {
-		if err := os.Chmod(path, perm); err != nil {
-			t.Fatal(err)
-		}
+		mustCobalt(t, os.Chmod(path, perm))
 		reject(path)
 	}
-	if err := os.Chmod(path, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Chmod(path, 0600))
 	hard := filepath.Join(dir, "extra")
-	if err := os.Link(path, hard); err != nil {
-		t.Fatal(err)
-	}
+	mustCobalt(t, os.Link(path, hard))
 	reject(path)
 	reject(hard)
 }
@@ -786,7 +754,7 @@ func companionBooks(day time.Time, equity string) string {
 	).Replace(raw)
 }
 
-func mustLowVol(t *testing.T, err error) {
+func mustCobalt(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
@@ -794,7 +762,7 @@ func mustLowVol(t *testing.T, err error) {
 }
 
 func TestCobaltLowVolIsolation(t *testing.T) {
-	must := func(err error) { mustLowVol(t, err) }
+	must := func(err error) { mustCobalt(t, err) }
 	dir := clockFixtureDir(t)
 	fleet, primary, path := dir+"/fleet.json", dir+"/etf.forward.json", dir+"/"+lowVolName
 	t.Setenv("GELT_COBALT_ETF_FORWARD", primary)
@@ -855,7 +823,35 @@ func TestCobaltLowVolIsolation(t *testing.T) {
 	writeBench(t, path, wrong)
 	check(unavailableLowVol())
 	writeBench(t, path, raw)
+	// Bracket the primary read just like stateAt. Force an unrelated
+	// sibling creation inside the interval without relying on scheduler luck.
 	before := c.primaryIdentity()
+	parent := len(before) - 3
+	done := make(chan error, 1)
+	go func() { done <- os.Mkdir(dir+"-sibling", 0700) }()
+	observed := c.barbell([]byte(crypto), baseline.Fleet, now)
+	must(<-done)
+	after := c.primaryIdentity()
+	if !os.SameFile(before[parent], after[parent]) || clockUnchanged(before[parent], after[parent]) {
+		t.Fatal("fixture did not change shared parent metadata")
+	}
+	if observed != v || c.lowVolSummary(before, observed, now) != valid {
+		t.Fatal("shared sibling invalidated a stable publication")
+	}
+	before[parent] = after[parent+1]
+	if c.lowVolSummary(before, observed, now) != unavailableLowVol() {
+		t.Fatal("different ancestor identity accepted")
+	}
+	// An in-place edit leaves the directory and file inode alone. The
+	// digest and timestamp still match the companion, so only ctime detects it.
+	before = after
+	writeBench(t, primary, strings.Replace(main, `"equity":176`, `"equity":177`, 1))
+	if c.lowVolSummary(before, v, now) != unavailableLowVol() {
+		t.Fatal("same-size primary edit accepted")
+	}
+	writeBench(t, primary, main)
+	check(valid)
+	before = c.primaryIdentity()
 	writeBench(t, primary+".next", main)
 	must(os.Rename(primary+".next", primary))
 	if c.lowVolSummary(before, v, now) != unavailableLowVol() {
@@ -972,7 +968,7 @@ func TestCobaltLowVolPrivateFile(t *testing.T) {
 			t.Fatal("private file check", valid)
 		}
 	}
-	must := func(err error) { mustLowVol(t, err) }
+	must := func(err error) { mustCobalt(t, err) }
 	check(true)
 	must(os.Chmod(path, 0644)) // #nosec G302 -- unsafe synthetic input
 	check(false)

@@ -247,20 +247,26 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
             assert "StateDirectory" not in service
             assert path.stem == "gelt-shadow-cobalt" and service["Type"] == "exec"
             assert service["Restart"] == "on-failure" and service["RestartSec"] == "30s"
-            assert args[:5] == ["/usr/bin/env", "-i",
+            assert args[:7] == ["/usr/bin/env", "-i",
                                 "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json",
                                 "GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots",
+                                "GELT_COBALT_ETF_LOWVOL=%h/.local/state/gelt-shadow/etf-forward/etf.lowvol.forward.json",
+                                "GELT_COBALT_BENCH_SUMMARY=%h/.local/state/gelt-shadow/bench/cobalt.bench.json",
                                 "./gelt-shadow-fleet"]
             # Exercise the cleared environment with an inert substitute, never the listener.
             home = root.parent / "Cobalt home"
             stage = home / ".local/state/gelt-shadow"
-            prefix = [a.replace("%h", str(home)) for a in args[:4]]
+            prefix = [a.replace("%h", str(home)) for a in args[:6]]
             observed = subprocess.check_output([*prefix, "/usr/bin/env", "-0"],
-                                               env={"UNRELATED": "synthetic"})
+                                               env={"UNRELATED": "synthetic",
+                                                    "GELT_COBALT_BENCH_SUMMARY": "/wrong",
+                                                    "GELT_COBALT_ETF_LOWVOL": "/wrong"})
             assert sorted(observed.rstrip(b"\0").decode().split("\0")) == [
+                f"GELT_COBALT_BENCH_SUMMARY={stage}/bench/cobalt.bench.json",
                 f"GELT_COBALT_ETF_FORWARD={stage}/etf-forward/etf.forward.json",
+                f"GELT_COBALT_ETF_LOWVOL={stage}/etf-forward/etf.lowvol.forward.json",
                 f"GELT_COBALT_OPTIONS_DIR={stage}/options-snapshots"]
-            assert args[5:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
+            assert args[7:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
                                 "-fleet", "state/forward/current/fleet.export.json",
                                 "-lifecycle", "state/forward/current/snapshot.json"]
 PY
@@ -285,6 +291,45 @@ cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
 sed -i 's|GELT_COBALT_OPTIONS_DIR=%h/|GELT_COBALT_OPTIONS_DIR=|' "$cobalt"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
 cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
+for key in GELT_COBALT_ETF_LOWVOL GELT_COBALT_BENCH_SUMMARY; do
+    sed -i "s|$key=%h/|$key=|" "$cobalt"
+    reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+    cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
+done
+
+# A real export of invented numbers, under a disposable service home.
+# Never invoke serve-cobalt, install a unit or inspect a running process.
+summary="$HOME/.local/state/gelt-shadow/bench/cobalt.bench.json"
+mkdir -p "${summary%/*}"
+template_check() {
+    python3 -IS ops/fleet/healthcheck.py --templates "$units"
+}
+template_check
+test ! -e "$summary"
+/usr/bin/env -i "$work/gelt-shadow-fleet" -op export-cobalt-bench -evidence synthetic \
+    -lead-net -100 -lead-dd 100 -batch17-net 0.000000000000000001 -batch17-dd 0 \
+    -batch18-net 9007199254740993.25 -batch18-dd 12.345 \
+    -batch20-net -1.2 -batch20-dd 99.999999999999999999 \
+    -out "$summary" > "$work/summary-receipt"
+test "$(stat -c %a "$summary")" = 600
+cp "$summary" "$work/valid-summary"
+template_check
+cmp "$summary" "$work/valid-summary"
+chmod 640 "$summary"
+reject template_check
+chmod 600 "$summary"
+chmod 750 "${summary%/*}"
+reject template_check
+chmod 700 "${summary%/*}"
+sed -i 's/NOT_QUALIFIED/QUALIFIED/' "$summary"
+reject template_check
+printf '{' > "$summary"
+reject template_check
+ln -sf "$work/valid-summary" "$summary"
+reject template_check
+unlink "$summary"
+template_check
+test ! -e "$summary"
 inventory="$HOME/.local/state/gelt-shadow/options-snapshots"
 mkdir -p "$inventory"
 python3 -IS ops/fleet/healthcheck.py --templates "$units"

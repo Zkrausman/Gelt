@@ -96,7 +96,7 @@ def probe(args):
 UNITS = {
     "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
-    "gelt-shadow-cobalt.service": "db997e208ddc7b378d5a12e748d7afa48d06d4c45f4a2b2a8dca3ace55554e41",
+    "gelt-shadow-cobalt.service": "44f12799626b2160a7562bc9b6632ab156b145893f0e5122282f3ca6df9c4876",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
     "gelt-shadow-etf.service": "6a93ffbc8d3ef1a6fd226f6d5470c3c10dcc0dddf3475944fd05e104bfc5e01c",
@@ -111,26 +111,57 @@ def plain(path):
     return path
 
 
-def bounded(path, limit, excluded=None, *, dir_fd=None):
+def same_publication(before, after):
+    return (os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns
+            and before.st_size == after.st_size and before.st_uid == after.st_uid
+            and before.st_mode == after.st_mode and before.st_nlink == after.st_nlink)
+
+
+def bounded(path, limit, excluded=None, *, dir_fd=None, expected=None):
     if dir_fd is None:
         info = plain(path).stat()
     else:
-        # The options inventory passes a validated basename and its open directory.
+        # Read a single entry relative to its pinned open directory.
         if path.name != str(path):
             raise ValueError("expected a single entry")
         info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
     if excluded is not None and os.path.samestat(info, excluded):
         raise ValueError("reserved input")
+    if expected is not None and not same_publication(expected, info):
+        raise ValueError("publication changed before open")
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limit:
         raise ValueError("invalid input file")
     with open(path, "rb", opener=lambda name, flags: os.open(
             name, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)) as stream:
-        if not os.path.samestat(info, os.fstat(stream.fileno())):
+        opened = os.fstat(stream.fileno())
+        if not os.path.samestat(info, opened) or (
+                expected is not None and not same_publication(expected, opened)):
             raise ValueError("input replaced")
         raw = stream.read(limit + 1)
     if len(raw) != info.st_size:
         raise ValueError("input changed")
     return raw
+
+
+def pinned_unit(directory, name, pin):
+    raw = bounded(directory / name, 4096)
+    if hashlib.sha256(raw).hexdigest() != pin:
+        return False
+    if name != "gelt-shadow-cobalt.service":
+        return True
+    # Also guard the four explicit startup assignments independently of
+    # future hash updates. No ambient environment or inferred sibling paths.
+    settings = (
+        ("ETF_FORWARD", "etf-forward/etf.forward.json"),
+        ("OPTIONS_DIR", "options-snapshots"),
+        ("ETF_LOWVOL", "etf-forward/etf.lowvol.forward.json"),
+        ("BENCH_SUMMARY", "bench/cobalt.bench.json"),
+    )
+    flags = " ".join(f'"GELT_COBALT_{key}=%h/.local/state/gelt-shadow/{leaf}"'
+                     for key, leaf in settings)
+    prefix = f"ExecStart=/usr/bin/env -i {flags} ./gelt-shadow-fleet -op serve-cobalt "
+    return raw.count(b"GELT_COBALT_") == len(settings) and any(
+        line.startswith(prefix.encode()) for line in raw.splitlines())
 
 
 def cobalt_report_path():
@@ -143,10 +174,21 @@ def cobalt_report_path():
         for parent in reversed(report.parents):
             if not stat.S_ISDIR(parent.stat(follow_symlinks=False).st_mode):
                 return False
-        info = report.stat(follow_symlinks=False)
-        return stat.S_ISREG(info.st_mode) and info.st_nlink == 1
     except FileNotFoundError:
         return True  # The ETF clock may not have published yet.
+    for path in (report, report.with_name("etf.lowvol.forward.json")):
+        try:
+            info = path.stat(follow_symlinks=False)
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return False
+        if path != report:
+            folder = path.parent.stat(follow_symlinks=False)
+            if (info.st_uid != os.geteuid() or info.st_mode != (stat.S_IFREG | 0o600)
+                    or folder.st_uid != os.geteuid() or folder.st_mode != (stat.S_IFDIR | 0o700)):
+                return False
+    return True
 
 
 def options_metadata(folder):
@@ -179,9 +221,9 @@ def cobalt_options_path():
 def templates(directory):
     try:
         return ({p.name for p in plain(directory).iterdir()} == UNITS.keys()
-                and all(hashlib.sha256(bounded(directory / name, 4096)).hexdigest() == pin
-                        for name, pin in UNITS.items())
-                and cobalt_report_path() and cobalt_options_path())
+                and all(pinned_unit(directory, name, pin) for name, pin in UNITS.items())
+                and cobalt_report_path() and cobalt_options_path()
+                and bench_check(Path.home() / ".local/state/gelt-shadow") is not False)
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -301,6 +343,87 @@ def etf_document(path, excluded=None):
 
 
 INPUT_ERRORS = (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError)
+
+
+def bench_metric(text):
+    # Match Cobalt's benchmarkMetric strings, including recurring ratios.
+    if (not isinstance(text, str) or len(text) > 512 or not re.fullmatch(
+            r"-?(?:[0-9]+(?:[.][0-9]+)?|(?:0|[1-9][0-9]*)/[1-9][0-9]*)", text)):
+        raise ValueError("invalid bench metric")
+    return Fraction(text)
+
+
+def bench_document(raw):
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    fixed = dict(schema="gelt.cobalt.bench.v1", status="NOT_QUALIFIED",
+                 route="ROUTE_SHADOW_ONLY", owner_btc_floor="0.000207247",
+                 lead_id="f8dc7ebc", holdout_result="FAIL", bench_scope="Train+Val only",
+                 bench="volcap + lowvol")
+    if (not isinstance(doc, dict) or doc.keys() != fixed.keys() | {"tier3_locked", "evidence", "results"}
+            or doc["tier3_locked"] is not True or doc["evidence"] not in ("published", "synthetic")
+            or any(doc[k] != v for k, v in fixed.items())):
+        return False
+    rows = doc["results"]
+    if not isinstance(rows, dict) or rows.keys() != {"lead", "batch17", "batch18", "batch20"}:
+        return False
+    for row in rows.values():
+        if not isinstance(row, dict) or row.keys() != {"net_pct", "max_dd_pct"}:
+            return False
+        net, dd = bench_metric(row["net_pct"]), bench_metric(row["max_dd_pct"])
+        # At two decimal places, 125 integer digits plus ".00" fit the
+        # 128-byte wire limit. Reject a carry into a 126th digit.
+        if not (-100 <= net < 10**125 - Fraction(1, 200) and 0 <= dd <= 100):
+            return False
+    return True
+
+
+@contextmanager
+def bench_publication(root, name):
+    # Resolve only the explicit path. A missing component is optional,
+    # whereas a dangling symlink, traversal or wrong type is unsafe.
+    folder = root / "bench"
+    if (folder.anchor != "/" or ".." in folder.parts or "SEALED-HOLDOUT-" in str(folder).upper()
+            or any(p.lower() in (".gelt-brk150-paper", "gelt-datalake") for p in folder.parts)):
+        raise ValueError("invalid bench path")
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for part in folder.parts[1:]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        # Legacy homes may already have a nonprivate bench directory.
+        # Probe only the fixed name without following links. Enforce the
+        # private directory before opening any present publication.
+        entry = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or info.st_mode != (stat.S_IFDIR | 0o700):
+            raise ValueError("unsafe bench directory")
+        yield fd, entry
+    finally:
+        os.close(fd)
+
+
+def bench_check(root, excluded=None):
+    """Omit unpublished summaries. Once observed, disappearance is a failure."""
+    name = Path("cobalt.bench.json")
+    seen = False
+    try:
+        with bench_publication(root, name) as (fd, before):
+            seen = True
+            if (before.st_uid != os.geteuid() or before.st_mode != (stat.S_IFREG | 0o600)
+                    or before.st_nlink != 1 or not 0 < before.st_size <= 64 << 10):
+                return False
+            raw = bounded(name, 64 << 10, excluded, dir_fd=fd, expected=before)
+            with bench_publication(root, name) as (current, after):
+                if (not os.path.samestat(os.fstat(fd), os.fstat(current))
+                        or not same_publication(before, after)):
+                    return False
+        return bench_document(raw)
+    except FileNotFoundError:
+        return False if seen else None
+    except INPUT_ERRORS:
+        return False
 
 
 def etf_forward(path):
@@ -547,6 +670,9 @@ def all_clocks(root, env, minimum):
     status, companion = etf_report(root / "etf-forward/etf.forward.json", now, excluded)
     if companion is not None:
         checks["etf_lowvol"] = companion
+    bench = bench_check(root, excluded)
+    if bench is not None:
+        checks["cobalt_bench"] = bench
     checks.update(etf_forward=status == "current",
                   options_snapshots=options_clock(root / "options-snapshots", excluded),
                   env_permissions=permissions)
