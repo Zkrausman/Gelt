@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–18
+# Hypothesis ledger · Batches 1–20
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -26,14 +26,16 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [16 · Joint downside](batch16-joint-downside-etf.md) | rejected | `joint_downside` / `joint_downside_etf` failed 14 of 24 comparisons. |
 | [17 · Decorrelation](batch17-decorrelation-volcap-bench.md) | rejected | `decorrelation`, `spy_decorrelation` and `momentum20` failed. Separate barbell comparison continues in 18. |
 | [18 · Sensitivity](batch18-volcap-lowvol-plateau.md) | active | Reference for capped crypto plus low-volatility ETFs. No winner selected. |
+| [19 · Friction and crisis sizing](batch19-maker-crisis-alpha.md) | rejected | Maker limits lost at 70% and 85% conditional fills. Standalone SPY sizing continued to 20. |
+| [20 · SPY-scaled barbell](batch20-spyscale-barbell-plateau.md) | rejected | Lower net in 12/12 cases without a maximum DD improvement over the unscaled pair. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
 named proposal failed its screen or subsequent qualification. These
 labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
-for machine matching. Its history covers 3–17. Batch 18 stressed existing
-rules. A card passing intake has no implied score.
+for machine matching. Its history covers 3–20.
+A card passing intake has no implied score.
 
 ## The frozen $500 decision
 
@@ -286,3 +288,39 @@ common window. Below, net and DD are for the **whole account**.
   With $450 active and $50 idle the account had 29.34% net, 22.72% DD
   and five peak episodes at that same setting. All six $450 cases
   breached. No combined crypto/ETF result for 2022 was established.
+
+### Batches 19–20 · Entry costs and crisis sizing
+
+**Batch 19 · maker limits rejected.** The [maker experiment](batch19-maker-crisis-alpha.md)
+used $225 in BTC/ETH and $275 idle over the common window, with close marks.
+At both 70% and 85% conditional fills, mean maker net across 20 offsets
+fell short of taker in all six venue and cost cases. At 2×, Coinbase
+returned 44.21% / 53.67% against 61.67% taker, Alpaca 47.23% / 57.34%
+against 66.11%. The 100% scenario was hypothetical. Daily lows cannot
+establish queue priority. Do not reuse it as an execution assumption.
+
+The separate SPY sizing test cut 2022 Macro-6 account DD at 2× from
+14.44% to 6.94% with $225 active, reducing net from 15.83% to 12.22%.
+At $450, DD fell from 22.72% to 11.63%. Neither scaled case tripped.
+The common window showed lower net without a DD reduction at either cap.
+See [all costs and offset paths](batch19-maker-crisis-alpha.json).
+
+**Batch 20 · combined scaling rejected.** The [three comparisons](batch20-spyscale-barbell-plateau.md)
+use the common window and $225/$225 plus $50 idle. Reprice every book
+at 25/25 bp crypto taker and 5/5 bp ETF before stress. The scaled
+center pairs capped 55/20 with low-volatility Macro-6 at full, half
+or quarter budget using lagged SPY volatility. Quarter means cash
+under the $100 entry floor. Results at 1× / 2× / 3× follow.
+
+| Scaled center | Net % | DD % | H | P |
+|---|---:|---:|---:|---:|
+| Coinbase | 88.12 / 83.06 / 78.03 | 7.51 / 7.69 / 8.03 | 0 | 0 |
+| Alpaca | 92.35 / 87.50 / 82.67 | 7.55 / 7.73 / 7.92 | 0 | 0 |
+
+Across both venues, costs and lags, scaling gave up 8.56–8.96 percentage
+points of net return without lowering maximum DD. No central book tripped
+in any of 737 overlapping six-month slices per case. Worst scaled slice
+net was −5.784584% (2024-12-18 to 2025-06-18). Removing the bands changed
+no central scaled result. In the [full grid](batch20-spyscale-barbell-plateau.json),
+226/485 neighbors cleared every case under 10% DD with no trips, 470/485
+under 15%. Worst DD reached 16.932719%. No tuning or qualification.
