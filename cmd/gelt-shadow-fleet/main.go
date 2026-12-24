@@ -58,9 +58,12 @@ func main() {
 	if watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
-		if watch {
+		switch {
+		case optionsReplayRequested(os.Args[1:]):
+			err = replayOptionsSnapshots(os.Args[1:], os.Stdout)
+		case watch:
 			err = watchedOptions(os.Args[1:], os.Stdout, nil, time.Now())
-		} else {
+		default:
 			err = operator(os.Args[1:], os.Stdout)
 		}
 		if err != nil {
