@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–25
+# Hypothesis ledger · Batches 1–26B
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -33,6 +33,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [23 · BTC gate and sleeve split](batch23-btcgate-invvol.md) | active | No ETH vetoes. The 20-day split lowered maximum DD in 12/12 cases and raised net in 5/12. No selection or qualification. |
 | [24 · Sleeve drawdown throttle](batch24-dd-throttle.md) | rejected | At 8%, net fell in 11/12 combined cases and all six 2022 ETF cases. DD worsened in all six delayed combined cases. No selection. |
 | [25 · Bond/equity cross](batch25-bond-equity-cross252.md) | rejected | Five completed trades. Lower account DD and lower net than both controls in every full-window case. One declining-TLT entry. |
+| [26B · Native-volume CMF28](batch26b-cmf28-real-volume.md) | blocked | All six Coinbase and both Alpaca daily objects cross the cutoff. No payload access or score. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
