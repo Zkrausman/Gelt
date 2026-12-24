@@ -40,8 +40,10 @@ provenance. Only the pinned parity test authenticates the reference inputs.
 - `cmd/gelt-shadow-fleet/manifests/candidates/qualification/barbell500-volcap-lowvol.json`
   freezes the bench under the non-recursive loader's excluded subdirectory.
   SHA-256 `0e1af1ad0391172aca2b0b14c32a26afb8a0bde81dd4b69a5d53b1b338cb403f`.
-- `internal/barbell500/batch17_parity_test.go` checks the frozen oracle and
-  compares the compiled engine to the six matching scenarios.
+- `internal/barbell500/batch17_oracle_test.go` checks the frozen report and
+  exact equity/return identities on every host.
+- `internal/barbell500/batch17_parity_test.go` is a private integration test
+  comparing the compiled engine to the six matching scenarios.
 - `test/shadow_e2e/barbell_volcap_lowvol_e2e_test.go` builds and invokes the
   real command against invented daily tapes.
 - `docs/specs/FLEET-704.md` records the contract and verification.
@@ -57,10 +59,11 @@ access, order or activation is involved.
 The test always checks the report SHA-256
 `64de1d7730dcfcbe3a469747483b36629915a6e4eec7f821581e61cf77b854b6`
 and six scenario identities. On an approved host, enable the private
-comparison explicitly. Without the switch the private subtest skips.
+integration test with the `batch17_trainval` build tag. The tagged test
+requires all three caches and fails on missing or invalid inputs.
 
 ```sh
-GELT_BATCH17_PARITY=1 go test -count=1 -p 2 -v ./internal/barbell500 -run '^TestBatch17Parity$'
+go test -tags=batch17_trainval -count=1 -p 2 -v ./internal/barbell500 -run '^TestBatch17Parity$'
 ```
 
 The existing Batch 11 loader used by Batch 17 authenticates the macro
@@ -89,3 +92,8 @@ passed with private parity enabled under the shared lock. A local -exec
 wrapper aligned TMPDIR with GOTMPDIR only for ai, aistage1 and shadow
 subprocess fixtures. Vet, build, new-finding lint, text-mode govulncheck
 and diff checks passed.
+
+
+The first hosted diff guard rejected a runtime test skip. The correction
+separates the always-on oracle test from the explicitly built private
+integration test. No guard, replay assertion or input pin was relaxed.
