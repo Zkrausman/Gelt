@@ -1,0 +1,508 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"embed"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"gelt/internal/etfshadow"
+	"gelt/internal/money"
+	"gelt/internal/options"
+)
+
+//go:embed manifests/candidates/qualification/*.json
+var digestManifests embed.FS
+
+type digestPin struct {
+	Candidate string `json:"candidate"`
+	SHA       string `json:"sha256"`
+	Status    string `json:"status"`
+}
+
+func digestPins(files embed.FS) ([]digestPin, error) {
+	const dir = "manifests/candidates/qualification"
+	pins := map[string]string{
+		"barbell500-225-225":                qualificationPin,
+		"barbell500-volcap-lowvol":          barbellBenchPin,
+		"barbell500-volcap-lowvol-spyscale": spyScalePin,
+	}
+	entries, err := files.ReadDir(dir)
+	if err != nil || len(entries) != len(pins) {
+		return nil, errOperator
+	}
+	var out []digestPin
+	for _, e := range entries {
+		id := strings.TrimSuffix(e.Name(), ".json")
+		data, err := files.ReadFile(dir + "/" + e.Name())
+		sum := fmt.Sprintf("%x", sha256.Sum256(data))
+		if err != nil || sum != pins[id] {
+			return nil, errOperator
+		}
+		out = append(out, digestPin{id, sum, "NOT_QUALIFIED"})
+	}
+	return out, nil
+}
+
+type digestClock struct {
+	Status string `json:"status"`
+	Date   string `json:"latest_utc_date,omitempty"`
+}
+type cryptoClock struct {
+	digestClock
+	Sleeves int `json:"sleeve_count,omitempty"`
+	Fresh   int `json:"fresh_sleeves"`
+}
+type etfClock struct {
+	digestClock
+	Holding string `json:"holding,omitempty"`
+	Target  string `json:"target,omitempty"`
+	Equity  string `json:"equity_usd,omitempty"`
+}
+type optionsClock struct {
+	digestClock
+	Roots       []string `json:"roots,omitempty"`
+	Quotes      int      `json:"quote_count,omitempty"`
+	LatestQuote string   `json:"latest_quote_utc_date,omitempty"`
+	Freshness   string   `json:"quote_freshness"`
+}
+type morningDigest struct {
+	Tier3Locked   bool         `json:"tier3_locked"`
+	Route         string       `json:"route"`
+	Crypto        cryptoClock  `json:"crypto"`
+	ETF           etfClock     `json:"etf"`
+	Options       optionsClock `json:"options"`
+	Watch         *int         `json:"active_watch_count,omitempty"`
+	Disclaimer    string       `json:"disclaimer"`
+	Unlock        string       `json:"options_live_unlock_usd"`
+	Qualification []digestPin  `json:"qualification"`
+}
+
+func dailyDigest(args []string, out io.Writer, now time.Time) error {
+	fs := flag.NewFlagSet("daily-digest", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	values := map[string]string{}
+	for _, name := range []string{"op", "shadow-root", "format", "watch-file"} {
+		fs.Func(name, "", func(v string) error {
+			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
+				return errOperator
+			}
+			values[name] = v
+			return nil
+		})
+	}
+	if fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != "daily-digest" || !slices.Contains([]string{"", "json", "md"}, values["format"]) {
+		return errOperator
+	}
+	report, err := readDigest(values["shadow-root"], values["watch-file"], now.UTC())
+	if err != nil {
+		return errOperator
+	}
+	if values["format"] == "md" {
+		_, err = io.WriteString(out, report.markdown())
+	} else {
+		err = json.NewEncoder(out).Encode(report)
+	}
+	if err != nil {
+		return errOperator
+	}
+	return nil
+}
+
+func (d morningDigest) markdown() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Shadow clocks · UTC\n%s · tier3_locked: true\n\n", d.Route)
+	c, e, o := d.Crypto, d.ETF, d.Options
+	fmt.Fprintf(&b, "- Crypto — %s %s", c.Status, c.Date)
+	if c.Sleeves > 0 {
+		fmt.Fprintf(&b, " · %d of %d sleeves fresh", c.Fresh, c.Sleeves)
+	}
+	fmt.Fprintf(&b, "\n- ETF ($225, 5 bps) — %s %s", e.Status, e.Date)
+	if e.Date != "" {
+		fmt.Fprintf(&b, " · holding %s → target %s · equity $%s", e.Holding, e.Target, e.Equity)
+	}
+	fmt.Fprintf(&b, "\n- Options — %s %s", o.Status, o.Date)
+	if o.Date != "" {
+		fmt.Fprintf(&b, " · %s · %d quotes · latest %s", strings.Join(o.Roots, ", "), o.Quotes, o.LatestQuote)
+	}
+	fmt.Fprintf(&b, " · quote freshness %s\n", o.Freshness)
+	if d.Watch != nil {
+		fmt.Fprintf(&b, "- Active watch — %d\n", *d.Watch)
+	}
+	fmt.Fprintf(&b, "\n%s · Live unlock threshold $%s\n\n## Qualification · SHA-256 verified\n", d.Disclaimer, d.Unlock)
+	for _, p := range d.Qualification {
+		fmt.Fprintf(&b, "- %s · %s · %s\n", p.Candidate, p.Status, p.SHA)
+	}
+	return b.String()
+}
+
+// Pin the directory before opening any children. Ancestors above the private
+// boundary may be shared (e.g. /tmp), but never links or repositories.
+func digestChild(parent *os.Root, name string, private bool) (*os.Root, error) {
+	info, err := parent.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() || private && (info.Mode() != os.ModeDir|0700 || int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid()) {
+		return nil, errOperator
+	}
+	child, err := parent.OpenRoot(name)
+	if err != nil {
+		return nil, errOperator
+	}
+	opened, err := child.Stat(".")
+	if err == nil && os.SameFile(info, opened) {
+		marker, git := child.Lstat(".git")
+		_, head := child.Lstat("HEAD")
+		// Match the collector for inert markers above the private root.
+		outside := errors.Is(git, os.ErrNotExist) || !private && git == nil && emptyGitMarker(child, marker)
+		if outside && errors.Is(head, os.ErrNotExist) {
+			return child, nil
+		}
+	}
+	_ = child.Close()
+	return nil, errOperator
+}
+
+func digestRoot(path, boundary string) (*os.Root, error) {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return nil, errOperator
+	}
+	root, err := os.OpenRoot("/")
+	if err != nil {
+		return nil, errOperator
+	}
+	var current string
+	for _, part := range strings.Split(path[1:], "/") {
+		current += "/" + part
+		next, err := digestChild(root, part, current == path || current == boundary || strings.HasPrefix(current, boundary+"/"))
+		_ = root.Close()
+		if err != nil {
+			return nil, errOperator
+		}
+		root = next
+	}
+	return root, nil
+}
+
+func readDigest(path, watch string, now time.Time) (morningDigest, error) {
+	d := morningDigest{Tier3Locked: true, Route: etfshadow.Route, Disclaimer: "indicative ≠ OPRA · Inventory does not establish quote usability", Unlock: "2500.00"}
+	d.Crypto.Status, d.ETF.Status, d.Options.Status, d.Options.Freshness = "unavailable", "unavailable", "unavailable", "unavailable"
+	root, err := digestRoot(path, path)
+	if err != nil {
+		return d, err
+	}
+	defer func() { _ = root.Close() }()
+	if d.Qualification, err = digestPins(digestManifests); err != nil {
+		return d, err
+	}
+	if watch != "" {
+		count, err := digestWatch(path, watch, now.Truncate(24*time.Hour))
+		if err != nil {
+			return d, err
+		}
+		d.Watch = &count
+	}
+	var due string
+	if sessions, err := etfshadow.Sessions(now); err == nil {
+		due = sessions[len(sessions)-1].Format(time.DateOnly)
+	}
+	for _, name := range []string{"state", "etf-forward", "options-snapshots"} {
+		dir, err := digestChild(root, name, true)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return d, err
+		}
+		switch name {
+		case "state":
+			err = d.Crypto.load(dir, now)
+		case "etf-forward":
+			err = d.ETF.load(dir, now, due)
+		case "options-snapshots":
+			err = d.Options.load(dir, now, due)
+		}
+		_ = dir.Close()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return d, err
+		}
+	}
+	return d, nil
+}
+
+func digestWatch(boundary, path string, today time.Time) (int, error) {
+	if filepath.Clean(path) != path || strings.HasPrefix(filepath.Base(path), ".") || strings.HasSuffix(path, ".env") {
+		return 0, errOperator
+	}
+	dir, err := digestRoot(filepath.Dir(path), boundary)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = dir.Close() }()
+	raw, err := readPrivate(dir, filepath.Base(path), watchLimit)
+	if err != nil || !utf8.Valid(raw) {
+		return 0, errOperator
+	}
+	seen := map[string]bool{}
+	count := 0
+	for line := range strings.Lines(string(raw)) {
+		symbol := strings.TrimSpace(line)
+		if symbol == "" || strings.HasPrefix(symbol, "#") || seen[symbol] {
+			continue
+		}
+		contract, err := options.ParseOCC(symbol)
+		if err != nil || !occSymbol.MatchString(symbol) || len(seen) >= options.MaxWatchSymbols {
+			return 0, errOperator
+		}
+		seen[symbol] = true
+		if contract.Expiry.After(today) && !contract.Expiry.After(today.AddDate(0, 0, 45)) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+var digestSleeveID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,63}$`)
+
+// "current" is a publication marker. Never traverse it. Reconstruct a
+// sibling name from a UTC close and recheck the marker after the read.
+func (c *cryptoClock) load(state *os.Root, now time.Time) error {
+	forward, err := digestChild(state, "forward", true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = forward.Close() }()
+	marker, err := forward.Readlink("current")
+	if err != nil {
+		return err
+	}
+	ts, err := strconv.ParseInt(strings.TrimPrefix(marker, "close-"), 10, 64)
+	if err != nil || ts <= 0 || ts%86400 != 0 || marker != fmt.Sprintf("close-%d", ts) {
+		return errOperator
+	}
+	closeAt := time.Unix(ts, 0).UTC()
+	if closeAt.After(now) {
+		return nil
+	}
+	dir, err := digestChild(forward, fmt.Sprintf("close-%d", ts), true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = dir.Close() }()
+	if _, err := dir.Lstat("fleet.export.json"); err != nil {
+		return err
+	}
+	raw, err := readPrivate(dir, "fleet.export.json", snapshotLimit)
+	if err != nil {
+		return err
+	}
+	again, err := forward.Readlink("current")
+	if err != nil || again != marker {
+		return errOperator
+	}
+	fields, err := decodeChainPage(raw)
+	src, _ := fields["Source"].(map[string]any)
+	var doc map[string]json.RawMessage
+	var fleet []map[string]json.RawMessage
+	if err != nil || fields["Schema"] != "gelt.synthetic.replay.v1" || src["Mode"] != "replay" || fields["Fleet"] != json.Delim('[') || json.Unmarshal(raw, &doc) != nil || json.Unmarshal(doc["Fleet"], &fleet) != nil || len(fleet) == 0 || len(fleet) > 16 {
+		return nil
+	}
+	seen := map[string]bool{}
+	fresh := 0
+	bar := closeAt.Add(-24 * time.Hour)
+	for _, row := range fleet {
+		var id, mode, status, stamp string
+		var bars int
+		if json.Unmarshal(row["strategy_id"], &id) != nil || !digestSleeveID.MatchString(id) || seen[id] ||
+			json.Unmarshal(row["mode"], &mode) != nil || mode != "replay" || json.Unmarshal(row["Bars"], &bars) != nil || bars <= 0 ||
+			json.Unmarshal(row["bar_ts"], &stamp) != nil || stamp != bar.Format(time.RFC3339) ||
+			json.Unmarshal(row["Freshness"], &status) != nil || !slices.Contains([]string{"current", "halted", "gap", "stale"}, status) {
+			return nil
+		}
+		seen[id] = true
+		if status == "current" && closeAt.Equal(now.Truncate(24*time.Hour)) {
+			fresh++
+		}
+	}
+	c.Date, c.Status, c.Sleeves, c.Fresh = bar.Format(time.DateOnly), "stale", len(seen), fresh
+	if fresh == len(seen) {
+		c.Status = "current"
+	}
+	return nil
+}
+
+// The ETF publisher emits six books. Require the whole canonical ledger
+// before displaying the same $225, 5 bps book as Cobalt.
+func (e *etfClock) load(dir *os.Root, now time.Time, due string) error {
+	if _, err := dir.Lstat(forwardName); err != nil {
+		return err
+	}
+	raw, err := readPrivate(dir, forwardName, forwardLimit)
+	if err != nil {
+		return err
+	}
+	e.project(raw, now, due)
+	return nil
+}
+
+// A malformed or future ledger cannot supply a clock. Other independent
+// publications remain visible.
+func (e *etfClock) project(raw []byte, now time.Time, due string) {
+	var doc etfForward
+	if json.Unmarshal(raw, &doc) != nil || doc.Schema != forwardSchema || !doc.Tier3Locked || doc.Route != etfshadow.Route ||
+		doc.Calendar != etfshadow.Calendar || doc.AsOf.After(now) || !snapshotName.MatchString(doc.TapeSHA+".json") || len(doc.Books) != 6 {
+		return
+	}
+	canonical, err := json.Marshal(doc)
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return
+	}
+	sessions, err := etfshadow.Sessions(doc.AsOf)
+	if err != nil {
+		return
+	}
+	last := len(sessions) - 1
+	allowed := []string{"", "GLD", "QQQ", "SMH", "TLT", "XLE"}
+	seen := map[[2]int64]bool{}
+	var selected etfSummary
+	for _, b := range doc.Books {
+		cap := int64(225)
+		if b.Sleeve == money.Int(450) {
+			cap = 450
+		}
+		key := [2]int64{cap, b.BPS}
+		if b.Sleeve != money.Int(cap) || !slices.Contains([]int64{5, 10, 15}, b.BPS) || seen[key] ||
+			b.Equity.Sign() <= 0 || b.SPYEquity.Sign() <= 0 || !slices.Contains(allowed, b.Held) || !slices.Contains(allowed, b.Target) || b.Target != doc.Books[0].Target {
+			return
+		}
+		seen[key] = true
+		if !validDigestDecision(b, sessions) {
+			return
+		}
+		if cap == 225 && b.BPS == 5 {
+			selected = b
+		}
+	}
+	e.Date = sessions[last].Format(time.DateOnly)
+	e.Holding, e.Target, e.Equity = selected.Held, selected.Target, selected.Equity.Fixed(2)
+	if e.Holding == "" {
+		e.Holding = "CASH"
+	}
+	if e.Target == "" {
+		e.Target = "CASH"
+	}
+	if due != "" {
+		e.Status = "stale"
+		if e.Date == due {
+			e.Status = "current"
+		}
+	}
+}
+
+func validDigestDecision(b etfSummary, sessions []time.Time) bool {
+	d := b.Latest
+	if len(sessions) == 120 {
+		return d == nil && b.Held == "" && b.Target == "" && b.Equity == b.Sleeve && b.SPYEquity == b.Sleeve
+	}
+	i := (len(sessions) - 1) / 5 * 5
+	if d == nil || !d.Signal.Equal(sessions[i]) || d.Held != b.Held || d.Target != b.Target || d.Cash.Sign() < 0 {
+		return false
+	}
+	if i+1 == len(sessions) {
+		if d.Execution != nil {
+			return false
+		}
+	} else if d.Execution == nil || !d.Execution.Equal(sessions[i+1]) {
+		return false
+	}
+	if d.Held == "" {
+		return d.Shares.IsZero() && d.Cash == b.Equity
+	}
+	return d.Shares.Sign() > 0 && d.Cash.Cmp(b.Equity) < 0
+}
+
+// Multiple files can share a UTC date. Count every quoted row on the
+// latest date without ordering captures by hash, mtime or provider stamp.
+func (o *optionsClock) load(dir *os.Root, now time.Time, due string) error {
+	scan, err := dir.Open(".")
+	if err != nil {
+		return errOperator
+	}
+	defer func() { _ = scan.Close() }()
+	names, err := scan.Readdirnames(257)
+	if err != nil && err != io.EOF || len(names) > 256 {
+		return errOperator
+	}
+	remaining := int64(128 << 20)
+	var inventory optionsClock
+	for _, name := range names {
+		if !snapshotName.MatchString(name) {
+			return errOperator
+		}
+		raw, err := readPrivate(dir, name, min(snapshotLimit, remaining))
+		if err != nil || fmt.Sprintf("%x.json", sha256.Sum256(raw)) != name {
+			return errOperator
+		}
+		remaining -= int64(len(raw))
+		var record chainRecord
+		if json.Unmarshal(raw, &record) != nil || record.Feed != "indicative" || len(record.Quotes) == 0 || len(record.Quotes) > 15064 {
+			return errOperator
+		}
+		canonical, err := json.Marshal(record)
+		day, parseErr := time.Parse(time.DateOnly, record.Date)
+		if err != nil || !bytes.Equal(canonical, raw) || parseErr != nil || day.After(now) {
+			return errOperator
+		}
+		if record.Date > inventory.Date {
+			inventory = optionsClock{digestClock: digestClock{"unavailable", record.Date}, Freshness: "unavailable"}
+		}
+		for i, q := range record.Quotes {
+			contract, err := options.ParseOCC(q.Symbol)
+			stamp, stampErr := time.Parse(time.RFC3339Nano, q.Timestamp)
+			if err != nil || !occSymbol.MatchString(q.Symbol) || i > 0 && q.Symbol <= record.Quotes[i-1].Symbol ||
+				!contract.Expiry.After(day) || contract.Expiry.After(day.AddDate(0, 0, 45)) ||
+				stampErr != nil || stamp.IsZero() || stamp.UTC().Format(time.RFC3339Nano) != q.Timestamp || stamp.After(now) || stamp.Format(time.DateOnly) > record.Date ||
+				!optionPrice.MatchString(q.Bid) || !optionPrice.MatchString(q.Ask) {
+				return errOperator
+			}
+			if record.Date != inventory.Date {
+				continue
+			}
+			if !slices.Contains(inventory.Roots, contract.Root) {
+				inventory.Roots = append(inventory.Roots, contract.Root)
+			}
+			inventory.Quotes++
+			date := stamp.Format(time.DateOnly)
+			inventory.LatestQuote = max(inventory.LatestQuote, date)
+			if date < due {
+				inventory.Freshness = "stale"
+			}
+		}
+	}
+	if inventory.Date == "" {
+		return nil
+	}
+	slices.Sort(inventory.Roots)
+	if due != "" {
+		inventory.Status = "stale"
+		if inventory.Date >= due && inventory.Freshness != "stale" && len(inventory.Roots) == 3 {
+			inventory.Status = "current"
+		}
+	}
+	*o = inventory
+	return nil
+}
