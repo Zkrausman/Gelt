@@ -102,6 +102,117 @@ async function checkBench(page,loaded,source="Synthetic fixture") {
   assert(bounds.top>=0 && bounds.left>=0 && bounds.right<=page.viewportSize().width);
 }
 
+// The primary is close to the $425 floor. Substituting the companion
+// would trip it. Keep the exact crypto ratios through the Go reader.
+function forwardFixture(dir, yesterday) {
+  const date=yesterday>="2025-08-01" && yesterday<="2027-12-31" ? yesterday : "2026-12-23";
+  const day=date+"T00:00:00Z";
+  const fleet={
+    Schema:"gelt.shadowfleet.forward.v1",Source:{Mode:"live-forward"},
+    mode:"live-forward",expected_bar_ts:day,
+    Fleet:["BTC","ETH"].map(symbol=>({
+      strategy_id:symbol.toLowerCase()+"-donchian-55-20",mode:"live-forward",
+      Freshness:"current",bar_ts:day,Bars:56,Initial:"10000",Peak:"10000",
+      Equity:"80000/9",Drawdown:"-1/9",Legs:[{
+        Symbol:symbol+"/USD",Cash:"80000/9",Initial:"10000",Qty:"0",Mark:"1",
+        Basis:"0",Realized:"-10000/9",Unrealized:"0"
+      }]
+    }))
+  };
+  const primary=path.join(dir,"etf.forward.json");
+  const companion=path.join(dir,"etf.lowvol.forward.json");
+  const digest="a".repeat(64);
+  function ledger(held,target,equity){
+    return {
+      schema:"gelt.etf.forward.v1",calendar:"NYSE-2025-2027-v1",
+      as_of:date+"T22:06:00Z",tape_sha256:digest,tier3_locked:true,route:"ROUTE_SHADOW_ONLY",
+      books:[450,225].flatMap(sleeve=>[15,10,5].map(bps=>({
+        sleeve,bps,held,target,spy_equity:sleeve,
+        equity:sleeve===225 && bps===5 ? equity : sleeve,
+        latest_decision:{
+          signal_session:date+"T05:00:00Z",held,target,cash:0,shares:1,
+          sold_notional:0,bought_notional:0,fees:0
+        }
+      })))
+    };
+  }
+  const main=ledger("GLD","SMH",176);
+  const extra={...ledger("QQQ","TLT",174),schema:"gelt.etf.lowvol.forward.v1",
+    strategy:"macro6_lowvol_60",status:"NOT_QUALIFIED"};
+  fs.writeFileSync(primary,JSON.stringify(main),{mode:0o600});
+  function publish(match){
+    const tape_sha256=match ? digest : "b".repeat(64);
+    fs.writeFileSync(companion,JSON.stringify({...extra,tape_sha256}),{mode:0o600});
+  }
+  publish(true);
+  return {primary,companion,publish,fleet};
+}
+
+async function checkCompanion(page,available){
+  const strip=page.getByRole("group",{name:"Macro-6 Low-Vol Companion"});
+  await strip.getByText(available?"NOT_QUALIFIED":"UNAVAILABLE",{exact:true}).waitFor({timeout:15000});
+  const text=await strip.innerText();
+  for(const label of ["Macro-6 Low-Vol Companion","$225 · 5 bp","Outside NAV",
+    "tier3_locked: true","ROUTE_SHADOW_ONLY"])assert(text.includes(label),text);
+  assert.equal(await strip.locator("button,input,form,select,textarea,a,[contenteditable],[onclick],[role=button]").count(),0);
+  assert.doesNotMatch(text,/\.json|NaN|undefined|80000\/9|\$176\.00/);
+  if(available){
+    for(const label of ["Holding QQQ","Target TLT","Equity $174.00"])assert(text.includes(label),text);
+    assert.doesNotMatch(text,/UNAVAILABLE|GLD|SMH/);
+  }else{
+    assert.match(text,/Holding —.*Target —/);
+    assert(text.includes("Equity —"),text);
+    assert.doesNotMatch(text,/QQQ|TLT|\$174|NOT_QUALIFIED|cash/i);
+    assert.equal(await strip.evaluate(el=>getComputedStyle(el).borderStyle),"dashed");
+  }
+  const bounds=await strip.evaluate(el=>{
+    const {top,bottom,left,right}=el.getBoundingClientRect();
+    const overflow=[el,...el.querySelectorAll("*")].filter(n=>n.scrollWidth>n.clientWidth+1);
+    return {top,bottom,left,right,overflow:overflow.map(n=>n.className)};
+  });
+  assert(bounds.top>=0 && bounds.bottom<=page.viewportSize().height,JSON.stringify(bounds));
+  assert(bounds.left>=0 && bounds.right<=page.viewportSize().width,JSON.stringify(bounds));
+  assert.deepEqual(bounds.overflow,[]);
+}
+
+async function capturePair(page,forward,url,width){
+  const card=page.locator("#barbell");
+  const primary=card.locator(".metrics");
+  await primary.getByText("$176.00",{exact:true}).waitFor();
+  const original=await primary.innerText();
+  for(const label of ["$200.00","GLD → Target SMH","$50.00"])assert(original.includes(label),original);
+  const state=async()=> (await (await fetch(url+"/api/state")).json()).barbell500;
+  const before=await state();
+  assert.equal(before.Breaker,"unknown");
+  // On weekends, holidays and after the next clock boundary these fixed
+  // closes can be stale or misaligned. Never manufacture alignment for a PNG.
+  if(before.Status==="aligned"){
+    assert.equal(before.NAV,"426.00");
+    assert(original.includes("$426.00"),original);
+  }else{
+    assert.equal(before.NAV,"");
+    assert.match(original,/Combined NAV\s+Unavailable/);
+  }
+  for(const available of [true,false]){
+    if(!available)forward.publish(false);
+    await checkCompanion(page,available);
+    assert.equal(await primary.innerText(),original);
+    assert.deepEqual(await state(),before);
+    assert.doesNotMatch(await card.locator(".foot").innerText(),/floor hit|dd hit/i);
+    await checkOptions(page,true,new Date().toISOString().slice(0,10));
+    await checkBench(page,true);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    if(process.argv[3]){
+      const {height}=page.viewportSize();
+      const name=(available?"populated":"unavailable")+"-"+width+"x"+height+".png";
+      await page.screenshot({path:path.join(process.argv[3],name)});
+    }
+  }
+  forward.publish(true);
+  await checkCompanion(page,true);
+  assert.equal(await primary.innerText(),original);
+}
+
 async function run() {
   const binary = process.argv[2];
   assert(path.isAbsolute(binary));
@@ -115,6 +226,7 @@ async function run() {
   replay.Fleet[0].Legs[0].Cash = "1000000000000001/3";
   const {folder,today,yesterday,current}=optionsFixture(dir);
   const bench=benchFixture(dir);
+  const forward=forwardFixture(dir,yesterday);
   const browser = await chromium.launch({channel:"chrome", chromiumSandbox:true});
   try {
     for (const loaded of [false,true]) {
@@ -129,6 +241,8 @@ async function run() {
         "-benchmark",path.join(__dirname,"leaderboard.json")] : [];
       const env={HOME:dir,PATH:dir};
       if(loaded){
+        env.GELT_COBALT_ETF_FORWARD=forward.primary;
+        env.GELT_COBALT_ETF_LOWVOL=forward.companion;
         env.GELT_COBALT_OPTIONS_DIR=folder;
         env.GELT_COBALT_BENCH_SUMMARY=bench;
       }
@@ -141,7 +255,7 @@ async function run() {
         }
         for(const width of [1366,390]){
           fs.writeFileSync(fleet,JSON.stringify(replay));
-          const page=await browser.newPage({viewport:{width,height:width===390?844:768}});
+          const page=await browser.newPage({serviceWorkers:"block",viewport:{width,height:width===390?844:768}});
           page.setDefaultTimeout(8000);
           if(width===390)await page.addInitScript(()=>{window.EventSource=undefined});
           const errors=[], requests=[];
@@ -201,9 +315,13 @@ async function run() {
             range.selectNodeContents(el);
             return range.getClientRects().length===1;
           }),"indicative label must stay on a single line");
-          if(process.argv[3])await page.screenshot({path:path.join(process.argv[3],
-            (loaded?"populated":"unavailable")+"-"+width+".png")});
+          await checkCompanion(page,loaded);
           if(loaded){
+            preview=false;
+            fs.writeFileSync(fleet,JSON.stringify(forward.fleet));
+            await page.reload();
+            await page.waitForFunction(()=>!document.querySelector("#status").textContent.includes("Connecting"));
+            await capturePair(page,forward,url,width);
             // Only change the temporary fixture. Desktop refreshes through
             // events and mobile uses the existing polling fallback.
             for(const name of current)fs.renameSync(path.join(folder,name),path.join(dir,name));
