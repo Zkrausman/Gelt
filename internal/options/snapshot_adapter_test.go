@@ -152,3 +152,33 @@ func TestSnapshotExpiryWindows(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotCollectorQuoteLimit(t *testing.T) {
+	// Three full discovery chains plus the separate watched batch.
+	const stamp = "2026-12-22T19:45:00Z"
+	for _, watched := range []int{2, 64, 65} {
+		quotes := make([]chainQuote, 0, 15000+watched)
+		for _, root := range []string{"IBIT", "QQQ", "SPY"} {
+			if root == "SPY" {
+				for i := 1; i <= watched; i++ {
+					quotes = append(quotes, chainQuote{fmt.Sprintf("SPY261224C%08d", i), "1", "1.1", stamp})
+				}
+			}
+			for i := 1; i <= 5000; i++ {
+				quotes = append(quotes, chainQuote{fmt.Sprintf("%s270115C%08d", root, i), "1", "1.1", stamp})
+			}
+		}
+		s := observed(t, "2026-12-22", 20, quotes...)
+		if len(s.Data) > 8<<20 {
+			t.Fatal("fixture exceeds file limit")
+		}
+		legs, err := decodeSnapshot(s)
+		if watched > 64 {
+			if err == nil || legs != nil {
+				t.Fatalf("accepted %d quotes", len(quotes))
+			}
+		} else if err != nil || len(legs) != len(quotes) {
+			t.Fatalf("decoded %d of %d quotes: %v", len(legs), len(quotes), err)
+		}
+	}
+}

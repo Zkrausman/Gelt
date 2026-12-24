@@ -33,6 +33,9 @@ type chainQuote struct {
 	Timestamp string `json:"timestamp"`
 }
 
+// Three chains of 50 pages with 100 rows each, plus the watched exit batch.
+const maxSnapshotQuotes = 3*50*100 + 64
+
 var snapshotPrice = regexp.MustCompile(`^[0-9]{1,16}(\.[0-9]{1,16})?$`)
 
 type leg struct {
@@ -46,7 +49,7 @@ func decodeSnapshot(s Snapshot) ([]leg, error) {
 	}
 	var record chainRecord
 	if err := json.Unmarshal(s.Data, &record); err != nil || record.Date != s.At.Format(time.DateOnly) ||
-		record.Feed != "indicative" || len(record.Quotes) < 2 || len(record.Quotes) > 15000 {
+		record.Feed != "indicative" || len(record.Quotes) < 2 || len(record.Quotes) > maxSnapshotQuotes {
 		return nil, errFixture
 	}
 	// collect-options hashes json.Marshal output. Require its exact encoding,
