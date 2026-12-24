@@ -204,6 +204,23 @@ class Intake(unittest.TestCase):
         self.assertEqual(len(accepted), 1)
         self.assertEqual(gaps[0]["missing"], ["chandelier_dispersion"])
 
+    def test_batch23_gate_split_and_grid_aliases(self):
+        for name in ("crypto_55_20_volcap_btcgate", "barbell500_invvol_bounded"):
+            self.assertIn(name, intake.HISTORY[23].split())
+        for name in ("crypto_55_20_volcap_btc_gate", "crypto5520volcapbtcgate",
+                     "barbell500_inverse_vol_bounded", "btcgate_invvol",
+                     "crypto_55_20_volcap_btcgate_macro6_lowvol_60",
+                     "crypto_55_20_volcap_btcgate_barbell500_invvol_bounded",
+                     *(f"crypto_55_20_volcap_btcgate_sma{n}" for n in (80, 90, 100, 110, 120)),
+                     *(f"barbell500_invvol_bounded_{n}" for n in (16, 18, 20, 22, 24))):
+            for row in (variant(feature=name), card(requires=[name]),
+                        etf(packet=dict(etf()["packet"], feature=name))):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        accepted, gaps, _ = intake.screen(encode([card(), variant(feature="invvol_dispersion")]))
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(gaps[0]["missing"], ["invvol_dispersion"])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],

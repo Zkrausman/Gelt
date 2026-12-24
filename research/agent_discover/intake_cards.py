@@ -49,6 +49,11 @@ HISTORY = {
         "macro6_lowvol_hyst5_defensive macro6_lowvol_hyst5_fallback "
         "macro6_lowvol_hyst5_defensive_fallback chandelier_hysteresis "
         "crypto_55_chandelier_volcap_macro6_lowvol_hyst5",
+    23: "crypto_55_20_volcap_btcgate btc_macro_trend_gate "
+        "barbell500_invvol_bounded barbell500_inverse_vol_bounded "
+        "barbell500_bounded_inverse_vol btcgate_invvol "
+        "crypto_55_20_volcap_btcgate_macro6_lowvol_60 "
+        "crypto_55_20_volcap_btcgate_barbell500_invvol_bounded",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 
@@ -62,6 +67,10 @@ def historical(packet, asset):
     feature = packet["feature"].replace("_", "")
     window = packet["window"]
     if feature in TESTED or feature.removeprefix("crypto") in TESTED:
+        return True
+    if re.fullmatch(r"crypto5520volcapbtcgate(?:sma)?(?:80|90|100|110|120)", feature):
+        return True
+    if re.fullmatch(r"barbell500(?:inv|inverse)volbounded(?:16|18|20|22|24)", feature):
         return True
     if feature.removeprefix("crypto") == "momentum" and asset == "crypto":
         return window == 20 and packet["timeframe"] == "1d"
