@@ -174,6 +174,20 @@ class Intake(unittest.TestCase):
         self.assertEqual(sorted(g["missing"] for g in gaps),
                          [["crypto_70_25_volcap"], ["macro6_lowvol_180"]])
 
+    def test_batch20_spy_scaled_combination(self):
+        self.assertIn("spyscale_barbell_plateau", intake.HISTORY[20].split())
+        for name in ("spy_scale_barbell_plateau", "barbell_500_spy_scale",
+                     "crypto_volcap_lowvol_spyscale", "spyvolscaledmacro6lowvol60",
+                     "crypto_55_20_volcap_spy_vol_scaled_macro6_lowvol_60",
+                     "crypto5520volcapmacro6lowvol60spyscale"):
+            for row in (variant(feature=name), card(requires=[name]),
+                        etf(packet=dict(etf()["packet"], feature=name))):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        proposals, gaps, _ = intake.screen(encode([card(), variant(feature="spyscale_dispersion")]))
+        self.assertEqual(len(proposals), 1)
+        self.assertEqual(gaps[0]["missing"], ["spyscale_dispersion"])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],
