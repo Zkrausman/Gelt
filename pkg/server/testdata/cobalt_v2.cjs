@@ -54,6 +54,54 @@ async function checkOptions(page,loaded,today) {
   }),"clock must be fully visible without overflow");
 }
 
+// Invented percentages only. Exercise the same private file and decoder as
+// the real console, including nonterminating ratios and an explicit zero.
+function benchFixture(dir) {
+  const name=path.join(dir,"private-bench.json");
+  const summary={
+    schema:"gelt.cobalt.bench.v1", evidence:"synthetic", status:"NOT_QUALIFIED",
+    tier3_locked:true, route:"ROUTE_SHADOW_ONLY", owner_btc_floor:"0.000207247",
+    lead_id:"f8dc7ebc", holdout_result:"FAIL", bench_scope:"Train+Val only",
+    bench:"volcap + lowvol",
+    results:{
+      lead:{net_pct:"-50/3",max_dd_pct:"19.25"},
+      batch17:{net_pct:"35.75",max_dd_pct:"20/3"},
+      batch18:{net_pct:"0",max_dd_pct:"7.21"},
+      batch20:{net_pct:"42.10",max_dd_pct:"8.52"}
+    }
+  };
+  fs.writeFileSync(name,JSON.stringify(summary),{mode:0o600});
+  return name;
+}
+
+async function checkBench(page,loaded,source="Synthetic fixture") {
+  const card=page.getByRole("complementary",{name:"Qualification & Bench Status"});
+  const text=await card.innerText();
+  for(const label of ["tier3_locked: true","ROUTE_SHADOW_ONLY","OwnerBTCFloor · separate"])
+    assert(text.includes(label),text);
+  assert.equal(await card.locator("button,input,form,select,textarea,a,[contenteditable],[onclick],[role=button]").count(),0);
+  assert.doesNotMatch(text,/private-bench|50\/3|NaN|undefined/);
+  if(loaded){
+    for(const label of ["NOT_QUALIFIED",source,"f8dc7ebc","Strict Unseen Holdout FAIL",
+      "Volcap + lowvol","Train+Val only","Batch 17","Batch 18","Batch 20"])
+      assert(text.includes(label),text);
+    assert.deepEqual(await card.locator(".result b").allTextContents(),
+      ["-16.67%","19.25%","35.75%","6.67%","0.00%","7.21%","42.10%","8.52%"]);
+  }else{
+    assert.match(text,/UNAVAILABLE/);
+    assert.doesNotMatch(text,/%|FAIL|Batch |f8dc7ebc|NOT_QUALIFIED/);
+    assert.equal(await card.locator(".missing").evaluate(el=>getComputedStyle(el).borderStyle),"dashed");
+  }
+  const bounds=await card.evaluate(el=>{
+    const {top,bottom,left,right}=el.getBoundingClientRect();
+    const overflow=[...el.querySelectorAll("*")].filter(n=>n.scrollWidth>n.clientWidth+1);
+    return {top,bottom,left,right,overflow:overflow.map(n=>n.className)};
+  });
+  assert(bounds.bottom<=page.viewportSize().height,JSON.stringify(bounds));
+  assert.deepEqual(bounds.overflow,[]);
+  assert(bounds.top>=0 && bounds.left>=0 && bounds.right<=page.viewportSize().width);
+}
+
 async function run() {
   const binary = process.argv[2];
   assert(path.isAbsolute(binary));
@@ -66,6 +114,7 @@ async function run() {
   replay.Fleet[0].Legs[0].Realized = "-50/3";
   replay.Fleet[0].Legs[0].Cash = "1000000000000001/3";
   const {folder,today,yesterday,current}=optionsFixture(dir);
+  const bench=benchFixture(dir);
   const browser = await chromium.launch({channel:"chrome", chromiumSandbox:true});
   try {
     for (const loaded of [false,true]) {
@@ -79,7 +128,10 @@ async function run() {
         "-funnel",fixture("funnel.json"),"-lifecycle",fixture("snapshot.json"),
         "-benchmark",path.join(__dirname,"leaderboard.json")] : [];
       const env={HOME:dir,PATH:dir};
-      if(loaded)env.GELT_COBALT_OPTIONS_DIR=folder;
+      if(loaded){
+        env.GELT_COBALT_OPTIONS_DIR=folder;
+        env.GELT_COBALT_BENCH_SUMMARY=bench;
+      }
       const child=spawn(binary,["-port",String(port),...args],{cwd:dir,env});
       try {
         for(let i=0;i<60;i++){
@@ -141,6 +193,14 @@ async function run() {
           }
           assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
           await checkOptions(page,loaded,today);
+          await checkBench(page,loaded);
+          const label=page.locator("#options-clock .source small");
+          assert.equal(await label.textContent(),"Indicative ≠ OPRA");
+          assert(await label.evaluate(el=>{
+            const range=document.createRange();
+            range.selectNodeContents(el);
+            return range.getClientRects().length===1;
+          }),"indicative label must stay on a single line");
           if(process.argv[3])await page.screenshot({path:path.join(process.argv[3],
             (loaded?"populated":"unavailable")+"-"+width+".png")});
           if(loaded){
@@ -153,6 +213,24 @@ async function run() {
             assert(stale.includes(yesterday) && stale.includes("1 capture"),stale);
             assert.doesNotMatch(stale,/CURRENT|1,284/);
             for(const name of current)fs.renameSync(path.join(dir,name),path.join(folder,name));
+
+            // Wait for the options refresh before changing only the summary.
+            // This isolates the bench fingerprint from the clock update.
+            await clock.getByText("current",{exact:true}).waitFor({timeout:15000});
+            fs.chmodSync(bench,0o644);
+            const strip=page.locator("#bench");
+            await strip.getByText("UNAVAILABLE",{exact:true}).waitFor({timeout:15000});
+            await checkBench(page,false);
+            // Even the published tag is only a claim. Reuse invented values.
+            const original=fs.readFileSync(bench,"utf8");
+            fs.writeFileSync(bench,original.replace('"synthetic"','"published"'));
+            fs.chmodSync(bench,0o600);
+            const label="Operator supplied · unverified";
+            await strip.getByText(label,{exact:true}).waitFor({timeout:15000});
+            await checkBench(page,true,label);
+            fs.writeFileSync(bench,original);
+            await strip.getByText("Synthetic fixture",{exact:true}).waitFor({timeout:15000});
+            await checkBench(page,true);
           }
           console.log({loaded,width,requests,errors});
           assert.deepEqual(errors,[]);

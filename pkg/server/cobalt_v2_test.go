@@ -584,3 +584,190 @@ func TestCobaltOptionsRefresh(t *testing.T) {
 	}
 	requireClockAbsent(t, readClockState(t, c, ""))
 }
+
+const benchSetting = "GELT_COBALT_BENCH_SUMMARY"
+
+// Synthetic aggregate only. These values are deliberately unrelated to any
+// historical report and cannot be used as qualification evidence.
+const benchFixture = `{
+  "schema":"gelt.cobalt.bench.v1","evidence":"synthetic",
+  "status":"NOT_QUALIFIED","tier3_locked":true,"route":"ROUTE_SHADOW_ONLY",
+  "owner_btc_floor":"0.000207247","lead_id":"f8dc7ebc","holdout_result":"FAIL",
+  "bench_scope":"Train+Val only","bench":"volcap + lowvol",
+  "results":{
+    "lead":{"net_pct":"-50/3","max_dd_pct":"19.25"},
+    "batch17":{"net_pct":"35.75","max_dd_pct":"20/3"},
+    "batch18":{"net_pct":"0","max_dd_pct":"7.21"},
+    "batch20":{"net_pct":"42.10","max_dd_pct":"8.52"}
+  }
+}`
+
+func writeBench(t *testing.T, path, value string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func benchState(t *testing.T, h http.Handler) benchView {
+	t.Helper()
+	body := opsRequest(t, h, "GET", "/api/state?bench=private-bench.json&status=PASS", 200)
+	for _, forbidden := range []string{"private-bench", "private-token", "50/3", "20/3", "PASS", "/private-"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatal("unexpected private or unprojected state")
+		}
+	}
+	var doc struct {
+		Bench benchView `json:"bench"`
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil {
+		t.Fatal(err)
+	}
+	v := doc.Bench
+	if !v.Tier3Locked || v.Route != "ROUTE_SHADOW_ONLY" || v.OwnerFloor != "0.000207247" {
+		t.Fatal("missing safety boundary")
+	}
+	return v
+}
+
+func benchAbsent(t *testing.T, h http.Handler) {
+	t.Helper()
+	v := benchState(t, h)
+	if v.Status != "UNAVAILABLE" || v.Results != nil || v.Evidence != "" || v.LeadID != "" ||
+		v.Holdout != "" || v.BenchScope != "" {
+		t.Fatal("expected unavailable with no historical claims")
+	}
+}
+
+func TestCobaltBenchStartup(t *testing.T) {
+	dir := clockFixtureDir(t)
+	path := filepath.Join(dir, "private-bench.json")
+	writeBench(t, path, benchFixture)
+	t.Setenv(benchSetting, "")
+	disabled := NewCobaltConsole(CobaltFiles{})
+	t.Setenv(benchSetting, path)
+	enabled := NewCobaltConsole(CobaltFiles{})
+	t.Setenv(benchSetting, filepath.Join(dir, "missing"))
+	benchAbsent(t, disabled)
+	benchAbsent(t, NewCobaltConsole(CobaltFiles{}))
+	v := benchState(t, enabled)
+	if v.Status != "NOT_QUALIFIED" || v.LeadID != "f8dc7ebc" || v.Holdout != "FAIL" ||
+		v.BenchScope != "Train+Val only" || v.Evidence != "synthetic" || len(v.Results) != 4 {
+		t.Fatal("missing or inaccurate evidence labels")
+	}
+	for name, expected := range map[string][2]string{
+		"lead": {"-16.67", "19.25"}, "batch17": {"35.75", "6.67"},
+		"batch18": {"0.00", "7.21"}, "batch20": {"42.10", "8.52"},
+	} {
+		got := v.Results[name]
+		if got.Net.String() != expected[0] || got.DD.String() != expected[1] {
+			t.Errorf("wrong wire decimals for %s", name)
+		}
+	}
+	for _, method := range []string{"POST", "PATCH", "PUT", "DELETE"} {
+		opsRequest(t, enabled, method, "/api/state", http.StatusMethodNotAllowed)
+	}
+	opsRequest(t, enabled, "GET", "/api/bench", http.StatusNotFound)
+	opsRequest(t, enabled, "GET", "/api/promote", http.StatusNotFound)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	after, err := root.ReadFile("private-bench.json")
+	if err != nil || string(after) != benchFixture {
+		t.Fatal("console changed the publication")
+	}
+}
+
+func TestCobaltBenchUnsafe(t *testing.T) {
+	dir := clockFixtureDir(t)
+	path := filepath.Join(dir, "private-bench.json")
+	writeBench(t, path, benchFixture)
+	reject := func(name string) {
+		t.Helper()
+		t.Setenv(benchSetting, name)
+		benchAbsent(t, NewCobaltConsole(CobaltFiles{}))
+	}
+	reject("private-bench.json")
+	reject(dir)
+	reject(dir + "/./private-bench.json")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	reject(link)
+	ancestor := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(dir, ancestor); err != nil {
+		t.Fatal(err)
+	}
+	reject(filepath.Join(ancestor, filepath.Base(path)))
+	for _, perm := range []os.FileMode{0400, 0640, 0644, 0700} {
+		if err := os.Chmod(path, perm); err != nil {
+			t.Fatal(err)
+		}
+		reject(path)
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	hard := filepath.Join(dir, "extra")
+	if err := os.Link(path, hard); err != nil {
+		t.Fatal(err)
+	}
+	reject(path)
+	reject(hard)
+}
+
+func TestCobaltBenchRevalidation(t *testing.T) {
+	dir := clockFixtureDir(t)
+	path := filepath.Join(dir, "private-bench.json")
+	t.Setenv(benchSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	benchAbsent(t, h)
+	exact := benchFixture + strings.Repeat(" ", benchLimit-len(benchFixture))
+	writeBench(t, path, exact)
+	if benchState(t, h).Status != "NOT_QUALIFIED" {
+		t.Fatal("valid size boundary rejected")
+	}
+	writeBench(t, path, exact+" ")
+	benchAbsent(t, h)
+	writeBench(t, path, strings.Replace(benchFixture, "synthetic", "published", 1))
+	if benchState(t, h).Evidence != "published" {
+		t.Fatal("did not reload replaced publication")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	benchAbsent(t, h)
+}
+
+func TestCobaltBenchInvalid(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private-bench.json")
+	t.Setenv(benchSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	for _, change := range [][2]string{
+		{"NOT_QUALIFIED", "QUALIFIED"}, {"FAIL", "PASS"}, {"f8dc7ebc", "00000000"},
+		{"Train+Val only", "Combined"}, {"volcap + lowvol", "alternate"},
+		{"true", "false"}, {"ROUTE_SHADOW_ONLY", "ROUTE_PAPER"}, {"0.000207247", "0"},
+		{"synthetic", "private-token"}, {"bench.v1", "bench.v2"}, {"batch18", "batch19"},
+		{"batch17", "batch20"}, {"batch17", "BATCH18"}, {"lead_id", "LEAD_ID"},
+		{`"net_pct":"0"`, `"net_pct":null`}, {`"net_pct":"0"`, `"net_pct":0`},
+		{`"net_pct":"0"`, `"net_pct":"1","net_pct":"0"`},
+		{`"net_pct":"0"`, `"net_pct":"0","path":"private-token"`},
+		{`"net_pct":"0",`, ""}, {`"schema"`, `"secret":"private-token","schema"`},
+		{"-50/3", "-100.00001"}, {"-50/3", "5/0"}, {"-50/3", "NaN"},
+		{"19.25", "100.00001"}, {"7.21", "-0.001"}, {"42.10", "1e3"},
+	} {
+		raw := strings.Replace(benchFixture, change[0], change[1], 1)
+		if raw == benchFixture {
+			t.Fatalf("unused mutation %q", change[0])
+		}
+		writeBench(t, path, raw)
+		benchAbsent(t, h)
+	}
+	for _, raw := range []string{"", "{", "null", benchFixture + "{}", benchFixture + "\xff"} {
+		writeBench(t, path, raw)
+		benchAbsent(t, h)
+	}
+}

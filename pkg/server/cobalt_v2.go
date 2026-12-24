@@ -24,6 +24,7 @@ type CobaltFiles struct {
 type console struct {
 	files          CobaltFiles
 	etfPath        string
+	benchPath      string
 	options        optionsClock
 	slots          chan struct{}
 	mu             sync.Mutex
@@ -40,8 +41,9 @@ func NewCobaltConsole(paths CobaltFiles) http.Handler {
 	// Capture independent opt-ins once for both requests and event refreshes.
 	return &console{
 		files: paths, slots: make(chan struct{}, 16),
-		etfPath: os.Getenv("GELT_COBALT_ETF_FORWARD"),
-		options: optionsClock{path: os.Getenv("GELT_COBALT_OPTIONS_DIR")},
+		benchPath: os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
+		etfPath:   os.Getenv("GELT_COBALT_ETF_FORWARD"),
+		options:   optionsClock{path: os.Getenv("GELT_COBALT_OPTIONS_DIR")},
 	}
 }
 
@@ -124,6 +126,7 @@ func (c *console) fingerprint() string {
 	raw, status := etfPublication(c.etfPath)
 	_, _ = fmt.Fprintf(h, "etf:%s:%x:%d", status, sha256.Sum256(raw), time.Now().Unix()/60)
 	_ = json.NewEncoder(h).Encode(c.options.summary(time.Now().UTC()))
+	_ = json.NewEncoder(h).Encode(benchSummary(c.benchPath))
 	c.hash = hex.EncodeToString(h.Sum(nil))
 	c.checked = time.Now()
 	return c.hash
@@ -159,6 +162,7 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	Bench        benchView   `json:"bench"`
 	Options      optionsView `json:"options"`
 	Barbell      barbellView `json:"barbell500"`
 	Fleet        []fleetCard
@@ -182,6 +186,7 @@ func (c *console) stateAt(now time.Time) consoleState {
 	p := c.files
 	var s consoleState
 	s.Options = c.options.summary(now)
+	s.Bench = benchSummary(c.benchPath)
 	raw, status := readReport(p.Fleet, leaderboardLimit)
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {
 		s.Fleet = *rows
