@@ -1,0 +1,87 @@
+{
+  "schema": "gelt.barbell500.bench.v1",
+  "candidate": "barbell500-volcap-lowvol-spyscale",
+  "status": "NOT_QUALIFIED",
+  "tier3_locked": true,
+  "route": "ROUTE_SHADOW_ONLY",
+  "scope": "Train+Val",
+  "reference_sha256": "f9d2480892af1e078732d9f21a55bc9be4e3ac63840a720924fbca90c95536eb",
+  "starting_cash_usd": "500.00",
+  "reserve_usd": "50.00",
+  "min_hold_sessions": 1,
+  "cost_multipliers": [
+    1,
+    2,
+    3
+  ],
+  "fill": "next_session_open",
+  "lag": 0,
+  "terminal": "last_open_flat",
+  "etf": {
+    "strategy": "macro6_lowvol_60",
+    "symbols": [
+      "GLD",
+      "QQQ",
+      "SMH",
+      "SPY",
+      "TLT",
+      "XLE"
+    ],
+    "exclude": [
+      "SPY"
+    ],
+    "momentum_sessions": 120,
+    "rotation_sessions": 1,
+    "score": "positive_gain_squared_over_positive_population_variance",
+    "simple_returns": 20,
+    "tie_break": "symbol_ascending",
+    "cap_usd": "225.00",
+    "entry_floor_usd": "100.00",
+    "deadband_usd": "25.00",
+    "entry_bps": 5,
+    "exit_bps": 5,
+    "sizing": {
+      "symbol": "SPY",
+      "completed_simple_returns": 20,
+      "prior_variances": 252,
+      "rank": "nearest_rank_strictly_above",
+      "percentiles": [
+        90,
+        99
+      ],
+      "budget_divisors": [
+        1,
+        2,
+        4
+      ],
+      "warmup": "full",
+      "below_floor": "cash",
+      "resize": "weight_change"
+    }
+  },
+  "crypto": {
+    "strategy": "crypto_55_20_volcap",
+    "symbols": [
+      "BTC/USD",
+      "ETH/USD"
+    ],
+    "entry_sessions": 55,
+    "exit_sessions": 20,
+    "entry_simple_returns": 20,
+    "population_std_pct_strictly_below": "4.00",
+    "cap_usd": "225.00",
+    "entry_floor_usd": "150.00",
+    "deadband_usd": "50.00",
+    "entry_bps": 15,
+    "exit_bps": 25
+  },
+  "breaker": {
+    "equity_floor_usd": "425.00",
+    "drawdown_pct": "-15.00",
+    "inclusive": true,
+    "action": "halt_and_flatten_next_available_open",
+    "reentry": false
+  },
+  "reference_scope": "Batch 19 standalone ETF",
+  "combined_result": "Batch 20 rejected"
+}
