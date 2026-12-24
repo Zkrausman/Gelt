@@ -595,3 +595,92 @@ func TestPortfolioStrictArguments(t *testing.T) {
 	}
 	refuseOptionsReplay(t, append(replayFlags(dir), "-roots", "SPY")...)
 }
+
+func TestPortfolioFilterCLI(t *testing.T) {
+	dir := privateReplayDir(t)
+	writeReplayDay(t, dir, 15, "00:00:00")
+	writeReplayDay(t, dir, 14, "00:00:00")
+	base := portfolioFlags(dir)
+	base[5], base[7] = "SPY", "SPY=101"
+	path := filepath.Join(privateReplayDir(t), "terms.json")
+	const standard = `{"multiplier":"100","deliverable_shares":"100","adjusted":false}`
+	raw := []byte(`{"SPY250221C00100000":` + standard + `,"SPY250221C00105000":` + standard + `}`)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		if err := replayOptionsSnapshots(append(base, args...), &out); err != nil {
+			t.Fatal(args, err)
+		}
+		return out.Bytes()
+	}
+	legacy := run()
+	if !bytes.Equal(legacy, run("-filter-spreads=false")) || bytes.Contains(legacy, []byte("rejections")) {
+		t.Fatal("legacy receipt changed")
+	}
+	flags := []string{"-filter-spreads", "-contract-terms-file", path}
+	got := runOperatorCLI(t, 0, append(base, flags...)...)
+	if !bytes.Equal(got, run("--filter-spreads=true", "--contract-terms-file="+path, "-max-spread-pct=25", "-max-spread-width", "0.474")) {
+		t.Fatal("inclusive override changed result")
+	}
+	var receipt options.FilteredPortfolioReplay
+	if json.Unmarshal(got, &receipt) != nil || receipt.Committed != money.Int(250) || len(receipt.Marks) != 2 || len(receipt.Rejections) != 0 {
+		t.Fatal(string(got))
+	}
+	for flag, reason := range map[string]string{"-max-spread-pct=13": "relative_spread", "-max-spread-width=0.4739999999999999": "absolute_spread"} {
+		var refused options.FilteredPortfolioReplay
+		data := run(append(flags, flag)...)
+		if json.Unmarshal(data, &refused) != nil || !refused.Committed.IsZero() || len(refused.Marks) != 0 ||
+			len(refused.Rejections["SPY"]) != 1 || refused.Rejections["SPY"][0].Reason != reason {
+			t.Fatal(string(data))
+		}
+	}
+
+	for _, args := range [][]string{
+		{"-filter-spreads"}, {"-contract-terms-file", path}, {"-max-spread-pct", "10"}, {"-filter-spreads=false", "-max-spread-width", "0.1"},
+		{"-filter-spreads", "-contract-terms-file", "relative.json"}, {"-filter-spreads", "-contract-terms-file", path + "/../terms.json"},
+		{"-filter-spreads=true", "-filter-spreads=false", "-contract-terms-file", path},
+		{"-filter-spreads=1", "-contract-terms-file", path}, append(flags, "-contract-terms-file", path),
+		append(flags, "-max-spread-width", "0.2", "-max-spread-width=0.4"),
+		append(flags, "-max-spread-pct", "100.0000000000000001"),
+		append(flags, "-max-spread-pct=0"), append(flags, "-max-spread-width=0"),
+		append(flags, "-max-spread-pct=1e1"), append(flags, "-max-spread-width=1/2"),
+	} {
+		refuseOptionsReplay(t, append(base, args...)...)
+	}
+	refuseOptionsReplay(t, append(replayFlags(dir), flags...)...)
+	if _, _, err := parseWatchRequest([]string{"-op", optionsWatchOp, "-dir", dir, "-observed-at-file", "clock", "-watch-out", "output",
+		"-root", "SPY", "-spot", "101", "-cash", "250", "-fee", "0", "-close-dte", "2", "-filter-spreads", "-contract-terms-file", path}); err == nil {
+		t.Fatal("portfolio flags leaked to watch")
+	}
+
+	refuse := func(file string) {
+		t.Helper()
+		refuseOptionsReplay(t, append(base, "-filter-spreads", "-contract-terms-file", file)...)
+	}
+	refuse(path + ".missing")
+	if err := os.Symlink(path, path+".sym"); err != nil {
+		t.Fatal(err)
+	}
+	refuse(path + ".sym")
+	if err := os.WriteFile(path, append(raw, '{'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	refuse(path)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0400); err != nil {
+		t.Fatal(err)
+	}
+	refuse(path)
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, path+".other"); err != nil {
+		t.Fatal(err)
+	}
+	refuse(path)
+}
