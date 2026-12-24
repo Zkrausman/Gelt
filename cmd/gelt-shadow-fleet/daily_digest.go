@@ -38,6 +38,7 @@ func digestPins(files embed.FS) ([]digestPin, error) {
 	pins := map[string]string{
 		"barbell500-225-225":                qualificationPin,
 		"barbell500-volcap-lowvol":          barbellBenchPin,
+		"barbell500-volcap-lowvol-invvol":   invVolPin,
 		"barbell500-volcap-lowvol-spyscale": spyScalePin,
 	}
 	entries, err := files.ReadDir(dir)

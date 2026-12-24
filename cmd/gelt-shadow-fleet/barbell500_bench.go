@@ -30,6 +30,11 @@ var spyScaleManifest string
 
 const spyScalePin = "7efd317b7b95d70df4b1e8171c09313b68fc3bc09b81264fc6dac5d437ababd4"
 
+//go:embed manifests/candidates/qualification/barbell500-volcap-lowvol-invvol.json
+var invVolManifest string
+
+const invVolPin = "2d5b913c232e38d5042af0bab3268f76b85b8277ef04c50f569c027407906d7d"
+
 type barbellBenchReport struct {
 	barbell500.Result
 	Candidate      string `json:"candidate"`
@@ -60,9 +65,16 @@ func replayBarbellBench(args []string, out io.Writer) error {
 			return nil
 		})
 	}
-	var scaled bool
+	var scaled, invVol bool
+	fs.BoolFunc("invvol", "", func(value string) error {
+		if invVol || scaled || value != "true" {
+			return errOperator
+		}
+		invVol = true
+		return nil
+	})
 	fs.Func("variant", "", func(value string) error {
-		if scaled || value != "spyscale" {
+		if scaled || invVol || value != "spyscale" {
 			return errOperator
 		}
 		scaled = true
@@ -85,6 +97,9 @@ func replayBarbellBench(args []string, out io.Writer) error {
 	if scaled {
 		replay, candidate = barbell500.ReplayWithSPYScale, "barbell500-volcap-lowvol-spyscale"
 		manifest, pin = spyScaleManifest, spyScalePin
+	} else if invVol {
+		replay, candidate = barbell500.ReplayWithInvVol, "barbell500-volcap-lowvol-invvol"
+		manifest, pin = invVolManifest, invVolPin
 	}
 	if fmt.Sprintf("%x", sha256.Sum256([]byte(manifest))) != pin {
 		return errOperator
