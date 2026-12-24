@@ -336,3 +336,60 @@ func TestForwardWatchUpdatedSinceIsNotQuoteFreshness(t *testing.T) {
 		}
 	}
 }
+
+func TestWatchSpreadFlags(t *testing.T) {
+	dir := privateReplayDir(t)
+	name := filepath.Base(writeReplayDay(t, dir, 15, "19:44:00"))
+	sidecar := observationFile(t, name+"=2025-02-06T19:45:00Z\n")
+	watch := filepath.Join(privateReplayDir(t), "watch")
+	args := syncFlags(dir, sidecar, watch)
+	for _, fields := range [][]string{
+		{"-max-spread-pct"}, {"-max-spread-pct="}, {"-max-spread-pct", "NaN"},
+		{"--max-spread-pct=-1"}, {"-max-spread-pct", "0"}, {"-max-spread-pct", "100.0000000000000001"},
+		{"-max-spread-pct", "25%"}, {"-max-spread-pct", "1/4"}, {"-max-spread-pct", "1e1"},
+		{"--max-spread-pct=25", "-max-spread-pct", "25"}, {"-max-spread-pct", "-op", optionsWatchOp},
+	} {
+		refuseOptionsReplay(t, append(args, fields...)...)
+	}
+	// Do not remove an option that appears in a missing value's slot.
+	bad := append([]string{"-cash", "-max-spread-pct", "25", "250"}, args[:8]...)
+	refuseOptionsReplay(t, append(bad, args[10:]...)...)
+	refuseOptionsReplay(t, append(replayFlags(dir), "-max-spread-pct", "25")...)
+	if _, err := os.Lstat(watch); !os.IsNotExist(err) {
+		t.Fatal("invalid flags published a watch", err)
+	}
+	var out bytes.Buffer
+	var got watchReceipt
+	if err := syncOptionsWatch(append(args, "--max-spread-pct=13.5"), &out); err != nil ||
+		json.Unmarshal(out.Bytes(), &got) != nil || got.Count != 0 || len(got.Marks) != 0 ||
+		len(got.Rejections) != 1 || got.Rejections[0].Reason != "relative_spread" {
+		t.Fatal(got, err)
+	}
+	if data, err := os.ReadFile(filepath.Clean(watch)); err != nil || string(data) != "\n" {
+		t.Fatal("no-entry result must publish one LF", err)
+	}
+	out.Reset()
+	if err := syncOptionsWatch(append([]string{"-max-spread-pct", "13.7"}, args...), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "SPY250221C00100000\nSPY250221C00105000\n"
+	refuseOptionsReplay(t, append(args, "-max-spread-pct=13.5")...)
+	if data, err := os.ReadFile(filepath.Clean(watch)); err != nil || string(data) != want {
+		t.Fatal("threshold change dropped held legs", err)
+	}
+}
+
+func TestWatchRejectsDifferentActivePair(t *testing.T) {
+	dir := privateReplayDir(t)
+	name := filepath.Base(writeReplayDay(t, dir, 15, "19:44:00"))
+	sidecar := observationFile(t, name+"=2025-02-06T19:45:00Z\n")
+	watch := filepath.Join(privateReplayDir(t), "watch")
+	previous := []byte("SPY250221C00100000\nSPY250221C00110000\n")
+	if err := os.WriteFile(watch, previous, 0600); err != nil {
+		t.Fatal(err)
+	}
+	refuseOptionsReplay(t, syncFlags(dir, sidecar, watch)...)
+	if data, err := os.ReadFile(filepath.Clean(watch)); err != nil || !bytes.Equal(data, previous) {
+		t.Fatal("changed active pair", err)
+	}
+}
