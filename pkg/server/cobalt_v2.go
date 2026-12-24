@@ -24,6 +24,7 @@ type CobaltFiles struct {
 type console struct {
 	files          CobaltFiles
 	etfPath        string
+	lowVolPath     string
 	benchPath      string
 	options        optionsClock
 	slots          chan struct{}
@@ -41,9 +42,10 @@ func NewCobaltConsole(paths CobaltFiles) http.Handler {
 	// Capture independent opt-ins once for both requests and event refreshes.
 	return &console{
 		files: paths, slots: make(chan struct{}, 16),
-		benchPath: os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
-		etfPath:   os.Getenv("GELT_COBALT_ETF_FORWARD"),
-		options:   optionsClock{path: os.Getenv("GELT_COBALT_OPTIONS_DIR")},
+		benchPath:  os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
+		etfPath:    os.Getenv("GELT_COBALT_ETF_FORWARD"),
+		lowVolPath: os.Getenv("GELT_COBALT_ETF_LOWVOL"),
+		options:    optionsClock{path: os.Getenv("GELT_COBALT_OPTIONS_DIR")},
 	}
 }
 
@@ -125,6 +127,9 @@ func (c *console) fingerprint() string {
 	// Refresh even at a clock boundary with unchanged files.
 	raw, status := etfPublication(c.etfPath)
 	_, _ = fmt.Fprintf(h, "etf:%s:%x:%d", status, sha256.Sum256(raw), time.Now().Unix()/60)
+	if c.lowVolPath != "" {
+		_, _ = fmt.Fprintf(h, "lowvol:%x", sha256.Sum256(readLowVol(c.lowVolPath)))
+	}
 	_ = json.NewEncoder(h).Encode(c.options.summary(time.Now().UTC()))
 	_ = json.NewEncoder(h).Encode(benchSummary(c.benchPath))
 	c.hash = hex.EncodeToString(h.Sum(nil))
@@ -162,6 +167,7 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	LowVol       lowVolView  `json:"etf_lowvol"`
 	Bench        benchView   `json:"bench"`
 	Options      optionsView `json:"options"`
 	Barbell      barbellView `json:"barbell500"`
@@ -191,7 +197,9 @@ func (c *console) stateAt(now time.Time) consoleState {
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {
 		s.Fleet = *rows
 	}
+	before := c.primaryIdentity()
 	s.Barbell = c.barbell(raw, s.Fleet, now)
+	s.LowVol = c.lowVolSummary(before, s.Barbell, now)
 	if status != http.StatusOK {
 		s.Barbell.CryptoStatus = "invalid"
 	}

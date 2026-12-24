@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gelt/internal/money"
 )
 
 const opsDir = "testdata/ops/"
@@ -169,6 +171,24 @@ func TestCobaltOpsStream(t *testing.T) {
 	opsRequest(t, c, "GET", "/events", 503)
 }
 
+func forwardBooks(day time.Time, eq string) (string, string) {
+	var rows, books []string
+	for _, symbol := range []string{"BTC", "ETH"} {
+		rows = append(rows, fmt.Sprintf(`{"strategy_id":"%s-donchian-55-20","mode":"live-forward","Freshness":"current","bar_ts":%q,"Bars":56,"Initial":"10000","Peak":"10000","Equity":"10000","Drawdown":"0","Legs":[{"Symbol":"%s/USD","Cash":"10000","Initial":"10000","Qty":"0","Mark":"1","Basis":"0","Realized":"0","Unrealized":"0"}]}`, strings.ToLower(symbol), day.Format(time.RFC3339), symbol))
+	}
+	for _, cap := range []int{450, 225} {
+		for _, bps := range []int{15, 10, 5} {
+			mark := eq
+			if cap != 225 || bps != 5 {
+				mark = "225"
+			}
+			books = append(books, fmt.Sprintf(`{"bps":%d,"sleeve":%d,"held":"GLD","target":"SMH","latest_decision":{"signal_session":%q,"held":"GLD","target":"SMH","cash":0,"shares":1},"equity":%s,"spy_equity":%d}`, bps, cap, day.Add(5*time.Hour).Format(time.RFC3339), mark, cap))
+		}
+	}
+	return fmt.Sprintf(`{"Schema":"gelt.shadowfleet.forward.v1","Source":{"Mode":"live-forward"},"mode":"live-forward","expected_bar_ts":%q,"Fleet":[%s]}`, day.Format(time.RFC3339), strings.Join(rows, ",")),
+		fmt.Sprintf(`{"schema":"gelt.etf.forward.v1","route":"ROUTE_SHADOW_ONLY","calendar":"NYSE-2025-2027-v1","tier3_locked":true,"tape_sha256":%q,"as_of":%q,"books":[%s]}`, strings.Repeat("a", 64), day.Add(22*time.Hour+6*time.Minute).Format(time.RFC3339), strings.Join(books, ","))
+}
+
 func TestBarbellForward(t *testing.T) {
 	root := t.TempDir()
 	fleet := root + "/state/forward/current/fleet.export.json"
@@ -193,23 +213,7 @@ func TestBarbellForward(t *testing.T) {
 	}
 	c := start(path)
 	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
-	fixture := func(day time.Time, eq string) (string, string) {
-		var rows, books []string
-		for _, symbol := range []string{"BTC", "ETH"} {
-			rows = append(rows, fmt.Sprintf(`{"strategy_id":"%s-donchian-55-20","mode":"live-forward","Freshness":"current","bar_ts":%q,"Bars":56,"Initial":"10000","Peak":"10000","Equity":"10000","Drawdown":"0","Legs":[{"Symbol":"%s/USD","Cash":"10000","Initial":"10000","Qty":"0","Mark":"1","Basis":"0","Realized":"0","Unrealized":"0"}]}`, strings.ToLower(symbol), day.Format(time.RFC3339), symbol))
-		}
-		for _, cap := range []int{450, 225} {
-			for _, bps := range []int{15, 10, 5} {
-				mark := eq
-				if cap != 225 || bps != 5 {
-					mark = "225"
-				}
-				books = append(books, fmt.Sprintf(`{"bps":%d,"sleeve":%d,"held":"GLD","target":"SMH","latest_decision":{"signal_session":%q,"held":"GLD","target":"SMH","cash":0,"shares":1},"equity":%s,"spy_equity":%d}`, bps, cap, day.Add(5*time.Hour).Format(time.RFC3339), mark, cap))
-			}
-		}
-		return fmt.Sprintf(`{"Schema":"gelt.shadowfleet.forward.v1","Source":{"Mode":"live-forward"},"mode":"live-forward","expected_bar_ts":%q,"Fleet":[%s]}`, day.Format(time.RFC3339), strings.Join(rows, ",")),
-			fmt.Sprintf(`{"schema":"gelt.etf.forward.v1","route":"ROUTE_SHADOW_ONLY","calendar":"NYSE-2025-2027-v1","tier3_locked":true,"tape_sha256":%q,"as_of":%q,"books":[%s]}`, strings.Repeat("a", 64), day.Add(22*time.Hour+6*time.Minute).Format(time.RFC3339), strings.Join(books, ","))
-	}
+	fixture := forwardBooks
 	at := func() barbellView { return c.stateAt(day.Add(30 * time.Hour)).Barbell }
 	crypto, etf := fixture(day, "325")
 	write(fleet, crypto)
@@ -770,4 +774,225 @@ func TestCobaltBenchInvalid(t *testing.T) {
 		writeBench(t, path, raw)
 		benchAbsent(t, h)
 	}
+}
+
+const lowVolSetting = "GELT_COBALT_ETF_LOWVOL"
+
+func companionBooks(day time.Time, equity string) string {
+	_, raw := forwardBooks(day, equity)
+	return strings.NewReplacer(
+		`"schema":"gelt.etf.forward.v1"`, `"schema":"gelt.etf.lowvol.forward.v1","status":"NOT_QUALIFIED","strategy":"macro6_lowvol_60"`,
+		"GLD", "QQQ", "SMH", "TLT",
+	).Replace(raw)
+}
+
+func mustLowVol(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCobaltLowVolIsolation(t *testing.T) {
+	must := func(err error) { mustLowVol(t, err) }
+	dir := clockFixtureDir(t)
+	fleet, primary, path := dir+"/fleet.json", dir+"/etf.forward.json", dir+"/"+lowVolName
+	t.Setenv("GELT_COBALT_ETF_FORWARD", primary)
+	t.Setenv(lowVolSetting, path)
+	c := NewCobaltConsole(CobaltFiles{Fleet: fleet}).(*console)
+	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	crypto, main := forwardBooks(day, "176")
+	// Each leg loses 1/9 of its seed, leaving exactly $200 in the proxy.
+	crypto = strings.NewReplacer(`"Equity":"10000"`, `"Equity":"80000/9"`,
+		`"Cash":"10000"`, `"Cash":"80000/9"`, `"Realized":"0"`, `"Realized":"-10000/9"`).Replace(crypto)
+	writeBench(t, fleet, crypto)
+	writeBench(t, primary, main)
+	now := day.Add(30 * time.Hour)
+	baseline := c.stateAt(now)
+	v := baseline.Barbell
+	if v.Status != "aligned" || v.Crypto != "200.00" || v.ETF != "176.00" || v.Reserve != "50.00" ||
+		v.NAV != "426.00" || v.Breaker != "unknown" || v.Drawdown != "" || baseline.LowVol != unavailableLowVol() {
+		t.Fatalf("first close: %+v %+v", v, baseline.LowVol)
+	}
+	raw := companionBooks(day, "174")
+	wrong := strings.Replace(raw, strings.Repeat("a", 64), strings.Repeat("b", 64), 1)
+	equity, err := money.ParseWireDecimal("174.00")
+	must(err)
+	valid := lowVolView{Status: "NOT_QUALIFIED", Tier3Locked: true, Route: "ROUTE_SHADOW_ONLY", Held: "QQQ", Target: "TLT", Equity: equity}
+	check := func(want lowVolView) {
+		t.Helper()
+		state := c.stateAt(now)
+		if state.Barbell != v || state.LowVol != want {
+			t.Fatalf("primary %+v vs %+v, companion %+v vs %+v", state.Barbell, v, state.LowVol, want)
+		}
+	}
+	writeBench(t, path, raw)
+	check(valid)
+	first := c.fingerprint()
+	info, err := os.Stat(path)
+	must(err)
+	writeBench(t, path, wrong)
+	must(os.Chtimes(path, info.ModTime(), info.ModTime()))
+	c.checked = time.Time{}
+	if first == c.fingerprint() {
+		t.Fatal("SSE missed same-size companion replacement")
+	}
+	check(unavailableLowVol())
+	writeBench(t, path, raw)
+	check(valid)
+	if c.observedBreach != "" {
+		t.Fatal("companion tripped the floor")
+	}
+	// Trip the real floor and recover. Withdrawing the companion cannot
+	// clear the primary's previously observed breach.
+	writeBench(t, primary, strings.Replace(main, `"equity":176`, `"equity":175`, 1))
+	if got := c.stateAt(now).Barbell; got.Breaker != "floor hit" || got.NAV != "425.00" {
+		t.Fatal(got)
+	}
+	writeBench(t, primary, main)
+	v.Breaker = "floor hit on 2026-12-21"
+	check(valid)
+	writeBench(t, path, wrong)
+	check(unavailableLowVol())
+	writeBench(t, path, raw)
+	before := c.primaryIdentity()
+	writeBench(t, primary+".next", main)
+	must(os.Rename(primary+".next", primary))
+	if c.lowVolSummary(before, v, now) != unavailableLowVol() {
+		t.Fatal("mixed primary generations")
+	}
+	check(valid)
+	// Exchange directories only during the barbell read. The restored
+	// primary file has exactly its original inode, size and ctime.
+	other := dir + "-other"
+	must(os.Mkdir(other, 0700))
+	writeBench(t, other+"/etf.forward.json", strings.Replace(main, strings.Repeat("a", 64), strings.Repeat("b", 64), 1))
+	before = c.primaryIdentity()
+	must(os.Rename(dir, dir+"-saved"))
+	must(os.Rename(other, dir))
+	b := c.barbell([]byte(crypto), baseline.Fleet, now)
+	must(os.Rename(dir, other))
+	must(os.Rename(dir+"-saved", dir))
+	if b != v || c.lowVolSummary(before, b, now) != unavailableLowVol() {
+		t.Fatalf("mixed tapes after directory exchange: %+v", b)
+	}
+	check(valid)
+}
+
+func TestCobaltLowVolState(t *testing.T) {
+	dir := clockFixtureDir(t)
+	primary, path := dir+"/etf.forward.json", dir+"/"+lowVolName
+	day := time.Date(2025, 8, 5, 0, 0, 0, 0, time.UTC)
+	_, main := forwardBooks(day, "176")
+	raw := companionBooks(day, `"523/3"`)
+	writeBench(t, primary, main)
+	writeBench(t, path, raw)
+	t.Setenv("GELT_COBALT_ETF_FORWARD", primary)
+	start := func(name string) http.Handler {
+		t.Setenv(lowVolSetting, name)
+		return NewCobaltConsole(CobaltFiles{})
+	}
+	disabled := start("")
+	enabled := start(path)
+	state := func(h http.Handler, want string) {
+		t.Helper()
+		body := opsRequest(t, h, "GET", "/api/state?GELT_COBALT_ETF_LOWVOL="+path, 200)
+		if strings.Contains(body, dir) || strings.Contains(body, "523/3") || strings.Contains(body, "private-marker") || strings.Contains(body, strings.Repeat("a", 64)) {
+			t.Fatal("private input escaped projection")
+		}
+		var doc struct {
+			LowVol json.RawMessage `json:"etf_lowvol"`
+		}
+		if err := json.Unmarshal([]byte(body), &doc); err != nil || string(doc.LowVol) != want {
+			t.Fatalf("companion %s, expected %s (%v)", doc.LowVol, want, err)
+		}
+	}
+	const absent = `{"status":"UNAVAILABLE","tier3_locked":true,"route":"ROUTE_SHADOW_ONLY"}`
+	const valid = `{"status":"NOT_QUALIFIED","tier3_locked":true,"route":"ROUTE_SHADOW_ONLY","held":"QQQ","target":"TLT","equity":"174.33"}`
+	state(disabled, absent)
+	for _, name := range []string{lowVolName, dir + "/./" + lowVolName, primary} {
+		state(start(name), absent)
+	}
+	t.Setenv("GELT_COBALT_ETF_FORWARD", "")
+	state(start(path), absent)
+	state(enabled, valid)
+	opsRequest(t, enabled, "POST", "/api/state", 405)
+	for _, pair := range [][2]string{
+		{"gelt.etf.lowvol.forward.v1", "gelt.etf.forward.v1"},
+		{"macro6_lowvol_60", "private-marker"}, {"NOT_QUALIFIED", "QUALIFIED"},
+		{"ROUTE_SHADOW_ONLY", "other"}, {`"tier3_locked":true`, `"tier3_locked":false`},
+		{`"status"`, `"Status"`}, {`"status"`, `"STATUS":"PASS","status"`},
+		{"NYSE-2025-2027-v1", "unknown"}, {"22:06:00", "22:05:00"},
+		{"tape_sha256", "other"}, {"QQQ", "private-marker"}, {"TLT", "SPY"},
+		{`"bps":5,`, `"bps":15,`}, {`"523/3"`, "null"}, {`"523/3"`, "0"},
+		{`"523/3"`, `"1/0"`}, {`"books"`, `"BOOKS"`},
+	} {
+		bad := strings.Replace(raw, pair[0], pair[1], 1)
+		if bad == raw {
+			t.Fatal("ineffective mutation", pair)
+		}
+		writeBench(t, path, bad)
+		state(enabled, absent)
+	}
+	for _, bad := range []string{"", raw + "{}", raw + "\xff", raw + strings.Repeat(" ", lowVolLimit)} {
+		writeBench(t, path, bad)
+		state(enabled, absent)
+	}
+	writeBench(t, path, raw)
+	state(enabled, valid)
+	writeBench(t, primary, strings.Replace(main, `"tier3_locked":true`, `"tier3_locked":false`, 1))
+	state(enabled, absent)
+	writeBench(t, primary, main)
+	state(enabled, valid)
+}
+
+func TestCobaltLowVolCash(t *testing.T) {
+	day := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	_, main := forwardBooks(day, "176")
+	raw := strings.NewReplacer(`"QQQ"`, `""`, `"TLT"`, `""`,
+		`"cash":0,"shares":1`, `"cash":225,"shares":0`).Replace(companionBooks(day, "225"))
+	now := day.Add(30 * time.Hour)
+	got := decodeLowVol([]byte(raw), []byte(main), now)
+	if got.Status != "NOT_QUALIFIED" || got.Held != "" || got.Target != "" || got.Equity.String() != "225.00" {
+		t.Fatalf("explicit cash position: %+v", got)
+	}
+	missing := strings.Replace(raw, `"held":""`, `"held":null`, 1)
+	if decodeLowVol([]byte(missing), []byte(main), now) != unavailableLowVol() {
+		t.Fatal("absent holding reported as cash")
+	}
+}
+
+func TestCobaltLowVolPrivateFile(t *testing.T) {
+	dir := clockFixtureDir(t)
+	path := dir + "/" + lowVolName
+	writeBench(t, path, "sample")
+	check := func(valid bool) {
+		t.Helper()
+		if got := readLowVol(path); (valid && string(got) != "sample") || (!valid && got != nil) {
+			t.Fatal("private file check", valid)
+		}
+	}
+	must := func(err error) { mustLowVol(t, err) }
+	check(true)
+	must(os.Chmod(path, 0644)) // #nosec G302 -- unsafe synthetic input
+	check(false)
+	must(os.Chmod(path, 0600))
+	must(os.Link(path, path+".link"))
+	check(false)
+	must(os.Remove(path + ".link"))
+	check(true)
+	must(os.Chmod(dir, 0755)) // #nosec G302 -- unsafe synthetic parent
+	check(false)
+	must(os.Chmod(dir, 0700)) // #nosec G302 -- restore private synthetic parent
+	must(os.Rename(dir, dir+"-real"))
+	must(os.Symlink(dir+"-real", dir))
+	check(false)
+	must(os.Remove(dir))
+	must(os.Rename(dir+"-real", dir))
+	must(os.Rename(path, path+".real"))
+	must(os.Symlink(path+".real", path))
+	check(false)
+	must(os.Remove(path))
+	must(os.Mkdir(path, 0700))
+	check(false)
 }
