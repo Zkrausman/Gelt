@@ -41,3 +41,31 @@ overrides, network, orders, paid activity, selection or tuning.
   and $225 plus $275), all costs and lags. Use 2021-12-31 as baseline
   through 2022-12-31, without forced year-end trades. Report sleeve and
   cash-inclusive metrics separately. No crypto history is backfilled.
+
+## Completion
+
+Protocol commit `8b02fd2` precedes scoring. The center matched the
+Batch 14 schedule and Batch 15 marks, fees and trips. Batch 17 account
+checks agreed for all 12 cases. All 80 neighbors stayed under 15% in
+every case, but the maximum reached 14.635810%. Across 737 overlapping
+six-month intervals per case, the lowest return was −4.115413% from
+2023-04-04 to 2023-10-04. No interval breached a breaker. The $450 ETF
+account had peak episodes in every 2022 run. The $225 ETF account had
+none, although its drawdown reached 14.490073%. This is descriptive
+sensitivity evidence only. No parameters were selected.
+
+## Files and verification
+
+Run from the checkout root with no input overrides.
+
+```bash
+python3 -m unittest research.campaigns.test_batch18_volcap_lowvol_plateau_trainval -v
+python3 -m research.campaigns.batch18_volcap_lowvol_plateau_trainval
+```
+
+The two modules above, this spec, the [report](../research/batch18-volcap-lowvol-plateau.md)
+and [data](../research/batch18-volcap-lowvol-plateau.json) comprise the change.
+Six synthetic tests passed. The socket-disabled CLI emits the data as
+JSON. Pass the decoded object to the module's `markdown` function for
+the report. JSON SHA-256 is
+`6ebc4eab91916288f86739cf7b43077d440cfb64b8d9e5a9cb4bcd67d81d3c28`.
