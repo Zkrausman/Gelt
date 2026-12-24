@@ -193,3 +193,64 @@ func TestDailyDigestCLI(t *testing.T) {
 	run(filepath.Join(empty, "etf-forward"), "json", true)
 	run(full, "json", true, "-op", "collect-options", "-watch-file", watch)
 }
+
+func TestDailyDigestLowVolCLI(t *testing.T) {
+	t.Setenv("GOTMPDIR", "/tmp")
+	bin := benchBinary704(t)
+	root := matrixDir(t)
+	dir := filepath.Join(root, "etf-forward")
+	check(t, os.Mkdir(dir, 0700))
+	digestCrypto714(t, root, time.Now().UTC().Truncate(24*time.Hour))
+	path := matrixWrite(t, matrixDir(t), "synthetic.json", lowVolFixture718(t))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	op := matrixOperator{ctx: ctx, bin: bin}
+	publish := []string{"-op", "simulate-etf-shadow", "-tape", path, "-out", dir}
+	op.run(t, publish...)
+	var primary json.RawMessage
+	checkDigest := func(want bool) {
+		t.Helper()
+		before := digestTree714(t, root)
+		args := []string{"-op", "daily-digest", "-shadow-root", root}
+		raw := op.run(t, args...)
+		var d struct {
+			ETF    json.RawMessage `json:"etf"`
+			Crypto struct{ Status string }
+			LowVol struct {
+				Status, Strategy, Qualification, Holding, Target string
+				Equity                                           string `json:"equity_usd"`
+				Date                                             string `json:"latest_utc_date"`
+			} `json:"etf_lowvol"`
+		}
+		check(t, json.Unmarshal(raw, &d))
+		if primary == nil {
+			primary = d.ETF
+		}
+		require(t, len(primary) > 0 && bytes.Equal(primary, d.ETF) && d.Crypto.Status == "current", "primary clocks changed")
+		cmd := exec.CommandContext(ctx, bin, append(args, "-format", "md")...) // #nosec G204 -- offline test binary and fixture
+		cmd.Env = []string{}
+		md, err := cmd.Output()
+		check(t, err)
+		require(t, len(bytes.Split(bytes.TrimSpace(md), []byte("\n"))) <= 40 && !bytes.Contains(md, []byte(root)) && !bytes.Contains(raw, []byte(root)), "brief bounds")
+		l := d.LowVol
+		if want {
+			require(t, l.Status == "stale" && l.Date == "2025-07-08" && l.Strategy == "macro6_lowvol_60" && l.Qualification == "NOT_QUALIFIED" && l.Holding == "GLD" && l.Target == "GLD" && l.Equity == "259.82", "low-vol projection", l)
+			require(t, bytes.Contains(md, []byte("macro6_lowvol_60")) && bytes.Contains(md, []byte("$259.82")), "missing companion brief")
+		} else {
+			require(t, l.Status == "unavailable" && l.Equity == "" && l.Holding == "" && l.Strategy == "" && bytes.Contains(md, []byte("ETF low-vol ($225, 5 bps) — unavailable")), "unavailable companion", l)
+		}
+		require(t, before == digestTree714(t, root), "digest mutated shadow publications")
+	}
+	checkDigest(false)
+	op.run(t, append(publish, "-lowvol")...)
+	_, calendarErr := etfshadow.Sessions(time.Now().UTC())
+	checkDigest(calendarErr == nil)
+	// Advance only the primary. A byte-distinct valid tape with the same
+	// session must invalidate the companion, even if all balances match.
+	check(t, os.WriteFile(path, append(lowVolFixture718(t), '\n'), 0600))
+	op.run(t, publish...)
+	primary = nil
+	checkDigest(false)
+	matrixWrite(t, dir, "etf.lowvol.forward.json", []byte("{"))
+	checkDigest(false)
+}

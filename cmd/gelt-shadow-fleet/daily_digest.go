@@ -72,6 +72,11 @@ type etfClock struct {
 	Target  string `json:"target,omitempty"`
 	Equity  string `json:"equity_usd,omitempty"`
 }
+type companionClock struct {
+	etfClock
+	Strategy      string `json:"strategy,omitempty"`
+	Qualification string `json:"qualification,omitempty"`
+}
 type optionsClock struct {
 	digestClock
 	Roots       []string `json:"roots,omitempty"`
@@ -80,15 +85,16 @@ type optionsClock struct {
 	Freshness   string   `json:"quote_freshness"`
 }
 type morningDigest struct {
-	Tier3Locked   bool         `json:"tier3_locked"`
-	Route         string       `json:"route"`
-	Crypto        cryptoClock  `json:"crypto"`
-	ETF           etfClock     `json:"etf"`
-	Options       optionsClock `json:"options"`
-	Watch         *int         `json:"active_watch_count,omitempty"`
-	Disclaimer    string       `json:"disclaimer"`
-	Unlock        string       `json:"options_live_unlock_usd"`
-	Qualification []digestPin  `json:"qualification"`
+	Tier3Locked   bool           `json:"tier3_locked"`
+	Route         string         `json:"route"`
+	Crypto        cryptoClock    `json:"crypto"`
+	ETF           etfClock       `json:"etf"`
+	LowVol        companionClock `json:"etf_lowvol"`
+	Options       optionsClock   `json:"options"`
+	Watch         *int           `json:"active_watch_count,omitempty"`
+	Disclaimer    string         `json:"disclaimer"`
+	Unlock        string         `json:"options_live_unlock_usd"`
+	Qualification []digestPin    `json:"qualification"`
 }
 
 func dailyDigest(args []string, out io.Writer, now time.Time) error {
@@ -133,6 +139,10 @@ func (d morningDigest) markdown() string {
 	fmt.Fprintf(&b, "\n- ETF ($225, 5 bps) — %s %s", e.Status, e.Date)
 	if e.Date != "" {
 		fmt.Fprintf(&b, " · holding %s → target %s · equity $%s", e.Holding, e.Target, e.Equity)
+	}
+	fmt.Fprintf(&b, "\n- ETF low-vol ($225, 5 bps) — %s", d.LowVol.Status)
+	if l := d.LowVol; l.Date != "" {
+		fmt.Fprintf(&b, " %s · %s · holding %s → target %s · equity $%s · %s", l.Date, l.Strategy, l.Holding, l.Target, l.Equity, l.Qualification)
 	}
 	fmt.Fprintf(&b, "\n- Options — %s %s", o.Status, o.Date)
 	if o.Date != "" {
@@ -201,6 +211,7 @@ func digestRoot(path, boundary string) (*os.Root, error) {
 func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 	d := morningDigest{Tier3Locked: true, Route: etfshadow.Route, Disclaimer: "indicative ≠ OPRA · Inventory does not establish quote usability", Unlock: "2500.00"}
 	d.Crypto.Status, d.ETF.Status, d.Options.Status, d.Options.Freshness = "unavailable", "unavailable", "unavailable", "unavailable"
+	d.LowVol.Status = "unavailable"
 	root, err := digestRoot(path, path)
 	if err != nil {
 		return d, err
@@ -232,7 +243,7 @@ func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 		case "state":
 			err = d.Crypto.load(dir, now)
 		case "etf-forward":
-			err = d.ETF.load(dir, now, due)
+			err = d.loadETF(dir, now, due)
 		case "options-snapshots":
 			err = d.Options.load(dir, now, due)
 		}
@@ -347,7 +358,7 @@ func (c *cryptoClock) load(state *os.Root, now time.Time) error {
 
 // The ETF publisher emits six books. Require the whole canonical ledger
 // before displaying the same $225, 5 bps book as Cobalt.
-func (e *etfClock) load(dir *os.Root, now time.Time, due string) error {
+func (d *morningDigest) loadETF(dir *os.Root, now time.Time, due string) error {
 	if _, err := dir.Lstat(forwardName); err != nil {
 		return err
 	}
@@ -355,20 +366,51 @@ func (e *etfClock) load(dir *os.Root, now time.Time, due string) error {
 	if err != nil {
 		return err
 	}
-	e.project(raw, now, due)
+	d.projectETFs(dir, raw, now, due)
 	return nil
+}
+
+// Once the private read succeeds, bad publication data leaves the clock
+// unavailable. It must not suppress other independent summaries.
+func (d *morningDigest) projectETFs(dir *os.Root, raw []byte, now time.Time, due string) {
+	var primary etfForward
+	if json.Unmarshal(raw, &primary) != nil || primary.Schema != forwardSchema {
+		return
+	}
+	canonical, marshalErr := json.Marshal(primary)
+	if marshalErr != nil || !bytes.Equal(raw, canonical) {
+		return
+	}
+	d.ETF.project(primary, now, due)
+	if d.ETF.Status != "unavailable" {
+		d.LowVol = digestCompanion(dir, primary, now, due)
+	}
+}
+
+// The optional projection cannot invalidate the primary or any other clock.
+// readForward applies the publisher's private-file and canonical identity checks.
+func digestCompanion(dir *os.Root, primary etfForward, now time.Time, due string) companionClock {
+	missing := companionClock{etfClock: etfClock{digestClock: digestClock{Status: "unavailable"}}}
+	raw, err := readForward(dir, lowVolName)
+	var doc lowVolForward
+	if err != nil || raw == nil || json.Unmarshal(raw, &doc) != nil ||
+		doc.TapeSHA != primary.TapeSHA || doc.AsOf != primary.AsOf {
+		return missing
+	}
+	var result companionClock
+	result.project(doc.etfForward, now, due)
+	if result.Date == "" || !balancedETFPair(primary.Books, doc.Books) {
+		return missing
+	}
+	result.Strategy, result.Qualification = doc.Strategy, doc.Status
+	return result
 }
 
 // A malformed or future ledger cannot supply a clock. Other independent
 // publications remain visible.
-func (e *etfClock) project(raw []byte, now time.Time, due string) {
-	var doc etfForward
-	if json.Unmarshal(raw, &doc) != nil || doc.Schema != forwardSchema || !doc.Tier3Locked || doc.Route != etfshadow.Route ||
-		doc.Calendar != etfshadow.Calendar || doc.AsOf.After(now) || !snapshotName.MatchString(doc.TapeSHA+".json") || len(doc.Books) != 6 {
-		return
-	}
-	canonical, err := json.Marshal(doc)
-	if err != nil || !bytes.Equal(raw, canonical) {
+func (e *etfClock) project(doc etfForward, now time.Time, due string) {
+	if !doc.Tier3Locked || doc.Route != etfshadow.Route || doc.Calendar != etfshadow.Calendar ||
+		doc.AsOf.After(now) || !snapshotName.MatchString(doc.TapeSHA+".json") || len(doc.Books) != 6 {
 		return
 	}
 	sessions, err := etfshadow.Sessions(doc.AsOf)
@@ -433,6 +475,67 @@ func validDigestDecision(b etfSummary, sessions []time.Time) bool {
 		return d.Shares.IsZero() && d.Cash == b.Equity
 	}
 	return d.Shares.Sign() > 0 && d.Cash.Cmp(b.Equity) < 0
+}
+
+// Both six-book grids have already passed the calendar, sleeve, position
+// and decision checks. The tape omits closing prices from the publications.
+// Reconcile implied marks and buy opens exactly across both strategies.
+func balancedETFPair(primary, companion []etfSummary) bool {
+	marks := make(map[string]money.Decimal)
+	opens := make(map[string]money.Decimal)
+	agree := func(prices map[string]money.Decimal, symbol string, value money.Decimal) bool {
+		if old, ok := prices[symbol]; ok {
+			return old == value
+		}
+		prices[symbol] = value
+		return true
+	}
+	for _, books := range [][]etfSummary{primary, companion} {
+		for _, b := range books {
+			if !agree(marks, "SPY", b.SPYEquity.Quo(b.Sleeve)) {
+				return false
+			}
+			d := b.Latest
+			if d == nil {
+				continue
+			}
+			if !balancedETFFill(b, d) {
+				return false
+			}
+			if b.Held != "" && !agree(marks, b.Held, b.Equity.Sub(d.Cash).Quo(d.Shares)) {
+				return false
+			}
+			if d.Bought.Sign() > 0 && !agree(opens, b.Held, d.Bought.Quo(d.Shares)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func balancedETFFill(b etfSummary, d *etfshadow.Decision) bool {
+	rate := money.Int(b.BPS).Quo(money.Int(10000))
+	if d.Sold.Sign() < 0 || d.Bought.Sign() < 0 || d.Fees != d.Sold.Add(d.Bought).Mul(rate) ||
+		d.Cash.Add(d.Bought).Add(d.Fees).Cmp(d.Sold) < 0 {
+		return false
+	}
+	if d.Execution == nil {
+		return d.Bought.IsZero() && d.Sold.IsZero()
+	}
+	factor := money.Int(1).Add(rate)
+	if b.Held == "" {
+		// A requested entry can stay in cash only below the entry floor.
+		return d.Bought.IsZero() && (b.Target == "" || d.Cash.Cmp(money.Int(100).Mul(factor)) < 0)
+	}
+	if b.Held != b.Target {
+		return false
+	}
+	if d.Bought.IsZero() {
+		return d.Sold.IsZero()
+	}
+	debit := d.Bought.Mul(factor)
+	return d.Bought.Cmp(money.Int(100)) >= 0 && debit.Cmp(b.Sleeve) <= 0 &&
+		(d.Cash.IsZero() || debit == b.Sleeve)
 }
 
 // Multiple files can share a UTC date. Count every quoted row on the

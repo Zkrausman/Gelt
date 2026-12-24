@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"gelt/internal/etfshadow"
+	"gelt/internal/money"
 )
 
 func digestFixture(t *testing.T, dir, name string, data []byte) string {
@@ -188,5 +189,144 @@ func TestDailyDigestGeneration(t *testing.T) {
 		if _, err := readDigest(root, "", now); err == nil {
 			t.Fatalf("accepted unsafe generation %q", tc.marker)
 		}
+	}
+}
+
+func digestPair722(t *testing.T, n int) (string, time.Time, []byte) {
+	t.Helper()
+	v := forwardFixture(t, n)
+	primary, companion, err := forwardRecords(forwardJSON(t, v), v.AsOf, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := collectorScratch(t)
+	dir := filepath.Join(root, "etf-forward")
+	digestFixture(t, dir, forwardName, primary)
+	digestFixture(t, dir, lowVolName, companion)
+	return root, v.AsOf, companion
+}
+
+func TestDigestLowVolCalendarAndAccounting(t *testing.T) {
+	for _, n := range []int{120, 121, 122, 126, 127, 132} {
+		root, now, raw := digestPair722(t, n)
+		var ledger lowVolForward
+		if err := json.Unmarshal(raw, &ledger); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			at   time.Time
+			want string
+		}{{now, "current"}, {now.AddDate(0, 0, 7), "stale"}} {
+			d, err := readDigest(root, "", tc.at)
+			l := d.LowVol
+			if err != nil || l.Status != tc.want || l.Date != d.ETF.Date || l.Strategy != lowVolStrategy ||
+				l.Qualification != "NOT_QUALIFIED" || l.Equity != ledger.Books[0].Equity.Fixed(2) {
+				t.Fatalf("session %d: %+v %v", n, l, err)
+			}
+			if n == 126 && (l.Holding != "GLD" || l.Target != "QQQ") {
+				t.Fatal("pending rotation lost")
+			}
+			if n == 127 && (l.Holding != "QQQ" || l.Target != "QQQ") {
+				t.Fatal("executed rotation lost")
+			}
+			if n == 120 && (l.Holding != "CASH" || l.Equity != "225.00") {
+				t.Fatal("initial cash lost")
+			}
+		}
+	}
+}
+
+func TestDigestLowVolRejectsCorruptionLocally(t *testing.T) {
+	root, now, raw := digestPair722(t, 127)
+	dir := filepath.Join(root, "etf-forward")
+	good, err := readDigest(root, "", now)
+	if err != nil || good.LowVol.Status != "current" {
+		t.Fatal(err, good.LowVol)
+	}
+	one := money.Int(1)
+	for name, change := range map[string]func(*lowVolForward){
+		"schema":    func(d *lowVolForward) { d.Schema = forwardSchema },
+		"status":    func(d *lowVolForward) { d.Status = "QUALIFIED" },
+		"strategy":  func(d *lowVolForward) { d.Strategy = "private-sentinel" },
+		"route":     func(d *lowVolForward) { d.Route = "other" },
+		"tier":      func(d *lowVolForward) { d.Tier3Locked = false },
+		"split":     func(d *lowVolForward) { d.TapeSHA = strings.Repeat("d", 64) },
+		"time":      func(d *lowVolForward) { d.AsOf = d.AsOf.Add(-time.Second) },
+		"calendar":  func(d *lowVolForward) { d.Calendar = "unknown" },
+		"missing":   func(d *lowVolForward) { d.Books = d.Books[:5] },
+		"duplicate": func(d *lowVolForward) { d.Books[5] = d.Books[4] },
+		"spy":       func(d *lowVolForward) { d.Books[5].SPYEquity = d.Books[5].SPYEquity.Add(one) },
+		"mark": func(d *lowVolForward) {
+			d.Books[4].Equity = d.Books[4].Equity.Add(money.MustParse("0.000000000000000001"))
+		},
+		"fees":     func(d *lowVolForward) { d.Books[5].Latest.Fees = money.Int(0) },
+		"shares":   func(d *lowVolForward) { d.Books[1].Latest.Shares = money.Int(0) },
+		"negative": func(d *lowVolForward) { d.Books[3].Latest.Cash = money.Int(-1) },
+		"sale": func(d *lowVolForward) {
+			b := &d.Books[2]
+			b.Latest.Sold = money.Int(1000)
+			b.Latest.Fees = b.Latest.Sold.Add(b.Latest.Bought).Mul(money.Int(b.BPS)).Quo(money.Int(10000))
+		},
+		"over cap": func(d *lowVolForward) {
+			x := d.Books[0].Latest
+			x.Bought = money.Int(225)
+			x.Fees = x.Sold.Add(x.Bought).Mul(money.Int(5)).Quo(money.Int(10000))
+		},
+		"cross strategy": func(d *lowVolForward) {
+			for i := range d.Books {
+				b := &d.Books[i]
+				b.Equity = b.Equity.Add(b.Latest.Shares)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var doc lowVolForward
+			if err := json.Unmarshal(raw, &doc); err != nil {
+				t.Fatal(err)
+			}
+			change(&doc)
+			digestFixture(t, dir, lowVolName, forwardJSON(t, doc))
+			got, err := readDigest(root, "", now)
+			if err != nil || got.ETF != good.ETF || got.LowVol.Status != "unavailable" || got.LowVol.Date != "" || got.LowVol.Equity != "" ||
+				got.LowVol.Strategy != "" || strings.Contains(got.markdown(), "private-sentinel") {
+				t.Fatal(got, err)
+			}
+		})
+	}
+}
+
+func TestDigestLowVolPrivateInputs(t *testing.T) {
+	for _, kind := range []string{"absent", "symlink", "hardlink", "mode", "oversized", "truncated", "duplicate key"} {
+		t.Run(kind, func(t *testing.T) {
+			root, now, raw := digestPair722(t, 122)
+			dir := filepath.Join(root, "etf-forward")
+			dest := filepath.Join(dir, lowVolName)
+			var err error
+			switch kind {
+			case "absent":
+				err = os.Remove(dest)
+			case "symlink":
+				if err = os.Remove(dest); err == nil {
+					err = os.Symlink(digestFixture(t, root, "other", raw), dest)
+				}
+			case "hardlink":
+				err = os.Link(dest, filepath.Join(dir, "copy"))
+			case "mode":
+				err = os.Chmod(dest, 0400)
+			case "oversized":
+				err = os.Truncate(dest, forwardLimit+1)
+			case "truncated":
+				err = os.Truncate(dest, 17)
+			case "duplicate key":
+				digestFixture(t, dir, lowVolName, append([]byte(`{"status":"NOT_QUALIFIED",`), raw[1:]...))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := readDigest(root, "", now)
+			if err != nil || d.ETF.Status != "current" || d.LowVol.Status != "unavailable" {
+				t.Fatal(d, err)
+			}
+		})
 	}
 }
