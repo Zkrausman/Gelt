@@ -23,8 +23,8 @@ func benchExportArgs(path string) []string {
 
 func exportTestDir(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	dir, err := os.MkdirTemp(t.TempDir(), "private-")
+	if err != nil {
 		t.Fatal(err)
 	}
 	return dir
@@ -168,13 +168,11 @@ func TestBenchExportPrivateDestination(t *testing.T) {
 		refuseBench(t, benchExportArgs(path))
 	}
 	for _, mode := range []os.FileMode{0755, 0710, 0770} {
-		if err := os.Chmod(dir, mode); err != nil {
+		unsafe := exportTestDir(t)
+		if err := os.Chmod(unsafe, mode); err != nil {
 			t.Fatal(err)
 		}
-		refuseBench(t, benchExportArgs(dest))
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
+		refuseBench(t, benchExportArgs(filepath.Join(unsafe, "bench.json")))
 	}
 	alias := filepath.Join(exportTestDir(t), "alias")
 	if err := os.Symlink(dir, alias); err != nil {

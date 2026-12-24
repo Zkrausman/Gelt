@@ -75,15 +75,24 @@ changed by the exporter.
 
 ## Verification
 
-The synthetic compiled-binary test passed under the race detector in
-2.19 seconds including the local build. The timed export and in-memory
-console round trip took 35 ms. All four decimal pairs were present in
-the API, with NOT_QUALIFIED, separate owner floor, locked route, historical
-FAIL and Train+Val labels. The served page contained the status renderer
-and safety badges. No browser, live console, real reports or orders were
-used. The time limit concerns the compiled operation and its consumer,
-not a cold compiler cache.
+The requested race suite passed. One blind review identified a proof
+gap in the initial API and page-source checks. The corrected test runs
+the served renderer in Node against the actual API response. An
+in-memory mutation forcing the unavailable branch failed the new
+assertion. The optional full-document check uses the pinned Playwright
+package with sandboxed Chrome and fulfills requests in memory. No
+listener or live console is required. The test fixtures use private
+temporary directories and invented percentage points only.
+
+The browser-enabled test passed in 2.25 seconds including the local
+build. The compiled export and console check took 1.31 seconds. The
+four-second guard covers the compiled operation and renderer, excluding
+compiler cache setup. The actual strip showed NOT_QUALIFIED, all four
+metric pairs, the separate owner floor, locked route, historical FAIL
+and Train+Val labels. The browser check also rejected UNAVAILABLE.
+No real reports, market data, orders or runtime activation were used.
 
 ```sh
 go test -race -p 2 ./cmd/gelt-shadow-fleet/... ./pkg/server/... ./test/shadow_e2e/... ./test/archcheck/...
+GELT_TEST_BENCH_BROWSER=1 go test -count=1 -race -p 2 -run '^TestCobaltBenchExportRoundTrip$' -v ./test/shadow_e2e/...
 ```
