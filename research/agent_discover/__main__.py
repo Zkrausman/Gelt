@@ -62,7 +62,13 @@ def handoff(args, request, meta):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(allow_abbrev=False)
+    argv = sys.argv[1:] if argv is None else argv
+    if any(arg.partition("=")[0] == "--ingest-digest" for arg in argv):
+        from .digest_pipeline import ingest
+        return ingest(argv)
+    parser = argparse.ArgumentParser(
+        allow_abbrev=False,
+        epilog="Offline queue only: --ingest-digest [FILE] --out ABSOLUTE_WINDOW (default stdin).")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("brief", "run"):
         cmd = commands.add_parser(name, allow_abbrev=False)
