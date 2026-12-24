@@ -388,3 +388,158 @@ func TestWireContractMatrix(t *testing.T) {
 	}
 	t.Logf("compiled shadow operators and display: %s", elapsed)
 }
+
+// The journal is lossless. The operator's digest carries the corresponding
+// quoted, rounded amount on a separate display boundary.
+func lowVolPublication723(t *testing.T, op matrixOperator, root string) []byte {
+	t.Helper()
+	input := matrixWrite(t, matrixDir(t), "tape.json", lowVolFixture718(t))
+	dir := filepath.Join(root, "etf-forward")
+	check(t, os.Mkdir(dir, 0700))
+	receipt := op.run(t, "-op", "simulate-etf-shadow", "-lowvol", "-tape", input, "-out", dir)
+	read := func(name string) []byte {
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		check(t, err)
+		require(t, info.Mode() == 0600, name, info.Mode())
+		raw, err := os.ReadFile(filepath.Clean(path))
+		check(t, err)
+		return raw
+	}
+	primary, companion := read("etf.forward.json"), read("etf.lowvol.forward.json")
+	want := fmt.Sprintf("{\"sha256\":\"%x\",\"lowvol_sha256\":\"%x\"}\n",
+		sha256.Sum256(primary), sha256.Sum256(companion))
+	require(t, string(receipt) == want, "incorrect dual publication receipt")
+	return companion
+}
+
+type vectors723 struct {
+	LowVol struct {
+		Journal json.RawMessage `json:"journal"`
+		Equity  json.RawMessage `json:"equity_usd"`
+	} `json:"etf_lowvol_forward"`
+	Bench struct {
+		Publication json.RawMessage `json:"publication"`
+		Display     json.RawMessage `json:"display"`
+	} `json:"cobalt_bench"`
+}
+
+func checkHeader723(t *testing.T, raw []byte, schema string) {
+	t.Helper()
+	checkMatrixLocks(t, raw)
+	var h struct{ Schema, Status string }
+	check(t, json.Unmarshal(raw, &h))
+	require(t, h.Schema == schema && h.Status == "NOT_QUALIFIED", "wrong schema or qualification", h)
+}
+
+func checkLowVol723(t *testing.T, op matrixOperator, v vectors723) {
+	t.Helper()
+	root := matrixDir(t)
+	raw := lowVolPublication723(t, op, root)
+	checkHeader723(t, raw, "gelt.etf.lowvol.forward.v1")
+	require(t, bytes.Equal(raw, v.LowVol.Journal), "low-vol journal drift", string(raw))
+	// The GLD mark recurs in base ten. Preserve the exact journal shares
+	// and check the actual quoted operator amount after the projection.
+	var ledger struct {
+		Books []struct {
+			Sleeve, Equity money.Decimal
+			BPS            int64
+			Latest         *etfshadow.Decision `json:"latest_decision"`
+		}
+	}
+	check(t, json.Unmarshal(raw, &ledger))
+	require(t, len(ledger.Books) == 6, "missing low-vol books")
+	for i, b := range ledger.Books {
+		cap, bps := money.Int(int64(225*(1+i/3))), int64(5*(1+i%3))
+		units := cap.Mul(money.Int(10000)).Quo(money.Int(103 * (10000 + bps)))
+		d := b.Latest
+		if b.Sleeve != cap || b.BPS != bps || d == nil || d.Held != "GLD" ||
+			d.Shares != units || !d.Cash.IsZero() || b.Equity != units.Mul(money.Int(119)) {
+			t.Fatalf("journal mismatch at book %d: %+v", i, b)
+		}
+	}
+	digest := op.run(t, "-op", "daily-digest", "-shadow-root", root)
+	checkMatrixLocks(t, digest)
+	var display struct {
+		Companion struct {
+			Strategy, Qualification, Holding, Target string
+			Equity                                   json.RawMessage `json:"equity_usd"`
+		} `json:"etf_lowvol"`
+	}
+	check(t, json.Unmarshal(digest, &display))
+	c := display.Companion
+	if c.Strategy != "macro6_lowvol_60" || c.Qualification != "NOT_QUALIFIED" ||
+		c.Holding != "GLD" || c.Target != "GLD" || !bytes.Equal(c.Equity, v.LowVol.Equity) ||
+		string(c.Equity) != `"259.82"` {
+		t.Fatalf("unexpected low-vol digest: %+v", c)
+	}
+}
+
+func checkBench723(t *testing.T, ctx context.Context, v vectors723) {
+	t.Helper()
+	raw := v.Bench.Publication
+	checkHeader723(t, raw, "gelt.cobalt.bench.v1")
+	check(t, inspectDisplay(raw))
+	path := matrixWrite(t, matrixDir(t), "bench.json", raw)
+	t.Setenv("GELT_COBALT_BENCH_SUMMARY", path)
+	t.Setenv("GELT_COBALT_ETF_FORWARD", "")
+	t.Setenv("GELT_COBALT_OPTIONS_DIR", "")
+	console := server.NewCobaltConsole(server.CobaltFiles{})
+	read := func() (string, json.RawMessage) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		console.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/state", nil))
+		require(t, rec.Code == http.StatusOK, "Cobalt state", rec.Code)
+		var doc struct{ Bench json.RawMessage }
+		check(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+		checkMatrixLocks(t, doc.Bench)
+		check(t, inspectDisplay(doc.Bench))
+		var b struct {
+			Status, Evidence string
+			Floor            string `json:"owner_btc_floor"`
+			Results          json.RawMessage
+		}
+		check(t, json.Unmarshal(doc.Bench, &b))
+		require(t, b.Floor == "0.000207247", "owner floor drift", b.Floor)
+		if b.Status == "NOT_QUALIFIED" {
+			require(t, b.Evidence == "synthetic", "wrong evidence", b.Evidence)
+		}
+		return b.Status, b.Results
+	}
+	status, display := read()
+	require(t, status == "NOT_QUALIFIED" && bytes.Equal(display, v.Bench.Display), "bench wire drift", status, string(display))
+	// Exercise production rejection of unquoted or exponential metrics,
+	// promoted status and weakened locks on subsequent reads of the file.
+	for _, edit := range [][2]string{
+		{`"-1.005"`, `-1.005`},
+		{`"-1.005"`, `"-1005e-3"`},
+		{`"-1.005"`, `-1005e-3`},
+		{`"NOT_QUALIFIED"`, `"QUALIFIED"`},
+		{`"tier3_locked":true`, `"tier3_locked":false`},
+		{`"ROUTE_SHADOW_ONLY"`, `"other"`},
+	} {
+		modified := bytes.Replace(raw, []byte(edit[0]), []byte(edit[1]), 1)
+		require(t, json.Valid(modified) && !bytes.Equal(modified, raw), "invalid control", edit)
+		check(t, os.WriteFile(path, modified, 0600))
+		status, display := read()
+		require(t, status == "UNAVAILABLE" && len(display) == 0, "accepted changed bench", edit, status, string(display))
+	}
+}
+
+func TestForwardBenchVectors723(t *testing.T) {
+	t.Setenv("GOTMPDIR", "/tmp")
+	bin := benchBinary704(t)
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	fixture(t) // enforce the shared corpus digest even when run in isolation
+	raw, err := os.ReadFile("../../testdata/wire_contracts.json")
+	check(t, err)
+	var vectors vectors723
+	check(t, json.Unmarshal(raw, &vectors))
+	checkLowVol723(t, matrixOperator{ctx, bin}, vectors)
+	checkBench723(t, ctx, vectors)
+	elapsed := time.Since(started)
+	require(t, elapsed < 4*time.Second, "wire verification exceeded budget", elapsed)
+	t.Logf("compiled operator and Cobalt vectors in %s", elapsed)
+}
