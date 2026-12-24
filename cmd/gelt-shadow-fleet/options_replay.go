@@ -10,17 +10,19 @@ import (
 	"strings"
 	"time"
 
-	"gelt/internal/etfshadow"
 	"gelt/internal/money"
 	"gelt/internal/options"
 )
 
 const optionsReplayOp = "replay-options-snapshots"
 
-// Reserve both offline option modes before another operator can consume
+const optionsPortfolioOp = "replay-options-portfolio"
+
+// Reserve all offline option modes before another operator can consume
 // the request as a flag value. Their strict parsers reject mixed invocations.
 func optionsReplayRequested(args []string) bool {
-	return requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp)
+	return requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp) ||
+		requestedOptionsOp(args, optionsPortfolioOp)
 }
 
 func requestedOptionsOp(args []string, op string) bool {
@@ -40,16 +42,29 @@ func requestedOptionsOp(args []string, op string) bool {
 }
 
 func replayOptionsSnapshots(args []string, out io.Writer) error {
-	if requestedOptionsOp(args, optionsWatchOp) {
+	op := optionsReplayOp
+	if requestedOptionsOp(args, optionsPortfolioOp) {
+		op = optionsPortfolioOp
+	} else if requestedOptionsOp(args, optionsWatchOp) {
 		return syncOptionsWatch(args, out)
 	}
-	req, err := parseOptionsRequest(args, optionsReplayOp)
+	req, err := parseOptionsRequest(args, op)
 	if err != nil {
 		return err
 	}
 	records, err := loadOptionsSnapshots(req.dir, req.observed)
 	if err != nil {
 		return err
+	}
+	if op == optionsPortfolioOp {
+		portfolio, err := options.ReplayPortfolio(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE)
+		if err != nil {
+			return errSnapshot
+		}
+		return json.NewEncoder(out).Encode(struct {
+			Feed string `json:"feed"`
+			options.PortfolioReplay
+		}{"indicative", portfolio})
 	}
 	replay, err := options.ReplaySnapshots(records, req.root, req.spot, req.cash, req.fee, req.closeDTE)
 	if err != nil {
@@ -63,6 +78,8 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 
 type optionsRequest struct {
 	dir, observed, root, watchOut string
+	roots                         []string
+	spots                         map[string]money.Decimal
 	spot, cash, fee               money.Decimal
 	closeDTE                      int
 }
@@ -71,7 +88,12 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 	fs := flag.NewFlagSet(op, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
-	keys := []string{"op", "dir", "root", "spot", "cash", "fee", "close-dte", "observed-at-file"}
+	keys := []string{"op", "dir", "cash", "fee", "close-dte", "observed-at-file"}
+	if op == optionsPortfolioOp {
+		keys = append(keys, "roots", "spots")
+	} else {
+		keys = append(keys, "root", "spot")
+	}
 	if op == optionsWatchOp {
 		keys = append(keys, "watch-out")
 	}
@@ -87,22 +109,67 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 	if fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != op || values["dir"] == "" {
 		return optionsRequest{}, errOperator
 	}
-	root := values["root"]
-	if root != "SPY" && root != "QQQ" && root != "IBIT" {
-		return optionsRequest{}, errOperator
-	}
-	spot, se := money.Parse(values["spot"])
 	cash, ce := money.Parse(values["cash"])
 	fee, fe := money.Parse(values["fee"])
 	closeDTE, err := strconv.Atoi(values["close-dte"])
-	if se != nil || ce != nil || fe != nil || err != nil || spot.Sign() <= 0 || cash.Sign() <= 0 || fee.Sign() < 0 || closeDTE < 2 || closeDTE >= 45 {
+	if ce != nil || fe != nil || err != nil || cash.Sign() <= 0 || fee.Sign() < 0 || closeDTE < 2 || closeDTE >= 45 {
 		return optionsRequest{}, errOperator
 	}
 	if op == optionsWatchOp && (values["observed-at-file"] == "" || values["watch-out"] == "") {
 		return optionsRequest{}, errOperator
 	}
-	return optionsRequest{dir: values["dir"], observed: values["observed-at-file"], root: root,
-		watchOut: values["watch-out"], spot: spot, cash: cash, fee: fee, closeDTE: closeDTE}, nil
+	req := optionsRequest{dir: values["dir"], observed: values["observed-at-file"],
+		watchOut: values["watch-out"], cash: cash, fee: fee, closeDTE: closeDTE}
+	if op == optionsPortfolioOp {
+		if slices.Contains(args, "--") || !optionPrice.MatchString(values["cash"]) || !optionPrice.MatchString(values["fee"]) ||
+			strconv.Itoa(closeDTE) != values["close-dte"] || !req.parsePortfolio(values["roots"], values["spots"]) {
+			return optionsRequest{}, errOperator
+		}
+		return req, nil
+	}
+	req.root = values["root"]
+	req.spot, err = money.Parse(values["spot"])
+	if err != nil || req.spot.Sign() <= 0 || !optionRoot(req.root) {
+		return optionsRequest{}, errOperator
+	}
+	return req, nil
+}
+
+func optionRoot(root string) bool {
+	return root == "SPY" || root == "QQQ" || root == "IBIT"
+}
+
+// Explicit ROOT=price pairs keep spot identity independent of root order.
+func (req *optionsRequest) parsePortfolio(roots, spots string) bool {
+	req.roots = strings.SplitN(roots, ",", 4)
+	if len(req.roots) > 3 {
+		return false
+	}
+	req.spots = make(map[string]money.Decimal, len(req.roots))
+	for _, root := range req.roots {
+		if _, duplicate := req.spots[root]; duplicate || !optionRoot(root) {
+			return false
+		}
+		req.spots[root] = money.Int(0)
+	}
+	for pair := range strings.SplitSeq(spots, ",") {
+		root, value, ok := strings.Cut(pair, "=")
+		current, requested := req.spots[root]
+		if !ok || !requested || !current.IsZero() || !optionPrice.MatchString(value) {
+			return false
+		}
+		price, err := money.Parse(value)
+		if err != nil || price.Sign() <= 0 {
+			return false
+		}
+		req.spots[root] = price
+	}
+	for _, spot := range req.spots {
+		if spot.IsZero() {
+			return false
+		}
+	}
+	return true
 }
 
 // The sidecar is owner-supplied capture evidence. Never substitute a quote
@@ -204,30 +271,6 @@ func loadOptionsSeries(path, observedFile string, minimum int) ([]options.Snapsh
 	return records, nil
 }
 
-// Use the full pinned NYSE-2025-2027 calendar, including early closes.
-// This is a calendar lookup, not an as-of price or observation clock.
 func consecutiveSnapshots(records []options.Snapshot) bool {
-	sessions, err := etfshadow.Sessions(time.Date(2027, 12, 31, 23, 59, 59, 0, time.UTC))
-	if err != nil || len(records) == 0 {
-		return false
-	}
-	var previous time.Time
-	next := 0
-	for i, record := range records {
-		day := record.At.UTC().Truncate(24 * time.Hour)
-		if i == 0 {
-			// Calendar entries are New York midnights represented in UTC.
-			for next < len(sessions) && sessions[next].Truncate(24*time.Hour).Before(day) {
-				next++
-			}
-		} else if !day.After(previous) || day.After(previous.AddDate(0, 0, 4)) {
-			return false
-		}
-		if next == len(sessions) || !sessions[next].Truncate(24*time.Hour).Equal(day) {
-			return false
-		}
-		next++
-		previous = day
-	}
-	return true
+	return options.ConsecutiveSnapshotSessions(records)
 }
