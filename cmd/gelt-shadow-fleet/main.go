@@ -59,6 +59,8 @@ func main() {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case barbellBenchRequested(os.Args[1:]):
+			err = replayBarbellBench(os.Args[1:], os.Stdout)
 		case optionsReplayRequested(os.Args[1:]):
 			err = replayOptionsSnapshots(os.Args[1:], os.Stdout)
 		case watch:
