@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–24
+# Hypothesis ledger · Batches 1–25
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -32,13 +32,14 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [22 · Trail and switch margin](batch22-chandelier-hysteresis.md) | active | Combined center raised net in 9/12 cases and DD in 12/12. No consistent improvement or qualification. |
 | [23 · BTC gate and sleeve split](batch23-btcgate-invvol.md) | active | No ETH vetoes. The 20-day split lowered maximum DD in 12/12 cases and raised net in 5/12. No selection or qualification. |
 | [24 · Sleeve drawdown throttle](batch24-dd-throttle.md) | rejected | At 8%, net fell in 11/12 combined cases and all six 2022 ETF cases. DD worsened in all six delayed combined cases. No selection. |
+| [25 · Bond/equity cross](batch25-bond-equity-cross252.md) | rejected | Five completed trades. Lower account DD and lower net than both controls in every full-window case. One declining-TLT entry. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
 named proposal failed its screen or subsequent qualification. These
 labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
-for machine matching. Its history covers 3–20 and 22–24. Batch 21 awaits release evidence.
+for machine matching. Its history covers 3–20 and 22–25. Batch 21 awaits release evidence.
 A card passing intake has no implied score.
 
 ## The frozen $500 decision
@@ -346,3 +347,17 @@ The [full matrix](batch22-chandelier-hysteresis.json) includes the
 2022 standalone $225 ETF test. At 2× without delay the defensive
 variant returned 13.42% with 14.13% account DD and no trips, against
 15.83% with 14.44% DD for the control. No winner selected.
+
+### Batches 23–25 · Sizing and cross-asset signals
+
+Each row shows account **net % / maximum DD %** at 2× with one extra
+session of lag. Combined cases use Coinbase with 50 bp crypto and 10 bp
+ETF each way from 2023-03-05. Batch 25 uses 10 bp each way from
+2021-07-30, with $225 in ETFs and $275 idle. All end 2025-09-10.
+H/P counts the $425 and 15% account episodes. No qualification.
+
+| Batch | Tested rule | Matched comparison | H/P for tested rule |
+|---|---:|---:|---:|
+| [23 · 20-day split](batch23-btcgate-invvol.md) | 96.41 / 6.51 | Fixed 93.95 / 7.27 | 0/0 |
+| [24 · 8% throttle](batch24-dd-throttle.md) | 81.26 / 7.42 | Fixed 93.95 / 7.27 | 0/0 |
+| [25 · Monthly cross-only](batch25-bond-equity-cross252.md) | 9.20 / 10.00 | Own 27.01 / 13.29, low-vol 45.21 / 15.53 | 0/0 |

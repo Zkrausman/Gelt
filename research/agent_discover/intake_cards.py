@@ -57,6 +57,8 @@ HISTORY = {
     24: "dd_throttle drawdown_throttle sleeve_dd_throttle sleeve_drawdown_throttle "
         "barbell500_dd_throttle crypto_55_20_volcap_dd_throttle macro6_lowvol_60_dd_throttle "
         "crypto_55_20_volcap_macro6_lowvol_60_dd_throttle",
+    25: "bond_equity_cross252_monthly bond_equity_cross252 own_momentum252_monthly "
+        "qqq_tlt_own_momentum252_monthly",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 

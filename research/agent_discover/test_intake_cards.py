@@ -236,6 +236,19 @@ class Intake(unittest.TestCase):
         self.assertEqual(len(accepted), 1)
         self.assertEqual(gaps[0]["missing"], ["drawdown_dispersion"])
 
+    def test_batch25_monthly_cross_and_control(self):
+        self.assertIn("bond_equity_cross252_monthly", intake.HISTORY[25].split())
+        for name in ("bond_equity_cross252_monthly", "bond_equity_cross_252",
+                     "bondequitycross252monthly", "qqq_tlt_own_momentum_252_monthly",
+                     "own_momentum252_monthly"):
+            for row in (variant(feature=name), card(requires=[name]),
+                        etf(packet=dict(etf()["packet"], feature=name))):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                    intake.screen(encode(row))
+        accepted, gaps, _ = intake.screen(encode([card(), variant(feature="bond_equity_cross126_monthly")]))
+        self.assertEqual(len(accepted), 1)
+        self.assertEqual(gaps[0]["missing"], ["bond_equity_cross126_monthly"])
+
     def test_strict_batch(self):
         raw = encode(card())
         self.reject([], [card(), card(rationale="A different story")], [etf(), etf()],
