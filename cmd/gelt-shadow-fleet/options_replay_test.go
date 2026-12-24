@@ -21,9 +21,7 @@ func replayFlags(dir string) []string {
 	return []string{"-op", optionsReplayOp, "-dir", dir, "-root", "SPY", "-spot", "101", "-cash", "250", "-fee", "0.65", "-close-dte", "2"}
 }
 
-// Each synthetic record has a separate filename prefix so directory order
-// is explicit even in the reversed-date and duplicate-date fixtures.
-func writeReplayDay(t *testing.T, dir string, index, dte int, clock string) string {
+func writeReplayDay(t *testing.T, dir string, dte int, clock string) string {
 	t.Helper()
 	day := time.Date(2025, 2, 21-dte, 0, 0, 0, 0, time.UTC).Format(time.DateOnly)
 	stamp := day + "T" + clock + "Z"
@@ -38,33 +36,22 @@ func writeReplayDay(t *testing.T, dir string, index, dte int, clock string) stri
 	}
 	record := chainRecord{day, "indicative", []chainQuote{
 		long, {"SPY250221C00105000", "1", "1.1", stamp},
-		{"SPY250221P00110000", "0.1", "", stamp},
 	}}
-	// A lone put cannot form an alternative spread with either call.
-	for n := 0; n < 1000; n++ {
-		record.Quotes[2].Ask = fmt.Sprintf("0.2%03d", n)
-		raw, err := json.Marshal(record)
-		if err != nil {
-			t.Fatal(err)
-		}
-		sum := sha256.Sum256(raw)
-		if int(sum[0]>>4) != index {
-			continue
-		}
-		path := filepath.Join(dir, fmt.Sprintf("%x.json", sum))
-		if err := os.WriteFile(path, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
-		return path
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("missing synthetic prefix")
-	return ""
+	path := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(raw)))
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestOptionsReplayCLI(t *testing.T) {
 	dir := collectorScratch(t)
 	for dte := 1; dte <= 15; dte++ {
-		writeReplayDay(t, dir, 15-dte, dte, "00:00:00")
+		writeReplayDay(t, dir, dte, "00:00:00")
 	}
 	args := replayFlags(dir)
 	raw := runOperatorCLI(t, 0, args...)
@@ -106,8 +93,8 @@ func refuseOptionsReplay(t *testing.T, args ...string) {
 
 func TestOptionsReplayArguments(t *testing.T) {
 	dir := collectorScratch(t)
-	writeReplayDay(t, dir, 0, 15, "00:00:00")
-	writeReplayDay(t, dir, 1, 14, "00:00:00")
+	writeReplayDay(t, dir, 15, "00:00:00")
+	writeReplayDay(t, dir, 14, "00:00:00")
 	for key, bad := range map[string][]string{
 		"-root": {"spy", "XYZ"}, "-spot": {"NaN", "0"}, "-cash": {"1/2", "0", "249.99999999999999"},
 		"-fee": {"-1", "no", "0.6500000000000001"}, "-close-dte": {"1", "45", "2.0"},
@@ -129,19 +116,62 @@ func TestOptionsReplayArguments(t *testing.T) {
 	}
 }
 
+func TestOptionsReplayDirectoryOrder(t *testing.T) {
+	dir := collectorScratch(t)
+	// Both valid consecutive captures have midnight quotes. The later
+	// date sorts first by digest, regardless of filesystem enumeration.
+	write := func(day, ask string) string {
+		t.Helper()
+		stamp := day + "T00:00:00Z"
+		raw, err := json.Marshal(chainRecord{day, "indicative", []chainQuote{
+			{"SPY250221C00100000", "3", ask, stamp}, {"SPY250221C00105000", "1", "1.1", stamp},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(raw)))
+		if err := os.WriteFile(path, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Base(path)
+	}
+	later := write("2025-02-07", "3.1")
+	earlier := write("2025-02-06", "3.1")
+	if earlier <= later {
+		t.Fatal("fixture must reverse filename order")
+	}
+	var r options.SnapshotReplay
+	if err := json.Unmarshal(runOperatorCLI(t, 0, replayFlags(dir)...), &r); err != nil || len(r.Marks) != 2 ||
+		r.Marks[0].Name != earlier || r.Marks[1].Name != later {
+		t.Fatal(r, err)
+	}
+	records, err := loadOptionsSnapshots(dir)
+	if err != nil || len(records) != 2 {
+		t.Fatal(err)
+	}
+	records[0], records[1] = records[1], records[0]
+	if consecutiveSnapshots(records) {
+		t.Fatal("accepted reversed replay sequence")
+	}
+	write("2025-02-07", "3.2")
+	if raw := runOperatorCLI(t, 1, replayFlags(dir)...); len(raw) != 0 {
+		t.Fatal("accepted duplicate date")
+	}
+}
+
 func TestOptionsReplayDates(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		dte   int
 		clock string
 	}{
-		{"duplicate", 15, "00:00:00"}, {"reversed", 16, "00:00:00"}, {"gap", 13, "00:00:00"},
+		{"gap", 13, "00:00:00"},
 		{"future", 14, "00:00:00.000000001"}, {"daytime", 14, "15:00:00"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := collectorScratch(t)
-			writeReplayDay(t, dir, 0, 15, "00:00:00")
-			writeReplayDay(t, dir, 1, tc.dte, tc.clock)
+			writeReplayDay(t, dir, 15, "00:00:00")
+			writeReplayDay(t, dir, tc.dte, tc.clock)
 			if raw := runOperatorCLI(t, 1, replayFlags(dir)...); len(raw) != 0 {
 				t.Fatal(string(raw))
 			}
@@ -152,9 +182,9 @@ func TestOptionsReplayDates(t *testing.T) {
 func TestOptionsReplayPrivateInventory(t *testing.T) {
 	dir := collectorScratch(t)
 	refuseOptionsReplay(t, replayFlags(dir)...)
-	writeReplayDay(t, dir, 0, 15, "00:00:00")
+	writeReplayDay(t, dir, 15, "00:00:00")
 	refuseOptionsReplay(t, replayFlags(dir)...)
-	second := writeReplayDay(t, dir, 1, 14, "00:00:00")
+	second := writeReplayDay(t, dir, 14, "00:00:00")
 	if err := replayOptionsSnapshots(replayFlags(dir), &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
@@ -190,8 +220,8 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 	if err := os.Mkdir(child, 0700); err != nil {
 		t.Fatal(err)
 	}
-	writeReplayDay(t, child, 0, 15, "00:00:00")
-	writeReplayDay(t, child, 1, 14, "00:00:00")
+	writeReplayDay(t, child, 15, "00:00:00")
+	writeReplayDay(t, child, 14, "00:00:00")
 	if err := os.WriteFile(filepath.Join(parent, ".git"), []byte("gitdir: elsewhere"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -206,15 +236,15 @@ func TestOptionsReplayPrivateInventory(t *testing.T) {
 	refuseOptionsReplay(t, replayFlags(many)...)
 	for _, name := range []string{"bad.json", strings.Repeat("f", 64) + ".json"} {
 		bad := collectorScratch(t)
-		writeReplayDay(t, bad, 0, 15, "00:00:00")
-		valid := writeReplayDay(t, bad, 1, 14, "00:00:00")
+		writeReplayDay(t, bad, 15, "00:00:00")
+		valid := writeReplayDay(t, bad, 14, "00:00:00")
 		if err := os.Rename(valid, filepath.Join(bad, name)); err != nil {
 			t.Fatal(err)
 		}
 		refuseOptionsReplay(t, replayFlags(bad)...)
 	}
 	bad := collectorScratch(t)
-	writeReplayDay(t, bad, 0, 15, "00:00:00")
+	writeReplayDay(t, bad, 15, "00:00:00")
 	raw := []byte("{")
 	if err := os.WriteFile(filepath.Join(bad, fmt.Sprintf("%x.json", sha256.Sum256(raw))), raw, 0600); err != nil {
 		t.Fatal(err)

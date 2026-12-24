@@ -44,11 +44,11 @@ no receipt. The mode has no credential, transport, or persistence path.
   old. Only quotes exactly at midnight qualify. A daytime collector record
   cannot be replayed under this contract. A trustworthy capture instant
   would require a separate input contract. The CLI never infers one.
-- A directory has no declared capture sequence. To reject unsorted input
-  deterministically, the CLI checks dates in lexical basename order.
-  SHA-256 names do not encode time. Even a complete set of days will be
-  refused if filename order disagrees with chronology. Gaps include
-  weekends. The CLI never sorts by timestamp or inserts observations.
+- A directory has no declared capture sequence. SHA-256 names do not
+  encode time. The CLI forms the replay sequence by ordering the supplied
+  records by UTC date, then requires each observation to be exactly one
+  UTC calendar day after the previous one. Duplicate days, non-increasing
+  sequences and gaps fail. Gaps include weekends. No observations are added.
 
 ### Synthetic evidence
 
@@ -64,3 +64,9 @@ The compiled CLI ran with an empty environment for synthetic SPY, QQQ,
 and IBIT series. Each midnight series produced 15 marks and each daytime
 series exited 1 with empty stdout. System call traces showed no socket
 activity or file mutation. No production capture was tested.
+
+The initial implementation checked dates in lexical digest order. Two
+valid SPY captures for February 6 and 7, 2025 have digest prefixes
+`f7c65a61` and `79210972`, respectively. The old ordering refused them.
+The regression checks this pair through the CLI, rejects an explicitly
+reversed replay sequence and refuses a second capture on the same day.

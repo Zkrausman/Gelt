@@ -89,9 +89,6 @@ func loadOptionsSnapshots(path string) ([]options.Snapshot, error) {
 	if err != nil || len(names) < 2 || len(names) > 256 {
 		return nil, errSnapshot
 	}
-	// Use deterministic directory order. Never reorder by date to repair
-	// an out-of-sequence input, or fill in a missing calendar day.
-	slices.Sort(names)
 	records := make([]options.Snapshot, len(names))
 	remaining := int64(128 << 20)
 	for i, name := range names {
@@ -112,10 +109,25 @@ func loadOptionsSnapshots(path string) ([]options.Snapshot, error) {
 		// The date supplies midnight UTC only. ReplaySnapshots checks the
 		// digest, canonical bytes and original quote times against that clock.
 		at, err := time.Parse(time.DateOnly, header.Date)
-		if err != nil || i > 0 && !at.Equal(records[i-1].At.AddDate(0, 0, 1)) {
+		if err != nil {
 			return nil, errSnapshot
 		}
 		records[i] = options.Snapshot{Name: name, Data: raw, At: at}
 	}
+	// A directory is an unordered set. Neither enumeration order nor the
+	// content digest supplies a sequence. Only utc_date defines chronology.
+	slices.SortFunc(records, func(a, b options.Snapshot) int { return a.At.Compare(b.At) })
+	if !consecutiveSnapshots(records) {
+		return nil, errSnapshot
+	}
 	return records, nil
+}
+
+func consecutiveSnapshots(records []options.Snapshot) bool {
+	for i := 1; i < len(records); i++ {
+		if !records[i].At.Equal(records[i-1].At.AddDate(0, 0, 1)) {
+			return false
+		}
+	}
+	return true
 }
