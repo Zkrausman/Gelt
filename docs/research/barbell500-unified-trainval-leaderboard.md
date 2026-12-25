@@ -17,6 +17,8 @@ The $500 account includes a $50 reserve. ETF entry/exit fees are 5/5 bp. Crypto 
 | barbell500-volcap-lowvol-invvol | macro6_lowvol_60 | volcap_55_20 | invvol | Enforce | 5 · EVALUATED | 5 · EVALUATED |
 | barbell500-volcap-trend200-invvol | macro6_trend200 | volcap_55_20 | invvol | Enforce | 6 · EVALUATED | 6 · EVALUATED |
 | barbell500-volcap-lowvol-spyscale | macro6_lowvol_60 | volcap_55_20 | spyscale | Enforce | 7 · EVALUATED | 7 · EVALUATED |
+| barbell500-volcap-skew252-fixed | macro6_skew252_monthly | volcap_55_20 | fixed | Enforce | 8 · EVALUATED | 8 · EVALUATED |
+| barbell500-volcap-skew252-invvol | macro6_skew252_monthly | volcap_55_20 | invvol | Enforce | 9 · EVALUATED | 9 · EVALUATED |
 
 ## Cost sensitivity
 
@@ -45,6 +47,12 @@ Net return and maximum drawdown are percentages. Trips count distinct breach dat
 | barbell500-volcap-lowvol-spyscale | 1x | 88.607884% | 7.506673% | 0 | 92.801442% | 7.548416% | 0 |
 | barbell500-volcap-lowvol-spyscale | 2x | 84.030685% | 7.680996% | 0 | 88.387365% | 7.723065% | 0 |
 | barbell500-volcap-lowvol-spyscale | 3x | 79.475761% | 7.858358% | 0 | 83.995077% | 7.900755% | 0 |
+| barbell500-volcap-skew252-fixed | 1x | 82.102875% | 8.352616% | 0 | 86.296433% | 7.835039% | 0 |
+| barbell500-volcap-skew252-fixed | 2x | 79.447527% | 8.883680% | 0 | 83.804208% | 7.969931% | 0 |
+| barbell500-volcap-skew252-fixed | 3x | 76.800891% | 9.422400% | 0 | 81.320207% | 8.161513% | 0 |
+| barbell500-volcap-skew252-invvol | 1x | 58.650487% | 8.234259% | 0 | 62.371521% | 8.255906% | 0 |
+| barbell500-volcap-skew252-invvol | 2x | 63.206577% | 8.508954% | 0 | 67.319003% | 8.574326% | 0 |
+| barbell500-volcap-skew252-invvol | 3x | 60.710837% | 8.828637% | 0 | 64.759744% | 8.938732% | 0 |
 
 ## Input windows
 

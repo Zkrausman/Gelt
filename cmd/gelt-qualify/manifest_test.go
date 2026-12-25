@@ -226,3 +226,39 @@ func TestManifestCLIRefusals(t *testing.T) {
 		t.Fatalf("unexpected output or temp file: %v %v", entries, err)
 	}
 }
+
+func TestSkew252ManifestCLI(t *testing.T) {
+	dir := t.TempDir()
+	e, c := manifestFixture(false), manifestFixture(true)
+	for i, ts := range e.Sessions {
+		switch ts {
+		case 1680220800: // March 31 close
+			e.Bars["XLE"][i][1] = "115"
+		case 1682899200: // May 1 open
+			e.Bars["XLE"][i][0] = "120"
+		}
+	}
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	writeFixture(t, ep, e)
+	writeFixture(t, cp, c)
+	for _, tc := range []struct {
+		allocator, profile string
+		diagnostics        int
+		replay             func(barbell500.Tape, barbell500.Tape, barbell500.Mode) (barbell500.Result, error)
+	}{
+		{"fixed", "legacy_etf_5_5_crypto_15_25_bp", 7, barbell500.ReplayWithSkew252Fixed},
+		{"invvol", "batch23_etf_5_5_crypto_25_25_bp", 3, barbell500.ReplayWithSkew252InvVol},
+	} {
+		name := "barbell500-volcap-skew252-" + tc.allocator
+		path := filepath.Join("testdata", "manifests", name+".json")
+		data := runManifest(t, 0, "-barbell-manifest", path, "-etf-tape", ep, "-crypto-tape", cp)
+		want, err := tc.replay(e, c, barbell500.EnforceBreaker)
+		var got barbell500.ManifestReport
+		if err != nil || json.Unmarshal(data, &got) != nil || !reflect.DeepEqual(got.Result, want) ||
+			got.Status != "EVALUATED" || got.Qualification != "NOT_QUALIFIED" || got.Candidate != name ||
+			!got.EnforceBreaker || got.CostProfile != tc.profile || len(got.Monthly) != tc.diagnostics ||
+			len(got.Runs) != 3 || got.Runs[0].Sides[0] < 2 || got.Runs[0].Sides[1] < 2 {
+			t.Fatalf("%s: manifest dispatch, profile or fills mismatch: %v", name, err)
+		}
+	}
+}
