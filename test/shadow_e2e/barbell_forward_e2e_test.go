@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/etfshadow"
 	"gelt/internal/money"
 	"gelt/internal/shadowfleet"
 )
@@ -162,4 +163,122 @@ func TestBarbellForward734(t *testing.T) {
 	}
 	require(t, time.Since(start) < 5*time.Second, "compiled fixture timeout")
 	t.Logf("compiled forward fixtures %s", time.Since(start))
+}
+
+// July 3 is an early close. July 4 is an exchange holiday but has a full
+// crypto bucket. Use the very same later input for both closure cases.
+func TestBarbellForwardHistory736(t *testing.T) {
+	bin := benchBinary704(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	op := matrixOperator{ctx, bin}
+	input := matrixDir(t)
+	holiday := time.Date(2025, 7, 4, 0, 0, 0, 0, time.UTC)
+	frames := forwardFrames734(holiday)[5:]
+	require(t, len(frames) == 91 && frames[89].At.Equal(holiday), "unexpected crypto calendar")
+	day90, day91 := matrixJSON(t, frames[:90]), matrixJSON(t, frames)
+	macro := func(n int) []byte {
+		t.Helper()
+		tape := matrixForward(t)
+		tape.AsOf = holiday
+		for s, rows := range tape.Bars {
+			rows = rows[:125]
+			require(t, rows[124].At.Truncate(24*time.Hour).Equal(holiday.AddDate(0, 0, -1)), "expected July 3 close")
+			if s == "GLD" {
+				for i := range rows {
+					p := money.Int(int64(100 + i))
+					rows[i].Open, rows[i].Close = p, p
+				}
+			}
+			tape.Bars[s] = rows[len(rows)-n:]
+		}
+		return matrixJSON(t, tape)
+	}
+	full, short, long := macro(90), macro(60), macro(125)
+	args := func(t *testing.T, out string, etf, crypto []byte) []string {
+		t.Helper()
+		cp := matrixWrite(t, input, "daily.json", crypto)
+		ep := matrixWrite(t, input, "macro.json", etf)
+		return []string{"-op", "simulate-barbell-forward", "-crypto-tape", cp, "-etf-tape", ep, "-out", out, "-json"}
+	}
+	read := func(t *testing.T, dir string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Clean(filepath.Join(dir, "barbell.forward.json")))
+		check(t, err)
+		return data
+	}
+	publish := func(t *testing.T, dir string, etf, crypto []byte) []byte {
+		t.Helper()
+		raw := bytes.TrimSpace(op.run(t, args(t, dir, etf, crypto)...))
+		require(t, bytes.Equal(raw, read(t, dir)), "stdout differs from receipt")
+		checkMatrixLocks(t, raw)
+		var receipt struct {
+			State       string    `json:"state"`
+			Status      string    `json:"status"`
+			AsOf        time.Time `json:"as_of"`
+			Bars        int       `json:"bars_processed"`
+			ETF         int       `json:"etf_bars_processed"`
+			CryptoStart time.Time `json:"crypto_first_date"`
+			ETFStart    time.Time `json:"etf_first_date"`
+		}
+		check(t, json.Unmarshal(raw, &receipt))
+		require(t, receipt.State == "active" && receipt.Status == "NOT_QUALIFIED", string(raw))
+		var daily []shadowfleet.CoinbaseFrame
+		check(t, json.Unmarshal(crypto, &daily))
+		require(t, receipt.Bars == len(daily) && receipt.CryptoStart.Location() == time.UTC && receipt.CryptoStart.Equal(daily[0].Bars[0].T) &&
+			receipt.AsOf.Equal(daily[len(daily)-1].At), "wrong crypto interval", string(raw))
+		var macroTape etfshadow.Tape
+		check(t, json.Unmarshal(etf, &macroTape))
+		sessions := macroTape.Bars["SPY"]
+		require(t, len(sessions) > 0 && receipt.ETF == len(sessions) &&
+			receipt.ETFStart.Location() == time.UTC && receipt.ETFStart.Equal(sessions[0].At.Truncate(24*time.Hour)), "wrong ETF interval", string(raw))
+		return raw
+	}
+	mutCrypto := bytes.Replace(day90, []byte(`"V":"1"`), []byte(`"V":"2"`), 1)
+	mutETF := bytes.Replace(full, []byte(`"o":103`), []byte(`"o":104`), 1)
+	for _, tc := range []struct {
+		name                 string
+		initial, etf, crypto []byte
+	}{
+		{"last 60 ETF sessions", full, short, day90},
+		{"GLD and BTC to last 60", long, short, day90},
+		{"holiday with last 60 ETF sessions", full, short, day91},
+		{"holiday with rolling crypto window", full, full, matrixJSON(t, frames[1:])},
+		{"same day crypto revision", full, full, mutCrypto},
+		{"same day ETF revision", full, mutETF, day90},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := matrixDir(t)
+			before := publish(t, out, tc.initial, day90)
+			require(t, bytes.Contains(before, []byte(`"bars_processed":90`)) &&
+				bytes.Contains(before, []byte(`"crypto_held":"BTC/USD"`)), string(before))
+			if bytes.Equal(tc.initial, long) {
+				require(t, bytes.Contains(before, []byte(`"etf_held":"GLD"`)), string(before))
+			}
+			// Prove the proposed replacement is a valid active receipt on its
+			// own, so a parser or warmup rejection cannot satisfy the test.
+			candidate := publish(t, matrixDir(t), tc.etf, tc.crypto)
+			require(t, !bytes.Equal(candidate, before), "ineffective input change")
+			cmd := exec.CommandContext(ctx, bin, args(t, out, tc.etf, tc.crypto)...) // #nosec G204 -- local binary with private synthetic inputs
+			cmd.Env = []string{"TZ=UTC", "GOMAXPROCS=2"}
+			stdout, err := cmd.Output()
+			require(t, err != nil && ctx.Err() == nil && cmd.ProcessState != nil &&
+				cmd.ProcessState.ExitCode() > 0 && len(stdout) == 0, "overwrite was not refused", err, string(stdout))
+			require(t, bytes.Equal(before, read(t, out)), "refusal changed receipt")
+			files, err := os.ReadDir(out)
+			check(t, err)
+			require(t, len(files) == 1, "staging residue", files)
+		})
+	}
+	out := matrixDir(t)
+	before := publish(t, out, full, day90)
+	require(t, bytes.Equal(before, publish(t, out, full, day90)), "identical replay changed receipt")
+	after := publish(t, out, full, day91)
+	for _, field := range []string{
+		`"bars_processed":91`, `"as_of":"2025-07-05T00:00:00Z"`,
+		fmt.Sprintf(`"crypto_tape_sha256":"%x"`, sha256.Sum256(day91)),
+		fmt.Sprintf(`"etf_tape_sha256":"%x"`, sha256.Sum256(full)),
+	} {
+		require(t, bytes.Contains(after, []byte(field)), field, string(after))
+	}
 }

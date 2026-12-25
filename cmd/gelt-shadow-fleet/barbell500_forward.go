@@ -30,25 +30,28 @@ const (
 )
 
 type barbellReceipt struct {
-	Schema        string            `json:"schema"`
-	CryptoSHA     string            `json:"crypto_tape_sha256"`
-	ETFSHA        string            `json:"etf_tape_sha256"`
-	Strategy      string            `json:"strategy"`
-	Mode          string            `json:"mode"`
-	State         string            `json:"state"`
-	AsOf          time.Time         `json:"as_of"`
-	Tier3Locked   bool              `json:"tier3_locked"`
-	Route         string            `json:"route"`
-	Status        string            `json:"status"`
-	Equity        money.WireDecimal `json:"equity"`
-	Reserve       money.WireDecimal `json:"reserve_cash"`
-	ETFCap        money.WireDecimal `json:"etf_cap"`
-	CryptoCap     money.WireDecimal `json:"crypto_cap"`
-	MaxDDPct      money.WireDecimal `json:"max_dd_pct"`
-	BreakerTrips  int               `json:"breaker_trips"`
-	ETFHeld       string            `json:"etf_held"`
-	CryptoHeld    string            `json:"crypto_held"`
-	BarsProcessed int               `json:"bars_processed"`
+	Schema           string            `json:"schema"`
+	CryptoSHA        string            `json:"crypto_tape_sha256"`
+	ETFSHA           string            `json:"etf_tape_sha256"`
+	Strategy         string            `json:"strategy"`
+	Mode             string            `json:"mode"`
+	State            string            `json:"state"`
+	AsOf             time.Time         `json:"as_of"`
+	Tier3Locked      bool              `json:"tier3_locked"`
+	Route            string            `json:"route"`
+	Status           string            `json:"status"`
+	Equity           money.WireDecimal `json:"equity"`
+	Reserve          money.WireDecimal `json:"reserve_cash"`
+	ETFCap           money.WireDecimal `json:"etf_cap"`
+	CryptoCap        money.WireDecimal `json:"crypto_cap"`
+	MaxDDPct         money.WireDecimal `json:"max_dd_pct"`
+	BreakerTrips     int               `json:"breaker_trips"`
+	ETFHeld          string            `json:"etf_held"`
+	CryptoHeld       string            `json:"crypto_held"`
+	BarsProcessed    int               `json:"bars_processed"`
+	ETFBarsProcessed int               `json:"etf_bars_processed"`
+	CryptoFirstDate  time.Time         `json:"crypto_first_date"`
+	ETFFirstDate     time.Time         `json:"etf_first_date"`
 }
 
 func barbellInput(path string, crypto bool) ([]byte, error) {
@@ -204,6 +207,7 @@ func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbe
 		Strategy: "barbell500-volcap-lowvol", Mode: "fixed", State: f.State, AsOf: f.AsOf,
 		Tier3Locked: true, Route: barbell500.Route, Status: "NOT_QUALIFIED",
 		BreakerTrips: f.BreakerTrips, ETFHeld: f.ETFHeld, CryptoHeld: f.CryptoHeld, BarsProcessed: f.BarsProcessed,
+		ETFBarsProcessed: f.ETFBarsProcessed, CryptoFirstDate: f.CryptoFirstDate, ETFFirstDate: f.ETFFirstDate,
 	}
 	if inverse {
 		r.Strategy += "-invvol"
@@ -224,6 +228,21 @@ func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbe
 	return r, nil
 }
 
+// The two counts and the exclusive end determine both starts. Require
+// UTC explicitly because equal instants can have different offsets.
+func (r barbellReceipt) validHistory() bool {
+	if r.AsOf.Location() != time.UTC || r.AsOf.Unix() <= 0 || r.AsOf != r.AsOf.Truncate(24*time.Hour) ||
+		r.BarsProcessed < 1 || r.BarsProcessed > shadowfleet.CoinbaseLimit ||
+		r.CryptoFirstDate.Location() != time.UTC || !r.CryptoFirstDate.Equal(r.AsOf.AddDate(0, 0, -r.BarsProcessed)) ||
+		r.ETFFirstDate.Location() != time.UTC || r.ETFBarsProcessed < 1 ||
+		(r.State == "warmup") != (r.BarsProcessed < 55 || r.ETFBarsProcessed < 60) {
+		return false
+	}
+	dates, err := forwardSessions(r.AsOf)
+	return err == nil && r.ETFBarsProcessed <= len(dates) &&
+		r.ETFFirstDate.Equal(dates[len(dates)-r.ETFBarsProcessed].Truncate(24*time.Hour))
+}
+
 // Only admit our canonical, locked wire format for replacement or digest
 // projection. A malformed companion must never contribute display text.
 func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, error) {
@@ -240,8 +259,7 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	if err != nil || !bytes.Equal(canonical, data) || r.Schema != barbellForwardSchema ||
 		r.Mode != mode || r.Strategy != strategy || !r.Tier3Locked || r.Route != barbell500.Route || r.Status != "NOT_QUALIFIED" ||
 		!snapshotName.MatchString(r.ETFSHA+".json") || !snapshotName.MatchString(r.CryptoSHA+".json") ||
-		r.AsOf.Location() != time.UTC || r.AsOf.Unix() <= 0 || r.AsOf != r.AsOf.Truncate(24*time.Hour) ||
-		r.BarsProcessed < 1 || r.BarsProcessed > shadowfleet.CoinbaseLimit ||
+		!r.validHistory() ||
 		!slices.Contains([]string{"active", "warmup", "breaker_halted"}, r.State) ||
 		r.BreakerTrips < 0 || r.BreakerTrips > 1 || (r.State == "breaker_halted") != (r.BreakerTrips == 1) ||
 		!slices.Contains([]string{"", "BTC/USD", "ETH/USD"}, r.CryptoHeld) ||
@@ -264,8 +282,7 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	if reserve != money.Int(50) || equity.Cmp(reserve) < 0 || dd.Sign() < 0 || dd.Cmp(money.Int(100)) > 0 ||
 		etf.Add(crypto) != money.Int(450) || etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 ||
 		mode == "fixed" && etf != money.Int(225) ||
-		r.State == "warmup" && (equity != money.Int(500) || !dd.IsZero() || r.ETFHeld != "" || r.CryptoHeld != "" || etf != money.Int(225)) ||
-		r.State != "warmup" && r.BarsProcessed < 55 {
+		r.State == "warmup" && (equity != money.Int(500) || !dd.IsZero() || r.ETFHeld != "" || r.CryptoHeld != "" || etf != money.Int(225)) {
 		return r, nil, errCollection
 	}
 	return r, data, nil
@@ -277,7 +294,10 @@ func priorBarbell(root *os.Root, name string, next barbellReceipt) ([]byte, erro
 	}
 	old, data, err := readBarbellForward(root, name)
 	if err != nil || old.AsOf.After(next.AsOf) || old.BreakerTrips > next.BreakerTrips ||
-		old.BarsProcessed > next.BarsProcessed || old.State == "active" && next.State == "warmup" {
+		next.BarsProcessed < old.BarsProcessed || next.ETFBarsProcessed < old.ETFBarsProcessed ||
+		next.CryptoFirstDate.After(old.CryptoFirstDate) || next.ETFFirstDate.After(old.ETFFirstDate) ||
+		old.State == "active" && next.State == "warmup" ||
+		old.AsOf.Equal(next.AsOf) && (old.CryptoSHA != next.CryptoSHA || old.ETFSHA != next.ETFSHA) {
 		return nil, errCollection
 	}
 	return data, nil

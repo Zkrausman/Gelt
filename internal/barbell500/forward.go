@@ -15,6 +15,8 @@ type Forward struct {
 	Equity, Reserve, ETFCap, CryptoCap, MaxDDPct money.Decimal
 	ETFHeld, CryptoHeld                          string
 	BreakerTrips, BarsProcessed                  int
+	ETFBarsProcessed                             int
+	CryptoFirstDate, ETFFirstDate                time.Time
 }
 
 // ForwardETF separates the expected exchange calendar from observed bars.
@@ -115,7 +117,11 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 	var history [2][]money.Decimal
 	var signal string
 	a := audit{high: money.Int(500)}
-	result := Forward{AsOf: through, State: "warmup", Reserve: money.Int(50)}
+	result := Forward{
+		AsOf: through, State: "warmup", Reserve: money.Int(50),
+		CryptoFirstDate: time.Unix(days[0], 0).UTC(),
+		ETFFirstDate:    dates[0].UTC().Truncate(24 * time.Hour),
+	}
 	completed := sort.Search(len(dates), func(i int) bool { return dates[i].Unix() >= days[0] })
 	for i, ts := range days {
 		j, session := e.index[ts]
@@ -170,6 +176,9 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 			result.State = "active"
 		}
 	}
+	// Include pre-roll closes used by the strategy, but never count rows
+	// from an ETF snapshot beyond the last completed crypto bucket.
+	result.ETFBarsProcessed = completed
 	result.Equity, result.MaxDDPct = a.Final, a.MaxDD.Mul(money.Int(100))
 	result.ETFCap, result.CryptoCap = limits[0], limits[1]
 	result.ETFHeld, result.CryptoHeld = books[0].held, books[1].held
