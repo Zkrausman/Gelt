@@ -52,6 +52,26 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if req.kind == "credit" {
+		// Synthetic credit tapes require every UTC date, including weekends.
+		// ReplayCreditSnapshots checks continuity after the common private read.
+		records, err := readSortedOptionsSeries(req.dir, req.observed, 2)
+		if err != nil {
+			return err
+		}
+		terms, err := req.contractTerms()
+		if err != nil {
+			return errSnapshot
+		}
+		replay, err := terms.ReplayCreditSnapshots(records, req.root, req.spot, req.cash, req.fee, req.closeDTE)
+		if err != nil {
+			return errSnapshot
+		}
+		return json.NewEncoder(out).Encode(struct {
+			Feed string `json:"feed"`
+			options.CreditReplay
+		}{"indicative", replay})
+	}
 	records, err := loadOptionsSnapshots(req.dir, req.observed)
 	if err != nil {
 		return err
@@ -91,7 +111,7 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 
 type optionsRequest struct {
 	dir, observed, root, watchOut string
-	termsFile                     string
+	kind, termsFile               string
 	limits                        options.SpreadLimits
 	roots                         []string
 	spots                         map[string]money.Decimal
@@ -122,7 +142,7 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 		keys = append(keys, "root", "spot")
 	}
 	if op == optionsReplayOp {
-		keys = append(keys, "roots", "spots", "cooldown-sessions")
+		keys = append(keys, "roots", "spots", "cooldown-sessions", "kind", "contract-terms-file")
 		boolFlag("rolling")
 	}
 	if op == optionsWatchOp {
@@ -158,6 +178,21 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 			return optionsRequest{}, errOperator
 		}
 		return req, nil
+	}
+	req.kind = values["kind"]
+	switch req.kind {
+	case "", "debit":
+		req.kind = "debit"
+		if values["contract-terms-file"] != "" {
+			return optionsRequest{}, errOperator
+		}
+	case "credit":
+		req.termsFile = values["contract-terms-file"]
+		if values["rolling"] == "true" || !filepath.IsAbs(req.termsFile) || filepath.Clean(req.termsFile) != req.termsFile {
+			return optionsRequest{}, errOperator
+		}
+	default:
+		return optionsRequest{}, errOperator
 	}
 	if values["rolling"] == "true" {
 		if slices.Contains(args, "--") || !req.parseRolling(values) {
@@ -224,17 +259,21 @@ func (req *optionsRequest) parseSpreadFlags(values map[string]string) bool {
 	return req.limits.Valid()
 }
 
-func (req optionsRequest) filteredPortfolio(records []options.Snapshot, out io.Writer) error {
+func (req optionsRequest) contractTerms() (options.ContractTerms, error) {
 	root, err := snapshotRoot(filepath.Dir(req.termsFile))
 	if err != nil {
-		return errSnapshot
+		return options.ContractTerms{}, errSnapshot
 	}
 	defer func() { _ = root.Close() }()
 	raw, err := readPrivate(root, filepath.Base(req.termsFile), snapshotLimit)
 	if err != nil {
-		return errSnapshot
+		return options.ContractTerms{}, errSnapshot
 	}
-	terms, err := options.ParseContractTerms(raw)
+	return options.ParseContractTerms(raw)
+}
+
+func (req optionsRequest) filteredPortfolio(records []options.Snapshot, out io.Writer) error {
+	terms, err := req.contractTerms()
 	if err != nil {
 		return errSnapshot
 	}
@@ -323,6 +362,14 @@ func loadOptionsSnapshots(path, observedFile string) ([]options.Snapshot, error)
 }
 
 func loadOptionsSeries(path, observedFile string, minimum int) ([]options.Snapshot, error) {
+	records, err := readSortedOptionsSeries(path, observedFile, minimum)
+	if err != nil || !consecutiveSnapshots(records) {
+		return nil, errSnapshot
+	}
+	return records, nil
+}
+
+func readSortedOptionsSeries(path, observedFile string, minimum int) ([]options.Snapshot, error) {
 	root, err := snapshotRoot(path)
 	if err != nil {
 		return nil, errSnapshot
@@ -378,9 +425,6 @@ func loadOptionsSeries(path, observedFile string, minimum int) ([]options.Snapsh
 	// A directory is an unordered set. Neither enumeration order nor the
 	// content digest supplies a sequence. Only utc_date defines chronology.
 	slices.SortFunc(records, func(a, b options.Snapshot) int { return a.At.Compare(b.At) })
-	if !consecutiveSnapshots(records) {
-		return nil, errSnapshot
-	}
 	return records, nil
 }
 
