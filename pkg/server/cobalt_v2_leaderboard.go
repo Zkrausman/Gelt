@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"gelt/internal/money"
@@ -168,7 +169,13 @@ var manifestTuples = []manifestTuple{
 }
 
 var manifestNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+|/[1-9][0-9]*)?$`)
-var manifestID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}$`)
+
+// Accept printable candidate labels. Keep path components
+// out of the projection and allow dots in the producer's JSON basenames.
+func manifestLabel(s string) bool {
+	return strings.TrimSpace(s) != "" && !strings.ContainsAny(s, `/\`) &&
+		strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) < 0
+}
 
 func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
 	if len(rows) != 7 && len(rows) != 9 {
@@ -176,7 +183,7 @@ func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
 	}
 	results := make([]manifestRow, len(rows))
 	seen := map[manifestTuple]bool{}
-	names := map[string]bool{}
+	names, candidates := map[string]bool{}, map[string]bool{}
 	ranks := map[string][]manifestRank{}
 	for i, raw := range rows {
 		row := &results[i]
@@ -188,12 +195,12 @@ func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
 			"etf_variant": &tuple.etf, "crypto_variant": &tuple.crypto, "allocator": &tuple.allocator,
 			"enforce_breaker": &row.Enforce, "venues": &scores,
 		}) || !slices.Contains(manifestTuples[:len(rows)], tuple) || seen[tuple] ||
-			!manifestID.MatchString(row.Candidate) || !manifestID.MatchString(strings.TrimSuffix(name, ".json")) ||
-			!strings.HasSuffix(name, ".json") || names[name] || names[row.Candidate] ||
+			!manifestLabel(row.Candidate) || !manifestLabel(strings.TrimSuffix(name, ".json")) ||
+			!strings.HasSuffix(name, ".json") || names[name] || candidates[row.Candidate] ||
 			!tapeDigest.MatchString(digest) || len(scores) != len(venues) {
 			return nil
 		}
-		seen[tuple], names[name], names[row.Candidate] = true, true, true
+		seen[tuple], names[name], candidates[row.Candidate] = true, true, true
 		row.Venues = make(map[string]manifestScore)
 		for _, venue := range venues {
 			score, rank, ok := decodeManifestScore(scores[venue], tuple.allocator)
@@ -297,7 +304,14 @@ func decodeManifestRun(raw []byte) (manifestRun, manifestRank, bool) {
 	if !ok || key.dd.Sign() < 0 || key.dd.Cmp(big.NewRat(100, 1)) > 0 {
 		return run, key, false
 	}
-	var err error
-	run.Trips, err = money.NewWireDecimal(money.Int(int64(key.trips)), 0)
-	return run, key, err == nil
+	run.Trips, ok = manifestCount(key.trips, 0)
+	return run, key, ok
+}
+
+func manifestCount(count, scale int) (money.WireDecimal, bool) {
+	trips, err := money.NewWireDecimal(money.Int(int64(count)), scale)
+	if err != nil {
+		return money.WireDecimal{}, false
+	}
+	return trips, true
 }

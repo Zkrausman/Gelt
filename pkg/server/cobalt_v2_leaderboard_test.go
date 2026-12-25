@@ -245,3 +245,35 @@ func TestCobaltManifestBoardExactRanks(t *testing.T) {
 	writeBench(t, path, strings.Replace(raw, "40001/10000", "39999/10000", 1))
 	boardState(t, h, 0)
 }
+
+func TestCobaltManifestBoardProducerNames(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	raw := strings.NewReplacer(`"example-1"`, `"Barbell 500"`, `"example-1.json"`, `"v1.0.json"`).Replace(syntheticBoard(t, 7))
+	writeBench(t, path, raw)
+	if got := boardState(t, h, 7).Rows[0].Candidate; got != "Barbell 500" {
+		t.Fatalf("candidate = %q", got)
+	}
+	for _, pair := range [][2]string{
+		{"Barbell 500", "   "}, {"Barbell 500", `Barbell\n500`},
+		{"v1.0.json", "../v1.0.json"}, {"v1.0.json", "v1.0.txt"},
+	} {
+		bad := strings.Replace(raw, pair[0], pair[1], 1)
+		if bad == raw {
+			t.Fatal("missing name mutation target")
+		}
+		writeBench(t, path, bad)
+		boardState(t, h, 0)
+	}
+}
+
+func TestCobaltManifestBoardBreakerWireError(t *testing.T) {
+	// Force a real WireDecimal conversion failure with an invalid scale.
+	if _, ok := manifestCount(1, -1); ok {
+		t.Fatal("accepted invalid wire scale")
+	}
+	if trips, ok := manifestCount(0, 0); !ok || trips.String() != "0" {
+		t.Fatal("lost explicit zero breaker count")
+	}
+}
