@@ -54,7 +54,7 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 	}
 	if req.kind == "credit" {
 		// Synthetic credit tapes require every UTC date, including weekends.
-		// ReplayCreditSnapshots checks continuity after the common private read.
+		// Both credit engines check continuity after the common private read.
 		records, err := readSortedOptionsSeries(req.dir, req.observed, 2)
 		if err != nil {
 			return err
@@ -62,6 +62,16 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 		terms, err := req.contractTerms()
 		if err != nil {
 			return errSnapshot
+		}
+		if req.rolling {
+			replay, err := terms.ReplayRollingCreditPortfolio(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE, req.cooldownSessions)
+			if err != nil {
+				return errSnapshot
+			}
+			return json.NewEncoder(out).Encode(struct {
+				Feed string `json:"feed"`
+				options.RollingCreditPortfolioReplay
+			}{"indicative", replay})
 		}
 		replay, err := terms.ReplayCreditSnapshots(records, req.root, req.spot, req.cash, req.fee, req.closeDTE)
 		if err != nil {
@@ -188,7 +198,7 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 		}
 	case "credit":
 		req.termsFile = values["contract-terms-file"]
-		if values["rolling"] == "true" || !filepath.IsAbs(req.termsFile) || filepath.Clean(req.termsFile) != req.termsFile {
+		if !filepath.IsAbs(req.termsFile) || filepath.Clean(req.termsFile) != req.termsFile {
 			return optionsRequest{}, errOperator
 		}
 	default:
