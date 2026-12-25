@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"strings"
 	"testing"
@@ -27,7 +28,11 @@ func TestQualifyMain(t *testing.T) {
 }
 
 func TestDossierCLI(t *testing.T) {
-	dir := t.TempDir()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "-barbell-manifest")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -37,7 +42,7 @@ func TestDossierCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run := func(code int, stdin []byte, args ...string) []byte {
+	runAt := func(dir string, code int, stdin []byte, args ...string) []byte {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^TestQualifyMain$", "--"}, args...)...) // #nosec G204 -- current test binary and local fixture arguments only
 		cmd.Dir = dir
@@ -48,6 +53,10 @@ func TestDossierCLI(t *testing.T) {
 			t.Fatalf("%s %v %s", args, err, out)
 		}
 		return out
+	}
+	run := func(code int, stdin []byte, args ...string) []byte {
+		t.Helper()
+		return runAt(dir, code, stdin, args...)
 	}
 	run(2, nil, "-dossier")
 	if out := run(1, nil, "-dossier", ".", "absent"); !bytes.Contains(out, []byte("MISSING_EVIDENCE")) {
@@ -136,6 +145,7 @@ func TestDossierCLI(t *testing.T) {
 	var d backtest.Dossier
 	if json.Unmarshal(out, &d) != nil || d.Status != "PASS" || !strings.Contains(d.Markdown, "0.10000000 USD") ||
 		!bytes.Equal(out, run(0, nil, "-dossier", ".", pin)) ||
+		!bytes.Equal(out, runAt(parent, 0, nil, "-dossier", "-barbell-manifest", pin)) ||
 		string(run(0, nil, "-dossier", ".", pin, "markdown")) != d.Markdown {
 		t.Fatal(string(out))
 	}
