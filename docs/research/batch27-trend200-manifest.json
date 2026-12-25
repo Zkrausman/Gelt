@@ -1,0 +1,480 @@
+{
+  "batch": 27,
+  "split": "trainval",
+  "qualification": "NOT_QUALIFIED",
+  "route": "ROUTE_SHADOW_ONLY",
+  "tier3_locked": true,
+  "holdout_materialized": false,
+  "holdout_accessed": false,
+  "start_utc": "2023-03-05T00:00:00Z",
+  "end_exclusive_utc": "2025-09-11T00:00:00Z",
+  "extra_lag_sessions": 0,
+  "initial_equity_usd": 500,
+  "reserve_usd": 50,
+  "hard_floor_usd": 425,
+  "peak_dd_pct": 15,
+  "enforce_breaker": true,
+  "build": {
+    "commit": "d10ac1cbcd9255253ef293d41584904609b9c28c",
+    "go": "go1.26.12",
+    "command": "go build -p 2 -o gelt-qualify ./cmd/gelt-qualify",
+    "GOFLAGS": "-buildvcs=false",
+    "binary_sha256": "42f9d75ff687cbf9b05ae252940be5a9783b8afdd49aeaa58884b699131b8d49"
+  },
+  "input_manifest_sha256": {
+    "trainval-macro-etf-6-1d": "165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf",
+    "trainval-coinbase-1d-pre20250911": "ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733",
+    "trainval-alpaca-1d-pre20250911": "af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07"
+  },
+  "crypto_variant": "volcap_55_20",
+  "cases": [
+    {
+      "venue": "coinbase",
+      "allocator": "fixed",
+      "etf_variant": "macro6_lowvol_60",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-lowvol.json",
+      "manifest_sha256": "add10d60260a68d8a78d3749768cdf7e240313a4d16acc2590692aa2171e8bf8",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d",
+      "cost_profile": "legacy_etf_5_5_crypto_15_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "3253f492f952be3d7c3c522862ebe9ed183244ac4f3cbe0153f81c0852d1fe76",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "97.162898",
+          "max_dd_pct": "7.506673",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 18
+        },
+        {
+          "stress": 2,
+          "net_pct": "92.779130",
+          "max_dd_pct": "7.680996",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 18
+        },
+        {
+          "stress": 3,
+          "net_pct": "88.417445",
+          "max_dd_pct": "7.858358",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 18
+        }
+      ],
+      "runs_sha256": "f6c11b7bdfc8de6b78a069258e376e33b61336aa521da6aa33659a885c3543b2"
+    },
+    {
+      "venue": "coinbase",
+      "allocator": "fixed",
+      "etf_variant": "macro6_trend200",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-trend200-fixed.json",
+      "manifest_sha256": "011b81d96559a60ad049e2f1dc9abc966cf9ce46806e3e8f03cc5249bd123cc1",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d",
+      "cost_profile": "legacy_etf_5_5_crypto_15_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "72e4e3ac40b8733913d70cc5ca776ae5766369bc97a44a20ef96c07519b7c141",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "97.162898",
+          "max_dd_pct": "7.506673",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 18
+        },
+        {
+          "stress": 2,
+          "net_pct": "92.779130",
+          "max_dd_pct": "7.680996",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 18
+        },
+        {
+          "stress": 3,
+          "net_pct": "88.417445",
+          "max_dd_pct": "7.858358",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 18
+        }
+      ],
+      "runs_sha256": "f6c11b7bdfc8de6b78a069258e376e33b61336aa521da6aa33659a885c3543b2"
+    },
+    {
+      "venue": "alpaca",
+      "allocator": "fixed",
+      "etf_variant": "macro6_lowvol_60",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-lowvol.json",
+      "manifest_sha256": "add10d60260a68d8a78d3749768cdf7e240313a4d16acc2590692aa2171e8bf8",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684",
+      "cost_profile": "legacy_etf_5_5_crypto_15_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "018171b4f2d67dfc0b46fdcdee08bde1d54454ff6f7fb477f1f3c83293857bcf",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "101.356456",
+          "max_dd_pct": "7.548416",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 16
+        },
+        {
+          "stress": 2,
+          "net_pct": "97.135810",
+          "max_dd_pct": "7.723065",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 16
+        },
+        {
+          "stress": 3,
+          "net_pct": "92.936761",
+          "max_dd_pct": "7.900755",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 16
+        }
+      ],
+      "runs_sha256": "24e188058081ceccb8f1a2a8ec8bb66efd56872275225a4cf154a838e36af1ad"
+    },
+    {
+      "venue": "alpaca",
+      "allocator": "fixed",
+      "etf_variant": "macro6_trend200",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-trend200-fixed.json",
+      "manifest_sha256": "011b81d96559a60ad049e2f1dc9abc966cf9ce46806e3e8f03cc5249bd123cc1",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684",
+      "cost_profile": "legacy_etf_5_5_crypto_15_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "ba01fd5a2c32e92db6527597594a0f1d902d358cfad6ad799ea507bacbece3cd",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "101.356456",
+          "max_dd_pct": "7.548416",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 16
+        },
+        {
+          "stress": 2,
+          "net_pct": "97.135810",
+          "max_dd_pct": "7.723065",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 16
+        },
+        {
+          "stress": 3,
+          "net_pct": "92.936761",
+          "max_dd_pct": "7.900755",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 104,
+          "crypto_sides": 16
+        }
+      ],
+      "runs_sha256": "24e188058081ceccb8f1a2a8ec8bb66efd56872275225a4cf154a838e36af1ad"
+    },
+    {
+      "venue": "coinbase",
+      "allocator": "invvol",
+      "etf_variant": "macro6_lowvol_60",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-lowvol-invvol.json",
+      "manifest_sha256": "617e50c80ddd3953432dba2728f135e8f2e4b01bbf367bfc6324940c5c088f9b",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d",
+      "cost_profile": "batch23_etf_5_5_crypto_25_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "e9f8950b0bd696571cbcd7db8c10b3a39d774d5e17182149342e44bd127808ee",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "98.192360",
+          "max_dd_pct": "5.986863",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 25
+        },
+        {
+          "stress": 2,
+          "net_pct": "92.107339",
+          "max_dd_pct": "6.223567",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 114,
+          "crypto_sides": 24
+        },
+        {
+          "stress": 3,
+          "net_pct": "83.556530",
+          "max_dd_pct": "6.658767",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 114,
+          "crypto_sides": 23
+        }
+      ],
+      "runs_sha256": "b6a3d824da4d1d69686dda520841dd90b64f56f20b9db6d624f31b699cece15c"
+    },
+    {
+      "venue": "coinbase",
+      "allocator": "invvol",
+      "etf_variant": "macro6_trend200",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-trend200-invvol.json",
+      "manifest_sha256": "395c702ad143c534465f2433a72b5f17d120998a227dee638fcdfea66bdb2754",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d",
+      "cost_profile": "batch23_etf_5_5_crypto_25_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "1b0635fe677739d3075f2631d320f241aa03b2d3850bdde326c9f11885bd7739",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "98.192360",
+          "max_dd_pct": "5.986863",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 25
+        },
+        {
+          "stress": 2,
+          "net_pct": "92.107339",
+          "max_dd_pct": "6.223567",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 114,
+          "crypto_sides": 24
+        },
+        {
+          "stress": 3,
+          "net_pct": "83.556530",
+          "max_dd_pct": "6.658767",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 114,
+          "crypto_sides": 23
+        }
+      ],
+      "runs_sha256": "b6a3d824da4d1d69686dda520841dd90b64f56f20b9db6d624f31b699cece15c"
+    },
+    {
+      "venue": "alpaca",
+      "allocator": "invvol",
+      "etf_variant": "macro6_lowvol_60",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-lowvol-invvol.json",
+      "manifest_sha256": "617e50c80ddd3953432dba2728f135e8f2e4b01bbf367bfc6324940c5c088f9b",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684",
+      "cost_profile": "batch23_etf_5_5_crypto_25_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "de77d4f4dc1266e9eacc1f60421fce93537a18626a9697470992e37eef2e4e24",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "97.078094",
+          "max_dd_pct": "6.055291",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 25
+        },
+        {
+          "stress": 2,
+          "net_pct": "91.626179",
+          "max_dd_pct": "6.369029",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 24
+        },
+        {
+          "stress": 3,
+          "net_pct": "84.249647",
+          "max_dd_pct": "6.778555",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 22
+        }
+      ],
+      "runs_sha256": "c317e858fa02b9b15681cc9eed653e62ffe3d911e4c6eceda313171ed8889278"
+    },
+    {
+      "venue": "alpaca",
+      "allocator": "invvol",
+      "etf_variant": "macro6_trend200",
+      "manifest": "testdata/barbell_manifests/barbell500-volcap-trend200-invvol.json",
+      "manifest_sha256": "395c702ad143c534465f2433a72b5f17d120998a227dee638fcdfea66bdb2754",
+      "etf_tape_sha256": "f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d",
+      "crypto_tape_sha256": "f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684",
+      "cost_profile": "batch23_etf_5_5_crypto_25_25_bp",
+      "status": "EVALUATED",
+      "gates": {
+        "positive_net_2x": true,
+        "zero_breaker_trips_all_tiers": true,
+        "max_dd_under_15pct_all_tiers": true,
+        "zero_dust_all_tiers": true,
+        "all_passed": true
+      },
+      "exit_code": 0,
+      "stdout_sha256": "57a8503665f00b7e7c4cb0895b2a61fd104c7ee0553e70f1d0cc63547763e1bf",
+      "runs": [
+        {
+          "stress": 1,
+          "net_pct": "97.078094",
+          "max_dd_pct": "6.055291",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 25
+        },
+        {
+          "stress": 2,
+          "net_pct": "91.626179",
+          "max_dd_pct": "6.369029",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 24
+        },
+        {
+          "stress": 3,
+          "net_pct": "84.249647",
+          "max_dd_pct": "6.778555",
+          "hard": 0,
+          "peak": 0,
+          "halted": false,
+          "dust": 0,
+          "etf_sides": 113,
+          "crypto_sides": 22
+        }
+      ],
+      "runs_sha256": "c317e858fa02b9b15681cc9eed653e62ffe3d911e4c6eceda313171ed8889278"
+    }
+  ]
+}

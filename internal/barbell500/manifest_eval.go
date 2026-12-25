@@ -55,6 +55,8 @@ var manifestReplays = map[[3]string]replayFunc{
 	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:    ReplayWithLowVol,
 	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:   ReplayWithInvVol,
 	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}: ReplayWithSPYScale,
+	{"macro6_trend200", "volcap_55_20", "fixed"}:     ReplayWithTrend200Fixed,
+	{"macro6_trend200", "volcap_55_20", "invvol"}:    ReplayWithTrend200InvVol,
 }
 
 var (
