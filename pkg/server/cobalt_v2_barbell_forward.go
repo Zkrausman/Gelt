@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/barbell500"
 	"gelt/internal/etfshadow"
 	"gelt/internal/money"
 	"gelt/internal/router"
@@ -49,15 +50,15 @@ type barbellForwardReceipt struct {
 // Decode only for canonical input validation. The public projection
 // continues to carry the aggregate drawdown and no episode history.
 type barbellForwardEpisode struct {
-	PeakDate             string            `json:"peak_date"`
-	TroughDate           string            `json:"trough_date"`
-	RecoveryDate         string            `json:"recovery_date"`
-	Recovered            bool              `json:"recovered"`
-	PeakEquity           money.WireDecimal `json:"peak_equity"`
-	TroughEquity         money.WireDecimal `json:"trough_equity"`
-	DrawdownPct          money.WireDecimal `json:"drawdown_pct"`
-	PeakToTroughSessions int               `json:"peak_to_trough_sessions"`
-	DurationSessions     int               `json:"duration_sessions"`
+	PeakDate             string                  `json:"peak_date"`
+	TroughDate           string                  `json:"trough_date"`
+	RecoveryDate         string                  `json:"recovery_date"`
+	Recovered            bool                    `json:"recovered"`
+	PeakEquity           barbell500.EpisodeValue `json:"peak_equity"`
+	TroughEquity         barbell500.EpisodeValue `json:"trough_equity"`
+	DrawdownPct          barbell500.EpisodeValue `json:"drawdown_pct"`
+	PeakToTroughSessions int                     `json:"peak_to_trough_sessions"`
+	DurationSessions     int                     `json:"duration_sessions"`
 }
 
 type barbellForwardView struct {

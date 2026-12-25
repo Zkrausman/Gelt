@@ -55,30 +55,28 @@ type barbellReceipt struct {
 	DrawdownEpisodes episodeList       `json:"drawdown_episodes,omitempty"`
 }
 
-// Equity uses cents. Eight places on the fractional drawdown preserve
-// the same precision as six places on the existing percentage field.
+// Episode values are lossless. Only the existing summary fields round.
 type forwardEpisode struct {
-	PeakDate             string            `json:"peak_date"`
-	TroughDate           string            `json:"trough_date"`
-	RecoveryDate         string            `json:"recovery_date"`
-	Recovered            bool              `json:"recovered"`
-	PeakEquity           money.WireDecimal `json:"peak_equity"`
-	TroughEquity         money.WireDecimal `json:"trough_equity"`
-	DrawdownPct          money.WireDecimal `json:"drawdown_pct"`
-	PeakToTroughSessions int               `json:"peak_to_trough_sessions"`
-	DurationSessions     int               `json:"duration_sessions"`
+	PeakDate             string                  `json:"peak_date"`
+	TroughDate           string                  `json:"trough_date"`
+	RecoveryDate         string                  `json:"recovery_date"`
+	Recovered            bool                    `json:"recovered"`
+	PeakEquity           barbell500.EpisodeValue `json:"peak_equity"`
+	TroughEquity         barbell500.EpisodeValue `json:"trough_equity"`
+	DrawdownPct          barbell500.EpisodeValue `json:"drawdown_pct"`
+	PeakToTroughSessions int                     `json:"peak_to_trough_sessions"`
+	DurationSessions     int                     `json:"duration_sessions"`
 }
 
 func episodeWire(episodes []barbell500.DrawdownEpisode) (episodeList, error) {
 	rows := make([]forwardEpisode, len(episodes))
 	for i, e := range episodes {
-		peak, pe := money.NewWireDecimal(e.PeakEquity, 2)
-		trough, te := money.NewWireDecimal(e.TroughEquity, 2)
-		dd, de := money.NewWireDecimal(e.DrawdownPct, 8)
-		if pe != nil || te != nil || de != nil {
-			return "", errCollection
+		rows[i] = forwardEpisode{
+			PeakDate: e.PeakDate, TroughDate: e.TroughDate, RecoveryDate: e.RecoveryDate, Recovered: e.Recovered,
+			PeakEquity: barbell500.NewEpisodeValue(e.PeakEquity), TroughEquity: barbell500.NewEpisodeValue(e.TroughEquity),
+			DrawdownPct:          barbell500.NewEpisodeValue(e.DrawdownPct),
+			PeakToTroughSessions: e.PeakToTroughSessions, DurationSessions: e.DurationSessions,
 		}
-		rows[i] = forwardEpisode{e.PeakDate, e.TroughDate, e.RecoveryDate, e.Recovered, peak, trough, dd, e.PeakToTroughSessions, e.DurationSessions}
 	}
 	raw, err := json.Marshal(rows)
 	return episodeList(raw), err
@@ -119,21 +117,11 @@ func (r barbellReceipt) episodes() ([]forwardEpisode, error) {
 	var worst money.Decimal
 	for i, row := range rows {
 		peak, err := time.Parse(time.DateOnly, row.PeakDate)
-		h, pe := money.Parse(row.PeakEquity.String())
-		l, te := money.Parse(row.TroughEquity.String())
-		dd, de := money.Parse(row.DrawdownPct.String())
-		if pe != nil || te != nil || de != nil || h.Fixed(2) != row.PeakEquity.String() ||
-			l.Fixed(2) != row.TroughEquity.String() || dd.Fixed(8) != row.DrawdownPct.String() ||
-			h.Cmp(high) < 0 || l.Cmp(money.Int(50)) < 0 || l.Cmp(h) > 0 || dd.Sign() < 0 || dd.Cmp(money.Int(1)) > 0 {
-			return nil, errCollection
-		}
-		// Both endpoints round by at most half a cent, and the ratio by
-		// half a unit in the eighth decimal place.
-		tolerance := money.MustParse("0.01").Add(h.Mul(money.MustParse("0.000000005")))
+		h, l, dd := row.PeakEquity.Decimal(), row.TroughEquity.Decimal(), row.DrawdownPct.Decimal()
 		if err != nil || peak.Before(earliest) || !peak.Before(r.AsOf) ||
 			row.PeakToTroughSessions < 1 || row.DurationSessions < row.PeakToTroughSessions || row.DurationSessions >= r.BarsProcessed ||
 			peak.AddDate(0, 0, row.PeakToTroughSessions).Format(time.DateOnly) != row.TroughDate ||
-			h.Sub(l).Sub(dd.Mul(h)).Abs().Cmp(tolerance) > 0 {
+			h.Cmp(high) < 0 || l.Cmp(money.Int(50)) < 0 || l.Cmp(h) >= 0 || h.Sub(l).Quo(h) != dd {
 			return nil, errCollection
 		}
 		end := peak.AddDate(0, 0, row.DurationSessions)

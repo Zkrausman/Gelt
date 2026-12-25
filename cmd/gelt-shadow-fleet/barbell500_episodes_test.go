@@ -97,8 +97,8 @@ func TestForwardDrawdownEpisodesCLI(t *testing.T) {
 						return mark.Equity
 					}
 					high, low := at(episode.PeakDate), at(episode.TroughDate)
-					if high.Fixed(2) != episode.PeakEquity.String() || low.Fixed(2) != episode.TroughEquity.String() ||
-						high.Sub(low).Quo(high).Fixed(8) != episode.DrawdownPct.String() ||
+					if high != episode.PeakEquity.Decimal() || low != episode.TroughEquity.Decimal() ||
+						high.Sub(low).Quo(high) != episode.DrawdownPct.Decimal() ||
 						episode.Recovered && at(episode.RecoveryDate).Cmp(high) < 0 {
 						t.Fatal("episode disagrees with canonical marks", episode)
 					}
@@ -192,7 +192,7 @@ func TestForwardEpisodeHistory(t *testing.T) {
 		{`"recovered":true`, `"recovered":false`},
 		{`"peak_to_trough_sessions":1`, `"peak_to_trough_sessions":0`},
 		{rows[0].TroughDate, "2025-02-30"},
-		{rows[0].DrawdownPct.String(), "0.90000000"},
+		{string(forwardJSON(t, rows[0].DrawdownPct)), `"0.9"`},
 	} {
 		bad := bytes.Replace(raw, []byte(change[0]), []byte(change[1]), 1)
 		digestFixture(t, dir, fixedForwardName, bad)
@@ -252,5 +252,30 @@ func TestForwardEpisodeLegacyReaders(t *testing.T) {
 		if got := read(); !bytes.Equal(before, got) {
 			t.Fatal("changed projection", string(got))
 		}
+	}
+}
+
+func TestForwardEpisodeSubcentLoss(t *testing.T) {
+	start := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	episodes, err := barbell500.ComputeDrawdownEpisodes([]int64{start.Unix(), start.AddDate(0, 0, 1).Unix()},
+		[]money.Decimal{money.Int(500), money.MustParse("499.999999999")})
+	if err != nil || len(episodes) != 1 || episodes[0].DrawdownPct != money.MustParse("0.000000000002") {
+		t.Fatal(episodes, err)
+	}
+	wire, err := episodeWire(episodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxDD, err := money.ParseWireDecimal("0.000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := barbellReceipt{CryptoFirstDate: start, AsOf: start.AddDate(0, 0, 2), BarsProcessed: 2, MaxDDPct: maxDD, DrawdownEpisodes: wire}
+	if _, err := r.episodes(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains([]byte(wire), []byte(`"trough_equity":"499.999999999"`)) ||
+		!bytes.Contains([]byte(wire), []byte(`"drawdown_pct":"0.000000000002"`)) {
+		t.Fatal("published receipt lost a positive drawdown", wire)
 	}
 }

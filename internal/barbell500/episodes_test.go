@@ -1,6 +1,7 @@
 package barbell500
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 	"time"
@@ -84,5 +85,31 @@ func TestDrawdownEpisodeRefusals(t *testing.T) {
 		values := slices.Clone(nav)
 		values[3] = bad
 		reject(dates, values)
+	}
+}
+
+func TestEpisodeValueExactWire(t *testing.T) {
+	for text, exact := range map[string]money.Decimal{
+		`"499.999999999"`:                     money.MustParse("499.999999999"),
+		`"0.000000000002"`:                    money.MustParse("0.000000000002"),
+		`{"numerator":"1","denominator":"3"}`: money.Int(1).Quo(money.Int(3)),
+	} {
+		raw, err := json.Marshal(NewEpisodeValue(exact))
+		var got EpisodeValue
+		if err != nil || string(raw) != text || json.Unmarshal(raw, &got) != nil || got.Decimal() != exact {
+			t.Fatal(text, string(raw), got, err)
+		}
+	}
+	for _, bad := range []string{
+		`"0"`, `"1/3"`, `"1e-3"`, `0.1`, `null`, `"-1"`, `"1.00"`,
+		`{"numerator":"2","denominator":"6"}`,
+		`{"numerator":"1","denominator":"0"}`,
+		`{"numerator":"1","denominator":"2"}`,
+		`{"numerator":"1","denominator":"3","denominator":"3"}`,
+	} {
+		value := NewEpisodeValue(money.Int(5))
+		if json.Unmarshal([]byte(bad), &value) == nil || value.Decimal() != money.Int(5) {
+			t.Fatal("accepted or mutated", bad, value)
+		}
 	}
 }

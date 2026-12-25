@@ -22,8 +22,10 @@ from the peak through recovery or the final mark. An open episode has
 both `simulate-barbell-forward -json` modes, including an empty array for
 flat books. The existing simulator supplies only its final mark. A separate
 pass uses its book and signal functions and checks the summary before
-publication. Equity displays cents. Fractional depth uses eight decimal
-places, equivalent to the six places of the existing percentage summary.
+publication. Episode values retain exact precision. Finite decimals use
+canonical strings. Recurring values use an object with integer strings
+`numerator` and `denominator`. Only the existing summary rounds equity
+to cents and percentage drawdown to six places.
 Legacy anchored receipts remain readable. Replacement retains the history
 guards and rejects changes to previously recovered episodes.
 
@@ -42,7 +44,7 @@ guards and rejects changes to previously recovered episodes.
   legacy file preserves the exact public barbell projection.
 - `testdata/wire_contracts.json` adds only the compiled synthetic episode
   to the existing forward vector. The May 28 peak of $500 recovers on
-  May 30 after a $499.44 trough. The displayed fractional loss is
-  0.00112219. Only the corpus digest in `test/shadow_e2e/wire_replay_test.go`
+  May 30 after a trough of 200275/401 dollars. Fractional loss is
+  exactly 9/8020. Only the corpus digest in `test/shadow_e2e/wire_replay_test.go`
   changes, from `bc5a19de21ae04f2529de3335a0444c15d7078fd9fe8ce11c7ade2a555de290f`
-  to `ca7ab3b13a9a524d3f27e43250fb85d2bb6b5cc9deb58739e430021aa209b611`.
+  to `7669bbaad202fd9d5bcbf939f8d0c0e53e865fdbe4efff4eec9b92d27d1cd270`.

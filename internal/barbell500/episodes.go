@@ -1,6 +1,9 @@
 package barbell500
 
 import (
+	"bytes"
+	"encoding/json"
+	"strings"
 	"time"
 
 	"gelt/internal/money"
@@ -145,4 +148,57 @@ func ForwardEquities(etf ForwardETF, crypto Tape, inverse bool, summary Forward)
 		return nil, errInvalid
 	}
 	return marks, nil
+}
+
+// EpisodeValue is an exact positive wire value. Finite decimals are
+// canonical decimal strings. Recurring values use two integer strings,
+// keeping both binary rounding and slash fractions out of the display.
+type EpisodeValue struct{ value money.Decimal }
+
+type episodeRatio struct {
+	Numerator   string `json:"numerator"`
+	Denominator string `json:"denominator"`
+}
+
+func NewEpisodeValue(d money.Decimal) EpisodeValue { return EpisodeValue{d} }
+
+func (v EpisodeValue) Decimal() money.Decimal { return v.value }
+
+func (v EpisodeValue) MarshalJSON() ([]byte, error) {
+	if !v.value.Valid() || v.value.Sign() <= 0 {
+		return nil, errInvalid
+	}
+	n, d, recurring := strings.Cut(v.value.String(), "/")
+	if recurring {
+		return json.Marshal(episodeRatio{n, d})
+	}
+	return json.Marshal(n)
+}
+
+func (v *EpisodeValue) UnmarshalJSON(raw []byte) error {
+	if len(raw) == 0 || len(raw) > 4200 {
+		return errInvalid
+	}
+	var d money.Decimal
+	if raw[0] == '{' {
+		var ratio episodeRatio
+		if json.Unmarshal(raw, &ratio) != nil {
+			return errInvalid
+		}
+		// The journal decoder checks the reduced form and rejects zero
+		// denominators, decimal aliases and out-of-range values.
+		encoded, err := json.Marshal(ratio.Numerator + "/" + ratio.Denominator)
+		if err != nil || json.Unmarshal(encoded, &d) != nil {
+			return errInvalid
+		}
+	} else if json.Unmarshal(raw, &d) != nil {
+		return errInvalid
+	}
+	next := NewEpisodeValue(d)
+	canonical, err := next.MarshalJSON()
+	if err != nil || !bytes.Equal(raw, canonical) {
+		return errInvalid
+	}
+	*v = next
+	return nil
 }
