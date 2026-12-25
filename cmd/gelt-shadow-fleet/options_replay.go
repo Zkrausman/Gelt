@@ -56,6 +56,16 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if req.rolling {
+		replay, err := options.ReplayRollingPortfolio(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE, req.cooldownSessions)
+		if err != nil {
+			return errSnapshot
+		}
+		return json.NewEncoder(out).Encode(struct {
+			Feed string `json:"feed"`
+			options.RollingPortfolioReplay
+		}{"indicative", replay})
+	}
 	if op == optionsPortfolioOp {
 		if req.termsFile != "" {
 			return req.filteredPortfolio(records, out)
@@ -87,6 +97,8 @@ type optionsRequest struct {
 	spots                         map[string]money.Decimal
 	spot, cash, fee               money.Decimal
 	closeDTE                      int
+	rolling                       bool
+	cooldownSessions              int
 }
 
 func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
@@ -94,17 +106,24 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
 	keys := []string{"op", "dir", "cash", "fee", "close-dte", "observed-at-file"}
-	if op == optionsPortfolioOp {
-		keys = append(keys, "roots", "spots", "contract-terms-file", "max-spread-pct", "max-spread-width")
-		fs.BoolFunc("filter-spreads", "", func(value string) error {
-			if values["filter-spreads"] != "" || (value != "true" && value != "false") {
+	boolFlag := func(key string) {
+		fs.BoolFunc(key, "", func(value string) error {
+			if values[key] != "" || (value != "true" && value != "false") {
 				return errOperator
 			}
-			values["filter-spreads"] = value
+			values[key] = value
 			return nil
 		})
+	}
+	if op == optionsPortfolioOp {
+		keys = append(keys, "roots", "spots", "contract-terms-file", "max-spread-pct", "max-spread-width")
+		boolFlag("filter-spreads")
 	} else {
 		keys = append(keys, "root", "spot")
+	}
+	if op == optionsReplayOp {
+		keys = append(keys, "roots", "spots", "cooldown-sessions")
+		boolFlag("rolling")
 	}
 	if op == optionsWatchOp {
 		keys = append(keys, "watch-out")
@@ -140,12 +159,45 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 		}
 		return req, nil
 	}
+	if values["rolling"] == "true" {
+		if slices.Contains(args, "--") || !req.parseRolling(values) {
+			return optionsRequest{}, errOperator
+		}
+		return req, nil
+	}
+	if values["cooldown-sessions"] != "" || values["roots"] != "" || values["spots"] != "" {
+		return optionsRequest{}, errOperator
+	}
 	req.root = values["root"]
 	req.spot, err = money.Parse(values["spot"])
 	if err != nil || req.spot.Sign() <= 0 || !optionRoot(req.root) {
 		return optionsRequest{}, errOperator
 	}
 	return req, nil
+}
+
+func (req *optionsRequest) parseRolling(values map[string]string) bool {
+	req.rolling = true
+	req.cooldownSessions = 1
+	if raw := values["cooldown-sessions"]; raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || strconv.Itoa(n) != raw {
+			return false
+		}
+		req.cooldownSessions = n
+	}
+	if !optionPrice.MatchString(values["cash"]) || !optionPrice.MatchString(values["fee"]) ||
+		strconv.Itoa(req.closeDTE) != values["close-dte"] {
+		return false
+	}
+	// Accept exactly one root convention. Keyed spots stay paired with
+	// their roots when the engine sorts the requested allocation order.
+	if values["root"] != "" || values["spot"] != "" {
+		root := values["root"]
+		return values["roots"] == "" && values["spots"] == "" && optionRoot(root) &&
+			req.parsePortfolio(root, root+"="+values["spot"])
+	}
+	return req.parsePortfolio(values["roots"], values["spots"])
 }
 
 func (req *optionsRequest) parseSpreadFlags(values map[string]string) bool {
