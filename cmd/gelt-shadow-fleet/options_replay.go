@@ -165,15 +165,16 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 		}
 		return req, nil
 	}
-	if values["cooldown-sessions"] != "" || values["roots"] != "" || values["spots"] != "" {
-		return optionsRequest{}, errOperator
-	}
-	req.root = values["root"]
-	req.spot, err = money.Parse(values["spot"])
-	if err != nil || req.spot.Sign() <= 0 || !optionRoot(req.root) {
+	if values["cooldown-sessions"] != "" || values["roots"] != "" || values["spots"] != "" || !req.parseSingleRoot(values) {
 		return optionsRequest{}, errOperator
 	}
 	return req, nil
+}
+
+func (req *optionsRequest) parseSingleRoot(values map[string]string) bool {
+	spot, err := money.Parse(values["spot"])
+	req.root, req.spot = values["root"], spot
+	return err == nil && spot.Sign() > 0 && optionRoot(req.root)
 }
 
 func (req *optionsRequest) parseRolling(values map[string]string) bool {
@@ -181,21 +182,20 @@ func (req *optionsRequest) parseRolling(values map[string]string) bool {
 	req.cooldownSessions = 1
 	if raw := values["cooldown-sessions"]; raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || strconv.Itoa(n) != raw {
+		if err != nil || n < 1 {
 			return false
 		}
 		req.cooldownSessions = n
 	}
-	if !optionPrice.MatchString(values["cash"]) || !optionPrice.MatchString(values["fee"]) ||
-		strconv.Itoa(req.closeDTE) != values["close-dte"] {
-		return false
-	}
 	// Accept exactly one root convention. Keyed spots stay paired with
 	// their roots when the engine sorts the requested allocation order.
 	if values["root"] != "" || values["spot"] != "" {
-		root := values["root"]
-		return values["roots"] == "" && values["spots"] == "" && optionRoot(root) &&
-			req.parsePortfolio(root, root+"="+values["spot"])
+		if values["roots"] != "" || values["spots"] != "" || !req.parseSingleRoot(values) {
+			return false
+		}
+		req.roots = []string{req.root}
+		req.spots = map[string]money.Decimal{req.root: req.spot}
+		return true
 	}
 	return req.parsePortfolio(values["roots"], values["spots"])
 }

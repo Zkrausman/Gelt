@@ -747,6 +747,14 @@ func TestRollingOptionsCLI(t *testing.T) {
 	if !bytes.Equal(raw, run("--rolling=true", "--cooldown-sessions=1")) {
 		t.Fatal("default cooldown changed the receipt")
 	}
+	for _, cooldown := range []string{"+1", "001"} {
+		args := []string{"-op", optionsReplayOp, "-dir", dir, "-root", "SPY", "-spot", "1.01e2",
+			"-cash=2.5e2", "-fee=6.5e-1", "-close-dte=+14", "-rolling", "-cooldown-sessions=" + cooldown}
+		var out bytes.Buffer
+		if err := replayOptionsSnapshots(args, &out); err != nil || !bytes.Equal(raw, out.Bytes()) {
+			t.Fatalf("equivalent numeric flags changed the receipt for cooldown %s: %v %s", cooldown, err, out.String())
+		}
+	}
 	var longer options.RollingPortfolioReplay
 	if err := json.Unmarshal(run("-rolling", "-cooldown-sessions", "2"), &longer); err != nil ||
 		longer.Cycles["SPY"] != 1 || longer.Marks[4].Cash != money.Int(325) {
@@ -798,7 +806,7 @@ func TestRollingOptionsCLIRefusals(t *testing.T) {
 		{"-cooldown-sessions=1"}, {"-rolling=false", "-cooldown-sessions=1"},
 		{"-rolling=1"}, {"-rolling", "--rolling=false"}, {"-rolling", "-rolling"},
 		{"-rolling", "-cooldown-sessions=0"}, {"-rolling", "-cooldown-sessions=-1"},
-		{"-rolling", "-cooldown-sessions=1.0"}, {"-rolling", "-cooldown-sessions=+1"},
+		{"-rolling", "-cooldown-sessions=1.0"}, {"-rolling", "-cooldown-sessions=abc"},
 		{"-rolling", "-cooldown-sessions=1", "--cooldown-sessions", "1"},
 		{"-rolling", "-unknown"}, {"-rolling", "-op=collect-options"}, {"-rolling", "-filter-spreads"},
 		{"-rolling", "-spots=SPY=101"}, {"-rolling", "-roots=SPY"}, {"-rolling", "--"},
