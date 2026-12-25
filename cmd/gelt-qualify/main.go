@@ -1,4 +1,4 @@
-// Command gelt-qualify reads a pinned offline holdout from stdin.
+// Command gelt-qualify evaluates offline qualification inputs and Train+Val manifests.
 package main
 
 import (
@@ -12,8 +12,13 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "-dossier" {
-		os.Exit(dossier(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "-dossier":
+			os.Exit(dossier(os.Args[2:]))
+		case "-barbell-manifest", "-etf-tape", "-crypto-tape", "-out":
+			os.Exit(barbellManifest(os.Args[1:]))
+		}
 	}
 	if len(os.Args) != 5 {
 		fmt.Fprintln(os.Stderr, "usage: gelt-qualify packet.json plan.json PLAN_SHA256 TAPE_SHA256 < tape.json")

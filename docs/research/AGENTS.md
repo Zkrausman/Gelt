@@ -16,6 +16,10 @@ only for display. Record windows, fees, maximum drawdown, breaker counts,
 source paths and missing evidence. Preserve `NOT_QUALIFIED`,
 `ROUTE_SHADOW_ONLY` and `tier3_locked: true`. No orders or activation.
 
+For all future standard sleeve and barbell experiments, use declarative
+JSON manifests with `cmd/gelt-qualify -barbell-manifest`. Do not add
+bespoke simulator loops in research/campaigns/batchN_*.py.
+
 Run synthetic checks from the repository root:
 
 ```sh
