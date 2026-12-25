@@ -828,3 +828,87 @@ func TestRollingOptionsCLIRefusals(t *testing.T) {
 		refuseOptionsReplay(t, append(replayFlags(bad), "-rolling")...)
 	}
 }
+
+func TestCreditReplayCLI(t *testing.T) {
+	const short, long = "SPY250221C00100000", "SPY250221C00101000"
+	const row = `{"multiplier":"100","deliverable_shares":"100","adjusted":false}`
+	path := filepath.Join(privateReplayDir(t), "terms.json")
+	writeTerms := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTerms(fmt.Sprintf(`{%q:%s,%q:%s}`, short, row, long, row))
+	dir := privateReplayDir(t)
+	write := func(day, bid, ask string) {
+		t.Helper()
+		stamp := day + "T00:00:00Z"
+		record := chainRecord{day, "indicative", []chainQuote{
+			{short, bid, ask, stamp}, {long, "0.6", "0.7", stamp},
+		}}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(raw))), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("2025-02-06", "1", "1.05")
+	write("2025-02-07", "0.65", "0.70")
+	args := replayFlags(dir)
+	credit := append(args, "-kind", "credit", "-contract-terms-file", path)
+	data := runOperatorCLI(t, 0, credit...)
+	var got struct {
+		Feed string `json:"feed"`
+		options.CreditReplay
+	}
+	if json.Unmarshal(data, &got) != nil || got.Feed != "indicative" || !got.Tier3Locked || got.Status != "NOT_QUALIFIED" ||
+		got.Kind != "credit" || got.Route != "ROUTE_SHADOW_ONLY" || got.OptionsLiveUnlockUSD != "2500.00" ||
+		len(got.Marks) != 2 || got.Marks[0].Book.GrossWidthCollateral != money.MustParse("102.6") ||
+		got.Marks[0].Book.NetRisk != money.MustParse("72.6") || got.Marks[1].Book.Realized != money.MustParse("17.4") ||
+		got.Marks[1].Book.Remaining != 0 || got.Marks[1].Book.NaturalClose != money.Int(10) {
+		t.Fatal(string(data))
+	}
+	for _, flags := range [][]string{
+		{"-kind="}, {"-kind=Credit"}, {"-kind=credit"}, {"-kind=credit", "-contract-terms-file=relative"},
+		{"-kind=credit", "-contract-terms-file", path, "-rolling"}, {"-contract-terms-file", path},
+		{"-kind=debit", "-contract-terms-file", path}, {"-kind=credit", "-contract-terms-file", path, "--kind=credit"},
+	} {
+		refuseOptionsReplay(t, append(args, flags...)...)
+	}
+	refuseOptionsReplay(t, append(portfolioFlags(dir), "-kind=credit")...)
+	// A Friday to Monday gap is valid in the debit session calendar only.
+	write("2025-02-10", "0.65", "0.70")
+	refuseOptionsReplay(t, credit...)
+	write("2025-02-08", "0.65", "0.70")
+	write("2025-02-09", "0.65", "0.70")
+	for day := 11; day <= 20; day++ {
+		write(fmt.Sprintf("2025-02-%02d", day), "0.65", "0.70")
+	}
+	var series bytes.Buffer
+	if err := replayOptionsSnapshots(credit, &series); err != nil || json.Unmarshal(series.Bytes(), &got) != nil ||
+		len(got.Marks) != 15 || got.Marks[12].Book.Remaining != 1 || got.Marks[13].Book.Remaining != 0 ||
+		got.Marks[13].Book != got.Marks[14].Book {
+		t.Fatal("failed calendar-day 2 DTE exit", err, series.String())
+	}
+	writeTerms(fmt.Sprintf(`{%q:%s}`, short, row))
+	refuseOptionsReplay(t, credit...)
+	debitDir := privateReplayDir(t)
+	writeReplayDay(t, debitDir, 15, "00:00:00")
+	writeReplayDay(t, debitDir, 14, "00:00:00")
+	var implicit, explicit bytes.Buffer
+	if err := replayOptionsSnapshots(replayFlags(debitDir), &implicit); err != nil {
+		t.Fatal(err)
+	}
+	if err := replayOptionsSnapshots(append(replayFlags(debitDir), "--kind=debit"), &explicit); err != nil ||
+		!bytes.Equal(implicit.Bytes(), explicit.Bytes()) || implicit.Len() == 0 {
+		t.Fatal("debit receipt changed", err)
+	}
+	for _, bad := range [][]string{{"-kind=invalid"}, {"-kind=debit", "--kind", "debit"}, {"-kind=credit", "--kind=debit"}} {
+		if out := runOperatorCLI(t, 1, append(replayFlags(debitDir), bad...)...); len(out) != 0 {
+			t.Fatal("invalid kind emitted a receipt", string(out))
+		}
+	}
+}
