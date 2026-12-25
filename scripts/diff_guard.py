@@ -66,11 +66,39 @@ def go_duration(arg):
     return total
 
 
-def added_long_sleep(lines, added, kind):
-    # Keep line numbers intact when a call spans unchanged context.
-    comment = "#" if kind == "python" else "//"
-    code = [QUOTED.sub("", line).partition(comment)[0] for line in lines]
-    source = "\n".join(code)
+GO_TOKENS = re.compile(r"(?P<comment>//[^\n]*|/\*.*?\*/)|" + QUOTED.pattern, re.S)
+PY_TOKENS = re.compile(
+    r"""(?P<comment>#[^\n]*)|(?P<triple>'''|"{3})(?:\\.|(?!(?P=triple))[^\\])*(?P=triple)|"""
+    + QUOTED.pattern, re.S)
+
+
+def test_source(source, kind):
+    # Match comments and strings together so a delimiter inside one cannot
+    # start the other. Keep offsets and physical lines identical in both views.
+    tokens = PY_TOKENS if kind == "python" else GO_TOKENS
+    text, code, budget = [], [], set()
+    pos = 0
+    for token in tokens.finditer(source):
+        text.append(source[pos:token.start()])
+        code.append(source[pos:token.start()])
+        pos = token.end()
+        if token["comment"]:
+            blank = re.sub(r"[^\n]", " ", token[0])
+            text.append(blank)
+            code.append(blank)
+            if "test-budget:" in token[0]:
+                first = 1 + source.count("\n", 0, token.start())
+                budget.update(first + i for i, line in enumerate(token[0].split("\n"))
+                              if "test-budget:" in line)
+        else:
+            text.append(token[0])
+            code.append(re.sub(r"[^\n]", "~", token[0]))
+    text.append(source[pos:])
+    code.append(source[pos:])
+    return "".join(text), "".join(code), budget
+
+
+def added_long_sleep(source, added, budget, kind):
     call = "sleep" if kind == "python" else "Sleep"
     for match in re.finditer(rf"\btime\.{call}\s*\(([^()]*)\)", source):
         arg = match[1].strip().removesuffix(",").strip()
@@ -79,20 +107,21 @@ def added_long_sleep(lines, added, kind):
                 continue
         elif go_duration(arg) <= GO_NS["time.Second"]:
             continue
-        start = source.count("\n", 0, match.start())
+        start = 1 + source.count("\n", 0, match.start())
         span = range(start, start + match[0].count("\n") + 1)
-        if any(i + 1 in added and code[i].strip() for i in span) and not any(
-                "test-budget:" in lines[i] for i in span):
+        if not added.isdisjoint(span) and budget.isdisjoint(span):
             return True
     return False
 
 
 PROSE = re.compile(r'''["'`/](?:README|AGENTS|docs/[^"'`]+)\.md["'`]''')
 LITERAL = r"""(?:[rubf]{0,2}["'`]|\[\]byte\(\s*["`])"""
+ASSERT_CALL = r"(?:Contains|Match(?:String)?|assertIn|assertRegex|re\.(?:search|match))"
+ASSERT_START = re.compile(rf"\b(?:{ASSERT_CALL}|regexp\.MustCompile)\s*\(|\bassert\b")
 ASSERTION = re.compile(
-    rf"\b(?:Contains|Match(?:String)?|assertIn|assertRegex|re\.(?:search|match))\s*\(\s*(?:[^;]+?,\s*)?{LITERAL}"
+    rf"\b{ASSERT_CALL}\s*\(\s*(?:[^;]+?,\s*)?{LITERAL}"
     rf"|\bregexp\.MustCompile\(\s*{LITERAL}.*?\)\.Match(?:String)?\("
-    rf"|\bassert\s+{LITERAL}.*?\s+in\s+")
+    rf"|\bassert\s*\(*\s*{LITERAL}.*?\s+in\s+")
 STRUCTURED = re.compile(
     r"\b(?:json|csv)\.\w+\s*\(|\b(?:parse|read)_?\w*(?:table|ledger)\s*\(", re.I)
 TABLE = re.compile(r"""ledger\.md["'`]|(?:\.split|strings\.Split)\(.*?["']\|["']""", re.I)
@@ -122,23 +151,58 @@ def track_parsed(line, parsed):
         parsed.add(dest[1])
 
 
+DELIMITERS = re.compile(r"[][();\n{}]")
+
+
+def assertion_end(code, match):
+    # Parentheses in literals and comments are already masked. Stop at the
+    # matching close so a neighbouring assertion cannot share exemptions.
+    statement = match[0] == "assert"
+    depth = 0 if statement else 1
+    for token in DELIMITERS.finditer(code, match.end()):
+        if token[0] in "([{":
+            depth += 1
+        elif token[0] in ")]}":
+            depth -= 1
+            if not depth and not statement and not code.startswith(".Match", token.end()):
+                return token.end()
+        elif not depth and code[token.start() - 1] != "\\":
+            return token.start()
+    return len(code)
+
+
+def added_assertions(text, code, added, budget):
+    for match in ASSERT_START.finditer(code):
+        end = assertion_end(code, match)
+        expr = text[match.start():end]
+        first = 1 + code.count("\n", 0, match.start())
+        span = range(first, first + expr.count("\n") + 1)
+        if added.isdisjoint(span) or not budget.isdisjoint(span):
+            continue
+        expr = expr.replace("\n", " ")
+        if ASSERTION.match(expr):
+            yield first, expr
+
+
 def test_violations(source, patch, kind):
     # Use the surrounding function for context, but only charge new assertions.
+    text, code, budget = test_source(source.decode(errors="replace"), kind)
     added = added_lines(patch)
-    lines = source.decode(errors="replace").split("\n")
-    if added_long_sleep(lines, added, kind):
+    added.intersection_update(i for i, line in enumerate(code.split("\n"), 1) if line.strip())
+    if added_long_sleep(code, added, budget, kind):
         yield "test-sleep"
+    assertions = {}
+    for number, expr in added_assertions(text, code, added, budget):
+        assertions.setdefault(number, []).append(expr)
     doc_names = set()
     parsed = set()
     prose = assertion = False
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(text.split("\n"), 1):
         if re.match(r"^(?:func\s+|\s*(?:async\s+)?def\s+)", line):
             if prose and assertion:
                 yield "prose-grep-test"
             parsed.clear()
             prose = assertion = False
-        if line.lstrip().startswith(("//", "#")) or "test-budget:" in line:
-            continue
         if PROSE.search(line):
             prose = True
             # A module-level path can be shared by several tests.
@@ -147,11 +211,9 @@ def test_violations(source, patch, kind):
         elif doc_names and not prose:
             prose = not doc_names.isdisjoint(re.findall(r"\w+", line))
         track_parsed(line.partition(";")[0], parsed)
-        if number in added:
-            for match in ASSERTION.finditer(line):
-                expr = re.split(r";| \{|&&|\|\|", line[match.start():], maxsplit=1)[0]
-                if not structured_value(expr, parsed):
-                    assertion = True
+        for expr in assertions.get(number, ()):
+            if not structured_value(expr, parsed):
+                assertion = True
     if prose and assertion:
         yield "prose-grep-test"
 

@@ -152,6 +152,48 @@ class Guard(unittest.TestCase):
         self.verify({"a_test.go": go.replace("2 *", "4 *").replace(")", ") // test-budget: slow"),
                      "test_clock.py": py.replace("1.5,", "3,  # test-budget: slow")})
 
+    def test_sleep_inside_multiline_fixtures(self):
+        go = '/* example\ntime.Sleep(2 * time.Second)\n*/\n'
+        raw = 'const example = `// literal\ntime.Sleep(time.Minute)\n`\n'
+        py = '"""Example\ntime.sleep(2)\n"""\n'
+        fixture = "sample = r'''# literal\ntime.sleep(3)\n'''\n"
+        for path, source, call in (("comment_test.go", go, "time.Sleep(time.Minute)"),
+                                   ("raw_test.go", raw, "time.Sleep(2 * time.Second)"),
+                                   ("test_doc.py", py, "time.sleep(2)"),
+                                   ("test_sample.py", fixture, "time.sleep(3)")):
+            with self.subTest(path=path):
+                self.verify({path: source})
+                # Changing only the interior of an existing fixture stays exempt.
+                source = source.replace("(", "( ")
+                self.verify({path: source})
+                self.verify({path: source + call + "\n"}, "test-sleep")
+
+    def test_multiline_prose_assertions(self):
+        go = 'doc, _ := os.ReadFile("docs/specs/rules.md")\n'
+        py = 'text = Path("README.md").read_text()\n'
+        for path, source in (
+                ("rules_test.go", go + 'if !strings.Contains(\n    string(doc),\n    "word",\n) {}\n'),
+                ("test_readme.py", py + 'self.assertIn(\n    "word",\n    text,\n)\n'),
+                ("test_regex.py", py + 'self.assertRegex(\n    text,\n    r"word",\n)\n'),
+                ("test_plain.py", py + 'assert (\n    "word" in text\n)\n')):
+            with self.subTest(path=path):
+                self.verify({path: source}, "prose-grep-test")
+                source += "unrelated()\n"
+                self.verify({path: source})
+                self.verify({path: source.replace("word", "new wording")}, "prose-grep-test")
+
+    def test_multiline_prose_exemptions_are_local(self):
+        go = ('doc, _ := os.ReadFile("AGENTS.md")\n_ = json.Unmarshal(doc, &data)\n'
+              'strings.Contains(\n    data.Name, "word",\n)\n'
+              'strings.Contains(\n    string(doc), "word",\n) // test-budget: contract\n')
+        py = ('text = read("README.md")\nrows = parse_table(text)\n'
+              'self.assertIn(\n    "word",\n    rows)\n'
+              'self.assertIn(  # test-budget: contract\n    "word", text)\n')
+        self.verify({"rules_test.go": go, "test_readme.py": py})
+        self.verify({"rules_test.go": go + 'strings.Contains(\n    string(doc), "word")\n'},
+                    "prose-grep-test")
+        self.verify({"test_readme.py": py + 'self.assertIn(\n    "word", text)\n'}, "prose-grep-test")
+
     def test_prose_assertions(self):
         doc = 'raw, _ := os.ReadFile("../../AGENTS.md")\n'
         self.verify({"a_test.go": doc})
