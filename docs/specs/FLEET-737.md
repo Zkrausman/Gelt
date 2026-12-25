@@ -2,7 +2,8 @@
 ticket: FLEET-737
 title: Declarative Train+Val barbell replay
 scope: Offline synthetic verification
-base: f4628be1349235991af9fe37a3242fa06431159d
+dispatch_base: f4628be1349235991af9fe37a3242fa06431159d
+base: 05088ed9f6fa735687b25c020eb0a61882374bf5
 status: NOT_QUALIFIED
 route: ROUTE_SHADOW_ONLY
 tier3_locked: true
@@ -51,4 +52,7 @@ No outcome grants qualification, promotion or trading authority.
 `cmd/gelt-qualify/manifest_test.go` compares complete synthetic CLI results
 against all five functions at three tiers, including exact fees, drawdown
 and equity. `internal/barbell500/manifest_eval_test.go` checks Audit parity,
-strict decoding, raw pins and both cutoff fences.
+strict decoding, raw pins and both cutoff fences. The synthetic checks
+measured 0.000000 equity drift in all 15 comparisons. The tagged command
+can reuse cached Go tests. A full uncached run exceeded five seconds on
+this host, including over seven seconds in pre-existing replay tests.
