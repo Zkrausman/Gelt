@@ -88,6 +88,9 @@ func (c *console) barbellForward(now time.Time) barbellForwardView {
 	}
 }
 
+// Match the forward publisher’s 512 KiB bound, independently of benchmarks.
+const barbellForwardLimit = 512 << 10
+
 // Pin the private directory across the read. Reopen from the absolute
 // path afterwards to catch directory replacement as well as file changes.
 func readForwardReceipt(path string) []byte {
@@ -102,7 +105,7 @@ func readForwardReceipt(path string) []byte {
 		return nil
 	}
 	before, err := root.Lstat(name)
-	if err != nil || !clockPrivate(before, 0600) || before.Size() <= 0 || before.Size() > benchLimit {
+	if err != nil || !clockPrivate(before, 0600) || before.Size() <= 0 || before.Size() > barbellForwardLimit {
 		return nil
 	}
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
