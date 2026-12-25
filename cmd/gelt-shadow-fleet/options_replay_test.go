@@ -873,15 +873,26 @@ func TestCreditReplayCLI(t *testing.T) {
 	}
 	for _, flags := range [][]string{
 		{"-kind="}, {"-kind=Credit"}, {"-kind=credit"}, {"-kind=credit", "-contract-terms-file=relative"},
-		{"-kind=credit", "-contract-terms-file", path, "-rolling"}, {"-contract-terms-file", path},
+		{"-kind=credit", "-contract-terms-file", path, "-rolling", "-cooldown-sessions=0"}, {"-contract-terms-file", path},
 		{"-kind=debit", "-contract-terms-file", path}, {"-kind=credit", "-contract-terms-file", path, "--kind=credit"},
 	} {
 		refuseOptionsReplay(t, append(args, flags...)...)
 	}
 	refuseOptionsReplay(t, append(portfolioFlags(dir), "-kind=credit")...)
+	// The formerly refused credit/rolling combination now requires a
+	// verified receipt with the same exact single-cycle economics.
+	rolling := append(credit, "-rolling")
+	var portfolio options.RollingCreditPortfolioReplay
+	if raw := runOperatorCLI(t, 0, rolling...); json.Unmarshal(raw, &portfolio) != nil ||
+		len(portfolio.Marks) != 2 || portfolio.Cycles["SPY"] != 1 || portfolio.CooldownSessions != 1 ||
+		portfolio.Marks[1].Cash != got.Marks[1].Book.Cash || portfolio.Marks[1].Fees != got.Marks[1].Book.Fees {
+		t.Fatal(string(raw))
+	}
+	refuseOptionsReplay(t, append(args, "-kind=credit", "-rolling")...)
 	// A Friday to Monday gap is valid in the debit session calendar only.
 	write("2025-02-10", "0.65", "0.70")
 	refuseOptionsReplay(t, credit...)
+	refuseOptionsReplay(t, rolling...)
 	write("2025-02-08", "0.65", "0.70")
 	write("2025-02-09", "0.65", "0.70")
 	for day := 11; day <= 20; day++ {
@@ -895,6 +906,7 @@ func TestCreditReplayCLI(t *testing.T) {
 	}
 	writeTerms(fmt.Sprintf(`{%q:%s}`, short, row))
 	refuseOptionsReplay(t, credit...)
+	refuseOptionsReplay(t, rolling...)
 	debitDir := privateReplayDir(t)
 	writeReplayDay(t, debitDir, 15, "00:00:00")
 	writeReplayDay(t, debitDir, 14, "00:00:00")
@@ -911,4 +923,60 @@ func TestCreditReplayCLI(t *testing.T) {
 			t.Fatal("invalid kind emitted a receipt", string(out))
 		}
 	}
+}
+
+func TestRollingCreditCLI(t *testing.T) {
+	dir := privateReplayDir(t)
+	path := filepath.Join(privateReplayDir(t), "terms.json")
+	terms := map[string]json.RawMessage{}
+	for i, expiry := range []string{"250221", "250221", "250228", "250228", "250228"} {
+		day := fmt.Sprintf("2025-02-%02d", 6+i)
+		stamp := day + "T00:00:00Z"
+		record := chainRecord{Date: day, Feed: "indicative"}
+		bid, ask := "1", "1.05"
+		if i == 1 || i == 4 {
+			bid, ask = "0.65", "0.70"
+		}
+		for _, root := range []string{"QQQ", "SPY"} {
+			prefix := root + expiry + "C0010"
+			record.Quotes = append(record.Quotes, chainQuote{prefix + "0000", bid, ask, stamp}, chainQuote{prefix + "1000", "0.6", "0.7", stamp})
+		}
+		for _, q := range record.Quotes {
+			terms[q.Symbol] = json.RawMessage(`{"multiplier":"100","deliverable_shares":"100","adjusted":false}`)
+		}
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(raw))), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := json.Marshal(terms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-op", optionsReplayOp, "-dir", dir, "-roots=SPY,QQQ", "-spots=QQQ=101,SPY=100",
+		"-cash=250", "-fee=0.65", "-close-dte=14", "-kind=credit", "-rolling", "-contract-terms-file", path}
+	var got struct {
+		Feed string `json:"feed"`
+		options.RollingCreditPortfolioReplay
+	}
+	data := runOperatorCLI(t, 0, append(args, "-cooldown-sessions=1")...)
+	if json.Unmarshal(data, &got) != nil || got.Feed != "indicative" || got.Kind != "credit" || got.Status != "NOT_QUALIFIED" ||
+		!got.Tier3Locked || got.Route != "ROUTE_SHADOW_ONLY" || got.OptionsLiveUnlockUSD != "2500.00" ||
+		len(got.Marks) != 5 || got.Cycles["QQQ"] != 2 || got.Cycles["SPY"] != 2 || len(got.Marks[2].Positions) != 0 ||
+		got.Marks[3].GrossWidthCollateral != money.MustParse("205.2") || got.Marks[3].NetRisk != money.MustParse("145.2") ||
+		got.Marks[4].Cash != money.MustParse("319.6") || got.Marks[4].Fees != money.MustParse("10.4") {
+		t.Fatal(string(data))
+	}
+	var out bytes.Buffer
+	if err := replayOptionsSnapshots(append(args, "-cooldown-sessions=2"), &out); err != nil ||
+		json.Unmarshal(out.Bytes(), &got) != nil || got.Cycles["QQQ"] != 1 || got.Marks[4].Cash != money.MustParse("284.8") {
+		t.Fatal(err, out.String())
+	}
+	refuseOptionsReplay(t, append(args, "-root=SPY", "-spot=101")...)
 }
