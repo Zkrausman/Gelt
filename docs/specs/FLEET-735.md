@@ -49,8 +49,9 @@ pins, file modes, dates, provenance, exclusive end 1757548800 and
 | `trainval-coinbase-1d-pre20250911` | `ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733` |
 | `trainval-alpaca-1d-pre20250911` | `af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07` |
 
-The two price-only references provided a calendar cross-check. The unchanged
-Batch 26B campaign used native-volume projections for signals, fills and
+Before staging, `research/campaigns/batch26b_cmf28_real_volume.py`
+invokes the guarded Batch 11 reader and checks both price-only reference
+calendars. It uses the native-volume projections for signals, fills and
 matched crypto controls. Its guarded Batch 25 loader returned the identical
 1,288-session ETF panel as Batch 11, including warmup history. All three
 reference calendars ended on 2025-09-10. No input from these checks was
@@ -67,10 +68,13 @@ python3 -B -m research.campaigns.batch26b_cmf28_real_volume
 python3 -B -m unittest research/datalake/test_raw_volume_extract.py research/campaigns/test_batch26b_cmf28_real_volume.py research/datalake/test_crypto_volume_projection.py research/campaigns/test_batch26_cmf28_readiness.py
 ```
 
-The 34 tests passed normally and with a process-wide audit hook blocking
+The 35 tests passed normally and with a process-wide audit hook blocking
 `socket.*`. `research/datalake/test_raw_volume_extract.py` adds checks for
 the exact root/pin mapping, mixed-root refusal at argument parsing,
 directory modes and an extra unapproved series in a self-consistent fixture.
+`research/campaigns/test_batch26b_cmf28_real_volume.py` verifies that a
+missing or untrusted reference, a misaligned calendar or disagreement
+between the two ETF readers stops the run before staging or scoring.
 
 ## Evidence
 
@@ -80,7 +84,7 @@ sensitivity. The CMF28 rule had lower net return and greater maximum
 drawdown than VolCap in all 12 matched scenarios. The runs used exact
 fractions for returns, costs, drawdown depth and comparison.
 
-Two offline invocations of the campaign took 14.66 and 14.63 seconds.
+Two offline invocations of the campaign took 15.59 and 16.68 seconds.
 Both emitted identical [aggregate JSON](../research/batch26b-cmf28-real-volume.json)
 with SHA-256 `fe870607dcb55adb9d5a6721dbb4615d19d4015b630d5e91e482127e8506034d`.
 The three standalone grids matched their saved results exactly. Checks

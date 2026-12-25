@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from research.campaigns import batch11_orthogonal_bench_trainval as reference
 from research.campaigns import batch26b_cmf28_real_volume as trial
 from research.datalake.test_raw_volume_extract import install, sign
 from research.factory.ledger import decode, identity
@@ -32,6 +33,7 @@ class Pipeline(unittest.TestCase):
         self.enterContext(patch.object(raw, "ROOTS", roots))
         self.enterContext(patch.object(raw, "PINS", {}))
         self.enterContext(patch.object(raw, "STAGE", self.home/"private"))
+        self.references = self.enterContext(patch.object(reference, "inputs", side_effect=AssertionError("references")))
 
     def test_mixed_metadata_blocks_both_before_any_objects(self):
         for venue, root in raw.ROOTS.items():
@@ -72,6 +74,32 @@ sys.exit(trial.main())
         self.assertIs(report["holdout_materialized"], False)
         self.assertEqual((report["route"], report["status"]), ("ROUTE_SHADOW_ONLY", "NOT_QUALIFIED"))
 
+    def test_invalid_reference_prevents_scoring(self):
+        dates = b.DATES[-80:]
+        macro = macro_fixture(dates)
+        pin = identity([r["ts"] for r in macro["SPY"]])
+        controls = {v: {s: [dict(ts=d) for d in dates] for s in trial.PAIR} for v in raw.SYMBOLS}
+        with patch.object(b, "DATES", dates), patch.object(b.b8, "SESSION_PIN", pin), \
+                patch.object(raw, "preflight", return_value=({"crossing_cutoff": []}, {})), \
+                patch.object(raw, "staged", return_value=({}, {})) as stage, \
+                patch.object(trial.macro6, "inputs", return_value=macro), \
+                patch.object(trial, "campaign", return_value={}) as score:
+            for failure in (FileNotFoundError, ValueError):
+                self.references.side_effect = failure("missing or untrusted reference")
+                with self.assertRaises(failure):
+                    trial.run()
+            self.references.side_effect = None
+            controls["alpaca"][ETH][-1]["ts"] += DAY
+            self.references.return_value = macro, controls
+            with self.assertRaisesRegex(ValueError, "alignment"):
+                trial.run()
+            controls["alpaca"][ETH][-1]["ts"] -= DAY
+            with patch.object(trial.macro6, "inputs", return_value={}), \
+                    self.assertRaisesRegex(ValueError, "macro reference mismatch"):
+                trial.run()
+            stage.assert_not_called()
+            score.assert_not_called()
+
     def test_invented_projector_to_all_books(self):
         dates = b.DATES[-80:]
         self.enterContext(patch.object(raw, "START", dates[0]))
@@ -81,6 +109,9 @@ sys.exit(trial.main())
             raw.PINS[venue] = sign(root, install(root, venue))
         macro = macro_fixture(dates)
         pin = identity([r["ts"] for r in macro["SPY"]])
+        self.references.side_effect = None
+        self.references.return_value = macro, {
+            v: {s: [dict(ts=d) for d in dates] for s in trial.PAIR} for v in raw.SYMBOLS}
         with patch.object(b.b8, "SESSION_PIN", pin), patch.object(trial.macro6, "inputs", return_value=macro):
             report = trial.run()
         self.assertEqual(report["readiness"], "SCORED_TRAIN_VAL")
