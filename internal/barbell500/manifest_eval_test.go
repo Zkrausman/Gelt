@@ -104,17 +104,22 @@ func TestManifestPinsAndDefaultSplit(t *testing.T) {
 		!reflect.DeepEqual(got.Result, want) || got.ETFSHA256 != eh || got.CryptoSHA256 != ch {
 		t.Fatalf("audit parity: %+v %v %v", got, err, replayErr)
 	}
-	for _, tc := range []struct{ path, label string }{{ep, "ETF"}, {cp, "crypto"}} {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, tc := range []struct{ path, label string }{{"etf", "ETF"}, {"crypto", "crypto"}} {
 		path := tc.path
 		// Removing the final newline preserves JSON semantics but changes the pin.
-		data, err := os.ReadFile(path)
-		if err != nil || os.WriteFile(path, data[:len(data)-1], 0600) != nil {
+		data, err := root.ReadFile(path)
+		if err != nil || root.WriteFile(path, data[:len(data)-1], 0600) != nil {
 			t.Fatal("could not mutate raw tape")
 		}
 		if _, err := EvaluateManifest([]byte(raw), ep, cp); err == nil || err.Error() != tc.label+": tape SHA-256 mismatch" {
 			t.Errorf("accepted changed %s: %v", path, err)
 		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := root.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

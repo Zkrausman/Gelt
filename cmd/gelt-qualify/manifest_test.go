@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,7 +47,7 @@ func writeFixture(t *testing.T, path string, v any) {
 
 func reference(t *testing.T, name string) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("../../testdata/barbell_manifests", name+".json"))
+	raw, err := fs.ReadFile(os.DirFS("../../testdata/barbell_manifests"), name+".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +128,7 @@ func TestManifestCLIParity(t *testing.T) {
 				t.Fatalf("invalid control: %+v %v", want, err)
 			}
 			data := runManifest(t, 0, "-barbell-manifest", path, "-crypto-tape", cp, "-etf-tape", ep, "-out", out)
-			file, err := os.ReadFile(out)
+			file, err := fs.ReadFile(os.DirFS(dir), "report")
 			if err != nil || !bytes.Equal(file, data) {
 				t.Fatal("report differs from stdout", err)
 			}
