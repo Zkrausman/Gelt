@@ -730,6 +730,17 @@ def barbell_history(doc):
             or m != sum(session(first + timedelta(days=i)) for i in range((cutoff-first).days))
             or (doc["state"] == "warmup") != (n < 55 or m < 60)):
         raise ValueError("invalid barbell coverage")
+    # Forward activates at the close, but signals use prior observations
+    # at the open. LowVol needs 121 prior ETF closes and Donchian 56 days.
+    last_day = cutoff - timedelta(days=1)
+    last_session = last_day
+    while not session(last_session):
+        last_session -= timedelta(days=1)
+    etf_ready = m >= 122 and (last_session - start).days >= 55
+    crypto_ready = n >= 57 and m - int(session(last_day)) >= 60
+    if (doc["etf_held"] and not etf_ready) or (doc["crypto_held"] and not crypto_ready):
+        raise ValueError("holding before first eligible open")
+    return etf_ready or crypto_ready
 
 
 def wire_number(text, scale):
@@ -750,7 +761,7 @@ def barbell_document(raw, mode):
             or doc["etf_held"] not in ("", "GLD", "QQQ", "SMH", "TLT", "XLE")
             or doc["crypto_held"] not in ("", "BTC/USD", "ETH/USD")):
         raise ValueError("invalid barbell receipt")
-    barbell_history(doc)
+    could_trade = barbell_history(doc)
     equity, reserve, etf, crypto = (wire_number(doc[k], 2) for k in
                                     ("equity", "reserve_cash", "etf_cap", "crypto_cap"))
     dd = wire_number(doc["max_dd_pct"], 6)
@@ -763,7 +774,7 @@ def barbell_document(raw, mode):
             or state not in ("warmup", "active", "breaker_halted")
             or type(trips) is not int or trips != int(state == "breaker_halted")
             or bool(trips) != (dd >= 15) or not trips and equity <= 425
-            or state == "warmup" and (equity != 500 or dd or etf != 225 or doc["etf_held"] or doc["crypto_held"])):
+            or not could_trade and (equity != 500 or dd or etf != 225)):
         raise ValueError("inconsistent barbell accounting")
     return doc
 

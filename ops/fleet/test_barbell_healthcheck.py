@@ -262,6 +262,40 @@ else:
             write(self.inverse, encoded({**doc, **delta}))
             self.status("invalid")
 
+    def test_active_before_first_eligible_trade(self):
+        # Day 55 flips the state at the end of the day. No prior open
+        # could trade even with extensive ETF pre-roll history.
+        for inverse, name in enumerate(NAMES):
+            write(self.folder / name, encoded(dict(receipt(inverse), bars_processed=55,
+                                                   crypto_first_date="2025-05-09T00:00:00Z")))
+        self.status("invalid")
+        initial = dict(equity="500.00", max_dd_pct="0.000000", etf_held="", crypto_held="",
+                       etf_cap="225.00", crypto_cap="225.00", bars_processed=55,
+                       crypto_first_date="2025-05-09T00:00:00Z")
+        for inverse, name in enumerate(NAMES):
+            write(self.folder / name, encoded(dict(receipt(inverse), **initial)))
+        self.status("current")
+        for inverse, name in enumerate(NAMES):
+            base = dict(receipt(inverse), **initial)
+            for change in (dict(equity="500.01"), dict(max_dd_pct="0.000001"),
+                           dict(etf_held="GLD"), dict(crypto_held="BTC/USD"),
+                           dict(etf_cap="224.99", crypto_cap="225.01"),
+                           dict(state="breaker_halted", breaker_trips=1, max_dd_pct="15.000000")):
+                with self.subTest(mode=base["mode"], change=change):
+                    write(self.folder / name, encoded({**base, **change}))
+                    self.status("invalid")
+            write(self.folder / name, encoded(base))
+        # July 2 is a session. Day 56 may trade ETF with 121 prior closes,
+        # but the crypto breakout needs another completed observation.
+        for inverse, name in enumerate(NAMES):
+            doc = dict(receipt(inverse), **initial)
+            doc.update(bars_processed=56, crypto_first_date="2025-05-08T00:00:00Z",
+                       etf_held="GLD", equity="499.89", max_dd_pct="0.022489")
+            write(self.folder / name, encoded(doc))
+        self.status("current")
+        write(self.inverse, encoded(dict(doc, crypto_held="BTC/USD")))
+        self.status("invalid")
+
     def test_unsafe_paths_and_env_alias(self):
         self.publish()
         for path in (self.folder, self.fixed, self.inverse):
