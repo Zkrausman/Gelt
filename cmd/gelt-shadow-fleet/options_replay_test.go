@@ -684,3 +684,147 @@ func TestPortfolioFilterCLI(t *testing.T) {
 	}
 	refuse(path)
 }
+
+func writeRollingSession(t *testing.T, dir, day string, pairs ...[4]string) {
+	t.Helper()
+	stamp := day + "T00:00:00Z"
+	record := chainRecord{Date: day, Feed: "indicative"}
+	for _, pair := range pairs {
+		prefix := pair[0] + pair[1] + "C"
+		record.Quotes = append(record.Quotes,
+			chainQuote{prefix + "00100000", pair[2], pair[3], stamp},
+			chainQuote{prefix + "00105000", "1", "1.1", stamp})
+	}
+	raw, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256(raw))), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRollingOptionsCLI(t *testing.T) {
+	dir := privateReplayDir(t)
+	writeRollingSession(t, dir, "2025-02-06", [4]string{"SPY", "250221", "2", "2.224"})
+	writeRollingSession(t, dir, "2025-02-07", [4]string{"SPY", "250221", "3.1", "3.2"})
+	for _, day := range []string{"2025-02-10", "2025-02-11", "2025-02-12"} {
+		writeRollingSession(t, dir, day, [4]string{"SPY", "250228", "2", "2.224"})
+	}
+	base := replayFlags(dir)
+	base[len(base)-1] = "14"
+	raw := runOperatorCLI(t, 0, append(base, "-rolling")...)
+	var got struct {
+		Feed string `json:"feed"`
+		options.RollingPortfolioReplay
+	}
+	if err := json.Unmarshal(raw, &got); err != nil || got.Feed != "indicative" || !got.Tier3Locked ||
+		got.Route != "ROUTE_SHADOW_ONLY" || got.OptionsLiveUnlockUSD != "2500.00" ||
+		got.CloseDTE != 14 || got.CooldownSessions != 1 || got.Cycles["SPY"] != 2 || len(got.Marks) != 5 {
+		t.Fatal(string(raw), err)
+	}
+	m := got.Marks
+	if m[1].Cash != money.Int(325) || !m[1].OpenRisk.IsZero() || len(m[2].Positions) != 0 ||
+		len(m[3].Positions) != 1 || m[3].Positions[0].Book.Long != "SPY250228C00100000" ||
+		m[4].Cash != money.Int(290) || m[4].Realized != money.Int(40) || m[4].Fees != money.MustParse("5.2") ||
+		m[4].Cash != m[4].Equity || !m[4].OpenRisk.IsZero() {
+		t.Fatal(got)
+	}
+	for _, mark := range m {
+		if mark.Cash.Add(mark.Basis) != got.InitialCash.Add(mark.Realized) ||
+			mark.Equity != mark.Cash.Add(mark.Basis).Add(mark.Unrealized) {
+			t.Fatal(mark)
+		}
+	}
+	run := func(flags ...string) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		if err := replayOptionsSnapshots(append(base, flags...), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	if !bytes.Equal(raw, run("--rolling=true", "--cooldown-sessions=1")) {
+		t.Fatal("default cooldown changed the receipt")
+	}
+	for _, cooldown := range []string{"+1", "001"} {
+		args := []string{"-op", optionsReplayOp, "-dir", dir, "-root", "SPY", "-spot", "1.01e2",
+			"-cash=2.5e2", "-fee=6.5e-1", "-close-dte=+14", "-rolling", "-cooldown-sessions=" + cooldown}
+		var out bytes.Buffer
+		if err := replayOptionsSnapshots(args, &out); err != nil || !bytes.Equal(raw, out.Bytes()) {
+			t.Fatalf("equivalent numeric flags changed the receipt for cooldown %s: %v %s", cooldown, err, out.String())
+		}
+	}
+	var longer options.RollingPortfolioReplay
+	if err := json.Unmarshal(run("-rolling", "-cooldown-sessions", "2"), &longer); err != nil ||
+		longer.Cycles["SPY"] != 1 || longer.Marks[4].Cash != money.Int(325) {
+		t.Fatal(longer, err)
+	}
+	legacy := run()
+	var single options.SnapshotReplay
+	if !bytes.Equal(legacy, run("-rolling=false")) || bytes.Contains(legacy, []byte("cycles")) ||
+		json.Unmarshal(legacy, &single) != nil || len(single.Marks) != 5 || single.Marks[1].Book != single.Marks[4].Book {
+		t.Fatal("default replay changed", string(legacy))
+	}
+}
+
+func TestRollingOptionsCLISharedBudget(t *testing.T) {
+	dir := privateReplayDir(t)
+	for _, day := range []string{"2025-02-06", "2025-02-07", "2025-02-10"} {
+		ask := "2.224"
+		if day == "2025-02-06" {
+			ask = "3.4740000000000001"
+		}
+		writeRollingSession(t, dir, day, [4]string{"IBIT", "250228", "2", ask},
+			[4]string{"QQQ", "250228", "2", "2.224"}, [4]string{"SPY", "250221", "2", "2.224"})
+	}
+	args := portfolioFlags(dir)
+	args[1], args[7], args[13] = optionsReplayOp, "QQQ=101,IBIT=101,SPY=101", "14"
+	refuseOptionsReplay(t, args...)
+	args = append(args, "-rolling")
+	raw := runOperatorCLI(t, 0, args...)
+	var got options.RollingPortfolioReplay
+	if err := json.Unmarshal(raw, &got); err != nil || len(got.Marks) != 3 || got.InitialCash != money.Int(5000) ||
+		got.RiskCap != money.Int(250) || got.Cycles["IBIT"] != 1 || got.Cycles["QQQ"] != 1 || got.Cycles["SPY"] != 1 {
+		t.Fatal(string(raw), err)
+	}
+	first, next, final := got.Marks[0], got.Marks[1], got.Marks[2]
+	if len(first.Positions) != 2 || first.Positions[0].Root != "QQQ" || first.OpenRisk != money.Int(250) ||
+		len(next.Positions) != 3 || next.Positions[0].Root != "IBIT" || next.OpenRisk != money.Int(250) ||
+		next.ExitReserve != money.MustParse("2.6") || !final.ExitReserve.IsZero() || final.Cash != money.Int(4895) {
+		t.Fatal(got)
+	}
+	refuseOptionsReplay(t, append(args, "-root", "SPY", "-spot", "101")...)
+	refuseOptionsReplay(t, append(args, "--roots=IBIT")...)
+}
+
+func TestRollingOptionsCLIRefusals(t *testing.T) {
+	dir := privateReplayDir(t)
+	writeReplayDay(t, dir, 15, "00:00:00")
+	writeReplayDay(t, dir, 14, "00:00:00")
+	for _, extra := range [][]string{
+		{"-cooldown-sessions=1"}, {"-rolling=false", "-cooldown-sessions=1"},
+		{"-rolling=1"}, {"-rolling", "--rolling=false"}, {"-rolling", "-rolling"},
+		{"-rolling", "-cooldown-sessions=0"}, {"-rolling", "-cooldown-sessions=-1"},
+		{"-rolling", "-cooldown-sessions=1.0"}, {"-rolling", "-cooldown-sessions=abc"},
+		{"-rolling", "-cooldown-sessions=1", "--cooldown-sessions", "1"},
+		{"-rolling", "-unknown"}, {"-rolling", "-op=collect-options"}, {"-rolling", "-filter-spreads"},
+		{"-rolling", "-spots=SPY=101"}, {"-rolling", "-roots=SPY"}, {"-rolling", "--"},
+	} {
+		refuseOptionsReplay(t, append(replayFlags(dir), extra...)...)
+	}
+	refuseOptionsReplay(t, append(portfolioFlags(dir), "-rolling")...)
+	badThreshold := replayFlags(dir)
+	badThreshold[len(badThreshold)-1] = "1"
+	refuseOptionsReplay(t, append(badThreshold, "-rolling")...)
+	for _, day := range []string{"2025-02-07", "2025-02-10"} {
+		bad := privateReplayDir(t)
+		writeReplayDay(t, bad, 15, "00:00:00")
+		expiry := "250228" // mismatched held pair
+		if day == "2025-02-10" {
+			expiry = "250221" // correct pair but missing Friday
+		}
+		writeRollingSession(t, bad, day, [4]string{"SPY", expiry, "2", "2.224"})
+		refuseOptionsReplay(t, append(replayFlags(bad), "-rolling")...)
+	}
+}
