@@ -63,3 +63,48 @@ if (search) {
     document.querySelector("output").textContent = count + (count === 1 ? " paper" : " papers");
   };
 }
+
+/* Cobalt ops: barbell forward */
+// Loaded in the nonce-bound ops page. The offline viewer has no forward data.
+function forwardBooks(view) {
+  const root = document.getElementById("forward-books");
+  root.replaceChildren();
+  const locked = view?.tier3_locked === true && view.route === "ROUTE_SHADOW_ONLY" &&
+    view.owner_btc_floor === "0.000207247";
+  for (const [mode, title, allocation] of [
+    ["fixed", "Fixed", "$225 / $225 + $50 reserve"],
+    ["invvol", "Bounded InvVol", "[$150, $300] + $50 reserve"]
+  ]) {
+    const book = locked && view[mode];
+    const ok = book?.status === "NOT_QUALIFIED" && ["active", "warmup", "breaker_halted"].includes(book.state) &&
+      ["ARMED", "TRIPPED"].includes(book.breaker_state) && (book.state === "breaker_halted") === (book.breaker_state === "TRIPPED") &&
+      /^\d{4}-\d{2}-\d{2}T00:00:00Z$/.test(book.as_of) && Number.isSafeInteger(book.bars_processed) && book.bars_processed > 0 &&
+      /^\d+\.\d{2}$/.test(book.equity_usd) && /^-?\d+\.\d{3}$/.test(book.net_return_pct) && /^\d+\.\d{6}$/.test(book.max_dd_pct);
+    const card = add(root, "article", null, ok ? mode : mode + " missing");
+    const head = add(card, "div", null, "forward-heading");
+    add(head, "h3", title);
+    add(head, "span", ok ? book.status : "UNAVAILABLE", "qualification");
+    add(card, "small", allocation);
+    if (!ok) {
+      add(card, "p", "No verified forward receipt.");
+      continue;
+    }
+    const metrics = add(card, "dl");
+    function metric(label, value, tone) {
+      const field = add(metrics, "div");
+      add(field, "dt", label);
+      add(field, "dd", value, tone);
+    }
+    const net = book.net_return_pct;
+    const positive = net !== "0.000" && !net.startsWith("-");
+    metric("Equity", "$" + book.equity_usd);
+    metric("Net return", (positive ? "+" : "") + net + "%", positive ? "gain" : net.startsWith("-") ? "loss" : "");
+    metric("Max drawdown", book.max_dd_pct + "%");
+    const footer = add(card, "div", null, "forward-meta");
+    const tripped = book.breaker_state === "TRIPPED";
+    add(footer, "span", "Breaker " + book.breaker_state, tripped ? "trip" : "armed");
+    add(footer, "span", book.state === "warmup" ? "Warmup" : tripped ? "Halted" : "Active");
+    add(footer, "span", book.bars_processed + (book.bars_processed === 1 ? " bar" : " bars"));
+    add(footer, "time", "As of " + book.as_of.slice(0, 10) + " UTC").dateTime = book.as_of;
+  }
+}

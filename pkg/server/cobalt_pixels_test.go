@@ -116,3 +116,24 @@ const [base, dir, loaded, unavailable] = process.argv.slice(1);
  } finally {await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
 `
+
+// TestCobaltBarbellPixels exercises the standalone binary, including the
+// startup environment and refresh paths. Both receipts share synthetic tapes.
+func TestCobaltBarbellPixels(t *testing.T) {
+	fixed, inverse := newForwardInputs(t).publish(t, 90, 118)
+	console := buildCobaltFixtureTool(t, "pkg/server/cobalt_v2_cmd.go")
+	dir, err := os.MkdirTemp("", "cobalt-forward-pixels-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log("Inspect screenshots in", dir)
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "pkg/server/testdata/cobalt_v2.cjs", console, dir, fixed, inverse) // #nosec G204 -- compiled console and generated receipts.
+	cmd.Dir = "../.."
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("forward Playwright: %v\n%s", err, output)
+	}
+	t.Log(string(output))
+}
