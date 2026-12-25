@@ -30,6 +30,11 @@ manifest, etf, crypto = map(Path, sys.argv[2::2])
 with (root / "calls").open("a") as log:
     print(manifest.name, file=log)
 config = json.loads((root / "config").read_bytes())[manifest.name]
+source = json.loads(crypto.read_bytes())["source"]
+config.update(config.get("venues", {}).get(source, {}))
+if config.get("rebuild"):
+    with Path(__file__).open("a") as script:
+        script.write("\n# changed build\n")
 if config.get("replace"):
     (root / "original" / "z.json").write_text("{}")
     (root / "etf").write_text("{}")
@@ -46,12 +51,16 @@ code = config.get("code", 0)
 runs = [dict(stress=i, final_equity=501, max_dd=0, hard=[], peak=[], dust=0)
         for i in (1, 2, 3)]
 runs[1].update(config.get("tier", {}))
+for row in runs:
+    row.update(config.get("tiers", {}).get(str(row["stress"]), {}))
 if config.get("shuffle"):
     runs.reverse()
     runs = runs[1:] + runs[:1]
 report = dict(status="FAIL" if code else "EVALUATED", qualification="NOT_QUALIFIED",
               candidate=doc["candidate"], tier3_locked=True, route="ROUTE_SHADOW_ONLY",
-              source="synthetic", split="trainval", enforce_breaker=doc["enforce_breaker"],
+              source=source, split="trainval", enforce_breaker=doc["enforce_breaker"],
+              cost_profile=("batch23_etf_5_5_crypto_25_25_bp" if doc["allocator"] == "invvol"
+                            else "legacy_etf_5_5_crypto_15_25_bp"),
               manifest_sha256=pin(manifest), etf_tape_sha256=pin(etf), crypto_tape_sha256=pin(crypto),
               gates=dict(all_passed=code == 0), runs=runs)
 report.update(config.get("override", {}))
@@ -90,12 +99,12 @@ class Runner(unittest.TestCase):
         (self.directory / name).write_bytes(encode(doc))
         self.config[name] = config
 
-    def command(self, *extra, output=None):
+    def command(self, *extra, output=None, legacy=True):
         (self.root / "config").write_bytes(encode(self.config))
         return subprocess.run(
             [sys.executable, "-B", "-m", "research.agent_discover.manifest_runner",
              "--gelt-qualify-bin", self.bin, "--manifest-dir", self.directory,
-             "--etf-tape", self.etf, "--crypto-tape", self.crypto,
+             "--etf-tape", self.etf, *(["--crypto-tape", self.crypto] if legacy else []),
              "--out", output or self.out, *extra],
             cwd=Path(__file__).resolve().parents[2], env={"RUNNER_CANARY": "synthetic"},
             capture_output=True, timeout=15)
@@ -109,6 +118,110 @@ class Runner(unittest.TestCase):
             self.batch()
         self.assertFalse(self.calls.exists(), "a child ran before full preflight")
         self.assertFalse(self.out.exists())
+
+    def named_tapes(self):
+        self.alpaca = self.root / "alpaca"
+        spot = decode(self.crypto.read_bytes())
+        for path, source in ((self.crypto, "coinbase"), (self.alpaca, "alpaca")):
+            path.write_bytes(encode(dict(spot, source=source)))
+        self.etf.write_bytes(encode(dict(decode(self.etf.read_bytes()), source="macro")))
+        return ("--coinbase-crypto-tape", self.crypto, "--alpaca-crypto-tape", self.alpaca)
+
+    def test_named_venue_exact_scores_and_fresh_reports(self):
+        flags = self.named_tapes()
+        self.add("a.json", change=request(6), shuffle=True,
+                 tiers={"1": dict(final_equity="EXACT", max_dd="1/12"),
+                        "3": dict(final_equity="1450/3", max_dd="1/10")},
+                 number="550.000000000000000001", tier=dict(final_equity=550),
+                 venues={"alpaca": dict(tier=dict(final_equity=530))})
+        self.add("b.json", change=request(5), tier=dict(final_equity=540))
+        # High return cannot hide a failed gate. Two same-day breaches count once.
+        self.add("c.json", tier=dict(final_equity=600), venues={
+            "coinbase": dict(code=1, tiers={"3": dict(hard=["2025-09-09"], peak=["2025-09-09"])})})
+        result = self.command(*flags, legacy=False)
+        self.assertEqual((result.returncode, result.stderr), (1, b""))
+        self.assertEqual(self.calls.read_text().splitlines(), sorted(self.config) * 2)
+        board = decode(result.stdout)
+        self.assertEqual(board["venue_order"], ["coinbase", "alpaca"])
+        self.assertEqual(board["status"], "NOT_QUALIFIED")
+        self.assertEqual(board["route"], "ROUTE_SHADOW_ONLY")
+        self.assertIs(board["tier3_locked"], True)
+        self.assertIs(board["holdout_materialized"], False)
+        self.assertEqual(board["evaluator_sha256"], digest(self.bin.read_bytes()))
+        for label, path in (("etf", self.etf), ("coinbase", self.crypto), ("alpaca", self.alpaca)):
+            self.assertEqual(board["tapes"][label]["sha256"], digest(path.read_bytes()))
+        rows = board["rows"]
+        self.assertEqual([r["manifest"] for r in rows], ["a.json", "b.json", "c.json"])
+        self.assertEqual([r["venues"]["alpaca"]["rank"] for r in rows], [3, 2, 1])
+        self.assertEqual([r["venues"]["coinbase"]["rank"] for r in rows], [1, 2, 3])
+        runs = rows[0]["venues"]["coinbase"]["runs"]
+        self.assertEqual(Fraction(runs["1x"]["net_return_pct"]), 10 + Fraction(1, 5 * 10**18))
+        self.assertEqual(runs["1x"]["max_dd_pct"], "25/3")
+        self.assertEqual(runs["2x"]["net_return_pct"], "10")
+        self.assertEqual(runs["3x"]["net_return_pct"], "-10/3")
+        self.assertEqual(rows[0]["venues"]["alpaca"]["runs"]["2x"]["net_return_pct"], "6")
+        failed = rows[2]["venues"]["coinbase"]
+        self.assertEqual(failed["evaluation"], "FAIL")
+        self.assertEqual(failed["runs"]["3x"]["breaker_trips"], 1)
+        target = self.out / "results"
+        self.assertEqual((target / "leaderboard.json").read_bytes(), result.stdout)
+        tables = [line.split("|")[1:-1] for line in (target / "leaderboard.md").read_text().splitlines()
+                  if line.startswith("|")]
+        cells = {(row[0].strip(), row[1].strip()): [c.strip() for c in row[2:]]
+                 for row in tables if len(row) == 8}
+        self.assertEqual(cells["reference-6", "1x"],
+                         ["10.000000%", "8.333333%", "0", "10.000000%", "8.333333%", "0"])
+        for index, row in enumerate(rows, 1):
+            for venue, score in row["venues"].items():
+                raw = (target / f"report-{venue}-{index:04d}.json").read_bytes()
+                self.assertEqual(score["report_sha256"], digest(raw))
+                self.assertEqual(json.loads(raw)["source"], venue)
+        again = self.root / "reordered"
+        second = self.command(*flags[2:], *flags[:2], output=again, legacy=False)
+        self.assertEqual((second.returncode, second.stdout), (1, result.stdout))
+        self.assertEqual((target / "leaderboard.md").read_bytes(),
+                         (again / "results" / "leaderboard.md").read_bytes())
+
+    def test_preflight_every_named_tape_before_any_child(self):
+        flags = self.named_tapes()
+        self.add("a.json")
+        for path in (self.etf, self.crypto, self.alpaca):
+            original = path.read_bytes()
+            for stamp in (1757548800, 1757548801):
+                path.write_bytes(original.replace(b"1757462400", str(stamp).encode()))
+                with self.subTest(path=path, stamp=stamp), self.assertRaises(ValueError):
+                    runner.run_comparison(self.bin, self.directory, self.etf,
+                                          {"coinbase": self.crypto, "alpaca": self.alpaca})
+            path.write_bytes(original)
+        for args in ((), flags + flags[2:], flags + ("--crypto-tape", self.crypto),
+                     (flags[0], self.alpaca), (flags[2], self.crypto)):
+            proc = self.command(*args, legacy=False)
+            self.assertEqual((proc.returncode, proc.stdout), (2, b""))
+        # A valid Coinbase pin cannot be silently reused or stripped for Alpaca.
+        self.add("z.json", change=dict(crypto_tape_sha256=digest(self.crypto.read_bytes())))
+        self.assertEqual(self.command(*flags, legacy=False).returncode, 2)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.out.exists())
+        ok = self.command(*flags[:2], legacy=False)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertEqual(decode(ok.stdout)["venue_order"], ["coinbase"])
+
+    def test_unscored_second_venue_cannot_publish_or_reuse_a_score(self):
+        flags = self.named_tapes()
+        self.add("a.json")
+        prior = self.command(*flags, legacy=False)
+        self.assertEqual(prior.returncode, 0, prior.stderr)
+        for fault, code in ((dict(error=1), 1), (dict(error=7), 7), (dict(rebuild=True), 2),
+                            (dict(override=dict(source="coinbase")), 2),
+                            (dict(override=dict(cost_profile="wrong")), 2),
+                            (dict(code=1, override=dict(runs=[])), 1)):
+            self.add("a.json", venues={"alpaca": fault})
+            new = self.root / "next"
+            result = self.command(*flags, output=new, legacy=False)
+            self.assertEqual((result.returncode, result.stdout), (code, b""))
+            self.assertFalse(new.exists())
+            self.assertNotIn(b"private", result.stderr)
+            self.assertEqual((self.out / "results" / "leaderboard.json").read_bytes(), prior.stdout)
 
     def test_ranking_and_exact_fractions(self):
         # The leading net returns differ after 18 decimal places. The 2x
