@@ -10,7 +10,7 @@ import sys
 from research.factory import generator
 from research.factory.ledger import decode, digest, encode, identity
 from research.factory.projection import read
-from . import intake_cards
+from . import intake_cards, manifest_bridge
 
 LIMIT = intake_cards.LIMIT
 SAFETY = dict(status="NOT_QUALIFIED", holdout_materialized=False,
@@ -23,14 +23,20 @@ def prepare(raw):
     if len(raw) > LIMIT:
         raise ValueError("oversized digest")
     cards = decode(raw)
-    if type(cards) is dict and cards.keys() == {"cards"}:
+    manifests = {}
+    if type(cards) is dict:
+        if cards.keys() == {"cards", "manifests"}:
+            manifests = manifest_bridge.manifest_files(cards["manifests"])
+        elif cards.keys() != {"cards"}:
+            raise ValueError("invalid digest envelope")
         cards = cards["cards"]
     if type(cards) is not list or not 1 <= len(cards) <= 3:
         raise ValueError("expected one to three cards")
 
+    tested = intake_cards.ledger_signatures()
     batch = {}
     for card in cards:
-        proposal, missing = intake_cards.validate(card)
+        proposal, missing = intake_cards.validate(card, tested)
         key = identity(proposal["packet"])
         if key in batch:
             raise ValueError("duplicate packet")
@@ -43,12 +49,17 @@ def prepare(raw):
 
     ids = sorted(batch)
     proposals, evidence = zip(*(batch[key] for key in ids))
+    # Replay configurations are explicit comparators, never factory trials.
+    # Bind them to the queue identity without changing legacy window bytes.
+    pins = {}
+    if manifests:
+        pins["manifests"] = {name: digest(raw) for name, raw in manifests.items()}
     queue = encode(dict(SAFETY, schema="gelt.digest.v1", proposals=proposals,
-                        evidence=evidence))
+                        evidence=evidence, **pins))
     receipt = dict(SAFETY, proposals_sha256=digest(queue), proposal_ids=ids,
                    cards=len(ids), missing=sum("requires" in p for p in proposals),
-                   factory_input_sha256=None)
-    files = {"proposals.json": queue}
+                   factory_input_sha256=None, **pins)
+    files = {"proposals.json": queue, **manifests}
     # The existing factory accepts 3..8 JSONL rows only. Never pad, merge
     # windows or discard missing primitives to manufacture an eligible batch.
     if len(ids) == 3:

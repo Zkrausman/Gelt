@@ -8,6 +8,7 @@ from urllib.parse import unquote, urlsplit
 
 from research.factory import generator
 from research.factory.ledger import decode, encode, identity
+from research.factory.projection import read
 from research.intake import v5_1
 
 LIMIT = 3 * 32768
@@ -24,7 +25,7 @@ HISTORY = {
     5: "regime_decay btc_buy_hold",
     6: "regime_trend_filter donchian_breakout_vol pairs_spread_reversion",
     7: "spy buy_hold_spy etf_rotation20 crypto_breakout55_20",
-    8: "macro6_20 macro6_60 macro6_120 macro6_20g macro6_60g macro6_120g "
+    8: "macro6_20 macro6_60 macro6_120 macro6_120d macro6_20g macro6_60g macro6_120g "
        "donchian20_10 donchian30_15 donchian55_20",
     9: "barbell_225_225 barbell_500",
     10: "barbell_500_robustness",
@@ -32,7 +33,7 @@ HISTORY = {
     12: "pullback_etf safe_haven_tlt_gld crypto_dip_mr",
     13: "pullback_etf pullback_etf_robustness",
     14: "defensive_regime_gld_tlt_xle macro6_dual_60_120 macro6_lowvol_60",
-    15: "crypto_donchian_80_30 crypto_55_20_volcap crypto_dual_30_90_mom",
+    15: "crypto_donchian_80_30 crypto_55_20_volcap volcap_55_20 crypto_dual_30_90_mom",
     16: "joint_downside joint_downside_etf joint_downside60 joint_downside_etf60",
     17: "decorrelation spy_decorrelation momentum20 decorrelation20 spy_decorrelation20",
     18: "volcap_lowvol_plateau crypto_55_20_volcap_macro6_lowvol_60 "
@@ -59,6 +60,11 @@ HISTORY = {
         "crypto_55_20_volcap_macro6_lowvol_60_dd_throttle",
     25: "bond_equity_cross252_monthly bond_equity_cross252 own_momentum252_monthly "
         "qqq_tlt_own_momentum252_monthly",
+    # Rejected against VolCap in 12/12 standalone and 16/16 combined
+    # audits. Breaker trips were 13/16 for CMF28 and 0/16 for VolCap.
+    "26B": "cmf28 chaikin_money_flow28 native_volume_cmf28 cmf28_real_volume "
+           "cmf28_native_volume crypto_cmf28 macro6_lowvol_60_cmf28 "
+           "cmf28_macro6_lowvol_60 cmf28_fixed cmf28_invvol",
 }
 TESTED = {name.replace("_", "") for group in HISTORY.values() for name in group.split()}
 
@@ -68,10 +74,61 @@ def require(ok, message):
         raise ValueError(message)
 
 
-def historical(packet, asset):
-    feature = packet["feature"].replace("_", "")
+LEDGER = Path(__file__).resolve().parents[2] / "docs/research/HYPOTHESIS_LEDGER.md"
+STATUSES = {"active", "superseded", "rejected"}
+
+
+def parse_ledger(text):
+    """Read only the batch status table. Never follow links or scan prose."""
+    header = ["", "Batch and source", "Status", "Decision for the next hypothesis", ""]
+    source_lines = text.splitlines()
+    starts = [i for i, line in enumerate(source_lines)
+              if [c.strip() for c in line.split("|")] == header]
+    require(len(starts) == 1, "missing or ambiguous ledger table")
+    lines = iter(source_lines[starts[0] + 1:])
+    require(re.fullmatch(r"\s*\|(?:\s*:?-{3,}:?\s*\|){3}\s*", next(lines, "")),
+            "invalid ledger columns")
+    entries = {}
+    for line in lines:
+        if not line.strip():
+            break
+        cells = [cell.strip() for cell in line.split("|")]
+        require(len(cells) == 5 and not cells[0] and not cells[-1], "invalid ledger row")
+        _, source, status, decision, _ = cells
+        link = re.fullmatch(r"\[([1-9][0-9]*[A-Z]?) · ([^]]+)\]\([^)]+\)", source)
+        require(link and status in STATUSES and decision, "invalid ledger entry")
+        batch, title = link.groups()
+        require(batch not in entries, "duplicate ledger batch")
+        # Only explicit identifiers can extend the curated alias registry.
+        # A comparator mentioned in free text is not a new signature.
+        names = re.findall(r"`([A-Za-z][A-Za-z0-9_]{0,63})`", title + " " + decision)
+        if TOKEN.fullmatch(title.lower()) and ("_" in title or re.search("[0-9]", title)):
+            names.append(title)
+        entries[batch] = (status, frozenset(n.lower().replace("_", "") for n in names))
+    require(entries, "empty ledger")
+    return entries
+
+
+def ledger_signatures():
+    """One immutable snapshot per window, shared by cards and requirements."""
+    entries = parse_ledger(read(LEDGER, 1 << 20).decode("utf-8"))
+    require(all(str(batch) in entries for batch in HISTORY), "incomplete ledger")
+    # All three dispositions describe prior work. Status changes must never
+    # make a familiar rule novel, or erase aliases absent from the table.
+    return frozenset(TESTED).union(*(names for _, names in entries.values()))
+
+
+def historical(packet, asset, tested=None):
+    feature = packet["feature"].lower().replace("_", "")
     window = packet["window"]
-    if feature in TESTED or feature.removeprefix("crypto") in TESTED:
+    if tested is None:
+        tested = ledger_signatures()
+    if feature in tested or feature.removeprefix("crypto") in tested:
+        return True
+    if feature.removeprefix("crypto") in {"cmf", "chaikinmoneyflow", "nativevolumecmf"}:
+        return window == 28 and packet["timeframe"] == "1d"
+    if re.fullmatch(r"(?:crypto)?(?:cmf28|chaikinmoneyflow28)(?:macro6lowvol60)?"
+                    r"(?:fixed|invvol|barbell500invvolbounded)?", feature):
         return True
     if re.fullmatch(r"crypto5520volcapbtcgate(?:sma)?(?:80|90|100|110|120)", feature):
         return True
@@ -122,7 +179,7 @@ def citation(url):
     check_text(decoded)
 
 
-def rule(packet, asset):
+def rule(packet, asset, tested=None):
     require(type(packet) is dict and packet.keys() == (
         v5_1.FIXED.keys() | v5_1.BOUNDS.keys() | {"symbols", "feature", "timeframe"}),
         "invalid packet shape")
@@ -139,7 +196,11 @@ def rule(packet, asset):
     require(type(symbols) is list and symbols and all(type(s) is str and s in universe for s in symbols)
             and len(set(symbols)) == len(symbols) and packet["top_k"] <= min(2, len(symbols)),
             "invalid universe or slot count")
-    require(not historical(packet, asset), "tested signature")
+    if tested is None:
+        tested = ledger_signatures()
+    for field in ("feature", "stop", "cash", "sizing"):
+        require(not historical(dict(packet, feature=packet[field]), asset, tested),
+                "tested signature")
     packet = dict(packet, symbols=sorted(symbols))
     missing = generator.primitives(packet)
     if asset == "etf":
@@ -152,7 +213,7 @@ def rule(packet, asset):
     return packet, sorted(set(missing))
 
 
-def validate(card):
+def validate(card, tested=None):
     require(type(card) is dict and card.keys() - {"requires"} == FIELDS and len(encode(card)) <= 32768,
             "invalid card shape or size")
     asset = card["asset_class"]
@@ -166,13 +227,15 @@ def validate(card):
     require(type(urls) is list and urls, "missing citations")
     for url in urls:
         citation(url)
-    packet, missing = rule(card["packet"], asset)
+    if tested is None:
+        tested = ledger_signatures()
+    packet, missing = rule(card["packet"], asset, tested)
     needs = card.get("requires", [])
     require(type(needs) is list, "invalid requirements")
     for name in needs:
         check_text(name)
         require(TOKEN.fullmatch(name), "invalid requirement")
-        require(not historical(dict(packet, feature=name), asset), "tested signature")
+        require(not historical(dict(packet, feature=name), asset, tested), "tested signature")
     for key in ("entry_cents", "turnover_year", "gross_bps", "net_bps_2x"):
         require(type(card[key]) is int, "integer units required")
     floor, cap, entry, exit_fee, hurdle = (
@@ -200,9 +263,10 @@ def screen(raw):
     if type(cards) is dict:
         cards = [cards]
     require(type(cards) is list and 1 <= len(cards) <= 3, "expected one to three cards")
+    tested = ledger_signatures()
     rows = {}
     for card in cards:
-        proposal, missing = validate(card)
+        proposal, missing = validate(card, tested)
         key = identity(proposal["packet"])
         require(key not in rows, "duplicate rule")
         rows[key] = (proposal, missing)

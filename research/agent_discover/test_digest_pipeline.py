@@ -5,13 +5,16 @@ import os
 from pathlib import Path
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from research.agent_discover import __main__ as cli, digest_pipeline as pipeline
-from research.agent_discover.test_intake_cards import card, etf, variant
+from research.agent_discover import manifest_bridge as bridge
+from research.agent_discover.test_intake_cards import card, etf, synthetic_ledger, variant
+from research.agent_discover.test_manifest_bridge import request
 from research.factory import generator
 from research.factory.ledger import decode, digest, encode, identity
 
@@ -22,6 +25,8 @@ class Digest(unittest.TestCase):
             self.enterContext(patch.object(socket, name, side_effect=AssertionError("network")))
         for module, name in ((cli, "header"), (cli, "handoff"), (cli, "local"), (cli.factory, "run")):
             self.enterContext(patch.object(module, name, side_effect=AssertionError(name)))
+        self.enterContext(patch.object(pipeline.intake_cards, "read",
+                                      return_value=synthetic_ledger().encode()))
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.out = self.root / "window"
 
@@ -178,3 +183,125 @@ class Digest(unittest.TestCase):
         self.assertFalse((self.out / receipt["proposals_sha256"]).exists())
         self.invoke(raw, code=2)
         self.assertEqual(list(self.out.iterdir()), [self.out / ".pending"])
+
+    def test_manifest_window_cli_and_receipts(self):
+        rows = [request(i, enforce_breaker=i % 2 == 0) for i in range(5)]
+        raw = encode(dict(cards=[card()], manifests=rows))
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", "research.agent_discover",
+             "--ingest-digest", "-", "--out", str(self.out)],
+            input=raw, capture_output=True, check=True, cwd=Path(__file__).resolve().parents[2],
+            env={"PYTHONNOUSERSITE": "1"})
+        self.assertEqual(proc.stderr, b"")
+        receipt = decode(proc.stdout)
+        target, queue = self.contents(self.out, receipt)
+        self.assertEqual(proc.stdout, (target / "receipt.json").read_bytes())
+        self.assertEqual(receipt["cards"], 1)
+        self.assertEqual(receipt["emitted"], 0)
+        self.assertEqual(receipt["missing"], 0)
+        self.assertEqual(receipt["status"], "NOT_QUALIFIED")
+        self.assertIs(receipt["tier3_locked"], True)
+        self.assertIsNone(receipt["factory_input_sha256"])
+        self.assertEqual(queue["manifests"], receipt["manifests"])
+        self.assertEqual(len(queue["manifests"]), 5)
+        self.assertEqual({p.name for p in target.iterdir()},
+                         {"proposals.json", "receipt.json", *queue["manifests"]})
+        by_id = {}
+        for name, pin in queue["manifests"].items():
+            body = (target / name).read_bytes()
+            self.assertEqual(name, f"barbell-{pin}.json")
+            self.assertEqual(digest(body), pin)
+            doc = decode(body)
+            self.assertEqual(doc["schema"], "gelt.barbell.candidate.v1")
+            self.assertEqual(doc["split"], "trainval")
+            self.assertEqual(doc["cost_multipliers"], [1, 2, 3])
+            self.assertEqual(doc["hard_floor_usd"], "425.00")
+            self.assertEqual(doc["peak_dd_pct"], "0.15")
+            by_id[doc["candidate"]] = body
+        self.assertEqual(by_id, {r["candidate"]: bridge.emit(r) for r in rows})
+
+    def test_content_identity_commits_to_manifests_but_not_input_order(self):
+        cards = [card(), variant(window=28), etf()]
+        rows = [request(1), request(4, crypto_tape_sha256="1"*64)]
+        plain, baseline = pipeline.prepare(encode(cards))
+        files, receipt = pipeline.prepare(encode(dict(cards=cards, manifests=rows)))
+        swapped = dict(cards=cards[::-1], manifests=rows[::-1])
+        self.assertEqual(pipeline.prepare(encode(swapped)), (files, receipt))
+        self.assertNotIn("manifests", baseline)
+        self.assertNotIn("manifests", decode(plain["proposals.json"]))
+        self.assertNotEqual(baseline["proposals_sha256"], receipt["proposals_sha256"])
+        self.assertEqual(plain["proposals.jsonl"], files["proposals.jsonl"])
+        self.assertEqual(baseline["proposal_ids"], receipt["proposal_ids"])
+        self.assertEqual(baseline["missing"], receipt["missing"])
+        for changes in ({"candidate": "different"}, {"enforce_breaker": True},
+                        {"etf_tape_sha256": "f"*64}, {"allocator": "invvol"}):
+            changed = [rows[0], dict(rows[1], **changes)]
+            _, other = pipeline.prepare(encode(dict(cards=cards, manifests=changed)))
+            self.assertNotEqual(receipt["proposals_sha256"], other["proposals_sha256"])
+
+    def test_manifest_set_does_not_add_trials_or_hide_gaps(self):
+        cards = [card(), etf(), variant(window=24, stop="unsupported_stop")]
+        rows = [request(i) for i in range(5)]
+        receipt = self.invoke(encode(dict(cards=cards, manifests=rows)))
+        target, queue = self.contents(self.out, receipt)
+        candidates, gaps, trials = generator.intake(target / "proposals.jsonl", None, 3)
+        self.assertEqual((trials, len(candidates), len(gaps)), (3, 1, 2))
+        self.assertEqual(receipt["missing"], 2)
+        self.assertEqual(len(queue["evidence"]), 3)
+        self.assertEqual(len(queue["manifests"]), 5)
+
+    def test_reject_entire_window_on_schema_or_history_error(self):
+        valid = dict(cards=[card()], manifests=[request()])
+        for doc in (dict(valid, manifests=[]), dict(valid, manifests=None),
+                    dict(valid, manifests=request()), dict(valid, cards=[]),
+                    dict(valid, cards=[card(), variant(feature="cmf28")]),
+                    dict(valid, cards=[card(requires=["crypto_cmf_28"])]),
+                    dict(valid, cards=[card(), card()]),
+                    dict(valid, manifests=[request(), request(candidate="renamed")]),
+                    dict(valid, manifests=[request(), request(1, candidate="reference-0")]),
+                    dict(valid, manifests=[request(), request(2, split="holdout")]),
+                    dict(valid, manifests=[request(1, allocator="invvol")]),
+                    dict(valid, manifests=[request(3, hard_floor_usd=425)]),
+                    dict(valid, manifests=[request(2, cost_multipliers=[True, 2, 3])]),
+                    dict(valid, manifests=[request(2, route="ROUTE_SHADOW_ONLY")]),
+                    dict(valid, command="run")):
+            with self.subTest(doc=doc):
+                self.invoke(encode(doc), code=2)
+                self.assertFalse(self.out.exists())
+        raw = encode(valid)
+        for replacement in (b'"candidate":"other","candidate"', b'"peak_dd_pct":0.15,"candidate"',
+                            b'"hard_floor_usd":425.0,"candidate"', b'"peak_dd_pct":NaN,"candidate"'):
+            self.invoke(raw.replace(b'"candidate"', replacement), code=2)
+            self.assertFalse(self.out.exists())
+
+    def test_ledger_snapshot_is_shared_and_failures_do_not_publish(self):
+        extra = "| [33 · Reference](ref) | active | `known_entry` |\n"
+        cards = [card(), variant(window=22), card(requires=["known_entry"])]
+        raw = encode(dict(cards=cards, manifests=[request()]))
+        with patch.object(pipeline.intake_cards, "read",
+                          return_value=synthetic_ledger(extra).encode()) as reader:
+            self.invoke(raw, code=2)
+            reader.assert_called_once()
+        self.assertFalse(self.out.exists())
+        with patch.object(pipeline.intake_cards, "read", side_effect=OSError("private")):
+            self.invoke(encode(dict(cards=[card()], manifests=[request()])), code=2)
+        self.assertFalse(self.out.exists())
+
+    def test_manifest_names_cannot_select_paths_or_escape_staging(self):
+        row = request(candidate="../../outside.json")
+        raw = encode(dict(cards=[card()], manifests=[row]))
+        receipt = self.invoke(raw)
+        target, queue = self.contents(self.out, receipt)
+        path, = queue["manifests"]
+        self.assertEqual(path, "barbell-" + digest(bridge.emit(row)) + ".json")
+        self.assertEqual((target / path).read_bytes(), bridge.emit(row))
+        self.assertFalse((self.root / "outside.json").exists())
+        self.invoke(raw, code=2)
+
+    def test_failed_rename_leaves_only_the_private_stage(self):
+        raw = encode(dict(cards=[card()], manifests=[request()]))
+        with patch.object(os, "rename", side_effect=OSError("interrupted")):
+            self.invoke(raw, code=2)
+        self.assertEqual(list(self.out.iterdir()), [self.out / ".pending"])
+        self.assertEqual(len(list((self.out / ".pending").glob("barbell-*.json"))), 1)
+        self.invoke(raw, code=2)
