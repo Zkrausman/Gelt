@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–26B
+# Hypothesis ledger · Batches 1–27
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -34,6 +34,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [24 · Sleeve drawdown throttle](batch24-dd-throttle.md) | rejected | At 8%, net fell in 11/12 combined cases and all six 2022 ETF cases. DD worsened in all six delayed combined cases. No selection. |
 | [25 · Bond/equity cross](batch25-bond-equity-cross252.md) | rejected | Five completed trades. Lower account DD and lower net than both controls in every full-window case. One declining-TLT entry. |
 | [26B · Native-volume CMF28](batch26b-cmf28-real-volume.md) | rejected | Train+Val CMF28 had lower net and deeper DD than VolCap in 12/12 standalone and 16/16 combined audits. At 2× fixed, lag 0, CMF28 audit net/DD was 12.745626%/17.201648% on Coinbase and 73.954316%/18.707343% on Alpaca. Breakers tripped in 13/16 CMF28 accounts and 0/16 VolCap accounts. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true · holdout_materialized: false. |
+| [27 · ETF trend gate](batch27-trend200-manifest.md) | rejected | `macro6_trend200` matched low-vol net and DD exactly in all 12 Train+Val comparisons. Zero breaker trips. No incremental protection observed. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
