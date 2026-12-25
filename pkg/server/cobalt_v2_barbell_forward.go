@@ -171,7 +171,8 @@ func (r barbellForwardReceipt) validHistory() bool {
 		dates = dates[:len(dates)-1]
 	}
 	return r.ETFBarsProcessed <= len(dates) &&
-		r.ETFFirstDate == dates[len(dates)-r.ETFBarsProcessed].Truncate(24*time.Hour)
+		r.ETFFirstDate.Location() == time.UTC &&
+		r.ETFFirstDate.Equal(dates[len(dates)-r.ETFBarsProcessed].Truncate(24*time.Hour))
 }
 
 func (r barbellForwardReceipt) project() barbellForwardBook {
