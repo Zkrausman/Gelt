@@ -68,7 +68,7 @@ func fixture(t *testing.T) oracle {
 	var f oracle
 	data, err := os.ReadFile("../../testdata/wire_contracts.json")
 	check(t, err)
-	require(t, fmt.Sprintf("%x", sha256.Sum256(data)) == "bc5a19de21ae04f2529de3335a0444c15d7078fd9fe8ce11c7ade2a555de290f", "corpus drift")
+	require(t, fmt.Sprintf("%x", sha256.Sum256(data)) == "ca7ab3b13a9a524d3f27e43250fb85d2bb6b5cc9deb58739e430021aa209b611", "corpus drift")
 	check(t, json.Unmarshal(data, &f))
 	return f
 }

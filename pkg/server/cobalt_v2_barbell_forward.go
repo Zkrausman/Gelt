@@ -41,6 +41,23 @@ type barbellForwardReceipt struct {
 	ETFBarsProcessed int               `json:"etf_bars_processed"`
 	CryptoFirstDate  time.Time         `json:"crypto_first_date"`
 	ETFFirstDate     time.Time         `json:"etf_first_date"`
+	// Omit only a nil slice from legacy anchored receipts. A published
+	// empty array must survive the canonical byte comparison.
+	DrawdownEpisodes []barbellForwardEpisode `json:"drawdown_episodes,omitzero"`
+}
+
+// Decode only for canonical input validation. The public projection
+// continues to carry the aggregate drawdown and no episode history.
+type barbellForwardEpisode struct {
+	PeakDate             string            `json:"peak_date"`
+	TroughDate           string            `json:"trough_date"`
+	RecoveryDate         string            `json:"recovery_date"`
+	Recovered            bool              `json:"recovered"`
+	PeakEquity           money.WireDecimal `json:"peak_equity"`
+	TroughEquity         money.WireDecimal `json:"trough_equity"`
+	DrawdownPct          money.WireDecimal `json:"drawdown_pct"`
+	PeakToTroughSessions int               `json:"peak_to_trough_sessions"`
+	DurationSessions     int               `json:"duration_sessions"`
 }
 
 type barbellForwardView struct {

@@ -5,6 +5,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +15,7 @@ import (
 
 	"gelt/internal/barbell500"
 	"gelt/internal/money"
+	"gelt/pkg/server"
 )
 
 func TestForwardDrawdownEpisodesCLI(t *testing.T) {
@@ -195,6 +198,59 @@ func TestForwardEpisodeHistory(t *testing.T) {
 		digestFixture(t, dir, fixedForwardName, bad)
 		if _, _, err := readBarbellForward(root, fixedForwardName); err == nil || bytes.Equal(bad, raw) {
 			t.Fatal(change)
+		}
+	}
+}
+
+func TestForwardEpisodeLegacyReaders(t *testing.T) {
+	tape, frames, now := historyInputs736(t)
+	etf := historyETF736(t, tape, 34, 125)
+	dir := collectorScratch(t)
+	t.Setenv("GELT_COBALT_BARBELL_FORWARD", filepath.Join(dir, fixedForwardName))
+	t.Setenv("GELT_COBALT_BARBELL_INVVOL", filepath.Join(dir, inverseForwardName))
+	for _, key := range []string{"GELT_COBALT_BENCH_SUMMARY", "GELT_COBALT_ETF_FORWARD", "GELT_COBALT_ETF_LOWVOL", "GELT_COBALT_OPTIONS_DIR"} {
+		t.Setenv(key, "")
+	}
+	console := server.NewCobaltConsole(server.CobaltFiles{})
+	read := func() []byte {
+		t.Helper()
+		d, err := readDigest(dir, "", now)
+		if err != nil || len(d.Barbell) != 2 || d.Barbell[0].Mode != "fixed" || d.Barbell[1].Mode != "invvol" {
+			t.Fatal("missing digest book", d.Barbell, err)
+		}
+		w := httptest.NewRecorder()
+		console.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/state", nil))
+		var state struct {
+			Forward json.RawMessage `json:"barbell_forward"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &state) != nil ||
+			bytes.Contains(state.Forward, []byte("drawdown_episodes")) || bytes.Count(state.Forward, []byte(`"status":"NOT_QUALIFIED"`)) != 2 {
+			t.Fatal("unexpected Cobalt projection", string(state.Forward))
+		}
+		return state.Forward
+	}
+	names := []string{fixedForwardName, inverseForwardName}
+	var updated []barbellReceipt
+	for _, name := range names {
+		r, err := barbellRecord(etf, forwardJSON(t, frames), name == inverseForwardName, now)
+		if err != nil || r.DrawdownEpisodes == "" || r.DrawdownEpisodes == "[]" {
+			t.Fatal(r, err)
+		}
+		updated = append(updated, r)
+		// Recreate the pre-enrichment wire bytes from the same tape pins.
+		legacy, _, ok := bytes.Cut(forwardJSON(t, r), []byte(`,"drawdown_episodes":`))
+		if !ok {
+			t.Fatal("missing episodes")
+		}
+		digestFixture(t, dir, name, append(bytes.Clone(legacy), '}'))
+	}
+	before := read()
+	for i, r := range updated {
+		if err := publishBarbellForward(dir, names[i], r, forwardJSON(t, r)); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(); !bytes.Equal(before, got) {
+			t.Fatal("changed projection", string(got))
 		}
 	}
 }

@@ -36,6 +36,13 @@ guards and rejects changes to previously recovered episodes.
   inverse-volatility CLI output with published bytes and independent
   prefix replays. It checks holiday marks, malformed priors, rollback and
   a revised tape that would rewrite an earlier recovery.
-- Integration remains blocked by the pinned forward vector and Cobalt's
-  strict private receipt reader. Both must recognize the added field
-  before release. No strategy, execution or breaker changes are authorized.
+- `pkg/server/cobalt_v2_barbell_forward.go` decodes the optional array
+  for canonical comparison only. Both digest and Cobalt read legacy,
+  mixed and enriched fixed and inverse-volatility files. Replacing each
+  legacy file preserves the exact public barbell projection.
+- `testdata/wire_contracts.json` adds only the compiled synthetic episode
+  to the existing forward vector. The May 28 peak of $500 recovers on
+  May 30 after a $499.44 trough. The displayed fractional loss is
+  0.00112219. Only the corpus digest in `test/shadow_e2e/wire_replay_test.go`
+  changes, from `bc5a19de21ae04f2529de3335a0444c15d7078fd9fe8ce11c7ade2a555de290f`
+  to `ca7ab3b13a9a524d3f27e43250fb85d2bb6b5cc9deb58739e430021aa209b611`.
