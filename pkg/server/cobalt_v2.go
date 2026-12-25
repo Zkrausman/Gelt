@@ -28,6 +28,7 @@ type console struct {
 	etfPath        string
 	lowVolPath     string
 	benchPath      string
+	boardPath      string
 	fixedPath      string
 	invVolPath     string
 	options        optionsClock
@@ -48,6 +49,7 @@ func NewCobaltConsole(paths CobaltFiles) http.Handler {
 		files: paths, slots: make(chan struct{}, 16),
 		fixedPath:  os.Getenv("GELT_COBALT_BARBELL_FORWARD"),
 		invVolPath: os.Getenv("GELT_COBALT_BARBELL_INVVOL"),
+		boardPath:  os.Getenv("GELT_COBALT_LEADERBOARD"),
 		benchPath:  os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
 		etfPath:    os.Getenv("GELT_COBALT_ETF_FORWARD"),
 		lowVolPath: os.Getenv("GELT_COBALT_ETF_LOWVOL"),
@@ -153,6 +155,7 @@ func (c *console) fingerprint() string {
 	}
 	_ = json.NewEncoder(h).Encode(c.options.summary(time.Now().UTC()))
 	_ = json.NewEncoder(h).Encode(benchSummary(c.benchPath))
+	_ = json.NewEncoder(h).Encode(manifestLeaderboard(c.boardPath))
 	_ = json.NewEncoder(h).Encode(c.barbellForward(time.Now().UTC()))
 	c.hash = hex.EncodeToString(h.Sum(nil))
 	c.checked = time.Now()
@@ -189,6 +192,7 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	Leaderboard  manifestBoard      `json:"leaderboard"`
 	Forward      barbellForwardView `json:"barbell_forward"`
 	LowVol       lowVolView         `json:"etf_lowvol"`
 	Bench        benchView          `json:"bench"`
@@ -216,6 +220,7 @@ func (c *console) stateAt(now time.Time) consoleState {
 	var s consoleState
 	s.Options = c.options.summary(now)
 	s.Bench = benchSummary(c.benchPath)
+	s.Leaderboard = manifestLeaderboard(c.boardPath)
 	s.Forward = c.barbellForward(now)
 	raw, status := readReport(p.Fleet, leaderboardLimit)
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {

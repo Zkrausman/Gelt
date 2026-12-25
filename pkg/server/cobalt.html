@@ -436,6 +436,24 @@ polyline+polyline{stroke:#ffad78}
 </div>
 <div id="forward-books">UNAVAILABLE</div>
 </aside>
+<aside id="leaderboard" aria-labelledby="board-title">
+<div class="forward-heading">
+<h2 id="board-title">Train+Val Manifest Leaderboard</h2>
+<div class="forward-locks">
+<span>NOT_QUALIFIED</span><span>Tier 3 locked</span><span>ROUTE_SHADOW_ONLY</span><span class="floor">BTC floor · 0.000207247</span>
+</div>
+</div>
+<div id="board-summary">
+<span id="board-note">UNAVAILABLE</span>
+<div id="board-fees" role="group" aria-label="Fee multiplier" hidden>
+<span>Fees</span>
+<button type="button" value="1x" aria-pressed="false">1×</button>
+<button type="button" value="2x" aria-pressed="true">2×</button>
+<button type="button" value="3x" aria-pressed="false">3×</button>
+</div>
+</div>
+<div id="board-results"></div>
+</aside>
 <section id="loop" aria-label="Strategy lifecycle"><div>Unavailable</div></section>
 <section id="fleet"><h2 data-index="01">Shadow Fleet</h2><input type="search" id="strategy-filter" aria-label="Filter strategies" placeholder="Filter strategies or symbols    /"><div>Unavailable</div></section>
 <section id="allocation"><h2 data-index="02">Lifecycle &amp; Allocator</h2><div>Unavailable</div></section>
@@ -773,10 +791,10 @@ async function refresh(){
   if(!response.ok)throw Error();
   const s=await response.json();
   if(current!==request)return;
-  barbell(s.barbell500,s.etf_lowvol);optionsClock(s.options);benchStatus(s.bench);forwardBooks(s.barbell_forward);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
+  barbell(s.barbell500,s.etf_lowvol);optionsClock(s.options);benchStatus(s.bench);forwardBooks(s.barbell_forward);manifestBoard(s.leaderboard);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
   statusNode.textContent=(polling?"Polling":"Snapshot")+" · "+new Date().toISOString().slice(11,19)+" UTC";
  }catch{
-  if(current===request){barbell(null);optionsClock(null);benchStatus(null);forwardBooks(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
+  if(current===request){barbell(null);optionsClock(null);benchStatus(null);forwardBooks(null);manifestBoard(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
  }
 }
 function fallback(){

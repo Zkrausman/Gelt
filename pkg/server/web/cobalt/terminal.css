@@ -250,3 +250,78 @@ main a { display: inline-block }
   .forward-meta { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 3px }
   .forward-meta span:nth-child(2) { text-align: right }
 }
+
+#leaderboard {
+  grid-column: 1/-1;
+  min-width: 0;
+  background: #0e1b2e;
+  border: 1px solid #365477;
+  border-radius: 12px;
+  padding: 15px 18px;
+}
+#board-title { margin: 0 }
+#board-title:before { content: none }
+#board-summary, #board-fees:not([hidden]) { display: flex; align-items: center; gap: 6px }
+#board-summary { justify-content: space-between; margin-top: 10px; font-size: 13px; color: #b5cbe5 }
+#board-fees button {
+  cursor: pointer;
+  border: 1px solid #3b5778;
+  border-radius: 6px;
+  background: #102239;
+  color: #d1e6ff;
+  font: 600 14px system-ui, sans-serif;
+  min-width: 44px;
+  min-height: 34px;
+}
+#board-fees [aria-pressed=true] { color: #061729; background: #94c9ff; border-color: #94c9ff }
+#board-fees button:focus-visible { outline: 2px solid white; outline-offset: 2px }
+#leaderboard.missing { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center }
+#leaderboard.missing .forward-heading { grid-column: 1/-1 }
+#leaderboard.missing #board-summary { margin: 0; grid-column: 2 }
+#leaderboard.missing #board-results { grid-row: 2 }
+#board-results .badge { background: #273d57; color: #d3e4fb }
+#board-results table { margin: 10px 0 0 }
+#board-results th, #board-results td { text-align: right; vertical-align: middle; padding: 7px 10px }
+#board-results thead { background: #112640 }
+#board-results thead tr:first-child th { text-align: center; font-size: 14px }
+#board-results thead tr:first-child th:first-child, #board-results tbody th {
+  width: 28%; text-align: left; color: #dbeaff; font-size: 13px; font-weight: 550;
+}
+#board-results .coinbase { color: #94c9ff }
+#board-results .alpaca { color: #80e5cc }
+#board-results .coinbase, #board-results .alpaca, #board-results thead tr+tr th:nth-child(4n+1) {
+  border-left: 1px solid #345072;
+}
+#board-results tbody tr:nth-child(even) { background: #101f34 }
+#board-results tbody tr:hover { background: #18314e }
+#board-results .gain { color: #7deaca }
+#board-results .loss, #board-results .alert { color: #ffaba8 }
+#board-results span.alert { display: block; font-size: 11px }
+#board-results .venue, #board-results .venue-label { display: none }
+@media (max-width: 1120px) {
+  #board-results table, #board-results thead, #board-results tbody { display: block }
+  #board-results tr {
+    display: grid;
+    grid-template-columns: 1.65fr 1fr 1fr .55fr;
+    gap: 3px;
+    padding: 7px;
+    align-items: center;
+  }
+  #board-results thead tr:first-child, #board-results thead th:nth-child(n+5) { display: none }
+  #board-results thead tr th:first-child, #board-results tr td:nth-child(4n+2) { text-align: left }
+  #board-results tr th, #board-results tr td, #board-results tr .coinbase, #board-results tr .alpaca,
+  #board-results thead tr+tr th:nth-child(4n+1) { border: 0; padding: 0 }
+  #board-results tbody tr th { width: auto; grid-column: 1/-1; margin-bottom: 2px }
+  #board-results .venue-label { display: inline }
+  #board-results .venue { display: inline-block; width: 70%; font-family: system-ui, sans-serif }
+  #board-results tbody tr { border-bottom: 1px solid #304966 }
+}
+@media (max-width: 540px) {
+  #leaderboard { padding: 12px }
+  #board-title { font-size: 16px }
+  #board-summary { flex-wrap: wrap; font-size: 12px }
+  #board-fees button { min-height: 40px }
+  #board-results tr td, #board-results tr th { font-size: 11px }
+  #board-results tbody tr th { font-size: 12px }
+  #board-results tr { padding: 7px 4px }
+}
