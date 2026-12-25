@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"sync"
 	"testing"
@@ -25,10 +26,10 @@ const manifestCutoff int64 = 1757548800
 
 // Build the actual operator with the local Go toolchain. Neither the compiler
 // nor the resulting process inherits credentials or a data location.
-func qualifyBinary(t *testing.T, dir string) string {
+func qualifyBinary(t *testing.T, ctx context.Context, dir string) string {
 	t.Helper()
 	bin := filepath.Join(dir, "gelt-qualify")
-	build := exec.CommandContext(t.Context(), "go", "build", "-p", "2", "-buildvcs=false",
+	build := exec.CommandContext(ctx, "go", "build", "-p", "2", "-buildvcs=false",
 		"-mod=readonly", "-o", bin, "./cmd/gelt-qualify") // #nosec G204 -- local Go toolchain and fixed package
 	build.Dir = "../.."
 	build.Env = []string{"GOENV=off", "GOPROXY=off", "GONOPROXY=none", "GOWORK=off", "GOTOOLCHAIN=local", "GOMAXPROCS=2"}
@@ -38,7 +39,7 @@ func qualifyBinary(t *testing.T, dir string) string {
 		}
 	}
 	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build gelt-qualify: %v: %s", err, output)
+		t.Fatalf("build gelt-qualify: %v (context: %v): %s", err, ctx.Err(), output)
 	}
 	return bin
 }
@@ -173,6 +174,22 @@ func checkQualifyReport(t *testing.T, tc qualifyCase, want barbell500.Result, st
 }
 
 func TestManifestQualifyE2E(t *testing.T) {
+	start := time.Now()
+	// The focused budget includes setup, compilation, direct controls and
+	// all comparisons. The race suite measures instrumented controls
+	// separately, with the same five-second CLI deadline in both builds.
+	const budget = 5 * time.Second
+	race := false
+	if info, ok := debug.ReadBuildInfo(); ok {
+		race = slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
+	}
+	suite := t.Context()
+	if !race {
+		var cancel context.CancelFunc
+		suite, cancel = context.WithDeadline(suite, start.Add(budget))
+		defer cancel()
+	}
+
 	cases := []qualifyCase{
 		{"macro6_120d", "donchian_55_20", "fixed", barbell500.ReplayWithMode},
 		{"macro6_120d", "volcap_55_20", "fixed", barbell500.ReplayWithVolCap},
@@ -204,11 +221,11 @@ func TestManifestQualifyE2E(t *testing.T) {
 		}
 	})
 	defer workers.Wait()
-	bin := qualifyBinary(t, dir)
+	bin := qualifyBinary(t, suite, dir)
 
 	// One deadline covers all ten compiled executions and publication checks.
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(suite, budget)
 	defer cancel()
 	reports := make([][]byte, len(cases))
 	for i, tc := range cases {
@@ -243,7 +260,7 @@ func TestManifestQualifyE2E(t *testing.T) {
 	unknown := bytes.Replace(raw, []byte("{"), []byte(`{"unknown":true,`), 1)
 	refuse(matrixWrite(t, dir, "unknown.json", unknown), ep, cp, "invalid barbell candidate manifest")
 	elapsed := time.Since(started)
-	require(t, elapsed < 5*time.Second, "compiled suite exceeded budget", elapsed)
+	require(t, elapsed < budget, "compiled suite exceeded budget", elapsed)
 	workers.Wait()
 	check(t, directErr)
 	// A swapped tuple must be observable even at 1x.
@@ -261,5 +278,9 @@ func TestManifestQualifyE2E(t *testing.T) {
 		seen[equity] = tc.name()
 		checkQualifyReport(t, tc, want, reports[i], tc.manifest(t), etf, crypto)
 	}
-	t.Logf("7 distinct replays, 21 exact tier matches, 3 exit-2 refusals. Compiled CLI time %s", elapsed)
+	total := time.Since(start)
+	if !race {
+		require(t, total < budget, "focused manifest suite exceeded budget", total)
+	}
+	t.Logf("7 distinct replays, 21 exact tier matches, 3 exit-2 refusals. CLI %s, total %s, race=%t", elapsed, total, race)
 }

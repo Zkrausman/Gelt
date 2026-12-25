@@ -39,5 +39,8 @@ each tape separately must exit 2 with no stdout and preserve the previous
 report. No real tapes, owner BTC, broker or Holdout inputs are involved.
 
 The focused `go test -p 2 -run '^TestManifestQualifyE2E$' -v ./test/shadow_e2e`
-took 4.02 s including build and concurrent direct controls. The seven CLI
-replays and three refusals shared a five-second deadline and took 3.222 s.
+took 4.16 s including build, concurrent direct controls and comparisons.
+A five-second deadline now spans that focused run. A deliberately delayed
+build that previously passed in 11.43 s failed at the deadline. The seven
+CLI replays and three refusals took 3.383 s. Their five-second limit applies
+in both builds. The race suite times its instrumented controls separately.
