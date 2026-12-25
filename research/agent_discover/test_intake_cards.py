@@ -340,6 +340,18 @@ class Ledger(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     intake.screen(encode(card()))
 
+    def test_evaluator_variant_names_are_existing_legs(self):
+        with patch.object(intake, "read", return_value=synthetic_ledger().encode()):
+            for name, window in (("macro6_120d", 120), ("macro6_lowvol_60", 120),
+                                 ("volcap_55_20", 55), ("donchian_55_20", 55)):
+                for row in (variant(feature=name, window=window), card(requires=[name]),
+                            etf(packet=dict(etf()["packet"], feature=name, window=window))):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                        intake.screen(encode(row))
+            _, gaps, _ = intake.screen(encode([variant(feature="volcap_56_20"),
+                                                variant(feature="macro6_121d")]))
+            self.assertEqual(sorted(g["missing"] for g in gaps), [["macro6_121d"], ["volcap_56_20"]])
+
     def test_batch_26b_variants_and_named_primitives(self):
         self.assertIn("cmf28", intake.HISTORY["26B"].split())
         with patch.object(intake, "read", return_value=synthetic_ledger().encode()):

@@ -68,7 +68,8 @@ python3 -B -m unittest research.agent_discover.test_manifest_bridge research.age
 python3 -B scripts/diff_guard.py origin/master HEAD
 ```
 
-The 59 Python tests passed. A temporary Go build overlay used the reviewed
+The 60 Python tests passed, including duplicate checks for the evaluator’s
+`macro6_120d` and `volcap_55_20` names. A temporary Go build overlay used the reviewed
 [FLEET-737 draft](https://github.com/Zkrausman/Gelt/pull/539) at
 `aac5ccac4b1d44d78a2e70abd758ff451c0a70ba`. Both modes across all five
 CLI-generated manifests returned EVALUATED on invented tapes. All ten

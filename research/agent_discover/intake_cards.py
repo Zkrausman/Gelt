@@ -25,7 +25,7 @@ HISTORY = {
     5: "regime_decay btc_buy_hold",
     6: "regime_trend_filter donchian_breakout_vol pairs_spread_reversion",
     7: "spy buy_hold_spy etf_rotation20 crypto_breakout55_20",
-    8: "macro6_20 macro6_60 macro6_120 macro6_20g macro6_60g macro6_120g "
+    8: "macro6_20 macro6_60 macro6_120 macro6_120d macro6_20g macro6_60g macro6_120g "
        "donchian20_10 donchian30_15 donchian55_20",
     9: "barbell_225_225 barbell_500",
     10: "barbell_500_robustness",
@@ -33,7 +33,7 @@ HISTORY = {
     12: "pullback_etf safe_haven_tlt_gld crypto_dip_mr",
     13: "pullback_etf pullback_etf_robustness",
     14: "defensive_regime_gld_tlt_xle macro6_dual_60_120 macro6_lowvol_60",
-    15: "crypto_donchian_80_30 crypto_55_20_volcap crypto_dual_30_90_mom",
+    15: "crypto_donchian_80_30 crypto_55_20_volcap volcap_55_20 crypto_dual_30_90_mom",
     16: "joint_downside joint_downside_etf joint_downside60 joint_downside_etf60",
     17: "decorrelation spy_decorrelation momentum20 decorrelation20 spy_decorrelation20",
     18: "volcap_lowvol_plateau crypto_55_20_volcap_macro6_lowvol_60 "
