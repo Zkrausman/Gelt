@@ -120,7 +120,7 @@ import subprocess
 import sys
 
 root = Path(sys.argv[1])
-assert len(list(root.iterdir())) == 8
+assert len(list(root.iterdir())) == 10
 etf = ConfigParser(interpolation=None, strict=True)
 etf.read(root / "gelt-shadow-etf.timer")
 assert dict(etf["Timer"]) == {"oncalendar": "Mon..Fri *-*-* 22:05:00 UTC",
@@ -141,6 +141,9 @@ for path in root.glob("*.service"):
     assert service["WorkingDirectory"] == "%h/.local/state/gelt-shadow"
     for key in ("ProtectHome", "PrivateDevices", "ReadWritePaths", "CapabilityBoundingSet"):
         assert key not in service
+    if path.stem == "gelt-shadow-barbell":
+        # The separate synthetic command drill checks both invocations.
+        continue
     if path.stem == "gelt-shadow-etf":
         assert service["Type"] == "oneshot" and service["StateDirectoryMode"] == "0700"
         assert service["StateDirectory"] == "gelt-shadow/etf-snapshots gelt-shadow/etf-forward"
@@ -282,8 +285,9 @@ if command -v systemd-analyze >/dev/null; then
     touch "$tree/usr/bin/env"
     chmod 755 "$tree/usr/bin/env"
     env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
-        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer} gelt-options-snapshot.{service,timer}
+        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer,barbell.service,barbell.timer} gelt-options-snapshot.{service,timer}
 fi
+python3 -BS -m ops.fleet.test_barbell_healthcheck "$work/gelt-shadow-fleet"
 cobalt="$units/gelt-shadow-cobalt.service"
 sed -i 's|GELT_COBALT_ETF_FORWARD=%h/|GELT_COBALT_ETF_FORWARD=|' "$cobalt"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"

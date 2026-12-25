@@ -139,7 +139,7 @@ checks syntax with placeholder targets and an inert executable in an isolated
 root. It cannot establish user namespace support or installed configuration.
 
 ```bash
-python3 -B -m unittest ops.fleet.test_healthcheck_edges -v && flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh
+python3 -B -m unittest ops.fleet.test_barbell_healthcheck ops.fleet.test_healthcheck_edges -v && flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh
 ```
 
 The shell check also exercises the two offline commands below with synthetic
@@ -163,7 +163,7 @@ Any deployment or service start needs separate approval.
 
 Use these read-only checks only for an authorized, quiescent staging
 tree, as the intended user with the matching absolute home. The first
-checks all eight templates and both paths. It permits absent publications
+checks all ten templates and both paths. It permits absent publications
 before the collector creates them. It rejects symlink components, unsafe
 ETF report types or links, and an existing options directory unless it is
 owned by the user and exactly 0700. It never enumerates that inventory.
@@ -197,6 +197,52 @@ Keep three kinds of evidence separate.
    the observation and at most 15 minutes old. A recent trade, timer,
    filter, file time or dashboard date cannot supply that evidence.
    Missing or stale legs mean hold. Never infer fills.
+
+### Combined $500 forward shadow clock
+
+The two barbell templates are offline review material. They grant no
+installation, activation, credentials or order authority. The oneshot needs
+the reviewed `ops/fleet/healthcheck.py` as `./healthcheck.py` beside the
+reviewed binary under `%h/.local/state/gelt-shadow`. Its application
+environment is empty and its network is private. Only `barbell-forward/`
+is declared writable under the shadow root.
+
+The nonpersistent timer requests 00:15 UTC daily. The weekday ETF clock
+requests 22:05 UTC and the daily crypto clock requests 00:05 UTC. Ordering
+does not start either collector. The service reads the private
+`etf-forward/etf.forward.json` pointer and selects
+`etf-snapshots/<tape_sha256>.json` by digest. Keep the snapshot and the
+entire `tape/bars.json` history. Never choose by filename order or mtime.
+
+1. The read-only `--barbell-inputs` check requires the final crypto bucket
+   to end at today's UTC midnight and the ETF pointer to predate it.
+   An ETF-only refresh waits for the next crypto day. A changed snapshot
+   at the same cutoff cannot replace a receipt.
+2. The existing simulator verifies the snapshot bytes, required exchange
+   sessions and prior history for each mode. A holiday carries the prior
+   close. A missing open session fails. Fixed writes `barbell.forward.json`
+   and bounded InvVol writes `barbell.invvol.forward.json`. Each replacement
+   is atomic. An interrupted pair may need a retry with identical inputs.
+3. The read-only `--barbell-published` check requires both receipts to match
+   the selected tape hashes. A repeated successful check at the same cutoff
+   proves no new day. After the next ETF refresh, use `--all-clocks` to
+   inspect the last completed pair independently of the newer pointer.
+
+In `--all-clocks`, `barbell_status` is `unavailable` before either receipt
+exists. This omits the optional check and supplies no readiness evidence.
+A partial pair, changed file, wrong owner or mode, symlink, inconsistent
+accounting or legacy receipt without history anchors is `invalid`. A prior
+UTC cutoff is `stale` immediately after midnight, including the interval
+before the daily tick. Both statuses fail health. Preserve the last files
+and investigate before retrying. Never delete a prior to bypass a refusal.
+
+A `current` pair reports both `barbell_states`. Warmup holds $500 cash
+until 55 crypto days and 60 ETF sessions have completed. A consistent
+`breaker_halted` receipt records one trip and may still show a holding
+awaiting an eligible exit. Check the states even when the files are healthy.
+Wire values at the $425 or 15% threshold without a trip fail closed.
+The probe checks receipt consistency only. It cannot prove historical tape
+identity across cutoffs, an actual timer tick or qualification.
 
 ### Offline watch and barbell bench
 
@@ -275,7 +321,7 @@ or alternate endpoints. Losing `-spine` would select a different feed.
   It must be outside every Git checkout, including home-directory repositories.
   If this location is unavailable, hold installation. Use 0700 directories,
   a reviewed 0700 executable named `gelt-shadow-fleet`, a private `units/`
-  copy of all eight pinned templates, private `manifests/`, and initially empty
+  copy of all ten pinned templates, private `manifests/`, and initially empty
   `tape/` and `state/` directories. No other writers. Only the tape directory
   is declared writable for collection and only state for the spine via
   StateDirectory under ProtectSystem=strict. Confirm actual write access

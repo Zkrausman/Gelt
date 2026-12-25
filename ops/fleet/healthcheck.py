@@ -94,6 +94,8 @@ def probe(args):
 # Pin complete unit bytes, including ordering, command prefixes and resets.
 # Checking individual directives alone misses appended ExecStartPre commands.
 UNITS = {
+    "gelt-shadow-barbell.service": "a41d97da3819e8c7a60d3d72c83967420ac8f1c377c15281cc748ec944b60e89",
+    "gelt-shadow-barbell.timer": "b7d46da2fdd5a3473c95dbb59108e3da65f261975e36af1cced5e8f6ac58f7b5",
     "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
     "gelt-shadow-cobalt.service": "44f12799626b2160a7562bc9b6632ab156b145893f0e5122282f3ca6df9c4876",
@@ -378,13 +380,12 @@ def bench_document(raw):
 
 
 @contextmanager
-def bench_publication(root, name):
+def publication_directory(folder):
     # Resolve only the explicit path. A missing component is optional,
     # whereas a dangling symlink, traversal or wrong type is unsafe.
-    folder = root / "bench"
     if (folder.anchor != "/" or ".." in folder.parts or "SEALED-HOLDOUT-" in str(folder).upper()
             or any(p.lower() in (".gelt-brk150-paper", "gelt-datalake") for p in folder.parts)):
-        raise ValueError("invalid bench path")
+        raise ValueError("invalid publication path")
     flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
     fd = os.open("/", flags)
     try:
@@ -392,6 +393,14 @@ def bench_publication(root, name):
             child = os.open(part, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def bench_publication(root, name):
+    with publication_directory(root / "bench") as fd:
         # Legacy homes may already have a nonprivate bench directory.
         # Probe only the fixed name without following links. Enforce the
         # private directory before opening any present publication.
@@ -400,8 +409,6 @@ def bench_publication(root, name):
         if info.st_uid != os.geteuid() or info.st_mode != (stat.S_IFDIR | 0o700):
             raise ValueError("unsafe bench directory")
         yield fd, entry
-    finally:
-        os.close(fd)
 
 
 def bench_check(root, excluded=None):
@@ -653,6 +660,153 @@ def options_clock(folder, excluded):
         return False
 
 
+BARBELL_NAMES = ("barbell.forward.json", "barbell.invvol.forward.json")
+BARBELL_FIELDS = """schema crypto_tape_sha256 etf_tape_sha256 strategy mode state as_of tier3_locked
+route status equity reserve_cash etf_cap crypto_cap max_dd_pct breaker_trips etf_held crypto_held
+bars_processed etf_bars_processed crypto_first_date etf_first_date""".split()
+# NYSE-2025-2027-v1, internal/etfshadow/calendar.go. Early closes are still
+# sessions at the exclusive midnight cutoff. Do not extrapolate the calendar.
+CLOSED = frozenset("""
+2025-01-01 2025-01-09 2025-01-20 2025-02-17 2025-04-18 2025-05-26 2025-06-19 2025-07-04
+2025-09-01 2025-11-27 2025-12-25 2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25
+2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25 2027-01-01 2027-01-18 2027-02-15
+2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24
+""".split())
+
+
+def private_bundle(folder, names, limit, excluded=None):
+    """Pin every entry before the first read and recheck the entire set afterwards."""
+    opened = False
+    try:
+        with publication_directory(folder) as fd:
+            opened = True
+            directory = os.fstat(fd)
+            if directory.st_uid != os.geteuid() or directory.st_mode != stat.S_IFDIR | 0o700:
+                raise ValueError("unsafe publication directory")
+            entries = {}
+            for name in names:
+                try:
+                    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if (info.st_uid != os.geteuid() or info.st_mode != stat.S_IFREG | 0o600
+                        or info.st_nlink != 1 or not 0 < info.st_size <= limit
+                        or excluded is not None and os.path.samestat(info, excluded)):
+                    raise ValueError("unsafe publication")
+                entries[name] = info
+            if entries and len(entries) != len(names):
+                raise ValueError("incomplete publication")
+            data = [bounded(Path(name), limit, excluded, dir_fd=fd, expected=info)
+                    for name, info in entries.items()]
+            with publication_directory(folder) as current:
+                for name, info in entries.items():
+                    if not same_publication(info, os.stat(name, dir_fd=current, follow_symlinks=False)):
+                        raise ValueError("publication changed")
+                if not same_publication(directory, os.fstat(current)):
+                    raise ValueError("publication directory changed")
+            return data
+    except FileNotFoundError:
+        if opened:
+            raise
+        return []
+
+
+def midnight(value):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T00:00:00Z", value):
+        raise ValueError("expected UTC midnight")
+    return date.fromisoformat(value[:10])
+
+
+def session(day):
+    return day.weekday() < 5 and day.isoformat() not in CLOSED
+
+
+def barbell_history(doc):
+    cutoff, start, first = map(midnight, (doc["as_of"], doc["crypto_first_date"], doc["etf_first_date"]))
+    n, m = doc["bars_processed"], doc["etf_bars_processed"]
+    if (type(n) is not int or type(m) is not int or not 1 <= n <= 3650
+            or not date(1970, 1, 1) < start or (cutoff-start).days != n
+            or not date(2025, 1, 1) <= first < cutoff <= date(2028, 1, 1) or not session(first)
+            or m != sum(session(first + timedelta(days=i)) for i in range((cutoff-first).days))
+            or (doc["state"] == "warmup") != (n < 55 or m < 60)):
+        raise ValueError("invalid barbell coverage")
+
+
+def wire_number(text, scale):
+    if len(text) > 128 or not re.fullmatch(r"(?:0|[1-9][0-9]*)[.][0-9]{%d}" % scale, text):
+        raise ValueError("invalid wire amount")
+    return Fraction(text)
+
+
+def barbell_document(raw, mode):
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    strategy = "barbell500-volcap-lowvol" + ("-invvol" if mode == "invvol" else "")
+    if (not isinstance(doc, dict) or list(doc) != BARBELL_FIELDS
+            or json.dumps(doc, separators=(",", ":")).encode() != raw
+            or doc["schema"] != "gelt.barbell.forward.v1" or doc["mode"] != mode
+            or doc["strategy"] != strategy or doc["tier3_locked"] is not True
+            or doc["status"] != "NOT_QUALIFIED" or doc["route"] != "ROUTE_SHADOW_ONLY"
+            or not all(re.fullmatch("[0-9a-f]{64}", doc[k]) for k in ("etf_tape_sha256", "crypto_tape_sha256"))
+            or doc["etf_held"] not in ("", "GLD", "QQQ", "SMH", "TLT", "XLE")
+            or doc["crypto_held"] not in ("", "BTC/USD", "ETH/USD")):
+        raise ValueError("invalid barbell receipt")
+    barbell_history(doc)
+    equity, reserve, etf, crypto = (wire_number(doc[k], 2) for k in
+                                    ("equity", "reserve_cash", "etf_cap", "crypto_cap"))
+    dd = wire_number(doc["max_dd_pct"], 6)
+    state, trips = doc["state"], doc["breaker_trips"]
+    # Initial peak is at least $500. Account for half a cent and half a
+    # millionth of one percentage point when reconciling rounded wire fields.
+    if (reserve != 50 or equity < reserve or etf + crypto != 450 or min(etf, crypto) < 150
+            or mode == "fixed" and etf != 225 or dd > 100
+            or equity + Fraction("0.005") < 500 - 5 * (dd + Fraction("0.0000005"))
+            or state not in ("warmup", "active", "breaker_halted")
+            or type(trips) is not int or trips != int(state == "breaker_halted")
+            or bool(trips) != (dd >= 15) or not trips and equity <= 425
+            or state == "warmup" and (equity != 500 or dd or etf != 225 or doc["etf_held"] or doc["crypto_held"])):
+        raise ValueError("inconsistent barbell accounting")
+    return doc
+
+
+def barbell_report(root, now, excluded=None, inputs=None):
+    try:
+        rows = private_bundle(root / "barbell-forward", BARBELL_NAMES, 64 << 10, excluded)
+        if not rows:
+            return "unavailable", {}
+        fixed, inverse = (barbell_document(raw, mode) for raw, mode in zip(rows, ("fixed", "invvol")))
+        shared = ("as_of", "crypto_tape_sha256", "etf_tape_sha256", "crypto_first_date",
+                  "etf_first_date", "bars_processed", "etf_bars_processed")
+        if any(fixed[k] != inverse[k] for k in shared):
+            raise ValueError("mixed barbell generations")
+        if inputs and inputs != (fixed["etf_tape_sha256"], fixed["crypto_tape_sha256"]):
+            raise ValueError("barbell inputs changed")
+        cutoff = midnight(fixed["as_of"])
+        if cutoff > now.date():
+            raise ValueError("future barbell cutoff")
+        status = "current" if cutoff == now.date() else "stale"
+        return status, {doc["mode"]: doc["state"] for doc in (fixed, inverse)}
+    except INPUT_ERRORS:
+        return "invalid", {}
+
+
+def barbell_inputs(root, now):
+    """Select the published ETF snapshot, never the newest directory entry."""
+    ledger, = private_bundle(root / "etf-forward", ("etf.forward.json",), 512 << 10)
+    etf = json.loads(ledger.decode("utf-8"), object_pairs_hook=unique)
+    pin = etf["tape_sha256"]
+    crypto, = private_bundle(root / "tape", ("bars.json",), 16 << 20)
+    frames = json.loads(crypto.decode("utf-8"), object_pairs_hook=unique)
+    if (etf["schema"] != "gelt.etf.forward.v1" or etf["calendar"] != "NYSE-2025-2027-v1"
+            or etf["tier3_locked"] is not True or etf["route"] != "ROUTE_SHADOW_ONLY"
+            or not re.fullmatch("[0-9a-f]{64}", pin) or not isinstance(frames, list) or not frames
+            or midnight(frames[-1]["as_of"]) != now.date()
+            or utc_stamp(etf["as_of"]).date() >= now.date()):
+        raise ValueError("barbell inputs not aligned")
+    # The compiled replay validates the snapshot digest, both complete tapes,
+    # required exchange sessions and continuity with each prior publication.
+    return pin, hashlib.sha256(crypto).hexdigest()
+
+
 def all_clocks(root, env, minimum):
     now = datetime.now(timezone.utc)
     try:
@@ -665,7 +819,7 @@ def all_clocks(root, env, minimum):
         return {"checks": dict.fromkeys(("disk_ok", "books_conserved", "cobalt_inputs",
                                          "shadow_only", "etf_forward", "options_snapshots",
                                          "env_permissions"), False), "etf_status": "invalid",
-                "etf_lowvol_status": "unavailable"}
+                "etf_lowvol_status": "unavailable", "barbell_status": "invalid", "barbell_states": {}}
     checks = shadow_inputs(root, minimum, now=now, excluded=excluded)
     status, companion = etf_report(root / "etf-forward/etf.forward.json", now, excluded)
     if companion is not None:
@@ -673,10 +827,13 @@ def all_clocks(root, env, minimum):
     bench = bench_check(root, excluded)
     if bench is not None:
         checks["cobalt_bench"] = bench
+    barbell, states = barbell_report(root, now, excluded)
+    if barbell != "unavailable":
+        checks["barbell_forward"] = barbell == "current"
     checks.update(etf_forward=status == "current",
                   options_snapshots=options_clock(root / "options-snapshots", excluded),
                   env_permissions=permissions)
-    return {"checks": checks, "etf_status": status,
+    return {"checks": checks, "etf_status": status, "barbell_status": barbell, "barbell_states": states,
             "etf_lowvol_status": status if companion else "unavailable"}
 
 
@@ -687,8 +844,10 @@ def main():
     mode.add_argument("--templates", type=Path)
     mode.add_argument("--shadow-root", type=Path)
     mode.add_argument("--etf-forward", type=Path)
+    mode.add_argument("--barbell-inputs", type=Path, metavar="SHADOW_ROOT", help="print the selected ETF digest")
+    mode.add_argument("--barbell-published", type=Path, metavar="SHADOW_ROOT", help="verify both results against inputs")
     mode.add_argument("--all-clocks", type=Path, metavar="SHADOW_ROOT",
-                      help="check crypto, ETF, indicative snapshots and env permissions")
+                      help="check crypto, ETF, barbell, indicative snapshots and env permissions")
     parser.add_argument("--env-file", type=Path,
                         help="stat only (default ~/.config/gelt-shadow/marketdata.env)")
     parser.add_argument("--pid-file", type=Path)
@@ -700,6 +859,17 @@ def main():
         parser.error("--export and --pid-file must be supplied together")
     if args.env_file and not args.all_clocks:
         parser.error("--env-file requires --all-clocks")
+    if args.barbell_inputs or args.barbell_published:
+        root = args.barbell_inputs or args.barbell_published
+        now = datetime.now(timezone.utc)
+        try:
+            inputs = barbell_inputs(root, now)
+        except INPUT_ERRORS:
+            return 1
+        if args.barbell_inputs:
+            print(inputs[0])
+            return 0
+        return int(barbell_report(root, now, inputs=inputs)[0] != "current")
     if args.all_clocks:
         env = args.env_file or Path.home() / ".config/gelt-shadow/marketdata.env"
         result = all_clocks(args.all_clocks, env, args.min_free_bytes)

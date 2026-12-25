@@ -1,0 +1,18 @@
+[Unit]
+Description=Replay fixed and bounded inverse-volatility shadow books offline
+After=gelt-shadow-collect.service gelt-shadow-etf.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/state/gelt-shadow
+StateDirectory=gelt-shadow/barbell-forward
+StateDirectoryMode=0700
+ExecStart=:/usr/bin/env -i /bin/sh -ec 'root="$1"; pin=$(/usr/bin/python3 -IS ./healthcheck.py --barbell-inputs "$root"); set -- -etf-tape "$root/etf-snapshots/$pin.json" -crypto-tape "$root/tape/bars.json" -out "$root/barbell-forward"; /usr/bin/env -i ./gelt-shadow-fleet -op simulate-barbell-forward "$@"; /usr/bin/env -i ./gelt-shadow-fleet -op simulate-barbell-forward -invvol "$@"; exec /usr/bin/python3 -IS ./healthcheck.py --barbell-published "$root"' barbell "%h/.local/state/gelt-shadow"
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+StandardOutput=null
