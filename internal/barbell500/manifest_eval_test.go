@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 const candidateJSON = `{
@@ -69,6 +73,9 @@ func TestUnsupportedManifests(t *testing.T) {
 		{"macro6_lowvol_60", "donchian_55_20", "invvol"},
 		{"macro6_lowvol_60", "donchian_55_20", "spyscale"},
 		{"macro6_lowvol_60", "volcap_55_20", "other"},
+		{"macro6_trend200", "volcap_55_20", "spyscale"},
+		{"macro6_trend200", "donchian_55_20", "fixed"},
+		{"macro6_trend200", "donchian_55_20", "invvol"},
 	} {
 		raw := strings.NewReplacer("macro6_lowvol_60", tuple[0], "volcap_55_20", tuple[1], "fixed", tuple[2]).Replace(candidateJSON)
 		if _, err := EvaluateManifest([]byte(raw), "", ""); err == nil || err.Error() != "unsupported manifest combination" {
@@ -151,6 +158,71 @@ func TestManifestAirlock(t *testing.T) {
 	} {
 		if decodeObject([]byte(raw), new(Tape)) == nil {
 			t.Errorf("accepted ambiguous tape %s", raw)
+		}
+	}
+}
+
+func TestTrend200ManifestParity(t *testing.T) {
+	for _, tc := range []struct {
+		allocator, profile string
+		replay             replayFunc
+	}{
+		{"fixed", "legacy_etf_5_5_crypto_15_25_bp", ReplayWithTrend200Fixed},
+		{"invvol", "batch23_etf_5_5_crypto_25_25_bp", ReplayWithTrend200InvVol},
+	} {
+		name := "barbell500-volcap-trend200-" + tc.allocator
+		raw, err := fs.ReadFile(os.DirFS("../../testdata/barbell_manifests"), name+".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, crash := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/crash=%t", tc.allocator, crash), func(t *testing.T) {
+				e, c, i := trend200Fixture()
+				if crash {
+					// Remain long through a 50% gap, then recover.
+					e.Bars["GLD"][i][1], e.Bars["GLD"][i+1][0] = "120", "50"
+				}
+				dir := t.TempDir()
+				ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+				eh, ch := putTape(t, ep, e), putTape(t, cp, c)
+				got, err := EvaluateManifest(raw, ep, cp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want, err := tc.replay(e, c, EnforceBreaker)
+				if err != nil || len(got.Runs) != 3 || !reflect.DeepEqual(got.Result, want) {
+					t.Fatalf("exact replay mismatch: %v", err)
+				}
+				if got.Candidate != name || got.Split != "trainval" || !got.EnforceBreaker ||
+					got.CostProfile != tc.profile || got.Qualification != "NOT_QUALIFIED" ||
+					got.ETFSHA256 != eh || got.CryptoSHA256 != ch || got.ManifestSHA256 != digest(raw) ||
+					got.Route != Route || !got.Tier3Locked || got.Gates.Passed == crash {
+					t.Fatal("manifest identity, gate or authority mismatch")
+				}
+				for j, r := range got.Runs {
+					if r.Stress != int64(j+1) || r.Halted != crash || r.Dust != 0 {
+						t.Fatalf("tier %d: %+v", j+1, r)
+					}
+					if crash {
+						if got.Status != "FAIL" || !slices.Equal(r.Hard, []string{"2023-03-07"}) ||
+							!slices.Equal(r.Peak, r.Hard) || r.Flattened["GLD"] != "2023-03-08" ||
+							r.Sides != [2]int{2, 0} {
+							t.Fatalf("hard floor and peak: %+v", r)
+						}
+						continue
+					}
+					// Two full $225 ETF round trips at 1.1x and 1.2x gross
+					// before any resizing. Check the fills independently.
+					fee := money.Int(5 * r.Stress).Quo(money.Int(10000))
+					size := capUSD.Quo(one.Add(fee))
+					wantFees := size.Mul(money.MustParse("4.3")).Mul(fee)
+					if got.Status != "EVALUATED" || r.Sides != [2]int{4, 2} ||
+						r.Fees[0] != wantFees || r.Fees[1].Sign() <= 0 ||
+						len(r.Hard)+len(r.Peak) != 0 || r.Final.Cmp(money.Int(500)) <= 0 {
+						t.Fatalf("exit/re-entry: %+v", r)
+					}
+				}
+			})
 		}
 	}
 }
