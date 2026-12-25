@@ -24,7 +24,7 @@ func runManifest(t *testing.T, code int, args ...string) []byte {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^TestQualifyMain$", "--"}, args...)...) // #nosec G204 -- current test binary with synthetic fixture paths.
-	cmd.Env = []string{"GELT_TEST_QUALIFY_MAIN=1"}
+	cmd.Env = []string{"GELT_TEST_QUALIFY_MAIN=1", "GOMAXPROCS=2"}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -123,11 +123,23 @@ func TestManifestCLIParity(t *testing.T) {
 			if err := os.WriteFile(path, raw, 0600); err != nil {
 				t.Fatal(err)
 			}
-			want, err := tc.direct(e, c, barbell500.EnforceBreaker)
-			if err != nil || len(want.Runs) != 3 || want.Runs[0].Sides[1] == 0 {
-				t.Fatalf("invalid control: %+v %v", want, err)
+			// Run the independent control while the subprocess replays its
+			// own file copies. Each subtest waits before reusing the paths.
+			type control struct {
+				result barbell500.Result
+				err    error
 			}
+			done := make(chan control, 1)
+			go func() {
+				result, err := tc.direct(e, c, barbell500.EnforceBreaker)
+				done <- control{result, err}
+			}()
 			data := runManifest(t, 0, "-barbell-manifest", path, "-crypto-tape", cp, "-etf-tape", ep, "-out", out)
+			direct := <-done
+			want := direct.result
+			if direct.err != nil || len(want.Runs) != 3 || want.Runs[0].Sides[1] == 0 {
+				t.Fatalf("invalid control: %+v %v", want, direct.err)
+			}
 			file, err := fs.ReadFile(os.DirFS(dir), "report")
 			if err != nil || !bytes.Equal(file, data) {
 				t.Fatal("report differs from stdout", err)
