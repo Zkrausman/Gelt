@@ -1,10 +1,11 @@
-// Command gelt-qualify reads a pinned offline holdout from stdin.
+// Command gelt-qualify evaluates offline qualification inputs and Train+Val manifests.
 package main
 
 import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 
 	"gelt/pkg/backtest"
 	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
@@ -12,6 +13,9 @@ import (
 )
 
 func main() {
+	if slices.Contains(os.Args[1:], "-barbell-manifest") {
+		os.Exit(barbellManifest(os.Args[1:]))
+	}
 	if len(os.Args) > 1 && os.Args[1] == "-dossier" {
 		os.Exit(dossier(os.Args[2:]))
 	}

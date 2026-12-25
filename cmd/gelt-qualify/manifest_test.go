@@ -1,0 +1,215 @@
+package main
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"gelt/internal/barbell500"
+)
+
+func runManifest(t *testing.T, code int, args ...string) []byte {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^TestQualifyMain$", "--"}, args...)...) // #nosec G204 -- current test binary with synthetic fixture paths.
+	cmd.Env = []string{"GELT_TEST_QUALIFY_MAIN=1"}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code || (code == 2 && len(out) != 0) {
+		t.Fatalf("%v: want exit %d, got %v, stdout=%s stderr=%s", args, code, err, out, stderr.String())
+	}
+	return out
+}
+
+func writeFixture(t *testing.T, path string, v any) {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reference(t *testing.T, name string) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("../../testdata/barbell_manifests", name+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// A first-session ETF winner coincides with a SPY volatility spike.
+// Later crypto breakouts distinguish the quiet and uncapped selectors.
+func manifestFixture(spot bool) barbell500.Tape {
+	tape := barbell500.Tape{Source: "synthetic", Tier3Locked: true, Route: barbell500.Route, Bars: map[string][][]string{}}
+	first, symbols := int64(1609718400), []string{"GLD", "QQQ", "SMH", "SPY", "TLT", "XLE"}
+	if spot {
+		first, symbols = 1677974400, []string{"BTC/USD", "ETH/USD"}
+	}
+	for ts := first; ts < 1757548800; ts += 86400 {
+		wd := time.Unix(ts, 0).UTC().Weekday()
+		if !spot && (wd == time.Saturday || wd == time.Sunday) {
+			continue
+		}
+		tape.Sessions = append(tape.Sessions, ts)
+		for _, s := range symbols {
+			tape.Bars[s] = append(tape.Bars[s], []string{"100", "100"})
+		}
+		if !spot && ts == 1678060800 {
+			i := len(tape.Sessions) - 1
+			tape.Bars["GLD"][i-1][1] = "110"
+			tape.Bars["SPY"][i-1][1] = "125"
+		}
+		if !spot && ts == 1678147200 {
+			tape.Bars["GLD"][len(tape.Sessions)-1][0] = "110"
+		}
+	}
+	if spot {
+		btc, eth := tape.Bars["BTC/USD"], tape.Bars["ETH/USD"]
+		btc[55][1], btc[56][1], btc[57][0] = "105", "99", "110"
+		eth[150][1], eth[151][1], eth[152][0] = "135", "99", "120"
+	}
+	return tape
+}
+
+const lowVolID = "barbell500-volcap-lowvol"
+
+func TestManifestCLIParity(t *testing.T) {
+	dir := t.TempDir()
+	e, c := manifestFixture(false), manifestFixture(true)
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	writeFixture(t, ep, e)
+	writeFixture(t, cp, c)
+	type replay func(barbell500.Tape, barbell500.Tape, barbell500.Mode) (barbell500.Result, error)
+	seen := make(map[string]bool)
+	for _, tc := range []struct {
+		id     string
+		direct replay
+	}{
+		{"macro", barbell500.ReplayWithMode},
+		{"macro-volcap", barbell500.ReplayWithVolCap},
+		{lowVolID, barbell500.ReplayWithLowVol},
+		{lowVolID + "-spyscale", barbell500.ReplayWithSPYScale},
+		{lowVolID + "-invvol", barbell500.ReplayWithInvVol},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			var raw []byte
+			if strings.HasPrefix(tc.id, "macro") {
+				crypto := "volcap_55_20"
+				if tc.id == "macro" {
+					crypto = "donchian_55_20"
+				}
+				raw = []byte(strings.NewReplacer(lowVolID, tc.id, "macro6_lowvol_60", "macro6_120d", "volcap_55_20", crypto).Replace(string(reference(t, lowVolID))))
+			} else {
+				raw = reference(t, tc.id)
+			}
+			path, out := filepath.Join(dir, "manifest"), filepath.Join(dir, "report")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			want, err := tc.direct(e, c, barbell500.EnforceBreaker)
+			if err != nil || len(want.Runs) != 3 || want.Runs[0].Sides[1] == 0 {
+				t.Fatalf("invalid control: %+v %v", want, err)
+			}
+			data := runManifest(t, 0, "-barbell-manifest", path, "-crypto-tape", cp, "-etf-tape", ep, "-out", out)
+			file, err := os.ReadFile(out)
+			if err != nil || !bytes.Equal(file, data) {
+				t.Fatal("report differs from stdout", err)
+			}
+			var got barbell500.ManifestReport
+			profile := "legacy_etf_5_5_crypto_15_25_bp"
+			if strings.HasSuffix(tc.id, "-invvol") {
+				profile = "batch23_etf_5_5_crypto_25_25_bp"
+			}
+			if err := json.Unmarshal(data, &got); err != nil || !reflect.DeepEqual(got.Result, want) ||
+				got.Status != "EVALUATED" || !got.Gates.Passed || got.Qualification != "NOT_QUALIFIED" ||
+				got.Candidate != tc.id || got.CostProfile != profile || !got.EnforceBreaker ||
+				got.ManifestSHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+				t.Fatalf("replay mismatch %v: %s vs %+v", err, data, want)
+			}
+			key := want.Runs[0].Final.String()
+			if seen[key] {
+				t.Fatalf("fixture failed to distinguish %s at 1x: %s", tc.id, key)
+			}
+			seen[key] = true
+			for i, r := range got.Runs {
+				if delta := r.Final.Sub(want.Runs[i].Final); !delta.IsZero() || delta.Fixed(6) != "0.000000" {
+					t.Fatalf("%dx drift %s", r.Stress, delta)
+				}
+			}
+		})
+	}
+}
+
+func TestManifestCLIRefusals(t *testing.T) {
+	dir := t.TempDir()
+	path, out := filepath.Join(dir, "manifest"), filepath.Join(dir, "out")
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	e, c := manifestFixture(false), manifestFixture(true)
+	c.Bars["BTC/USD"][57][0] = "50"
+	writeFixture(t, ep, e)
+	writeFixture(t, cp, c)
+	raw := reference(t, lowVolID)
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"-barbell-manifest", path, "-etf-tape", ep, "-crypto-tape", cp}
+	data := runManifest(t, 1, args...)
+	var fail barbell500.ManifestReport
+	if json.Unmarshal(data, &fail) != nil || fail.Status != "FAIL" || fail.Gates.Passed || len(fail.Runs) != 3 || !fail.Runs[0].Halted {
+		t.Fatalf("missing enforced breach: %s", data)
+	}
+	for _, extra := range [][]string{
+		{"-barbell-manifest", path}, {"-crypto-tape", cp}, {"-etf-tape", ep}, {"-out", out, "-out", out},
+		{"-out"}, {"-out", ""}, {"-out", "-out"}, {"-other", "value"}, {"extra"}, {"-dossier", "."},
+		{"-out", ep}, {"-out", dir},
+	} {
+		runManifest(t, 2, append(args, extra...)...)
+	}
+	runManifest(t, 2, args[:4]...)
+	runManifest(t, 2, args[0], path, "-crypto-tape", cp)
+	runManifest(t, 2, args[0])
+	full := append(args, "-out", out)
+	for _, bad := range []string{
+		strings.Replace(string(raw), "{", `{"unknown":1,`, 1),
+		strings.Replace(string(raw), "425.00", "425.01", 1),
+		strings.Replace(string(raw), "0.15", "bad", 1),
+		strings.Replace(string(raw), "[1, 2, 3]", "[1, 2]", 1),
+		strings.Replace(string(raw), "volcap_55_20", "donchian_55_20", 1),
+		strings.Replace(string(raw), "{", `{"crypto_tape_sha256":"`+strings.Repeat("0", 64)+`",`, 1),
+	} {
+		if err := os.WriteFile(path, []byte(bad), 0600); err != nil {
+			t.Fatal(err)
+		}
+		runManifest(t, 2, full...)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	e.Sessions[1] = 1757548800
+	writeFixture(t, ep, e)
+	runManifest(t, 2, full...)
+	writeFixture(t, ep, manifestFixture(false))
+	c.Sessions[1] = 1757548800
+	writeFixture(t, cp, c)
+	runManifest(t, 2, full...)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 3 {
+		t.Fatalf("unexpected output or temp file: %v %v", entries, err)
+	}
+}
