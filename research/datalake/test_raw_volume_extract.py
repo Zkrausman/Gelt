@@ -50,6 +50,28 @@ def sign(root, meta):
     return pin
 
 
+class CutoffSelection(unittest.TestCase):
+    def test_only_pinned_daily_partitions(self):
+        base = Path("/home/zack/.local/share/gelt-datalake")
+        self.assertEqual(raw.ROOTS, {
+            "coinbase": base/"raw-coinbase-pre20250911",
+            "alpaca": base/"raw-alpaca-pre20250911",
+        })
+        self.assertEqual(raw.PINS, {
+            "coinbase": "85e5bc9135e4fb0325bf2ae5df27d304661faa949b3449a04e6e2d561c6f79e3",
+            "alpaca": "d0f3b782efbc8e7f6339fe1b14430a57650cdb0c87beecfa4a2f0ada54cbbe34",
+        })
+        self.assertEqual((stamp(raw.START), stamp(raw.END), (raw.END-raw.START)//raw.DAY),
+                         ("2023-03-05T00:00:00Z", "2025-09-11T00:00:00Z", 921))
+
+    def test_mixed_roots_rejected_by_parser(self):
+        for venue in raw.SYMBOLS:
+            self.assertEqual(raw.selection(["--root", str(raw.ROOTS[venue])]), venue)
+            with patch("sys.stderr"), self.assertRaises(SystemExit) as failure:
+                raw.selection(["--root", str(raw.prior.BASE/("raw-"+venue))])
+            self.assertEqual(failure.exception.code, 2)
+
+
 class Custodian(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("socket.socket", side_effect=AssertionError("network")))
@@ -107,6 +129,18 @@ class Custodian(unittest.TestCase):
         with patch("os.open", side_effect=guard), self.assertRaises(ValueError):
             raw.extract("alpaca")
         self.assertFalse(list(self.stage.iterdir()))
+
+    def test_exact_roster_and_private_directories(self):
+        for directory in (self.root, self.root/"objects"):
+            directory.chmod(0o750)
+            with self.subTest(directory=directory.name), self.assertRaisesRegex(ValueError, "directory"):
+                raw.extract("alpaca")
+            directory.chmod(0o700)
+        self.meta["series"]["SOL/USD:1Day"] = dict(self.first, symbol="SOL/USD")
+        self.sign()
+        with patch.object(raw, "series", side_effect=AssertionError("decoded payload")), \
+                self.assertRaisesRegex(ValueError, "roster"):
+            raw.extract("alpaca")
 
     def test_manifest_pin_then_object_digest(self):
         pin = raw.PINS["alpaca"]

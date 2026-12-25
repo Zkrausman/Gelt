@@ -16,8 +16,13 @@ from research.factory.ledger import decode, digest, encode, identity
 require = volume.require
 START, END, DAY = 1677974400, volume.END, volume.DAY
 SYMBOLS = {"coinbase": volume.UNIVERSE, "alpaca": prior.PAIR}
-ROOTS = {v: prior.BASE / ("raw-"+v) for v in SYMBOLS}
-PINS = {v: prior.PINS["trainval-"+v+"-1d"][1] for v in SYMBOLS}
+# These physical partitions end at the exclusive cutoff. Batch 7's raw
+# catalogs also describe later dates and must never be used as fallbacks.
+ROOTS = {v: prior.BASE / f"raw-{v}-pre20250911" for v in SYMBOLS}
+PINS = {
+    "coinbase": "85e5bc9135e4fb0325bf2ae5df27d304661faa949b3449a04e6e2d561c6f79e3",
+    "alpaca": "d0f3b782efbc8e7f6339fe1b14430a57650cdb0c87beecfa4a2f0ada54cbbe34",
+}
 STAGE = Path("/home/zack/.local/state/gelt-research-staging")
 BLOCKED = "AWAITING_CUTOFF_SAFE_OBJECTS"
 
@@ -33,6 +38,9 @@ def root_fd(path):
             child = os.open(name, flags, dir_fd=fd)
             os.close(fd)
             fd = child
+        info = os.fstat(fd)
+        require(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o700,
+                "private partition directory required")
         yield fd
     finally:
         os.close(fd)
@@ -69,6 +77,7 @@ def preflight(venue):
             and type(meta["series"]) is dict
             and type(meta["schema_version"]) is int and meta["schema_version"] == 1
             and doc["sha256"] == identity(meta) == PINS[venue], "untrusted manifest")
+    require(meta["series"].keys() == {s+":1Day" for s in SYMBOLS[venue]}, "partition roster")
     refs, crossing = {}, []
     for symbol in SYMBOLS[venue]:
         entry = meta["series"][symbol+":1Day"]
@@ -152,12 +161,16 @@ def staged(venue):
     return source, dict(**volume.POLICY, **evidence, envelope_sha256=source_pin, projection_sha256=pin)
 
 
-def main():
-    sys.addaudithook(volume.offline)
+def selection(argv):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--root", type=Path, required=True, choices=tuple(ROOTS.values()))
-    args = parser.parse_args()
-    venue = next(v for v in ROOTS if ROOTS[v] == args.root)
+    args = parser.parse_args(argv)
+    return next(v for v in ROOTS if ROOTS[v] == args.root)
+
+
+def main():
+    sys.addaudithook(volume.offline)
+    venue = selection(sys.argv[1:])
     try:
         evidence, refs = preflight(venue)
         if refs is None:

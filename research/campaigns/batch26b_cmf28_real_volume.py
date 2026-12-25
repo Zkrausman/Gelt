@@ -4,6 +4,7 @@ from fractions import Fraction as F
 from itertools import product
 import sys
 
+from research.campaigns import batch11_orthogonal_bench_trainval as reference
 from research.campaigns import batch23_btcgate_invvol_trainval as split
 from research.campaigns import batch25_bond_equity_cross252_trainval as macro6
 from research.campaigns import batch26_cmf28_readiness as cmf
@@ -164,8 +165,14 @@ def run():
                   historical_results=None, objects_opened=False, macro_loaded=False)
     if any(c["crossing_cutoff"] for c in checks):
         return dict(report, readiness=raw.BLOCKED, reason="daily_objects_span_cutoff")
+    # Batch 11 checks all three cutoff-safe reference manifests, modes and
+    # payloads. Verify the calendars before staging. The native projections
+    # remain the source for both the candidate and VolCap crypto prices.
+    macro, controls = reference.inputs()
+    split.prior.aligned(macro, controls)
+    require(macro == macro6.inputs(), "macro reference mismatch")
     inputs = {v: raw.staged(v) for v in raw.SYMBOLS}
-    scores = campaign({v: pair[0] for v, pair in inputs.items()}, macro6.inputs())
+    scores = campaign({v: pair[0] for v, pair in inputs.items()}, macro)
     report.update(readiness="SCORED_TRAIN_VAL", historical_results=scores, objects_opened=True,
                   macro_loaded=True, macro_pin=b.b8.PIN, projections=[pair[1] for pair in inputs.values()])
     return report
