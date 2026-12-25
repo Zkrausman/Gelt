@@ -187,6 +187,18 @@ class Runner(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertFalse(self.out.exists())
 
+    def test_late_missing_split_blocks_every_child(self):
+        self.add("a.json")
+        self.add("z.json")
+        last = self.directory / "z.json"
+        doc = decode(last.read_bytes())
+        del doc["split"]
+        last.write_bytes(encode(doc))
+        result = self.command()
+        self.assertEqual((result.returncode, result.stdout), (2, b""))
+        self.assertFalse(self.calls.exists())
+        self.assertFalse(self.out.exists())
+
     def test_cutoff_scans_all_sessions_on_both_tapes(self):
         self.add("first.json")
         for path in (self.etf, self.crypto):
@@ -215,13 +227,11 @@ class Runner(unittest.TestCase):
             self.crypto.write_bytes(encode(dict(valid, **fields)))
             self.blocked()
 
-    def test_inputs_are_byte_snapshots_and_omitted_split_defaults(self):
+    def test_inputs_are_byte_snapshots(self):
         self.add("z.json", change={"crypto_tape_sha256": digest(self.crypto.read_bytes()).upper()})
         self.add("a.json", replace=True)
         first = self.directory / "a.json"
-        doc = decode(first.read_bytes())
-        del doc["split"]
-        first.write_bytes(encode(doc) + b"  ")
+        first.write_bytes(first.read_bytes() + b"  ")
         last_hash = digest((self.directory / "z.json").read_bytes())
         board = decode(self.command().stdout)
         self.assertEqual([r["manifest_sha256"] for r in board["rows"]],

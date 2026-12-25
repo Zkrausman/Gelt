@@ -97,10 +97,7 @@ def candidates(path):
     batch = []
     for name, data in files.items():
         doc = decode(data)
-        require(type(doc) is dict)
-        # Go defaults only an omitted split. Never repair an invalid input
-        # with bridge defaults or reserialize bytes before checking the pins.
-        doc.setdefault("split", "trainval")
+        # Require the complete bridge document, including explicit split.
         manifest_bridge.validate_manifest(doc)
         batch.append((name, data, doc))
     return batch

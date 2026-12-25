@@ -31,7 +31,8 @@ The runner cannot verify provenance. Never point it at a data lake,
 overlapping catalog or sealed partition.
 
 Before the first subprocess, the runner validates all candidate documents,
-optional tape hashes and both shared session arrays. Each timestamp must
+optional tape hashes and both shared session arrays. Every manifest must
+explicitly set `split` to `trainval`. Each timestamp must
 be an integer before 1757548800 UTC. It passes private snapshots in
 filename order to `-barbell-manifest` with a per-candidate timeout.
 The compiled binary owns strategy execution, calendar checks and gates.
@@ -64,7 +65,7 @@ python3 -B -m unittest research.agent_discover.test_manifest_runner research.age
 python3 -B scripts/diff_guard.py origin/master HEAD
 ```
 
-All 20 focused tests passed. With the merged binary and synthetic tapes,
+All 21 focused tests passed. With the merged binary and synthetic tapes,
 two runs of all five digest candidates produced byte-identical files.
 Three flat-price reference runs returned FAIL in one exit-1 batch.
 This spec and the two Python files are the entire change.
