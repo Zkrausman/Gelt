@@ -1,8 +1,13 @@
 package options
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"gelt/internal/money"
@@ -61,9 +66,7 @@ func (terms ContractTerms) AuditCorpus(records []Snapshot, closeDTE int) (Corpus
 		remaining -= len(record.Data)
 		seen[record.Name] = true
 		previous = record.At
-		// The entry decoder preserves rejected neighbors and authenticates
-		// canonical bytes, symbols, dates and prices before classification.
-		chain, err := DefaultSpreadLimits().entryChain(record)
+		chain, err := auditChain(record)
 		if err != nil {
 			return CorpusAudit{}, err
 		}
@@ -76,9 +79,6 @@ func (terms ContractTerms) AuditCorpus(records []Snapshot, closeDTE int) (Corpus
 			standard := terms.standard[row.OCC]
 			if !standard {
 				report.ContractTermsStatus = "UNVERIFIED_CONTRACT_TERMS"
-			}
-			if row.reason == "future_quote" {
-				return CorpusAudit{}, errFixture
 			}
 			for _, stats := range []*CorpusStats{root, &report.Aggregate} {
 				stats.Quotes++
@@ -123,6 +123,51 @@ func (terms ContractTerms) AuditCorpus(records []Snapshot, closeDTE int) (Corpus
 	}
 	report.Aggregate.percentiles(pooled)
 	return report, nil
+}
+
+// The collector can retain a prior session's latest quote. Unlike replay,
+// count it as stale without changing the authenticated bytes or inferring
+// a new timestamp. Keep the snapshot adapter's structural checks.
+func auditChain(s Snapshot) ([]entryLeg, error) {
+	if s.At.Location() != time.UTC || len(s.Data) > 8<<20 || s.Name != fmt.Sprintf("%x.json", sha256.Sum256(s.Data)) {
+		return nil, errFixture
+	}
+	var record chainRecord
+	if json.Unmarshal(s.Data, &record) != nil || record.Date != s.At.Format(time.DateOnly) ||
+		record.Feed != "indicative" || len(record.Quotes) < 2 || len(record.Quotes) > maxSnapshotQuotes {
+		return nil, errFixture
+	}
+	canonical, err := json.Marshal(record)
+	if err != nil || !bytes.Equal(s.Data, canonical) {
+		return nil, errFixture
+	}
+	day := s.At.Truncate(24 * time.Hour)
+	limits := DefaultSpreadLimits()
+	chain := make([]entryLeg, len(record.Quotes))
+	for i, q := range record.Quotes {
+		c, err := ParseOCC(q.Symbol)
+		if err != nil || strings.Contains(q.Symbol, " ") || (c.Root != "SPY" && c.Root != "QQQ" && c.Root != "IBIT") ||
+			i > 0 && q.Symbol <= record.Quotes[i-1].Symbol || !c.Expiry.After(day) || c.Expiry.After(day.AddDate(0, 0, 45)) {
+			return nil, errFixture
+		}
+		at, err := time.Parse(time.RFC3339Nano, q.Timestamp)
+		if err != nil || at.UTC().Format(time.RFC3339Nano) != q.Timestamp || at.After(s.At) ||
+			!snapshotPrice.MatchString(q.Bid) || !snapshotPrice.MatchString(q.Ask) {
+			return nil, errFixture
+		}
+		bid, be := money.Parse(q.Bid)
+		ask, ae := money.Parse(q.Ask)
+		if be != nil || ae != nil {
+			return nil, errFixture
+		}
+		quote := Quote{OCC: q.Symbol, Bid: bid, Ask: ask}
+		reason := "stale_quote"
+		if !at.Before(day) {
+			reason = limits.quality(quote, at, s.At)
+		}
+		chain[i] = entryLeg{leg{c, quote}, reason}
+	}
+	return chain, nil
 }
 
 func auditMarket(row entryLeg) bool {

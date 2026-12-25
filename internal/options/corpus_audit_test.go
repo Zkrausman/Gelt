@@ -137,6 +137,28 @@ func TestCorpusAuditAllPairsAndTerms(t *testing.T) {
 	}
 }
 
+func TestCorpusAuditPriorDay(t *testing.T) {
+	for _, stamp := range []string{"2025-02-06T19:00:00Z", "2025-02-06T23:59:59Z"} {
+		s := observed(t, "2025-02-07", 0,
+			chainQuote{callShort, "1.2", "1.3", stamp},
+			chainQuote{callWing, "1", "1", ""})
+		got, err := creditTerms(t, callShort, callWing).AuditCorpus([]Snapshot{s}, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, stats := range []*CorpusStats{got.Roots["SPY"], &got.Aggregate} {
+			if stats.Quotes != 2 || stats.RejectedStale != 1 || stats.DebitCandidates != 0 ||
+				stats.CreditCandidates != 0 || stats.MedianSpreadBPS == nil || !stats.MedianSpreadBPS.IsZero() ||
+				stats.P90SpreadBPS == nil || !stats.P90SpreadBPS.IsZero() {
+				t.Fatal(stats)
+			}
+		}
+		if _, err := decodeSnapshot(s); err == nil {
+			t.Fatal("replay accepted prior-day quote")
+		}
+	}
+}
+
 func TestCorpusAuditRefusals(t *testing.T) {
 	first := fixtureDay(t, "2027-01-05")
 	last := fixtureDay(t, "2027-01-07")
@@ -157,7 +179,7 @@ func TestCorpusAuditRefusals(t *testing.T) {
 	}
 	for _, change := range [][]string{
 		{`"feed":`, `"feed":"indicative","feed":`}, {`"quotes":`, ` "quotes":`},
-		{"indicative", "opra"}, {"15:00:00", "15:00:00.000000001"},
+		{"indicative", "opra"}, {"14:45:00", "25:00:00"}, {"15:00:00", "15:00:00.000000001"},
 		{"00105", "00100"}, {"SPY", "XYZ"}, {`"3"`, `"3e0"`}, {"270219", "270222"},
 	} {
 		refuse([]Snapshot{first, fixtureDay(t, "2027-01-07", change...)}, 2)

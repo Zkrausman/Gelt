@@ -20,13 +20,14 @@ gelt-shadow-fleet -op audit-options-corpus -dir "$SERIES" \
 Use clean absolute paths outside Git, private 0700 directories and owned
 single-link 0600 files. The directory contains only 1–256 canonical
 `<sha256>.json` collector captures (8 MiB each, 128 MiB total). Keep both
-optional files outside it. Without clocks, only midnight UTC quotes work.
+optional files outside it. Without clocks, the observation is midnight UTC.
 For intraday data supply one `filename=RFC3339Nano` UTC observation per
 capture as in [FLEET-710](FLEET-710.md). Sort by observation, allow gaps
 and reject ties, future quotes or structural errors without partial output.
 
 Each root counts captures containing it. The aggregate counts each file
-once. Count stale (>15 minutes), zero and crossed rows in that order.
+once. Count stale (prior UTC date or older than 15 minutes), zero and
+crossed rows in that order.
 Pool all other quotes, including wide and watched markets. Spread drag
 is 10,000 × (ask − bid) / ask, following the [entry spread](FLEET-715.md)
 denominator. Use exact decimals, average the two middle values for even
