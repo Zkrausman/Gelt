@@ -76,6 +76,9 @@ func TestUnsupportedManifests(t *testing.T) {
 		{"macro6_trend200", "volcap_55_20", "spyscale"},
 		{"macro6_trend200", "donchian_55_20", "fixed"},
 		{"macro6_trend200", "donchian_55_20", "invvol"},
+		{"macro6_skew252_monthly", "volcap_55_20", "spyscale"},
+		{"macro6_skew252_monthly", "donchian_55_20", "fixed"},
+		{"macro6_skew252_monthly", "donchian_55_20", "invvol"},
 	} {
 		raw := strings.NewReplacer("macro6_lowvol_60", tuple[0], "volcap_55_20", tuple[1], "fixed", tuple[2]).Replace(candidateJSON)
 		if _, err := EvaluateManifest([]byte(raw), "", ""); err == nil || err.Error() != "unsupported manifest combination" {
@@ -223,6 +226,49 @@ func TestTrend200ManifestParity(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+func TestSkew252ManifestComparisons(t *testing.T) {
+	if len(manifestReplays) != 9 {
+		t.Fatalf("unexpected dispatch set: %d", len(manifestReplays))
+	}
+	e, c, _ := skewFixture()
+	// Make the standalone stress observable independently of the common window.
+	jan := slices.Index(e.Sessions, int64(1641168000)) // 2022-01-03
+	e.Bars["TLT"][jan-1][1] = "110"
+	e.Bars["TLT"][jan+1][0] = "50"
+	dir := t.TempDir()
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	putTape(t, ep, e)
+	putTape(t, cp, c)
+	raw := strings.NewReplacer("macro6_lowvol_60", "macro6_skew252_monthly", "false", "true").Replace(candidateJSON)
+	got, err := EvaluateManifest([]byte(raw), ep, cp)
+	if err != nil || got.Status != "FAIL" || got.Gates.Passed || len(got.Monthly) != 7 || !got.Runs[0].Halted {
+		t.Fatalf("primary gates or diagnostics missing: %v", err)
+	}
+	seen := map[[3]int]bool{}
+	for _, row := range got.Monthly {
+		key := [3]int{0, 0, row.Lag}
+		if row.Standalone {
+			key[0] = 1
+		}
+		if row.Control {
+			key[1] = 1
+		}
+		if seen[key] || key == [3]int{} || row.Lag < 0 || row.Lag > 1 || len(row.Runs) != 3 {
+			t.Fatalf("unexpected diagnostic %v", key)
+		}
+		seen[key] = true
+		for _, r := range row.Runs {
+			if r.Halted != (row.Lag == 0) || r.Sides[0] < 2 {
+				t.Fatalf("extra session did not shift entry past gap: %v %+v", key, r)
+			}
+			if row.Standalone && (r.Sides[1] != 0 || !r.Fees[1].IsZero() ||
+				(row.Lag == 0 && r.Flattened["TLT"] != "2022-01-05")) {
+				t.Fatalf("standalone stress %v: %+v", key, r)
+			}
 		}
 	}
 }

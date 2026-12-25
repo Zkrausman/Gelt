@@ -35,28 +35,31 @@ type candidateManifest struct {
 // quotients. Train+Val gates never confer qualification or routing authority.
 type ManifestReport struct {
 	Result
-	Status         string `json:"status"`
-	Qualification  string `json:"qualification"`
-	Candidate      string `json:"candidate"`
-	Split          string `json:"split"`
-	EnforceBreaker bool   `json:"enforce_breaker"`
-	CostProfile    string `json:"cost_profile"`
-	ManifestSHA256 string `json:"manifest_sha256"`
-	ETFSHA256      string `json:"etf_tape_sha256"`
-	CryptoSHA256   string `json:"crypto_tape_sha256"`
-	Gates          Gates  `json:"gates"`
+	Status         string              `json:"status"`
+	Qualification  string              `json:"qualification"`
+	Candidate      string              `json:"candidate"`
+	Split          string              `json:"split"`
+	EnforceBreaker bool                `json:"enforce_breaker"`
+	CostProfile    string              `json:"cost_profile"`
+	ManifestSHA256 string              `json:"manifest_sha256"`
+	ETFSHA256      string              `json:"etf_tape_sha256"`
+	CryptoSHA256   string              `json:"crypto_tape_sha256"`
+	Gates          Gates               `json:"gates"`
+	Monthly        []monthlyComparison `json:"monthly_comparisons,omitempty"`
 }
 
 type replayFunc func(Tape, Tape, Mode) (Result, error)
 
 var manifestReplays = map[[3]string]replayFunc{
-	{"macro6_120d", "donchian_55_20", "fixed"}:       ReplayWithMode,
-	{"macro6_120d", "volcap_55_20", "fixed"}:         ReplayWithVolCap,
-	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:    ReplayWithLowVol,
-	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:   ReplayWithInvVol,
-	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}: ReplayWithSPYScale,
-	{"macro6_trend200", "volcap_55_20", "fixed"}:     ReplayWithTrend200Fixed,
-	{"macro6_trend200", "volcap_55_20", "invvol"}:    ReplayWithTrend200InvVol,
+	{"macro6_120d", "donchian_55_20", "fixed"}:           ReplayWithMode,
+	{"macro6_120d", "volcap_55_20", "fixed"}:             ReplayWithVolCap,
+	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:        ReplayWithLowVol,
+	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:       ReplayWithInvVol,
+	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}:     ReplayWithSPYScale,
+	{"macro6_trend200", "volcap_55_20", "fixed"}:         ReplayWithTrend200Fixed,
+	{"macro6_trend200", "volcap_55_20", "invvol"}:        ReplayWithTrend200InvVol,
+	{"macro6_skew252_monthly", "volcap_55_20", "fixed"}:  ReplayWithSkew252Fixed,
+	{"macro6_skew252_monthly", "volcap_55_20", "invvol"}: ReplayWithSkew252InvVol,
 }
 
 var (
@@ -189,6 +192,13 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 	if m.Allocator == "invvol" {
 		profile = "batch23_etf_5_5_crypto_25_25_bp"
 	}
+	var monthly []monthlyComparison
+	if m.ETFVariant == "macro6_skew252_monthly" {
+		monthly, err = skewComparisons(etf, crypto, mode, m.Allocator == "invvol")
+		if err != nil {
+			return ManifestReport{}, err
+		}
+	}
 	var tiers [3]QualificationRun
 	for i, r := range result.Runs {
 		tiers[i] = QualificationRun{
@@ -205,6 +215,6 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 		Result: result, Status: status, Qualification: "NOT_QUALIFIED",
 		Candidate: m.Candidate, Split: m.Split, EnforceBreaker: *m.EnforceBreaker,
 		CostProfile: profile, ManifestSHA256: digest(raw), ETFSHA256: eHash, CryptoSHA256: cHash,
-		Gates: gates,
+		Gates: gates, Monthly: monthly,
 	}, nil
 }

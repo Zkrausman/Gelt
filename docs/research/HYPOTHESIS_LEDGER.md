@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–27
+# Hypothesis ledger · Batches 1–28
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -35,13 +35,14 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [25 · Bond/equity cross](batch25-bond-equity-cross252.md) | rejected | Five completed trades. Lower account DD and lower net than both controls in every full-window case. One declining-TLT entry. |
 | [26B · Native-volume CMF28](batch26b-cmf28-real-volume.md) | rejected | Train+Val CMF28 had lower net and deeper DD than VolCap in 12/12 standalone and 16/16 combined audits. At 2× fixed, lag 0, CMF28 audit net/DD was 12.745626%/17.201648% on Coinbase and 73.954316%/18.707343% on Alpaca. Breakers tripped in 13/16 CMF28 accounts and 0/16 VolCap accounts. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true · holdout_materialized: false. |
 | [27 · ETF trend gate](batch27-trend200-manifest.md) | rejected | `macro6_trend200` matched low-vol net and DD exactly in all 12 Train+Val comparisons. Zero breaker trips. No incremental protection observed. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true. |
+| [28 · Monthly ETF skewness](batch28-skew252-manifest.md) | rejected | `macro6_skew252_monthly` earned less than monthly LowVol in 24/24 combined cases with deeper DD in 18/24. Lower 2022 ETF-only DD in 6/6. Zero trips. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
 named proposal failed its screen or subsequent qualification. These
 labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
-for machine matching. Its history covers 3–20 and 22–25. Batch 21 awaits release evidence.
+for machine matching. Its curated history covers 3–20, 22–25 and 26B. The table adds explicit identifiers. Batch 21 awaits release evidence.
 A card passing intake has no implied score.
 
 ## The frozen $500 decision
@@ -363,3 +364,28 @@ H/P counts the $425 and 15% account episodes. No qualification.
 | [23 · 20-day split](batch23-btcgate-invvol.md) | 96.41 / 6.51 | Fixed 93.95 / 7.27 | 0/0 |
 | [24 · 8% throttle](batch24-dd-throttle.md) | 81.26 / 7.42 | Fixed 93.95 / 7.27 | 0/0 |
 | [25 · Monthly cross-only](batch25-bond-equity-cross252.md) | 9.20 / 10.00 | Own 27.01 / 13.29, low-vol 45.21 / 15.53 | 0/0 |
+
+### Batches 26B–28 · Volume, trend and monthly skewness
+
+All three studies use Train+Val ending 2025-09-10 UTC. Combined books
+start on 2023-03-05 with $500. The comparisons below use 2× fees and
+next-open execution. Each pair gives account net % / maximum DD %.
+
+- **[26B · Native volume](batch26b-cmf28-real-volume.md)** used 50 bp per
+  crypto side and 10 bp per ETF side. CMF28 fixed audit returned
+  12.745626 / 17.201648 on Coinbase and 73.954316 / 18.707343 on Alpaca.
+  Across the full combined grid, 13 of 16 CMF28 accounts breached a
+  breaker versus zero for VolCap. Reject the replacement.
+- **[27 · Daily trend gate](batch27-trend200-manifest.md)** matched
+  ungated LowVol exactly. Fixed returned 92.779130 / 7.680996 on Coinbase
+  and 97.135810 / 7.723065 on Alpaca. Reject the gate as an improvement.
+- **[28 · Monthly skewness](batch28-skew252-manifest.md)** fixed returned
+  79.447527 / 8.883680 on Coinbase and 83.804208 / 7.969931 on Alpaca.
+  Monthly LowVol returned 116.626383 / 6.923286 and 120.983063 / 6.922767,
+  respectively. In the separate 2022 ETF stress, skewness reduced DD
+  from 13.850245% to 8.906546% but lowered net from −0.256694% to −0.784846%.
+  Reject the rotation as an improvement over the cadence-matched control.
+
+Batches 27 and 28 used 10 bp per ETF side and 30/50 bp crypto entry/exit
+for fixed, 50/50 bp for InvVol at 2×. Neither study tripped a breaker.
+No selection or qualification.
