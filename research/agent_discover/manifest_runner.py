@@ -1,7 +1,7 @@
 """Compare a dedicated directory of Train+Val manifests with local gelt-qualify."""
 import argparse
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from fractions import Fraction
 import json
 import os
@@ -20,6 +20,7 @@ CUTOFF = 1757548800
 LOCKS = dict(tier3_locked=True, route="ROUTE_SHADOW_ONLY")
 SAFETY = dict(LOCKS, status="NOT_QUALIFIED", split="trainval")
 TAPE_KEYS = {"source", "sessions", "bars", *LOCKS}
+VENUES = ("coinbase", "alpaca")
 
 
 def require(condition):
@@ -122,20 +123,37 @@ def tape(path):
         require(type(rows) is list and len(rows) == len(sessions))
         for row in rows:
             require(type(row) is list and len(row) == 2 and all(type(p) is str for p in row))
-    return raw, doc["source"]
+
+    def utc(ts):
+        return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    return raw, doc["source"], dict(first_utc=utc(sessions[0]), last_utc=utc(sessions[-1]),
+                                    sessions=len(sessions), sha256=digest(raw))
+
+
+def preflight_all(manifests, etf, paths):
+    """Snapshot every input and check every binding before the first child."""
+    etf = local_path(etf)
+    paths = {label: local_path(path) for label, path in paths.items()}
+    batch = candidates(local_path(manifests))
+    funds, source, history = tape(etf)
+    inputs = {}
+    for label, path in paths.items():
+        spot, venue, dates = tape(path)
+        require(label is None or venue == label)
+        require((source == "synthetic" and venue == "synthetic") or
+                (source == "macro" and venue in VENUES))
+        pins = dict(etf_tape_sha256=history["sha256"], crypto_tape_sha256=dates["sha256"])
+        for _, _, doc in batch:
+            for key, pin in pins.items():
+                require(key not in doc or doc[key].lower() == pin)
+        inputs[venue] = spot, pins, dates
+    return batch, funds, history, inputs
 
 
 def preflight(manifests, etf, crypto):
-    left, right = local_path(etf), local_path(crypto)
-    batch = candidates(local_path(manifests))
-    funds, source = tape(left)
-    spot, venue = tape(right)
-    require((source == "synthetic" and venue == "synthetic") or
-            (source == "macro" and venue in ("coinbase", "alpaca")))
-    pins = dict(etf_tape_sha256=digest(funds), crypto_tape_sha256=digest(spot))
-    for _, _, doc in batch:
-        for key, pin in pins.items():
-            require(key not in doc or doc[key].lower() == pin)
+    batch, funds, _, inputs = preflight_all(manifests, etf, {None: crypto})
+    (venue, (spot, pins, _)), = inputs.items()
     return batch, funds, spot, venue, pins
 
 
@@ -184,7 +202,7 @@ def metrics(report, code, expected):
         require(final >= 50 and 0 <= dd <= 1)
         hard, peak = events(row["hard"]), events(row["peak"])
         by_stress[stress] = (final / 500 - 1, dd, hard, peak)
-    return by_stress[2]
+    return by_stress
 
 
 class EvaluatorError(Exception):
@@ -194,7 +212,7 @@ class EvaluatorError(Exception):
         self.code = code if code > 0 else 128 - code
 
 
-def evaluate(binary, work, item, venue, pins, timeout):
+def evaluate(binary, work, item, venue, pins, timeout, *, named=False):
     name, data, doc = item
     path = work / "candidates" / name
     path.write_bytes(data)
@@ -208,18 +226,28 @@ def evaluate(binary, work, item, venue, pins, timeout):
         raise EvaluatorError(code)
     expected = dict(pins, source=venue, manifest_sha256=digest(data),
                     candidate=doc["candidate"], enforce_breaker=doc["enforce_breaker"])
+    if named:
+        expected["cost_profile"] = ("batch23_etf_5_5_crypto_25_25_bp" if doc["allocator"] == "invvol"
+                                    else "legacy_etf_5_5_crypto_15_25_bp")
     try:
         report = report_json(child.stdout)
-        net, dd, hard, peak = metrics(report, code, expected)
+        tiers = metrics(report, code, expected)
     except (ValueError, TypeError, KeyError, RecursionError, ArithmeticError) as exc:
         # Only a complete FAIL report denotes a scored exit 1.
         raise EvaluatorError(code or 2) from exc
+    return report, tiers, child.stdout
+
+
+def single_score(binary, work, item, venue, pins, timeout):
+    name, data, doc = item
+    report, tiers, raw = evaluate(binary, work, item, venue, pins, timeout)
+    net, dd, hard, peak = tiers[2]
     trips = len(hard | peak)
     entry = dict(candidate=doc["candidate"], manifest=name, manifest_sha256=digest(data),
                  enforce_breaker=doc["enforce_breaker"], evaluation=report["status"],
                  net_return_2x=str(net), max_dd_2x=str(dd), breaker_trips_2x=trips,
-                 hard_2x=len(hard), peak_2x=len(peak), report_sha256=digest(child.stdout))
-    return (-net, dd, trips, name), entry, child.stdout
+                 hard_2x=len(hard), peak_2x=len(peak), report_sha256=digest(raw))
+    return (-net, dd, trips, name), entry, raw
 
 
 def percent(value):
@@ -258,7 +286,7 @@ def run_batch(binary, manifests, etf, crypto, *, timeout=60):
         (work / "candidates").mkdir()
         (work / "etf.json").write_bytes(funds)
         (work / "crypto.json").write_bytes(spot)
-        scored = [evaluate(binary, work, item, venue, pins, timeout) for item in batch]
+        scored = [single_score(binary, work, item, venue, pins, timeout) for item in batch]
     rows, files = [], {}
     for rank, (_, row, raw) in enumerate(sorted(scored), 1):
         row["rank"] = rank
@@ -269,6 +297,118 @@ def run_batch(binary, manifests, etf, crypto, *, timeout=60):
     files["leaderboard.json"] = encode(board)
     files["leaderboard.md"] = markdown(rows)
     return files, int(any(row["evaluation"] == "FAIL" for row in rows))
+
+
+def venue_score(report, tiers, raw):
+    """Store exact percentage points. A date shared by both breakers counts once."""
+    runs = {}
+    for stress, (net, dd, hard, peak) in sorted(tiers.items()):
+        runs[f"{stress}x"] = dict(net_return_pct=str(100 * net), max_dd_pct=str(100 * dd),
+                                  breaker_trips=len(hard | peak), hard=len(hard), peak=len(peak))
+    return dict(evaluation=report["status"], cost_profile=report["cost_profile"],
+                report_sha256=digest(raw), runs=runs)
+
+
+def rank_key(row, venue):
+    score = row["venues"][venue]
+    tier = score["runs"]["2x"]
+    return (score["evaluation"] == "FAIL", -Fraction(tier["net_return_pct"]),
+            Fraction(tier["max_dd_pct"]), tier["breaker_trips"], row["manifest"])
+
+
+def comparison_markdown(board):
+    venues = board["venue_order"]
+    lines = ["# Train+Val barbell leaderboard", "",
+             "NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true · holdout_materialized: false", "",
+             "Each venue ranks EVALUATED ahead of FAIL, then uses higher 2× net return, "
+             "lower 2× maximum drawdown, fewer 2× breaker dates and manifest filename. "
+             f"Rows follow {venues[0].title()} rank. Equal results can have different ranks.", "",
+             "## As-configured comparisons", "",
+             "The $500 account includes a $50 reserve. ETF entry/exit fees are 5/5 bp. "
+             "Crypto charges 25/25 bp for InvVol and 15/25 bp otherwise, before stress. "
+             "Cross-allocator differences include fees. Enforce latches the breaker. Audit records breaches.", "",
+             "| Candidate | ETF | Crypto | Allocator | Mode | " +
+             " | ".join(v.title() + " rank · verdict" for v in venues) + " |",
+             "|---|---|---|---|---|" + "---|" * len(venues)]
+    for row in board["rows"]:
+        mode = "Enforce" if row["enforce_breaker"] else "Audit"
+        fields = [cell(row["candidate"]), row["etf_variant"], row["crypto_variant"], row["allocator"], mode]
+        for venue in venues:
+            score = row["venues"][venue]
+            fields.append(f"{score['rank']} · {score['evaluation']}")
+        lines.append("| " + " | ".join(fields) + " |")
+
+    lines.extend(["", "## Cost sensitivity", "",
+                  "Net return and maximum drawdown are percentages. Trips count distinct breach dates. "
+                  "A simultaneous floor and peak breach counts once. Only display values are rounded.", "",
+                  "| Candidate | Cost | " + " | ".join(
+                      f"{v.title()} net | Max DD | Trips" for v in venues) + " |",
+                  "|---|---:|" + "---:|---:|---:|" * len(venues)])
+    for row in board["rows"]:
+        for stress in ("1x", "2x", "3x"):
+            fields = [cell(row["candidate"]), stress]
+            for venue in venues:
+                tier = row["venues"][venue]["runs"][stress]
+                fields.extend([percent(Fraction(tier[key]) / 100)
+                               for key in ("net_return_pct", "max_dd_pct")])
+                fields.append(str(tier["breaker_trips"]))
+            lines.append("| " + " | ".join(fields) + " |")
+
+    lines.extend(["", "## Input windows", "",
+                  "| Source | First UTC | Last UTC | Sessions |", "|---|---|---|---:|"])
+    for source in ("etf", *venues):
+        tape_info = board["tapes"][source]
+        lines.append(f"| {source.upper() if source == 'etf' else source.title()} | "
+                     f"{tape_info['first_utc']} | {tape_info['last_utc']} | {tape_info['sessions']} |")
+    lines.extend(["", "ETF history includes warm-up. The cutoff is 2025-09-11 UTC, exclusive. "
+                  "These historical comparisons confer no qualification or trading authority. "
+                  "The JSON companion records exact fractions and SHA-256 identities for the "
+                  "evaluator, tapes, manifests and fresh reports."])
+    return ("\n".join(lines) + "\n").encode()
+
+
+def evaluator_digest(binary):
+    with directory(binary.parent) as fd:
+        return digest(read_file(fd, binary.name, 128 << 20))
+
+
+def run_comparison(binary, manifests, etf, paths, *, timeout=60):
+    """Compare one or both named venues. Keep the legacy single-tape format separate."""
+    require(type(timeout) is int and timeout > 0 and paths and set(paths) <= set(VENUES))
+    binary = local_path(binary)
+    ordered = {venue: paths[venue] for venue in VENUES if venue in paths}
+    batch, funds, history, inputs = preflight_all(manifests, etf, ordered)
+    binary_hash = evaluator_digest(binary)
+    rows = [dict(manifest=name, manifest_sha256=digest(raw), venues={},
+                 **{key: doc[key] for key in ("candidate", "enforce_breaker", *manifest_bridge.VARIANTS)})
+            for name, raw, doc in batch]
+    files, tapes = {}, {"etf": history}
+    failed = False
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="barbell-") as scratch:
+        work = Path(scratch)
+        (work / "candidates").mkdir()
+        (work / "etf.json").write_bytes(funds)
+        for venue, (spot, pins, dates) in inputs.items():
+            tapes[venue] = dates
+            (work / "crypto.json").write_bytes(spot)
+            for index, item in enumerate(batch):
+                report, tiers, raw = evaluate(binary, work, item, venue, pins, timeout, named=True)
+                rows[index]["venues"][venue] = venue_score(report, tiers, raw)
+                failed |= report["status"] == "FAIL"
+                files[f"report-{venue}-{index + 1:04d}.json"] = raw
+            ranked = sorted(rows, key=lambda row: rank_key(row, venue))
+            for rank, row in enumerate(ranked, 1):
+                row["venues"][venue]["rank"] = rank
+    # Refuse to publish if the trusted build was replaced during the batch.
+    require(evaluator_digest(binary) == binary_hash)
+    first = next(iter(inputs))
+    rows.sort(key=lambda row: row["venues"][first]["rank"])
+    board = dict(SAFETY, schema="gelt.barbell.comparison.v1", holdout_materialized=False,
+                 evaluator_sha256=binary_hash, tapes=tapes, venue_order=list(inputs), rows=rows)
+    files["leaderboard.json"] = (json.dumps(board, sort_keys=True, indent=2, ensure_ascii=False)
+                                 + "\n").encode()
+    files["leaderboard.md"] = comparison_markdown(board)
+    return files, int(failed)
 
 
 def publish(out, files):
@@ -297,21 +437,31 @@ class Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = Parser(description=__doc__, allow_abbrev=False)
-    for flag in ("gelt-qualify-bin", "manifest-dir", "etf-tape", "crypto-tape", "out"):
+    for flag in ("gelt-qualify-bin", "manifest-dir", "etf-tape", "out"):
         parser.add_argument("--" + flag, type=Path, action="append", required=True)
+    for flag in ("crypto-tape", "coinbase-crypto-tape", "alpaca-crypto-tape"):
+        parser.add_argument("--" + flag, type=Path, action="append")
     parser.add_argument("--timeout-seconds", type=int, action="append")
     args = parser.parse_args(argv)
     for key, values in vars(args).items():
         if values is None:
-            args.timeout_seconds = 60
+            continue
         elif len(values) != 1:
             parser.error("duplicate argument")
         else:
             setattr(args, key, values[0])
+    named = {venue: path for venue in VENUES if (path := getattr(args, venue + "_crypto_tape"))}
+    if bool(named) == bool(args.crypto_tape):
+        parser.error("choose named venues or one legacy tape")
+    timeout = 60 if args.timeout_seconds is None else args.timeout_seconds
     try:
         out = local_path(args.out)
-        files, code = run_batch(args.gelt_qualify_bin, args.manifest_dir, args.etf_tape,
-                                args.crypto_tape, timeout=args.timeout_seconds)
+        if named:
+            files, code = run_comparison(args.gelt_qualify_bin, args.manifest_dir, args.etf_tape,
+                                         named, timeout=timeout)
+        else:
+            files, code = run_batch(args.gelt_qualify_bin, args.manifest_dir, args.etf_tape,
+                                    args.crypto_tape, timeout=timeout)
         publish(out, files)
         sys.stdout.buffer.write(files["leaderboard.json"])
         return code
