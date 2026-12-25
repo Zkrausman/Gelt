@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"math/big"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -26,6 +28,8 @@ type console struct {
 	etfPath        string
 	lowVolPath     string
 	benchPath      string
+	fixedPath      string
+	invVolPath     string
 	options        optionsClock
 	slots          chan struct{}
 	mu             sync.Mutex
@@ -42,12 +46,29 @@ func NewCobaltConsole(paths CobaltFiles) http.Handler {
 	// Capture independent opt-ins once for both requests and event refreshes.
 	return &console{
 		files: paths, slots: make(chan struct{}, 16),
+		fixedPath:  os.Getenv("GELT_COBALT_BARBELL_FORWARD"),
+		invVolPath: os.Getenv("GELT_COBALT_BARBELL_INVVOL"),
 		benchPath:  os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
 		etfPath:    os.Getenv("GELT_COBALT_ETF_FORWARD"),
 		lowVolPath: os.Getenv("GELT_COBALT_ETF_LOWVOL"),
 		options:    optionsClock{path: os.Getenv("GELT_COBALT_OPTIONS_DIR")},
 	}
 }
+
+// The v2 console has no public asset routes. Inline only the ops sections of
+// the embedded terminal assets inside the existing nonce-bound tags.
+var cobaltOps = func() *template.Template {
+	page := template.Must(cobaltPage.Clone())
+	for _, ext := range []string{"css", "js"} {
+		raw, err := webFS.ReadFile("web/cobalt/terminal." + ext)
+		_, source, ok := strings.Cut(string(raw), "/* Cobalt ops: barbell forward */")
+		if err != nil || !ok {
+			panic("missing embedded Cobalt forward asset")
+		}
+		template.Must(page.New("forward." + ext).Parse(source))
+	}
+	return page
+}()
 
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -62,7 +83,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		nonce := rand.Text()
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'nonce-"+nonce+"'; script-src 'nonce-"+nonce+"'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_ = cobaltPage.ExecuteTemplate(w, "ops", nonce)
+		_ = cobaltOps.ExecuteTemplate(w, "ops", nonce)
 	case "/api/state":
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(c.stateAt(time.Now().UTC()))
@@ -132,6 +153,7 @@ func (c *console) fingerprint() string {
 	}
 	_ = json.NewEncoder(h).Encode(c.options.summary(time.Now().UTC()))
 	_ = json.NewEncoder(h).Encode(benchSummary(c.benchPath))
+	_ = json.NewEncoder(h).Encode(c.barbellForward(time.Now().UTC()))
 	c.hash = hex.EncodeToString(h.Sum(nil))
 	c.checked = time.Now()
 	return c.hash
@@ -167,10 +189,11 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
-	LowVol       lowVolView  `json:"etf_lowvol"`
-	Bench        benchView   `json:"bench"`
-	Options      optionsView `json:"options"`
-	Barbell      barbellView `json:"barbell500"`
+	Forward      barbellForwardView `json:"barbell_forward"`
+	LowVol       lowVolView         `json:"etf_lowvol"`
+	Bench        benchView          `json:"bench"`
+	Options      optionsView        `json:"options"`
+	Barbell      barbellView        `json:"barbell500"`
 	Fleet        []fleetCard
 	Lifecycle    *allocationView
 	Funnel       *funnelView
@@ -193,6 +216,7 @@ func (c *console) stateAt(now time.Time) consoleState {
 	var s consoleState
 	s.Options = c.options.summary(now)
 	s.Bench = benchSummary(c.benchPath)
+	s.Forward = c.barbellForward(now)
 	raw, status := readReport(p.Fleet, leaderboardLimit)
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {
 		s.Fleet = *rows

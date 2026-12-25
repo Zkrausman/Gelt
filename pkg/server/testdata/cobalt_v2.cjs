@@ -213,10 +213,66 @@ async function capturePair(page,forward,url,width){
   assert.equal(await primary.innerText(),original);
 }
 
+// The tagged Go test supplies the compiled producer's two private fixtures.
+// Withdraw only our own temporary copies, leaving source files untouched.
+async function captureBarbell(page, paths, requests) {
+  const {width,height}=page.viewportSize();
+  const card=page.locator("#barbell-forward");
+  const fixed=card.locator(".fixed"), inverse=card.locator(".invvol");
+  async function check(loaded) {
+    const text=await card.innerText();
+    for(const label of ["Live $500 Barbell Forward Shadow", "tier3_locked: true", "ROUTE_SHADOW_ONLY", "Owner BTC floor · separate",
+        "Fixed","$225 / $225 + $50 reserve","Bounded InvVol","[$150, $300] + $50 reserve"]) assert(text.includes(label),text);
+    assert.doesNotMatch(text,/undefined|NaN|Infinity|BTC\/USD|flat|\.json|50\/3/i);
+    assert.equal(await card.locator("button, input, form, select, textarea, a, [contenteditable], [onclick], [role=button]").count(),0);
+    if(loaded) {
+      for(const [book,labels] of [
+        [fixed,["$444.94","-11.012%","18.471964%","TRIPPED","Halted"]],
+        [inverse,["$464.88","-7.024%","12.438438%","ARMED","Active"]]
+      ]) {
+        const body=await book.innerText();
+        for(const label of [...labels,"NOT_QUALIFIED","90 bars","As of 2025-07-03 UTC"]) assert(body.includes(label),body);
+      }
+    } else {
+      assert.equal(await card.getByText("UNAVAILABLE",{exact:true}).count(),2);
+      assert.doesNotMatch(text,/NOT_QUALIFIED|ARMED|TRIPPED|%|bars|\d{4}-\d{2}-\d{2}/);
+    }
+    const anchor=page.locator(width===1366 ? "#options-clock" : "#bench");
+    await anchor.evaluate(el=>window.scrollBy(0,el.getBoundingClientRect().top-(innerWidth===1366 ? 12 : 10)));
+    const overflow=await card.evaluate(el=>{
+      const bounds=el.getBoundingClientRect();
+      if(bounds.top<0 || bounds.bottom>innerHeight || bounds.left<0 || bounds.right>innerWidth ||
+         document.documentElement.scrollWidth>innerWidth) return ["viewport"];
+      return [el,...el.querySelectorAll("*")].filter(n=>n.scrollWidth>n.clientWidth+1 ||
+        n.scrollHeight>n.clientHeight+1).map(n=>n.tagName+" "+n.className);
+    });
+    assert.deepEqual(overflow,[]);
+    const name="barbell-"+(loaded?"populated":"unavailable")+"-"+width+"x"+height+".png";
+    await page.screenshot({path:path.join(process.argv[3],name)});
+  }
+  await check(true);
+  for(const name of paths) fs.chmodSync(name,0o644);
+  await inverse.getByText("UNAVAILABLE",{exact:true}).waitFor({timeout:15000});
+  await check(false);
+  fs.chmodSync(paths[0],0o600);
+  await fixed.getByText("$444.94",{exact:true}).waitFor({timeout:15000});
+  assert.equal(await inverse.getByText("UNAVAILABLE",{exact:true}).count(),1);
+  fs.chmodSync(paths[1],0o600);
+  await inverse.getByText("$464.88",{exact:true}).waitFor({timeout:15000});
+  assert.equal(requests.some(url=>url.endsWith("/events")),width===1366);
+  assert(requests.filter(url=>url.endsWith("/api/state")).length>=4);
+}
+
 async function run() {
   const binary = process.argv[2];
   assert(path.isAbsolute(binary));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cobalt-ops-"));
+  const barbell=process.argv.slice(4).map((src,index)=>{
+    const target=path.join(dir,"synthetic-"+index+".json");
+    fs.writeFileSync(target,fs.readFileSync(src),{mode:0o600});
+    return target;
+  });
+  assert([0,2].includes(barbell.length));
   const fixture = file => path.join(__dirname, "ops", file);
   const fleet = path.join(dir, "fleet.json");
   const observer = path.join(dir, "observer.json");
@@ -229,7 +285,7 @@ async function run() {
   const forward=forwardFixture(dir,yesterday);
   const browser = await chromium.launch({channel:"chrome", chromiumSandbox:true});
   try {
-    for (const loaded of [false,true]) {
+    for (const loaded of (barbell.length ? [true] : [false,true])) {
       const probe = require("node:net").createServer();
       probe.listen(0,"127.0.0.1");
       await once(probe,"listening");
@@ -245,6 +301,7 @@ async function run() {
         env.GELT_COBALT_ETF_LOWVOL=forward.companion;
         env.GELT_COBALT_OPTIONS_DIR=folder;
         env.GELT_COBALT_BENCH_SUMMARY=bench;
+        if(barbell.length) [env.GELT_COBALT_BARBELL_FORWARD,env.GELT_COBALT_BARBELL_INVVOL]=barbell;
       }
       const child=spawn(binary,["-port",String(port),...args],{cwd:dir,env});
       try {
@@ -282,6 +339,14 @@ async function run() {
           });
           await page.goto(url);
           await page.waitForFunction(()=>!document.querySelector("#status").textContent.includes("Connecting"));
+          if(barbell.length){
+            await captureBarbell(page,barbell,requests);
+            console.log({width,requests,errors});
+            assert.deepEqual(errors,[]);
+            await page.close();
+            continue;
+          }
+          assert.equal(await page.locator("#barbell-forward").getByText("UNAVAILABLE",{exact:true}).count(),2);
           const text=await page.locator("main").innerText();
           assert.doesNotMatch(text,/NaN|undefined|50\/3|ZgotmplZ/);
           assert.equal(await page.locator("section").count(),6);

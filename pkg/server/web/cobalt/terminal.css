@@ -170,3 +170,83 @@ main a { display: inline-block }
   #home label:has(#tier) { order: -1 }
   .headline small { display: inline-block }
 }
+
+/* Cobalt ops: barbell forward */
+#barbell-forward {
+  grid-column: 1/-1;
+  min-width: 0;
+  padding: 15px 18px 17px;
+  border: 1px solid #365477;
+  border-radius: 12px;
+  background: #0e1b2e;
+}
+#barbell-forward h2, #forward-books h3 { margin: 0; color: #edf5ff }
+#barbell-forward h2:before { content: none }
+.forward-heading, .forward-locks, .forward-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.forward-heading { justify-content: space-between }
+.forward-locks span {
+  font: 12px/1.5 ui-monospace, monospace;
+  color: #c9dffa;
+  padding: 2px 7px;
+  border: 1px solid #365477;
+  border-radius: 5px;
+}
+.forward-locks .floor { color: #ffce93; border-color: #644e34 }
+#forward-books {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 12px;
+}
+#forward-books article {
+  --accent: #80bbff;
+  border: 1px solid #324e70;
+  border-radius: 8px;
+  background: #11243c;
+  padding: 13px 16px;
+}
+#forward-books .invvol { --accent: #7de2c5 }
+#forward-books h3 { font-size: 16px; display: flex; align-items: center; gap: 8px }
+#forward-books h3:before { content: ""; width: 3px; height: 16px; border-radius: 2px; background: var(--accent) }
+#forward-books .qualification {
+  color: #ffcf91;
+  background: #3f301b;
+  border-radius: 4px;
+  font: 11px/1.6 ui-monospace, monospace;
+  letter-spacing: .04em;
+  padding: 1px 6px;
+}
+#forward-books small, #forward-books dt, .forward-meta { font: 12px/1.5 system-ui, sans-serif; color: #b6cde8 }
+#forward-books dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 12px 0; gap: 8px }
+#forward-books dd { margin: 2px 0 0; font: 18px/1.4 ui-monospace, monospace; color: #f1f6ff }
+#forward-books dl div:last-child { text-align: right }
+#forward-books .gain, #forward-books .armed { color: #7deaca }
+#forward-books .loss, #forward-books .trip { color: #ffaba8 }
+.forward-meta { border-top: 1px solid #345072; padding-top: 10px; font-variant-numeric: tabular-nums }
+.forward-meta span:first-child { font-weight: 650; display: flex; align-items: center; gap: 6px }
+.forward-meta span:first-child:before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50% }
+.forward-meta time { margin-left: auto }
+#forward-books .missing { background: #0c192b; border: 1px dashed #536e8f }
+#forward-books .missing .qualification { background: #273d57; color: #d3e4fb }
+#forward-books p { margin: 12px 0 0; color: #ccdcf1; font-size: 13px }
+@media (max-width: 1050px) {
+  #forward-books { grid-template-columns: minmax(0, 1fr); gap: 10px }
+}
+@media (max-width: 540px) {
+  #barbell-forward { padding: 12px }
+  #barbell-forward h2 { font-size: 16px }
+  .forward-locks { gap: 6px }
+  .forward-locks span, #forward-books .qualification { font-size: 10px; padding: 1px 5px }
+  #forward-books article { padding: 11px }
+  #forward-books h3 { font-size: 15px }
+  #forward-books dl { grid-template-columns: .85fr 1fr 1.25fr; gap: 4px }
+  #forward-books dd { font-size: 14px }
+  #forward-books dt { font-size: 11px }
+  .forward-meta { display: grid; grid-template-columns: auto auto; justify-content: space-between; gap: 3px }
+  .forward-meta span:nth-child(2) { text-align: right }
+}

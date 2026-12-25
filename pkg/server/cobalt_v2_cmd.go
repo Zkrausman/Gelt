@@ -24,6 +24,11 @@ func main() {
 	flag.StringVar(&paths.Observer, "observer", "", "saved observer status")
 	flag.StringVar(&paths.Benchmark, "benchmark", "", "historical benchmark leaderboard")
 	flag.StringVar(&paths.Diagnostics, "diagnostics", "", "optional Cobalt strategy diagnostics v1 snapshot")
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "Cobalt read-only console")
+		flag.PrintDefaults()
+		fmt.Fprintln(flag.CommandLine.Output(), "Optional absolute receipt paths (0600 files in a 0700 directory): GELT_COBALT_BARBELL_FORWARD (fixed) and GELT_COBALT_BARBELL_INVVOL (bounded inverse volatility).")
+	}
 	flag.Parse()
 	s := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: server.NewCobaltConsole(paths), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
