@@ -32,7 +32,7 @@ is 10,000 × (ask − bid) / ask, following the [entry spread](FLEET-715.md)
 denominator. Use exact decimals, average the two middle values for even
 samples and use nearest rank for p90. Empty samples report null.
 
-Count original adjacent strikes per capture, matching root, right and
+Count every pair of usable strikes per capture, matching root, right and
 expiry, at 14–45 UTC calendar DTE above `-close-dte` (default 2, range
 2–44). The lower call or higher put is the debit long or credit short.
 Candidates require a positive natural premium below width. Cap one
@@ -50,7 +50,7 @@ remain visible and eligible counts are zero. Indicative != OPRA.
 ## Files and synthetic evidence
 
 - `internal/options/corpus_audit.go` and `corpus_audit_test.go` cover
-  pooled and per-root statistics, malformed inputs, stale neighbors,
+  pooled and per-root statistics, malformed inputs, nonadjacent strikes,
   exact caps, calls, puts and partial attestations.
 - `cmd/gelt-shadow-fleet/main.go`, `options_audit.go` and
   `options_audit_test.go` dispatch the isolated operation and exercise

@@ -92,7 +92,7 @@ func TestCorpusAuditVerticalBounds(t *testing.T) {
 	}
 }
 
-func TestCorpusAuditTermsAndAdjacency(t *testing.T) {
+func TestCorpusAuditAllPairsAndTerms(t *testing.T) {
 	const last = "SPY250221C00102000"
 	terms := creditTerms(t, callShort, callWing, last)
 	build := func(bid, ask, stamp string) Snapshot {
@@ -112,9 +112,17 @@ func TestCorpusAuditTermsAndAdjacency(t *testing.T) {
 			t.Fatal(r, err)
 		}
 	}
-	check(terms, good, 2, 2)
-	check(ContractTerms{}, good, 2, 0)
-	check(creditTerms(t, callShort, callWing), good, 2, 1)
+	// The $100/$102 combination adds a $60 debit and a $200 gross-width
+	// credit opportunity in addition to the two neighboring pairs.
+	check(terms, good, 3, 3)
+	const highPut = "SPY250221P00101000"
+	puts := observed(t, "2025-02-07", 15,
+		chainQuote{putWing, "1", "1.1", ""},
+		chainQuote{putShort, "1.2", "1.3", ""},
+		chainQuote{highPut, "1.5", "1.6", ""})
+	check(creditTerms(t, putWing, putShort, highPut), []Snapshot{puts}, 3, 3)
+	check(ContractTerms{}, good, 3, 0)
+	check(creditTerms(t, callShort, callWing), good, 3, 1)
 	for _, row := range []string{
 		`{"multiplier":"10","deliverable_shares":"100","adjusted":false}`,
 		`{"multiplier":"100","deliverable_shares":"100","adjusted":true}`,
@@ -122,10 +130,10 @@ func TestCorpusAuditTermsAndAdjacency(t *testing.T) {
 	} {
 		check(testTerms(t, map[string]json.RawMessage{
 			callShort: json.RawMessage(standardRow), callWing: json.RawMessage(row), last: json.RawMessage(standardRow),
-		}), good, 2, 0)
+		}), good, 3, 1)
 	}
 	for _, bad := range []Snapshot{build("0", "1.3", ""), build("1.4", "1.3", ""), build("1.2", "1.3", "2025-02-07T14:44:59Z")} {
-		check(terms, []Snapshot{bad}, 0, 0)
+		check(terms, []Snapshot{bad}, 1, 1)
 	}
 }
 

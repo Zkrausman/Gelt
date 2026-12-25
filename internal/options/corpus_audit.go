@@ -1,6 +1,7 @@
 package options
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -100,9 +101,19 @@ func (terms ContractTerms) AuditCorpus(records []Snapshot, closeDTE int) (Corpus
 			// for this distribution, even when a strategy would skip them.
 			drag := row.Ask.Sub(row.Bid).Mul(money.Int(10000)).Quo(row.Ask)
 			spreads[row.Root] = append(spreads[row.Root], drag)
-			if i > 0 && auditMarket(chain[i-1]) {
-				report.countVertical(chain[i-1], row, record.At, standard && terms.standard[chain[i-1].OCC])
+		}
+		// Collector order groups each root, expiry and right contiguously.
+		for len(chain) > 0 {
+			first := chain[0]
+			end := 1
+			for end < len(chain) && chain[end].Root == first.Root && chain[end].Expiry == first.Expiry && chain[end].Right == first.Right {
+				end++
 			}
+			if end > 1 && entryExpiry(first.Expiry, record.At) &&
+				first.Expiry.After(record.At.Truncate(24*time.Hour).AddDate(0, 0, closeDTE)) {
+				terms.countVerticals(chain[:end], report.Roots[first.Root], &report.Aggregate)
+			}
+			chain = chain[end:]
 		}
 	}
 	var pooled []money.Decimal
@@ -118,36 +129,75 @@ func auditMarket(row entryLeg) bool {
 	return row.reason == "" || row.reason == "relative_spread" || row.reason == "absolute_spread"
 }
 
-// Count each original adjacent pair once per capture. The debit long and
-// credit short are the lower call or higher put. Reserve gross width for
-// credit, without allowing the quoted premium to finance the reservation.
-func (r *CorpusAudit) countVertical(lower, upper entryLeg, at time.Time, standard bool) {
-	if lower.Root != upper.Root || lower.Expiry != upper.Expiry || lower.Right != upper.Right ||
-		!entryExpiry(lower.Expiry, at) || !lower.Expiry.After(at.Truncate(24*time.Hour).AddDate(0, 0, r.CloseDTE)) {
-		return
+// Compare every usable pair within one expiry and right. Rank the exact
+// prices and thresholds once so the quadratic loop needs only integer
+// comparisons, with no rounding or per-pair decimal allocations.
+func (terms ContractTerms) countVerticals(chain []entryLeg, root, aggregate *CorpusStats) {
+	type strike struct {
+		bid, ask, bidPlusCap, k, kPlusCap, bidPlusK, askPlusK int
+		standard                                              bool
 	}
-	width := upper.Strike.Sub(lower.Strike).Mul(money.Int(100))
-	near, wing := lower, upper
-	if lower.Right == "P" {
-		near, wing = upper, lower
+	strikes := make([]strike, 0, len(chain))
+	capPerShare := money.Int(250).Quo(money.Int(100))
+	// Calls run low to high. For puts, negate strikes and reverse the
+	// sequence so that wing.k - near.k is always positive.
+	if chain[0].Right == "P" {
+		slices.Reverse(chain)
 	}
-	debit := near.Ask.Sub(wing.Bid).Mul(money.Int(100))
-	credit := near.Bid.Sub(wing.Ask).Mul(money.Int(100))
-	debitOK := debit.Sign() > 0 && debit.Cmp(width) < 0 && debit.Cmp(money.Int(250)) <= 0
-	creditOK := credit.Sign() > 0 && credit.Cmp(width) < 0 && width.Cmp(money.Int(250)) <= 0
-	for _, stats := range []*CorpusStats{r.Roots[lower.Root], &r.Aggregate} {
-		if debitOK {
-			stats.DebitCandidates++
-			if standard {
-				stats.EligibleDebitPairs++
+	ids := make(map[money.Decimal]int)
+	index := func(price money.Decimal) int {
+		if i, ok := ids[price]; ok {
+			return i
+		}
+		i := len(ids)
+		ids[price] = i
+		return i
+	}
+	for _, row := range chain {
+		if !auditMarket(row) {
+			continue
+		}
+		k := row.Strike
+		if row.Right == "P" {
+			k = money.Decimal{}.Sub(k)
+		}
+		strikes = append(strikes, strike{
+			bid: index(row.Bid), ask: index(row.Ask), bidPlusCap: index(row.Bid.Add(capPerShare)),
+			k: index(k), kPlusCap: index(k.Add(capPerShare)),
+			bidPlusK: index(row.Bid.Add(k)), askPlusK: index(row.Ask.Add(k)),
+			standard: terms.standard[row.OCC],
+		})
+	}
+	order := make([]int, len(ids))
+	for rank, price := range slices.SortedFunc(maps.Keys(ids), money.Decimal.Cmp) {
+		order[ids[price]] = rank
+	}
+	var counts CorpusStats
+	for i, near := range strikes {
+		for _, wing := range strikes[i+1:] {
+			// Premium < width iff near price + near strike < wing price + wing strike.
+			if order[near.ask] > order[wing.bid] && order[near.ask] <= order[wing.bidPlusCap] &&
+				order[near.askPlusK] < order[wing.bidPlusK] {
+				counts.DebitCandidates++
+				if near.standard && wing.standard {
+					counts.EligibleDebitPairs++
+				}
+			}
+			// Reserve gross width. Credit cannot finance collateral.
+			if order[wing.k] <= order[near.kPlusCap] && order[near.bid] > order[wing.ask] &&
+				order[near.bidPlusK] < order[wing.askPlusK] {
+				counts.CreditCandidates++
+				if near.standard && wing.standard {
+					counts.EligibleCreditPairs++
+				}
 			}
 		}
-		if creditOK {
-			stats.CreditCandidates++
-			if standard {
-				stats.EligibleCreditPairs++
-			}
-		}
+	}
+	for _, stats := range []*CorpusStats{root, aggregate} {
+		stats.DebitCandidates += counts.DebitCandidates
+		stats.CreditCandidates += counts.CreditCandidates
+		stats.EligibleDebitPairs += counts.EligibleDebitPairs
+		stats.EligibleCreditPairs += counts.EligibleCreditPairs
 	}
 }
 
