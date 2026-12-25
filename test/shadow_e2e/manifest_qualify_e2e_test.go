@@ -84,11 +84,14 @@ func qualifyTapes(t *testing.T) (barbell500.Tape, barbell500.Tape) {
 	// Once SPY volatility subsides the scaled book can trade as well.
 	etf.Bars["SMH"][i+30][1], etf.Bars["SMH"][i+32][0] = "104", "108"
 
-	// Only Donchian takes volatile ETH. All seven take quiet BTC. Its
-	// small loss keeps the rest of the flat tape below the account peak.
+	// Only Donchian takes volatile ETH. All seven take quiet BTC.
+	// Hold it across the flat tail instead of rescanning two 55-day
+	// breakout windows every idle day. The same 99 close and exit open
+	// still trigger a normal sale one day before terminal liquidation.
 	eth, btc := crypto.Bars["ETH/USD"], crypto.Bars["BTC/USD"]
 	eth[55][1], eth[56][1], eth[57][0] = "130", "99", "108"
-	btc[80][1], btc[81][1], btc[82][0] = "105", "99", "99"
+	n := len(btc)
+	btc[80][1], btc[n-3][1], btc[n-2][0] = "105", "99", "99"
 	return etf, crypto
 }
 
@@ -127,7 +130,9 @@ func invokeQualify(t *testing.T, ctx context.Context, bin, manifest, etf, crypto
 	cmd.Dir = filepath.Dir(bin)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	started := time.Now()
 	stdout, err := cmd.Output()
+	t.Logf("CLI %s duration=%s context=%v", filepath.Base(manifest), time.Since(started), ctx.Err())
 	if refusal != "" {
 		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 2 || len(stdout) != 0 ||
 			stderr.String() != refusal+"\n" {
@@ -136,7 +141,7 @@ func invokeQualify(t *testing.T, ctx context.Context, bin, manifest, etf, crypto
 		return nil
 	}
 	if err != nil || stderr.Len() != 0 {
-		t.Fatalf("expected exit 0: %v, stderr=%q", err, &stderr)
+		t.Fatalf("%s: expected exit 0: %v, context=%v, stderr=%q", filepath.Base(manifest), err, ctx.Err(), &stderr)
 	}
 	return stdout
 }
@@ -214,7 +219,9 @@ func TestManifestQualifyE2E(t *testing.T) {
 	var workers sync.WaitGroup
 	workers.Go(func() {
 		for i, tc := range cases {
+			before := time.Now()
 			controls[i], directErr = tc.direct(e, c, barbell500.EnforceBreaker)
+			t.Logf("direct %s duration=%s", tc.name(), time.Since(before))
 			if directErr != nil {
 				return
 			}
@@ -222,6 +229,7 @@ func TestManifestQualifyE2E(t *testing.T) {
 	})
 	defer workers.Wait()
 	bin := qualifyBinary(t, suite, dir)
+	t.Logf("build and setup %s, race=%v", time.Since(start), race)
 
 	// One deadline covers all ten compiled executions and publication checks.
 	started := time.Now()
