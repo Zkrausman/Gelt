@@ -1,3 +1,5 @@
+//go:build legacy_parked
+
 // Package offlinefixture checks constructed inputs only. It never evaluates
 // a strategy or requests data.
 package offlinefixture

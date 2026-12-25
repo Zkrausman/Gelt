@@ -1,4 +1,4 @@
-//go:build gelt_stage1_persistent_prepare && !gelt_stage1_offline_prepare
+//go:build legacy_parked && (gelt_stage1_persistent_prepare && !gelt_stage1_offline_prepare)
 
 package aistage1
 

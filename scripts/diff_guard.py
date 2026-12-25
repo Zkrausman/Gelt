@@ -23,17 +23,199 @@ def modules(blob):
     return {item["Path"] for item in json.loads(data)["Require"] or []}
 
 
-def added_skip(source, patch):
-    # A selector can span lines, including unchanged context outside the hunk.
+def added_lines(patch):
+    # The patch has zero lines of context, so each head range is all additions.
     added = set()
     for start, count in re.findall(rb"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@", patch, re.M):
         added.update(range(int(start), int(start) + int(count or 1)))
+    return added
+
+
+def added_skip(source, patch):
+    # A selector can span lines, including unchanged context outside the hunk.
+    added = added_lines(patch)
     selector = rb"\.(?:\s|//[^\n]*\n|/\*.*?\*/)*Skip(?:Now|f)?\b"
     for match in re.finditer(selector, source, re.S):
         start = 1 + source.count(b"\n", 0, match.start())
         if any(i in added for i in range(start, start + match[0].count(b"\n") + 1)):
             return True
     return False
+
+
+DIGITS = r"\d(?:_?\d)*"
+NUMBER = rf"(?:{DIGITS}(?:\.(?:{DIGITS})?)?|\.{DIGITS})(?:[eE][+-]?{DIGITS})?"
+QUOTED = re.compile(r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`[^`]*`''')
+GO_NS = {"time.Hour": 3_600_000_000_000, "time.Minute": 60_000_000_000,
+         "time.Second": 1_000_000_000, "time.Millisecond": 1_000_000,
+         "time.Microsecond": 1000, "time.Nanosecond": 1}
+
+
+def go_duration(arg):
+    # Go durations without a unit are nanoseconds.
+    total = 0
+    for term in arg.split("+"):
+        product = 1
+        for factor in map(str.strip, term.split("*")):
+            if factor in GO_NS:
+                product *= GO_NS[factor]
+            elif re.fullmatch(NUMBER, factor):
+                product *= float(factor)
+            else:
+                return 0
+        total += product
+    return total
+
+
+GO_TOKENS = re.compile(r"(?P<comment>//[^\n]*|/\*.*?\*/)|" + QUOTED.pattern, re.S)
+PY_TOKENS = re.compile(
+    r"""(?P<comment>#[^\n]*)|(?P<triple>'''|"{3})(?:\\.|(?!(?P=triple))[^\\])*(?P=triple)|"""
+    + QUOTED.pattern, re.S)
+
+
+def test_source(source, kind):
+    # Match comments and strings together so a delimiter inside one cannot
+    # start the other. Keep offsets and physical lines identical in both views.
+    tokens = PY_TOKENS if kind == "python" else GO_TOKENS
+    text, code, budget = [], [], set()
+    pos = 0
+    for token in tokens.finditer(source):
+        text.append(source[pos:token.start()])
+        code.append(source[pos:token.start()])
+        pos = token.end()
+        if token["comment"]:
+            blank = re.sub(r"[^\n]", " ", token[0])
+            text.append(blank)
+            code.append(blank)
+            if "test-budget:" in token[0]:
+                first = 1 + source.count("\n", 0, token.start())
+                budget.update(first + i for i, line in enumerate(token[0].split("\n"))
+                              if "test-budget:" in line)
+        else:
+            text.append(token[0])
+            code.append(re.sub(r"[^\n]", "~", token[0]))
+    text.append(source[pos:])
+    code.append(source[pos:])
+    return "".join(text), "".join(code), budget
+
+
+def added_long_sleep(source, added, budget, kind):
+    call = "sleep" if kind == "python" else "Sleep"
+    for match in re.finditer(rf"\btime\.{call}\s*\(([^()]*)\)", source):
+        arg = match[1].strip().removesuffix(",").strip()
+        if kind == "python":
+            if not re.fullmatch(NUMBER, arg) or float(arg) <= 1:
+                continue
+        elif go_duration(arg) <= GO_NS["time.Second"]:
+            continue
+        start = 1 + source.count("\n", 0, match.start())
+        span = range(start, start + match[0].count("\n") + 1)
+        if not added.isdisjoint(span) and budget.isdisjoint(span):
+            return True
+    return False
+
+
+PROSE = re.compile(r'''["'`/](?:README|AGENTS|docs/[^"'`]+)\.md["'`]''')
+LITERAL = r"""(?:[rubf]{0,2}["'`]|\[\]byte\(\s*["`])"""
+ASSERT_CALL = r"(?:Contains|Match(?:String)?|assertIn|assertRegex|re\.(?:search|match))"
+ASSERT_START = re.compile(rf"\b(?:{ASSERT_CALL}|regexp\.MustCompile)\s*\(|\bassert\b")
+ASSERTION = re.compile(
+    rf"\b{ASSERT_CALL}\s*\(\s*(?:[^;]+?,\s*)?{LITERAL}"
+    rf"|\bregexp\.MustCompile\(\s*{LITERAL}.*?\)\.Match(?:String)?\("
+    rf"|\bassert\s*\(*\s*{LITERAL}.*?\s+in\s+")
+STRUCTURED = re.compile(
+    r"\b(?:json|csv)\.\w+\s*\(|\b(?:parse|read)_?\w*(?:table|ledger)\s*\(", re.I)
+TABLE = re.compile(r"""ledger\.md["'`]|(?:\.split|strings\.Split)\(.*?["']\|["']""", re.I)
+ASSIGNMENT = re.compile(
+    r"^\s*(?:for\s+|var\s+)?(\w+)(?:\s*,\s*(\w+))?\s*(?::?=(?!=)|\bin\b)\s*(.*)")
+
+
+def structured_value(expr, parsed):
+    # Quoted prose can itself name a variable or a parser.
+    code = QUOTED.sub("", expr).partition("//")[0].partition("#")[0]
+    names = re.findall(r"(?<!\.)\b\w+", code)
+    return bool(STRUCTURED.search(code) or TABLE.search(expr) or not parsed.isdisjoint(names))
+
+
+def track_parsed(line, parsed):
+    # Track parser results, including rows obtained from a reader or loop.
+    if match := ASSIGNMENT.match(line):
+        first, second, value = match.groups()
+        target = second if first == "_" or value.startswith("range ") else first
+        if target and target != "_":
+            if structured_value(value, parsed):
+                parsed.add(target)
+            else:
+                parsed.discard(target)
+    # Go's Unmarshal writes to its destination, leaving the input untouched.
+    if dest := re.search(r"\bjson\.Unmarshal\(.*?,\s*&(\w+)\s*\)", line):
+        parsed.add(dest[1])
+
+
+DELIMITERS = re.compile(r"[][();\n{}]")
+
+
+def assertion_end(code, match):
+    # Parentheses in literals and comments are already masked. Stop at the
+    # matching close so a neighbouring assertion cannot share exemptions.
+    statement = match[0] == "assert"
+    depth = 0 if statement else 1
+    for token in DELIMITERS.finditer(code, match.end()):
+        if token[0] in "([{":
+            depth += 1
+        elif token[0] in ")]}":
+            depth -= 1
+            if not depth and not statement and not code.startswith(".Match", token.end()):
+                return token.end()
+        elif not depth and code[token.start() - 1] != "\\":
+            return token.start()
+    return len(code)
+
+
+def added_assertions(text, code, added, budget):
+    for match in ASSERT_START.finditer(code):
+        end = assertion_end(code, match)
+        expr = text[match.start():end]
+        first = 1 + code.count("\n", 0, match.start())
+        span = range(first, first + expr.count("\n") + 1)
+        if added.isdisjoint(span) or not budget.isdisjoint(span):
+            continue
+        expr = expr.replace("\n", " ")
+        if ASSERTION.match(expr):
+            yield first, expr
+
+
+def test_violations(source, patch, kind):
+    # Use the surrounding function for context, but only charge new assertions.
+    text, code, budget = test_source(source.decode(errors="replace"), kind)
+    added = added_lines(patch)
+    added.intersection_update(i for i, line in enumerate(code.split("\n"), 1) if line.strip())
+    if added_long_sleep(code, added, budget, kind):
+        yield "test-sleep"
+    assertions = {}
+    for number, expr in added_assertions(text, code, added, budget):
+        assertions.setdefault(number, []).append(expr)
+    doc_names = set()
+    parsed = set()
+    prose = assertion = False
+    for number, line in enumerate(text.split("\n"), 1):
+        if re.match(r"^(?:func\s+|\s*(?:async\s+)?def\s+)", line):
+            if prose and assertion:
+                yield "prose-grep-test"
+            parsed.clear()
+            prose = assertion = False
+        if PROSE.search(line):
+            prose = True
+            # A module-level path can be shared by several tests.
+            if match := re.match(r"^(?:(?:const|var)\s+)?(\w+)\s*=", line):
+                doc_names.add(match[1])
+        elif doc_names and not prose:
+            prose = not doc_names.isdisjoint(re.findall(r"\w+", line))
+        track_parsed(line.partition(";")[0], parsed)
+        for expr in assertions.get(number, ()):
+            if not structured_value(expr, parsed):
+                assertion = True
+    if prose and assertion:
+        yield "prose-grep-test"
 
 
 def guides(base, head):
@@ -243,6 +425,18 @@ def check(base, head):
                 flag("require", dep)
         patch = git("diff", "--no-ext-diff", "--no-textconv", "--no-renames",
                     "--text", "-U0", base, head, "--", ":(literal)" + path)
+        if name.endswith((".go", ".py")):
+            source = read(head, path)
+            if status in ("A", "M") and "testdata" not in PurePosixPath(path).parts and "_fixture" not in path:
+                new_lines = len(source.splitlines())
+                if new_lines > 1000:
+                    old_lines = len(read(base, path).splitlines()) if status == "M" else 0
+                    if old_lines <= 1000:
+                        flag("loc-crossing", f"{old_lines}->{new_lines}")
+            kind = test_kind(path)
+            if kind in ("go", "python") and path != "scripts/test_diff_guard.py" and path not in moved_dest:
+                for rule in test_violations(source, patch, kind):
+                    flag(rule)
         for line in patch.partition(b"\n@@")[2].split(b"\n"):
             if not line.startswith(b"+"):
                 continue
@@ -260,7 +454,7 @@ def check(base, head):
                 if line.startswith(b"+") and re.search(rb"\bmoney\.Decimal\b", line):
                     flag("wire-decimal")
         intact_go_test = name.endswith("_test.go") and path in moved_dest
-        if name.endswith(".go") and not intact_go_test and added_skip(read(head, path), patch):
+        if name.endswith(".go") and not intact_go_test and added_skip(source, patch):
             flag("skip")
     return sorted(set(failures))
 
