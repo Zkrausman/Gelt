@@ -37,6 +37,7 @@ class Intake(unittest.TestCase):
     def setUp(self):
         for name in ("socket", "getaddrinfo", "create_connection"):
             self.enterContext(patch.object(socket, name, side_effect=AssertionError("network")))
+        self.enterContext(patch.object(intake, "read", return_value=synthetic_ledger().encode()))
         self.out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "run"
 
     def run_cli(self, raw):
@@ -259,6 +260,112 @@ class Intake(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.run_cli(broken)
             self.assertFalse(self.out.exists())
+
+
+def synthetic_ledger(extra="", batches=None):
+    """An invented status table, independent of published prose and results."""
+    header = ("| Batch and source | Status | Decision for the next hypothesis |\n"
+              "|---|---|---|\n")
+    keys = intake.HISTORY if batches is None else batches
+    rows = "".join(f"| [{k} · Prior](example) | active | Reference. |\n" for k in keys)
+    return header + rows + extra
+
+
+class Ledger(unittest.TestCase):
+    def test_status_rows_only(self):
+        rows = ("| [31 · `Sample_Rule`](one) | active | Compared with other_feature. |\n"
+                "| [32A · Sample](two) | superseded | `second_2` and `third3`. |\n"
+                "| [32B · Trial](three) | rejected | No specific ID. |\n")
+        ledger = "Ignore `header_rule`.\n" + synthetic_ledger(rows, []) + "\n`footer_rule`"
+        self.assertEqual(intake.parse_ledger(ledger), {
+            "31": ("active", {"samplerule"}),
+            "32A": ("superseded", {"second2", "third3"}),
+            "32B": ("rejected", set()),
+        })
+
+    def test_status_and_order_do_not_reopen_a_rule(self):
+        for status in ("active", "superseded", "rejected"):
+            extra = f"| [31 · Sample](ref) | {status} | Tested `synthetic_rule`. |\n"
+            for order in (list(intake.HISTORY), list(reversed(intake.HISTORY))):
+                raw = synthetic_ledger(extra, order).encode()
+                with patch.object(intake, "read", return_value=raw):
+                    for row in (variant(feature="synthetic_rule"), variant(feature="syntheticrule"),
+                                card(requires=["crypto_synthetic_rule"]),
+                                etf(packet=dict(etf()["packet"], feature="synthetic_rule"))):
+                        with self.assertRaisesRegex(ValueError, "^tested signature$"):
+                            intake.screen(encode(row))
+                    proposals, gaps, _ = intake.screen(encode([card(), variant(feature="synthetic_rule2")]))
+                    self.assertEqual(len(proposals), 1)
+                    self.assertEqual(gaps[0]["missing"], ["synthetic_rule2"])
+
+    def test_missing_malformed_or_ambiguous_rows_block_the_window(self):
+        row = "| [31 · Sample](ref) | rejected | `alpha` |\n"
+        for doc in ("", synthetic_ledger(batches=[]), synthetic_ledger(batches=[3, 4]),
+                    synthetic_ledger() + "\n" + synthetic_ledger(),
+                    synthetic_ledger(row + row), synthetic_ledger(row.replace("31", "26B")),
+                    synthetic_ledger(row.replace("rejected", "unknown")),
+                    synthetic_ledger(row.replace("rejected", "")),
+                    synthetic_ledger(row.replace("31", "03")),
+                    synthetic_ledger(row.replace("alpha", "bad|column")),
+                    synthetic_ledger(row.replace("`alpha`", "")),
+                    synthetic_ledger().replace("---", "x", 1)):
+            with self.subTest(doc=doc[-80:]), patch.object(intake, "read", return_value=doc.encode()):
+                with self.assertRaises(ValueError):
+                    intake.screen(encode(card()))
+
+    def test_structured_title_and_comparator_prose_are_distinct(self):
+        extra = ("| [33 · Flow_29](reference) | rejected | Compared to flow_30. |\n"
+                 "| [34 · Flow30](reference) | active | Tracked separately. |\n"
+                 "| [35 · Trend spread](reference) | active | Compared to flow_31. |\n")
+        with patch.object(intake, "read", return_value=synthetic_ledger(extra).encode()):
+            for name in ("flow29", "flow_30", "crypto_flow_29"):
+                with self.assertRaisesRegex(ValueError, "^tested signature$"):
+                    intake.screen(encode(variant(feature=name)))
+            _, gaps, _ = intake.screen(encode(variant(feature="flow_31")))
+            self.assertEqual(gaps[0]["missing"], ["flow_31"])
+
+    def test_private_input_cannot_replace_the_ledger(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "synthetic"
+            with patch.object(intake, "LEDGER", path):
+                with self.assertRaises(OSError):
+                    intake.screen(encode(card()))
+                path.write_text(synthetic_ledger())
+                self.assertEqual(len(intake.screen(encode(card()))[0]), 1)
+                alias = path.with_name("link")
+                alias.symlink_to(path)
+                with patch.object(intake, "LEDGER", alias), self.assertRaises(OSError):
+                    intake.screen(encode(card()))
+                path.write_bytes(b"x" * ((1 << 20) + 1))
+                with self.assertRaises(ValueError):
+                    intake.screen(encode(card()))
+
+    def test_batch_26b_variants_and_named_primitives(self):
+        self.assertIn("cmf28", intake.HISTORY["26B"].split())
+        with patch.object(intake, "read", return_value=synthetic_ledger().encode()):
+            for name in ("cmf28", "cmf_28", "crypto_cmf28", "crypto_cmf_28",
+                         "native_volume_cmf28", "crypto_chaikin_money_flow_28",
+                         "crypto_cmf28_macro6_lowvol_60_invvol", "cmf28_fixed",
+                         "cmf28_real_volume", "cmf28_native_volume"):
+                for row in (variant(feature=name), card(requires=[name]),
+                            variant(stop=name), variant(sizing=name), variant(cash=name),
+                            etf(packet=dict(etf()["packet"], feature=name))):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "^tested signature$"):
+                        intake.screen(encode(row))
+
+    def test_window_aliases_leave_novel_neighbors_as_gaps(self):
+        with patch.object(intake, "read", return_value=synthetic_ledger().encode()):
+            for name in ("cmf", "chaikin_money_flow", "crypto_cmf", "native_volume_cmf"):
+                for row in (variant(feature=name, window=28),
+                            dict(variant(window=28), requires=[name])):
+                    with self.assertRaisesRegex(ValueError, "^tested signature$"):
+                        intake.screen(encode(row))
+            for row in (variant(feature="cmf", window=27), variant(feature="cmf29"),
+                        variant(feature="cmf", window=28, timeframe="1h"),
+                        variant(feature="crypto_cmf28_dispersion")):
+                proposals, gaps, _ = intake.screen(encode([row, card()]))
+                self.assertEqual(len(proposals), 1)
+                self.assertEqual(gaps[0]["missing"], [row["packet"]["feature"]])
 
 
 if __name__ == "__main__":
