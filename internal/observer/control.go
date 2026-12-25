@@ -1,3 +1,5 @@
+//go:build legacy_parked
+
 package observer
 
 import (
