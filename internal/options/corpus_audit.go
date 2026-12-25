@@ -106,7 +106,7 @@ func (terms ContractTerms) AuditCorpus(records []Snapshot, closeDTE int) (Corpus
 		for len(chain) > 0 {
 			first := chain[0]
 			end := 1
-			for end < len(chain) && chain[end].Root == first.Root && chain[end].Expiry == first.Expiry && chain[end].Right == first.Right {
+			for end < len(chain) && chain[end].Root == first.Root && chain[end].Expiry.Equal(first.Expiry) && chain[end].Right == first.Right {
 				end++
 			}
 			if end > 1 && entryExpiry(first.Expiry, record.At) &&
