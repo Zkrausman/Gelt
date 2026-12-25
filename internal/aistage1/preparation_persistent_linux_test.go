@@ -1,4 +1,4 @@
-//go:build linux && gelt_stage1_persistent_prepare
+//go:build legacy_parked && (linux && gelt_stage1_persistent_prepare)
 
 package aistage1
 

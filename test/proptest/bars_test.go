@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"gelt/pkg/strategies/offlinefixture"
 )
 
 // Decode only the six fields supplied by an offline line. The interval,
@@ -98,12 +96,12 @@ func FuzzOHLCV(f *testing.F) {
 		if start.Equal(dst) {
 			asOf = dst.UTC().Add(5 * time.Minute)
 		}
-		bar := offlinefixture.SpotBar{
-			Asset: "BTC", Source: offlinefixture.SyntheticSpotSource,
+		bar := SpotBar{
+			Asset: "BTC", Source: SyntheticSpotSource,
 			Timestamp: start, End: end, AvailableAt: end,
 			Open: b.Open, High: b.High, Low: b.Low, Close: b.Close, Volume: b.Volume,
 		}
-		got := offlinefixture.CheckSpotBars("BTC", asOf, time.Hour, []offlinefixture.SpotBar{bar})
+		got := CheckSpotBars("BTC", asOf, time.Hour, []SpotBar{bar})
 		if want != "" && got.Reason != want {
 			t.Fatalf("expected %s, got %s", want, got.Reason)
 		}

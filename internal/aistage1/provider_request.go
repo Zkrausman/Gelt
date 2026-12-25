@@ -1,3 +1,5 @@
+//go:build legacy_parked
+
 // Package aistage1 owns Gelt's one-shot, broker-free Responses smoke.
 // Dispatch and offline provisioning require separate reviewed releases.
 package aistage1

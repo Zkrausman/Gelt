@@ -376,7 +376,11 @@ func TestArchitecture(t *testing.T) {
 		t.Fatal(err)
 	}
 	diff := newIslands(oldDebt, debt)
-	t.Logf("G base=%s reached=%d/%d pre-existing=%v current=%d/%d islands=%d new=%v", base, oldTotal-len(oldDebt), oldTotal, slices.Sorted(maps.Keys(oldDebt)), total-len(debt), total, len(debt), diff)
+	reached := total - len(debt)
+	if total == 0 || reached*100 < total*94 {
+		t.Errorf("G reachability %d/%d below 94%% minimum", reached, total)
+	}
+	t.Logf("G base=%s reached=%d/%d pre-existing=%v current=%d/%d islands=%d new=%v", base, oldTotal-len(oldDebt), oldTotal, slices.Sorted(maps.Keys(oldDebt)), reached, total, len(debt), diff)
 	for _, p := range diff {
 		testOnly := true
 		for name := range now.files {

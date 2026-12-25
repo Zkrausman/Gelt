@@ -1,3 +1,5 @@
+//go:build legacy_parked
+
 package aistage1
 
 import (
