@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -24,13 +23,12 @@ import (
 
 const manifestCutoff int64 = 1757548800
 
-// Build the actual operator with the test toolchain. Neither the compiler
+// Build the actual operator with the local Go toolchain. Neither the compiler
 // nor the resulting process inherits credentials or a data location.
 func qualifyBinary(t *testing.T, dir string) string {
 	t.Helper()
 	bin := filepath.Join(dir, "gelt-qualify")
-	goTool := filepath.Join(runtime.GOROOT(), "bin", "go")
-	build := exec.CommandContext(t.Context(), goTool, "build", "-p", "2", "-buildvcs=false",
+	build := exec.CommandContext(t.Context(), "go", "build", "-p", "2", "-buildvcs=false",
 		"-mod=readonly", "-o", bin, "./cmd/gelt-qualify") // #nosec G204 -- local Go toolchain and fixed package
 	build.Dir = "../.."
 	build.Env = []string{"GOENV=off", "GOPROXY=off", "GONOPROXY=none", "GOWORK=off", "GOTOOLCHAIN=local", "GOMAXPROCS=2"}
