@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"gelt/internal/barbell500"
@@ -69,7 +70,8 @@ func TestSignedCLI(t *testing.T) {
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
 	writeFixture(t, ep, manifestFixture(false))
 	writeFixture(t, cp, manifestFixture(true))
-	for _, id := range []string{"barbell500-120d-signedvar-invvol", "barbell500-lowvol-signedvar-invvol"} {
+	for _, id := range []string{"barbell500-120d-signedvar-invvol", "barbell500-lowvol-signedvar-invvol",
+		"barbell500-120d-signedvar-volcap-invvol", "barbell500-lowvol-signedvar-volcap-invvol"} {
 		raw := runManifest(t, 0, "-barbell-manifest", filepath.Join("testdata/manifests", id+".json"), "-etf-tape", ep, "-crypto-tape", cp)
 		var report barbell500.ManifestReport
 		if err := json.Unmarshal(raw, &report); err != nil || report.Candidate != id || !report.Gates.Passed ||
@@ -83,4 +85,62 @@ func TestSignedCLI(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestSignedPlateauCLI(t *testing.T) {
+	dir := t.TempDir()
+	ep, cp, ap := filepath.Join(dir, "etf"), filepath.Join(dir, "cb"), filepath.Join(dir, "ap")
+	e, c := manifestFixture(false), manifestFixture(true)
+	// Gap at the second ETF open. Both breakers trip together and the
+	// frozen account must still carry a full three-year attribution.
+	e.Bars["GLD"][slices.Index(e.Sessions, int64(1678147200))][0] = "50"
+	writeFixture(t, ep, e)
+	writeFixture(t, cp, c)
+	c.Bars["BTC/USD"][57][0] = "40"
+	writeFixture(t, ap, c)
+	args := []string{"-plateau-signedvar", "-etf-tape", ep, "-coinbase-crypto-tape", cp, "-alpaca-crypto-tape", ap}
+	runManifest(t, 2, args[:5]...)
+	runManifest(t, 2, append(args, "-out", ep)...)
+	runManifest(t, 2, append(args, "-etf-tape", ep)...)
+	var r barbell500.SignedPlateauReport
+	if err := json.Unmarshal(runManifest(t, 0, args...), &r); err != nil {
+		t.Fatal(err)
+	}
+	if !r.Synthetic || r.Split != "trainval" || !r.EnforceBreaker || r.Status != "NOT_QUALIFIED" ||
+		!r.Tier3Locked || r.Route != barbell500.Route || r.Tapes["coinbase"] == r.Tapes["alpaca"] ||
+		r.Center.SignedWindow != 28 || r.Center.Lookback != 120 || r.Center.Window != 20 || r.Center.Cadence != 5 ||
+		len(r.Grid) != 27 || r.Neighbors != 26 || r.Passed != 0 || !r.Rate.IsZero() || !r.RateAllTiers.IsZero() {
+		t.Fatal("incorrect signed grid identity or rates")
+	}
+	seen := map[[3]int]bool{}
+	for _, p := range r.Grid {
+		k := [3]int{p.SignedWindow, p.Lookback, p.Window}
+		if seen[k] || p.Cadence != 5 || !slices.Contains([]int{21, 28, 35}, k[0]) || !slices.Contains([]int{90, 120, 150}, k[1]) ||
+			!slices.Contains([]int{15, 20, 30}, k[2]) || p.Passed || p.PassedAllTiers || len(p.Venues) != 2 {
+			t.Fatal("bad tuple", k)
+		}
+		seen[k] = true
+		for _, v := range []string{"coinbase", "alpaca"} {
+			if len(r.Partial2023[v]) != 3 {
+				t.Fatal("missing controls", v)
+			}
+			for i, x := range p.Venues[v] {
+				if x.Stress != int64(i+1) || !x.Halted || x.Trips != 1 || len(x.Hard) != 1 || len(x.Peak) != 1 ||
+					len(x.Years) != 3 || x.Years[0].Trips != 1 || x.Years[2].Closing != x.Final ||
+					x.Net != x.Final.Quo(money.Int(500)).Sub(money.Int(1)) {
+					t.Fatal("breaker or accounting", k, v, i)
+				}
+			}
+		}
+	}
+	c.Source = "alpaca"
+	writeFixture(t, ap, c)
+	runManifest(t, 2, args...)
+	c.Source = "synthetic"
+	c.Sessions[len(c.Sessions)-1] = 1757548800
+	writeFixture(t, ap, c)
+	runManifest(t, 2, args...)
+	e.Source = "macro"
+	writeFixture(t, ep, e)
+	runManifest(t, 2, args...)
 }

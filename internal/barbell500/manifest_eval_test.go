@@ -65,6 +65,9 @@ func TestManifestRefusalsBeforeTapeAccess(t *testing.T) {
 
 func TestUnsupportedManifests(t *testing.T) {
 	for _, tuple := range [][3]string{
+		{"macro6_120d", "signedvar_volcap_55_20", "fixed"},
+		{"macro6_lowvol_60", "signedvar_volcap_55_20", "spyscale"},
+		{"macro6_trend200", "signedvar_volcap_55_20", "invvol"},
 		{"macro6_120d", "signedvar_55_20", "fixed"},
 		{"macro6_lowvol_60", "signedvar_55_20", "spyscale"},
 		{"macro6_trend200", "signedvar_55_20", "invvol"},
@@ -241,13 +244,17 @@ func TestTrend200ManifestParity(t *testing.T) {
 }
 
 func TestSkew252ManifestComparisons(t *testing.T) {
-	legacy := 0
+	legacy, prior := 0, 0
 	for tuple := range manifestReplays {
+		if tuple[1] == "signedvar_volcap_55_20" {
+			continue
+		}
+		prior++
 		if tuple[1] != "signedvar_55_20" {
 			legacy++
 		}
 	}
-	if legacy != 15 || len(manifestReplays) != 19 {
+	if legacy != 15 || prior != 19 || len(manifestReplays) != 23 {
 		t.Fatalf("unexpected dispatch set: %d", len(manifestReplays))
 	}
 	e, c, _ := skewFixture()
@@ -440,6 +447,49 @@ func TestSignedManifestDispatch(t *testing.T) {
 				want := money.Int(275).Add(size.Mul(money.MustParse("1.1")).Mul(one.Sub(fee)))
 				if r.Sides != [2]int{0, 2} || r.Final != want || report.Years[3*i].Closing != want || r.Halted {
 					t.Fatalf("%s/%s: ETH next-open fills or matched fees differ: %+v", variant, allocator, r)
+				}
+			}
+		}
+	}
+}
+
+func TestSignedVolCapManifestDispatch(t *testing.T) {
+	dir := t.TempDir()
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	e, c := signedFixture()
+	putTape(t, ep, e)
+	for _, variant := range []string{"120d", "lowvol"} {
+		name := "barbell500-" + variant + "-signedvar-volcap-invvol"
+		raw, err := fs.ReadFile(os.DirFS("../../cmd/gelt-qualify/testdata/manifests"), name+".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, allocator := range []string{"invvol", "fixed_25bp"} {
+			candidate := []byte(strings.ReplaceAll(string(raw), "invvol", allocator))
+			m, _, err := parseManifest(candidate)
+			if err != nil || m.CryptoVariant != "signedvar_volcap_55_20" || m.Allocator != allocator ||
+				m.ETFVariant != map[string]string{"120d": "macro6_120d", "lowvol": "macro6_lowvol_60"}[variant] {
+				t.Fatal(m, err)
+			}
+			for _, jump := range []string{"140", "105"} {
+				c.Bars["ETH/USD"][55][1] = jump
+				putTape(t, cp, c)
+				got, err := EvaluateManifest(candidate, ep, cp)
+				if err != nil || len(got.Runs) != 3 || len(got.Years) != 9 || !got.EnforceBreaker ||
+					got.CostProfile != "batch23_etf_5_5_crypto_25_25_bp" || got.Qualification != "NOT_QUALIFIED" ||
+					!got.Tier3Locked || got.Route != Route || got.Gates.Passed != (jump == "105") {
+					t.Fatalf("%s/%s jump=%s err=%v", variant, allocator, jump, err)
+				}
+				for i, r := range got.Runs {
+					want, sides := money.Int(500), 0
+					if jump == "105" {
+						fee := money.Int(25 * r.Stress).Quo(money.Int(10000))
+						want = money.Int(275).Add(capUSD.Quo(one.Add(fee)).Mul(money.MustParse("1.1")).Mul(one.Sub(fee)))
+						sides = 2
+					}
+					if r.Sides != [2]int{0, sides} || r.Final != want || got.Years[3*i].Closing != want || r.Halted {
+						t.Fatal("incorrect combined gate, exit or fees", r)
+					}
 				}
 			}
 		}

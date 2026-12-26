@@ -54,25 +54,29 @@ type ManifestReport struct {
 type replayFunc func(Tape, Tape, Mode) (Result, error)
 
 var manifestReplays = map[[3]string]replayFunc{
-	{"macro6_120d", "signedvar_55_20", "invvol"}:          signedReplay(plan120d, "invvol"),
-	{"macro6_120d", "signedvar_55_20", "fixed_25bp"}:      signedReplay(plan120d, "fixed_25bp"),
-	{"macro6_lowvol_60", "signedvar_55_20", "invvol"}:     signedReplay(dailyLowVolPlan, "invvol"),
-	{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"}: signedReplay(dailyLowVolPlan, "fixed_25bp"),
-	{"macro6_120d", "volcap_55_20", "fixed_25bp"}:         ReplayWith120dVolCapFixed25bp,
-	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"}:    ReplayWithLowVolFixed25bp,
-	{"macro6_monthmin_veto", "volcap_55_20", "fixed"}:     ReplayWithMonthMinFixed,
-	{"macro6_monthmin_veto", "volcap_55_20", "invvol"}:    ReplayWithMonthMinInvVol,
-	{"macro6_120d", "volcap_55_20", "invvol"}:             ReplayWith120dVolCapInvVol,
-	{"macro6_120d", "donchian_55_20", "invvol"}:           ReplayWith120dDonchianInvVol,
-	{"macro6_120d", "donchian_55_20", "fixed"}:            ReplayWithMode,
-	{"macro6_120d", "volcap_55_20", "fixed"}:              ReplayWithVolCap,
-	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:         ReplayWithLowVol,
-	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:        ReplayWithInvVol,
-	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}:      ReplayWithSPYScale,
-	{"macro6_trend200", "volcap_55_20", "fixed"}:          ReplayWithTrend200Fixed,
-	{"macro6_trend200", "volcap_55_20", "invvol"}:         ReplayWithTrend200InvVol,
-	{"macro6_skew252_monthly", "volcap_55_20", "fixed"}:   ReplayWithSkew252Fixed,
-	{"macro6_skew252_monthly", "volcap_55_20", "invvol"}:  ReplayWithSkew252InvVol,
+	{"macro6_120d", "signedvar_volcap_55_20", "invvol"}:          signedVariant(plan120d, "invvol", true),
+	{"macro6_120d", "signedvar_volcap_55_20", "fixed_25bp"}:      signedVariant(plan120d, "fixed_25bp", true),
+	{"macro6_lowvol_60", "signedvar_volcap_55_20", "invvol"}:     signedVariant(dailyLowVolPlan, "invvol", true),
+	{"macro6_lowvol_60", "signedvar_volcap_55_20", "fixed_25bp"}: signedVariant(dailyLowVolPlan, "fixed_25bp", true),
+	{"macro6_120d", "signedvar_55_20", "invvol"}:                 signedReplay(plan120d, "invvol"),
+	{"macro6_120d", "signedvar_55_20", "fixed_25bp"}:             signedReplay(plan120d, "fixed_25bp"),
+	{"macro6_lowvol_60", "signedvar_55_20", "invvol"}:            signedReplay(dailyLowVolPlan, "invvol"),
+	{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"}:        signedReplay(dailyLowVolPlan, "fixed_25bp"),
+	{"macro6_120d", "volcap_55_20", "fixed_25bp"}:                ReplayWith120dVolCapFixed25bp,
+	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"}:           ReplayWithLowVolFixed25bp,
+	{"macro6_monthmin_veto", "volcap_55_20", "fixed"}:            ReplayWithMonthMinFixed,
+	{"macro6_monthmin_veto", "volcap_55_20", "invvol"}:           ReplayWithMonthMinInvVol,
+	{"macro6_120d", "volcap_55_20", "invvol"}:                    ReplayWith120dVolCapInvVol,
+	{"macro6_120d", "donchian_55_20", "invvol"}:                  ReplayWith120dDonchianInvVol,
+	{"macro6_120d", "donchian_55_20", "fixed"}:                   ReplayWithMode,
+	{"macro6_120d", "volcap_55_20", "fixed"}:                     ReplayWithVolCap,
+	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:                ReplayWithLowVol,
+	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:               ReplayWithInvVol,
+	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}:             ReplayWithSPYScale,
+	{"macro6_trend200", "volcap_55_20", "fixed"}:                 ReplayWithTrend200Fixed,
+	{"macro6_trend200", "volcap_55_20", "invvol"}:                ReplayWithTrend200InvVol,
+	{"macro6_skew252_monthly", "volcap_55_20", "fixed"}:          ReplayWithSkew252Fixed,
+	{"macro6_skew252_monthly", "volcap_55_20", "invvol"}:         ReplayWithSkew252InvVol,
 }
 
 var (
@@ -312,7 +316,7 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 	if err != nil {
 		return nil, err
 	}
-	c.volCap = m.CryptoVariant == "volcap_55_20"
+	c.volCap = m.CryptoVariant == "volcap_55_20" || m.CryptoVariant == "signedvar_volcap_55_20"
 	var plan []string
 	var scaled []spyDecision
 	switch {
@@ -335,7 +339,7 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 		return nil, errInvalid
 	}
 	policy := pathPolicy{window: 20}
-	if m.CryptoVariant == "signedvar_55_20" {
+	if m.CryptoVariant == "signedvar_55_20" || m.CryptoVariant == "signedvar_volcap_55_20" {
 		policy.gate = btcSignedGate(c.rows["BTC/USD"])
 	}
 	var years []ManifestYear
@@ -392,7 +396,8 @@ func manifestPath(e, c panel, plan []string, scaled []spyDecision, allocator str
 
 type pathPolicy struct {
 	window int
-	gate   []bool // nil keeps the original breakout rules
+	gate   []bool       // nil keeps the original breakout rules
+	trace  *signedTrace // optional fixed-book diagnostics, never used for sizing
 }
 
 func (p pathPolicy) choose(c panel, i int, held string) string {
@@ -456,6 +461,9 @@ func (p pathPolicy) path(e, c panel, plan []string, scaled []spyDecision, alloca
 			if err := books.execute(index, targets, ctrl.limits, resize); err != nil {
 				return nil, Run{}, err
 			}
+		}
+		if p.trace != nil {
+			p.trace.observe(ts, index[1], old[1], books[1], p.gate, flat)
 		}
 		if a.Halted {
 			for k, b := range books {
