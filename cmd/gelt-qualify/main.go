@@ -14,6 +14,8 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "-plateau-120d":
+			os.Exit(plateau(os.Args[2:]))
 		case "-dossier":
 			os.Exit(dossier(os.Args[2:]))
 		case "-barbell-manifest", "-etf-tape", "-crypto-tape", "-out":
