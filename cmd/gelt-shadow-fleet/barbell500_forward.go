@@ -32,20 +32,23 @@ const (
 // Each private filename binds a single strategy and allocation mode.
 // Keep the legacy lowvol names and wire identifiers byte-for-byte.
 type forwardBook struct {
-	name, strategy, mode string
-	use120d              bool
+	name, strategy, mode, selector string
 }
 
 var forwardBooks = [...]forwardBook{
-	{fixedForwardName, "barbell500-volcap-lowvol", "fixed", false},
-	{inverseForwardName, "barbell500-volcap-lowvol-invvol", "invvol", false},
-	{"barbell.120d.forward.json", "barbell500-120d-volcap-fixed", "fixed", true},
-	{"barbell.120d.invvol.forward.json", "barbell500-120d-volcap-invvol", "invvol", true},
+	{fixedForwardName, "barbell500-volcap-lowvol", "fixed", "lowvol"},
+	{inverseForwardName, "barbell500-volcap-lowvol-invvol", "invvol", "lowvol"},
+	{"barbell.120d.forward.json", "barbell500-120d-volcap-fixed", "fixed", "120d"},
+	{"barbell.120d.invvol.forward.json", "barbell500-120d-volcap-invvol", "invvol", "120d"},
+	{"barbell.120d.signedvar.forward.json", "barbell500-120d-signedvar-fixed", "fixed", "120d-signedvar"},
+	{"barbell.120d.signedvar.invvol.forward.json", "barbell500-120d-signedvar-invvol", "invvol", "120d-signedvar"},
+	{"barbell.lowvol.signedvar.forward.json", "barbell500-lowvol-signedvar-fixed", "fixed", "lowvol-signedvar"},
+	{"barbell.lowvol.signedvar.invvol.forward.json", "barbell500-lowvol-signedvar-invvol", "invvol", "lowvol-signedvar"},
 }
 
 func barbellStrategyFlag(fs *flag.FlagSet, values map[string]string) {
-	fs.Func("strategy", "lowvol (default) or 120d", func(v string) error {
-		if values["strategy"] != "" || (v != "lowvol" && v != "120d") {
+	fs.Func("strategy", "lowvol (default), 120d, 120d-signedvar or lowvol-signedvar", func(v string) error {
+		if values["strategy"] != "" || v == "" || selectForwardBook(v, false).name == "" {
 			return errOperator
 		}
 		values["strategy"] = v
@@ -53,18 +56,28 @@ func barbellStrategyFlag(fs *flag.FlagSet, values map[string]string) {
 	})
 }
 
-func selectForwardBook(use120d, inverse bool) forwardBook {
+func selectForwardBook(selector string, inverse bool) forwardBook {
+	if selector == "" {
+		selector = "lowvol"
+	}
 	for _, book := range forwardBooks {
-		if book.use120d == use120d && (book.mode == "invvol") == inverse {
+		if book.selector == selector && (book.mode == "invvol") == inverse {
 			return book
 		}
 	}
 	return forwardBook{}
 }
 
+func (b forwardBook) use120d() bool {
+	return b.selector == "120d" || b.selector == "120d-signedvar"
+}
+
 func (b forwardBook) replay(etf barbell500.ForwardETF, crypto barbell500.Tape) (barbell500.Forward, []money.Decimal, []barbell500.DrawdownEpisode, error) {
 	inverse := b.mode == "invvol"
-	if b.use120d {
+	if b.selector == "120d-signedvar" || b.selector == "lowvol-signedvar" {
+		return barbell500.SimulateForwardSignedVarWithEpisodes(etf, crypto, b.use120d(), inverse)
+	}
+	if b.use120d() {
 		return barbell500.SimulateForward120dWithEpisodes(etf, crypto, inverse)
 	}
 	f, err := barbell500.SimulateForward(etf, crypto, inverse)
@@ -323,7 +336,7 @@ func forwardMacro(t etfshadow.Tape, through time.Time) (barbell500.ForwardETF, e
 }
 
 func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbellReceipt, error) {
-	return selectForwardBook(false, inverse).record(etfRaw, cryptoRaw, now)
+	return selectForwardBook("lowvol", inverse).record(etfRaw, cryptoRaw, now)
 }
 
 func (b forwardBook) record(etfRaw, cryptoRaw []byte, now time.Time) (barbellReceipt, error) {
@@ -406,7 +419,7 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	if err != nil || !bytes.Equal(canonical, data) || r.Schema != barbellForwardSchema ||
 		book.name == "" || r.Mode != book.mode || r.Strategy != book.strategy || !r.Tier3Locked || r.Route != barbell500.Route || r.Status != "NOT_QUALIFIED" ||
 		!snapshotName.MatchString(r.ETFSHA+".json") || !snapshotName.MatchString(r.CryptoSHA+".json") ||
-		!r.validHistory(book.use120d) || book.use120d && r.DrawdownEpisodes == "" ||
+		!r.validHistory(book.use120d()) || book.selector != "lowvol" && r.DrawdownEpisodes == "" ||
 		!slices.Contains([]string{"active", "warmup", "breaker_halted"}, r.State) ||
 		r.BreakerTrips < 0 || r.BreakerTrips > 1 || (r.State == "breaker_halted") != (r.BreakerTrips == 1) ||
 		!slices.Contains([]string{"", "BTC/USD", "ETH/USD"}, r.CryptoHeld) ||
@@ -547,7 +560,7 @@ func simulateBarbellForward(args []string, w io.Writer, now time.Time) error {
 		return errOperator
 	}
 	path := values["out"]
-	book := selectForwardBook(values["strategy"] == "120d", values["invvol"] != "")
+	book := selectForwardBook(values["strategy"], values["invvol"] != "")
 	name := book.name
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || values["etf-tape"] == "" || values["crypto-tape"] == "" ||
 		values["etf-tape"] == filepath.Join(path, name) || values["crypto-tape"] == filepath.Join(path, name) {
