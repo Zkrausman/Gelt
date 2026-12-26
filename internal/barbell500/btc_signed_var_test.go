@@ -85,3 +85,53 @@ func TestSignedGateBothBooks(t *testing.T) {
 		t.Fatal("BTC bypassed gate")
 	}
 }
+
+func TestSignedWindowExpiry(t *testing.T) {
+	for _, days := range []int{21, 28, 35} {
+		rows := make([]bar, days+4)
+		for i := range rows {
+			rows[i].close = money.Int(99)
+		}
+		rows[0].close, rows[1].close = money.Int(100), money.Int(110)
+		gate := signedWindowGate(rows, days)
+		if slices.Contains(gate[:days+1], true) || !gate[days+1] || gate[days+2] ||
+			days == 28 && !slices.Equal(gate, btcSignedGate(rows)) {
+			t.Fatalf("incorrect warmup, tie or expiry at %d", days)
+		}
+	}
+}
+
+func TestSignedVolCapEntryAndHold(t *testing.T) {
+	etf, crypto := signedFixture()
+	e, c, err := skewPanels(etf, crypto, EnforceBreaker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	btc, eth := c.rows["BTC/USD"], c.rows["ETH/USD"]
+	p := pathPolicy{window: 20, gate: btcSignedGate(btc)}
+	// ETH's 40% jump outranks quiet BTC. VolCap must reject the winner
+	// without substituting BTC, even though the BTC gate is open.
+	if !p.gate[56] || !quiet(btc, 56) || p.choose(c, 56, "") != "" {
+		t.Fatal("volatile entry or fallback")
+	}
+	eth[55].close, btc[56].close = money.Int(105), money.Int(102)
+	p.gate = btcSignedGate(btc)
+	// At the next open ETH's trailing volatility is too high to enter,
+	// but the hold continues until the BTC gate itself closes.
+	if p.choose(c, 56, "") != "ETH/USD" || quiet(eth, 57) || p.choose(c, 57, "ETH/USD") != "ETH/USD" ||
+		p.gate[58] || c.choose(58, "ETH/USD") != "ETH/USD" || p.choose(c, 58, "ETH/USD") != "" {
+		t.Fatal("gate or entry-only volatility semantics changed")
+	}
+	ctrl := manifestControl{books: invPair(e, c, 1)}
+	for i, want := range []string{"ETH/USD", "ETH/USD", ""} {
+		if _, err := ctrl.step([2]int{-1, 56 + i}, "", false, p); err != nil || ctrl.signal != want || ctrl.books[1].held != want {
+			t.Fatal(i, ctrl.signal, err)
+		}
+	}
+	eth[55].close = money.Int(100)
+	btc[55].close = money.Int(140)
+	p.gate = btcSignedGate(btc)
+	if p.choose(c, 56, "") != "" {
+		t.Fatal("BTC volatility bypassed")
+	}
+}

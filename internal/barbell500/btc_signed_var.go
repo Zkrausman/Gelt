@@ -6,9 +6,12 @@ import "gelt/internal/money"
 // end at close i-1 and need 29 closes. Maintain exact positive and
 // negative sums so removing yesterday's oldest return loses no precision.
 func btcSignedGate(rows []bar) []bool {
-	const days = 28
+	return signedWindowGate(rows, 28)
+}
+
+func signedWindowGate(rows []bar, days int) []bool {
 	gate := make([]bool, len(rows))
-	var ring [days]money.Decimal
+	ring := make([]money.Decimal, days)
 	var up, down money.Decimal
 	for i := 2; i < len(rows); i++ {
 		slot := i % days
@@ -34,12 +37,18 @@ func btcSignedGate(rows []bar) []bool {
 // Signed variance replaces the entry-only VolCap filter. Closing the
 // gate also exits a held position, including in the equal-budget control.
 func signedReplay(targets func(panel, []int64) []string, allocator string) replayFunc {
+	return signedVariant(targets, allocator, false)
+}
+
+// VolCap filters only the selected breakout at entry. The BTC gate still
+// governs both entries and continuing holdings in both books.
+func signedVariant(targets func(panel, []int64) []string, allocator string, volCap bool) replayFunc {
 	return func(etf, crypto Tape, mode Mode) (Result, error) {
 		e, c, err := skewPanels(etf, crypto, mode)
 		if err != nil {
 			return Result{}, err
 		}
-		c.volCap = false
+		c.volCap = volCap
 		plan := targets(e, etf.Sessions)
 		policy := pathPolicy{window: 20, gate: btcSignedGate(c.rows["BTC/USD"])}
 		result := Result{Tier3Locked: true, Route: Route, Source: crypto.Source, MinHoldSessions: 1}

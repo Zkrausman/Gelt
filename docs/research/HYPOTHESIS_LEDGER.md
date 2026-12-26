@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–31
+# Hypothesis ledger · Batches 1–32
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -39,6 +39,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [29 · 120-session rotation with bounded InvVol](batch29-120d-invvol-manifest.md) | active | `macro6_120d_volcap_invvol` and `macro6_120d_donchian_invvol` reduced DD in 12/12 comparisons with fixed and raised net in 8/12. Higher net in 2024, lower in partial 2023. Research reference only. |
 | [30 · Matched sizing and ETF veto](batch30-sizing-isolation-and-veto.md) | active | At 25/25 bp crypto, InvVol lowered DD in 12/12 pairs and raised net in 7/12 versus `fixed_25bp`. `macro6_monthmin_veto` vetoed 21/631 LowVol winners. Its fixed net gain came from partial 2023. No selection. |
 | [31 · Rotation stability and BTC signed variance](batch31-120d-plateau-and-btc-var.md) | active | All 26 neighbors of `barbell500_120d_volcap_invvol` passed. `btc_monthly_signed_variance_gate` / `signedvar_55_20` raised full net in 24/24 matched pairs but raised DD in three. Research only. |
+| [32 · Signed variance and VolCap](batch32-signedvar-plateau-and-conjunction.md) | active | All 26 neighbors of `barbell500_120d_signedvar_invvol` passed. `signedvar_volcap_55_20` kept 24/24 net gains over VolCap and all three DD increases. Partial 2023 tied throughout. No selection. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -432,3 +433,19 @@ Replacing VolCap with the rolling 28-return BTC signed-variance gate
 on BTC and ETH entries and holds improved net in 0/24 partial-2023,
 16/24 full-2024 and 24/24 partial-2025 comparisons. No trips, no
 selection and no qualification.
+
+### Batch 32 · Signed-variance sensitivity and entry volatility
+
+[The signed-variance grid](batch32-signedvar-plateau-and-conjunction.md)
+varied the BTC window (21/28/35), ETF lookback (90/120/150 at five-session
+cadence) and InvVol window (15/20/30). Both two-venue screens passed
+26/26. Median distance from center net at 2× was 8.160590 points on
+Coinbase and 10.181316 on Alpaca. Only one neighbor exceeded the center
+on both venues.
+
+The conjunction of the BTC gate and VolCap raised full net in 23/24
+comparisons with signed variance alone. Relative to VolCap alone the
+three larger drawdowns persisted on Coinbase fixed 120-session rotation.
+Partial 2023 had identical BTC trades and no ETH entry across all three
+rules. The 0/24 net improvements in Batch 31 were 24 ties. These are
+reused Train+Val observations with no qualification or routing change.
