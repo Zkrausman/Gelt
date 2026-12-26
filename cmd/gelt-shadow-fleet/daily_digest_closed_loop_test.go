@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -181,6 +183,43 @@ func TestClosedLoopReceiptIsolation(t *testing.T) {
 	}
 	if err := dailyDigest(append([]string{"-op", "daily-digest", "-shadow-root", root}, slices.Concat(flags, flags[:2])...), io.Discard, now); err == nil {
 		t.Fatal("duplicate flag accepted")
+	}
+}
+
+func TestClosedLoopMultiRootPercentiles(t *testing.T) {
+	const stamp = "2025-02-06T00:00:00Z"
+	root, dir := collectorScratch(t), privateReplayDir(t)
+	for _, ask := range []string{"1", "2"} {
+		record := chainRecord{"2025-02-06", "indicative", []chainQuote{
+			{"QQQ250221C00100000", "1", ask, stamp}, {"QQQ250221C00105000", "1", ask, stamp},
+			{"SPY250221C00100000", "1", ask, stamp}, {"SPY250221C00105000", "1", ask, stamp},
+		}}
+		raw := forwardJSON(t, record)
+		input := privateReplayDir(t)
+		digestFixture(t, input, fmt.Sprintf("%x.json", sha256.Sum256(raw)), raw)
+		var out bytes.Buffer
+		if err := auditOptionsCorpus([]string{"-op", optionsAuditOp, "-dir", input}, &out); err != nil {
+			t.Fatal(err)
+		}
+		check := func(data []byte, want string) {
+			t.Helper()
+			path := digestFixture(t, dir, "audit.json", data)
+			got := digest763(t, root, time.Date(2025, 2, 7, 0, 0, 0, 0, time.UTC), "-options-audit-file", path)
+			if got.Audit.Status != want {
+				t.Errorf("ask %s: got %s, want %s for %s", ask, got.Audit.Status, want, data)
+			}
+		}
+		check(out.Bytes(), "NOT_QUALIFIED")
+		var audit options.CorpusAudit
+		if err := json.Unmarshal(out.Bytes(), &audit); err != nil {
+			t.Fatal(err)
+		}
+		if ask == "1" {
+			audit.Aggregate.P90SpreadBPS = new(money.Int(9999))
+		} else {
+			audit.Aggregate.MedianSpreadBPS = new(money.Int(0))
+		}
+		check(append(forwardJSON(t, audit), '\n'), "UNAVAILABLE")
 	}
 }
 

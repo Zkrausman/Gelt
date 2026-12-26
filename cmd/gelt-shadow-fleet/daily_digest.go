@@ -848,14 +848,15 @@ func validCorpus(r options.CorpusAudit) bool {
 		return false
 	}
 	var total options.CorpusStats
+	var medians, p90s []money.Decimal
 	for _, name := range []string{"SPY", "QQQ", "IBIT"} {
 		s := r.Roots[name]
 		if s == nil || s.Captures < 0 || s.Captures > a.Captures || !validCorpusStats(*s) {
 			return false
 		}
-		if s.Quotes == a.Quotes && a.MedianSpreadBPS != nil && (s.MedianSpreadBPS == nil ||
-			*s.MedianSpreadBPS != *a.MedianSpreadBPS || *s.P90SpreadBPS != *a.P90SpreadBPS) {
-			return false
+		if s.MedianSpreadBPS != nil {
+			medians = append(medians, *s.MedianSpreadBPS)
+			p90s = append(p90s, *s.P90SpreadBPS)
 		}
 		total.Captures += s.Captures
 		total.Quotes += s.Quotes
@@ -868,7 +869,16 @@ func validCorpus(r options.CorpusAudit) bool {
 		total.EligibleDebitPairs += s.EligibleDebitPairs
 		total.EligibleCreditPairs += s.EligibleCreditPairs
 	}
-	if total.Captures < a.Captures {
+	// Both the pooled median and nearest-rank p90 must lie between
+	// the corresponding extremes of roots with usable quotes.
+	inRange := func(value *money.Decimal, roots []money.Decimal) bool {
+		if len(roots) == 0 {
+			return value == nil
+		}
+		slices.SortFunc(roots, money.Decimal.Cmp)
+		return value != nil && value.Cmp(roots[0]) >= 0 && value.Cmp(roots[len(roots)-1]) <= 0
+	}
+	if total.Captures < a.Captures || !inRange(a.MedianSpreadBPS, medians) || !inRange(a.P90SpreadBPS, p90s) {
 		return false
 	}
 	total.Captures = a.Captures
