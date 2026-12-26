@@ -50,11 +50,21 @@ func newForwardInputs(t *testing.T) forwardInputs {
 // invented prices, no provider configuration and a private temporary directory.
 func (f forwardInputs) publish(t *testing.T, days, finalPrice int) (string, string) {
 	t.Helper()
+	return f.publishSeries(t, days, func(i int) int {
+		if i == days-1 {
+			return finalPrice
+		}
+		return 100 + i
+	})
+}
+
+func (f forwardInputs) publishSeries(t *testing.T, days int, btcPrice func(int) int) (string, string) {
+	t.Helper()
 	out := t.TempDir()
 	if err := os.Chmod(out, 0700); err != nil { // #nosec G302 -- synthetic private publication.
 		t.Fatal(err)
 	}
-	dates := f.dates[len(f.dates)-days:]
+	dates := f.dates[max(0, len(f.dates)-days):]
 	if days < 55 {
 		dates = f.dates[:days]
 	}
@@ -75,10 +85,7 @@ func (f forwardInputs) publish(t *testing.T, days, finalPrice int) (string, stri
 		for _, s := range []string{"BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LINK/USD", "LTC/USD"} {
 			price := "100"
 			if s == "BTC/USD" {
-				price = fmt.Sprint(100 + i)
-				if i == days-1 {
-					price = fmt.Sprint(finalPrice)
-				}
+				price = fmt.Sprint(btcPrice(i))
 			}
 			frame.Bars = append(frame.Bars, shadowfleet.CoinbaseBar{
 				Bar:    shadowfleet.Bar{Symbol: s, T: at.AddDate(0, 0, -1), O: price, H: price, L: price, C: price, V: "1"},
@@ -229,7 +236,13 @@ func checkForwardFiles(t *testing.T, raw, inverse string) {
 	must(os.Chmod(dir, 0750)) // #nosec G302 -- deliberately insecure synthetic directory.
 	check(path, noBook)
 	must(os.Chmod(dir, 0700)) // #nosec G302 -- restore producer mode.
-	writeBench(t, path, strings.Repeat("x", benchLimit+1))
+	const maxForward = 512 << 10
+	writeBench(t, path, strings.Repeat("x", maxForward))
+	if len(readForwardReceipt(path)) != maxForward {
+		t.Fatal("reader rejected the exact forward byte limit")
+	}
+	check(path, noBook) // The bytes are within bounds but malformed.
+	writeBench(t, path, strings.Repeat("x", maxForward+1))
 	if readForwardReceipt(path) != nil {
 		t.Fatal("read over limit")
 	}
@@ -282,5 +295,33 @@ func checkForwardSchema(t *testing.T, raw, inverse string) {
 		}
 		writeBench(t, path, bad)
 		checkBarbellState(t, h, noBook, inverseBook)
+	}
+}
+
+func TestCobaltForwardEpisodeSize(t *testing.T) {
+	f := newForwardInputs(t)
+	asOf := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	dates, err := etfshadow.Sessions(asOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.dates = dates
+	// A breakout followed by alternating small dips and full recoveries
+	// accumulates hundreds of real episodes in the compiled producer.
+	fixed, inverse := f.publishSeries(t, 600, func(i int) int {
+		if i < 100 {
+			return 100 + i
+		}
+		return 200 - i%2
+	})
+	for mode, path := range map[string]string{"fixed": fixed, "invvol": inverse} {
+		raw, err := os.ReadFile(filepath.Clean(path))
+		if err != nil || len(raw) <= 64<<10 || len(raw) > 512<<10 || strings.Count(string(raw), `"recovered":true`) < 200 {
+			t.Fatalf("%s fixture size %d: %v", mode, len(raw), err)
+		}
+		t.Logf("%s compiled receipt %d bytes", mode, len(raw))
+		if got := readForwardBook(path, mode, asOf); got.Status != "NOT_QUALIFIED" || got.Bars != 600 {
+			t.Fatalf("%s valid book unavailable: %+v", mode, got)
+		}
 	}
 }

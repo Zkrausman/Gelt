@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/barbell500"
 	"gelt/internal/etfshadow"
 	"gelt/internal/money"
 	"gelt/internal/router"
@@ -41,6 +42,23 @@ type barbellForwardReceipt struct {
 	ETFBarsProcessed int               `json:"etf_bars_processed"`
 	CryptoFirstDate  time.Time         `json:"crypto_first_date"`
 	ETFFirstDate     time.Time         `json:"etf_first_date"`
+	// Omit only a nil slice from legacy anchored receipts. A published
+	// empty array must survive the canonical byte comparison.
+	DrawdownEpisodes []barbellForwardEpisode `json:"drawdown_episodes,omitzero"`
+}
+
+// Decode only for canonical input validation. The public projection
+// continues to carry the aggregate drawdown and no episode history.
+type barbellForwardEpisode struct {
+	PeakDate             string                  `json:"peak_date"`
+	TroughDate           string                  `json:"trough_date"`
+	RecoveryDate         string                  `json:"recovery_date"`
+	Recovered            bool                    `json:"recovered"`
+	PeakEquity           barbell500.EpisodeValue `json:"peak_equity"`
+	TroughEquity         barbell500.EpisodeValue `json:"trough_equity"`
+	DrawdownPct          barbell500.EpisodeValue `json:"drawdown_pct"`
+	PeakToTroughSessions int                     `json:"peak_to_trough_sessions"`
+	DurationSessions     int                     `json:"duration_sessions"`
 }
 
 type barbellForwardView struct {
@@ -70,6 +88,9 @@ func (c *console) barbellForward(now time.Time) barbellForwardView {
 	}
 }
 
+// Match the forward publisher’s 512 KiB bound, independently of benchmarks.
+const barbellForwardLimit = 512 << 10
+
 // Pin the private directory across the read. Reopen from the absolute
 // path afterwards to catch directory replacement as well as file changes.
 func readForwardReceipt(path string) []byte {
@@ -84,7 +105,7 @@ func readForwardReceipt(path string) []byte {
 		return nil
 	}
 	before, err := root.Lstat(name)
-	if err != nil || !clockPrivate(before, 0600) || before.Size() <= 0 || before.Size() > benchLimit {
+	if err != nil || !clockPrivate(before, 0600) || before.Size() <= 0 || before.Size() > barbellForwardLimit {
 		return nil
 	}
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

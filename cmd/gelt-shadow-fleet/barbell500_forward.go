@@ -52,6 +52,95 @@ type barbellReceipt struct {
 	ETFBarsProcessed int               `json:"etf_bars_processed"`
 	CryptoFirstDate  time.Time         `json:"crypto_first_date"`
 	ETFFirstDate     time.Time         `json:"etf_first_date"`
+	DrawdownEpisodes episodeList       `json:"drawdown_episodes,omitempty"`
+}
+
+// Episode values are lossless. Only the existing summary fields round.
+type forwardEpisode struct {
+	PeakDate             string                  `json:"peak_date"`
+	TroughDate           string                  `json:"trough_date"`
+	RecoveryDate         string                  `json:"recovery_date"`
+	Recovered            bool                    `json:"recovered"`
+	PeakEquity           barbell500.EpisodeValue `json:"peak_equity"`
+	TroughEquity         barbell500.EpisodeValue `json:"trough_equity"`
+	DrawdownPct          barbell500.EpisodeValue `json:"drawdown_pct"`
+	PeakToTroughSessions int                     `json:"peak_to_trough_sessions"`
+	DurationSessions     int                     `json:"duration_sessions"`
+}
+
+func episodeWire(episodes []barbell500.DrawdownEpisode) (episodeList, error) {
+	rows := make([]forwardEpisode, len(episodes))
+	for i, e := range episodes {
+		rows[i] = forwardEpisode{
+			PeakDate: e.PeakDate, TroughDate: e.TroughDate, RecoveryDate: e.RecoveryDate, Recovered: e.Recovered,
+			PeakEquity: barbell500.NewEpisodeValue(e.PeakEquity), TroughEquity: barbell500.NewEpisodeValue(e.TroughEquity),
+			DrawdownPct:          barbell500.NewEpisodeValue(e.DrawdownPct),
+			PeakToTroughSessions: e.PeakToTroughSessions, DurationSessions: e.DurationSessions,
+		}
+	}
+	raw, err := json.Marshal(rows)
+	return episodeList(raw), err
+}
+
+// The private receipt carries a typed JSON array. Store its canonical
+// bytes as an immutable string so receipts remain comparable by value.
+// Only pre-episode v1 receipts omit the field. New flat books emit [].
+type episodeList string
+
+func (e episodeList) MarshalJSON() ([]byte, error) { return []byte(e), nil }
+
+func (e *episodeList) UnmarshalJSON(raw []byte) error {
+	var rows []forwardEpisode
+	if json.Unmarshal(raw, &rows) != nil || rows == nil {
+		return errCollection
+	}
+	canonical, err := json.Marshal(rows)
+	if err != nil || !bytes.Equal(canonical, raw) {
+		return errCollection
+	}
+	*e = episodeList(canonical)
+	return nil
+}
+
+// Dates are daily crypto bucket starts, even over ETF closures. Validate
+// every interval against the existing anchors and check its displayed loss.
+func (r barbellReceipt) episodes() ([]forwardEpisode, error) {
+	if r.DrawdownEpisodes == "" {
+		return nil, nil
+	}
+	var rows []forwardEpisode
+	if json.Unmarshal([]byte(r.DrawdownEpisodes), &rows) != nil || rows == nil {
+		return nil, errCollection
+	}
+	earliest := r.CryptoFirstDate
+	high := money.Int(500)
+	var worst money.Decimal
+	for i, row := range rows {
+		peak, err := time.Parse(time.DateOnly, row.PeakDate)
+		h, l, dd := row.PeakEquity.Decimal(), row.TroughEquity.Decimal(), row.DrawdownPct.Decimal()
+		if err != nil || peak.Before(earliest) || !peak.Before(r.AsOf) ||
+			row.PeakToTroughSessions < 1 || row.DurationSessions < row.PeakToTroughSessions || row.DurationSessions >= r.BarsProcessed ||
+			peak.AddDate(0, 0, row.PeakToTroughSessions).Format(time.DateOnly) != row.TroughDate ||
+			h.Cmp(high) < 0 || l.Cmp(money.Int(50)) < 0 || l.Cmp(h) >= 0 || h.Sub(l).Quo(h) != dd {
+			return nil, errCollection
+		}
+		end := peak.AddDate(0, 0, row.DurationSessions)
+		if row.Recovered {
+			if row.DurationSessions <= row.PeakToTroughSessions || !end.Before(r.AsOf) || row.RecoveryDate != end.Format(time.DateOnly) {
+				return nil, errCollection
+			}
+		} else if i != len(rows)-1 || row.RecoveryDate != "" || !end.AddDate(0, 0, 1).Equal(r.AsOf) {
+			return nil, errCollection
+		}
+		if dd.Cmp(worst) > 0 {
+			worst = dd
+		}
+		earliest, high = end, h
+	}
+	if worst.Mul(money.Int(100)).Fixed(6) != r.MaxDDPct.String() || r.State == "warmup" && len(rows) != 0 {
+		return nil, errCollection
+	}
+	return rows, nil
 }
 
 func barbellInput(path string, crypto bool) ([]byte, error) {
@@ -202,8 +291,21 @@ func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbe
 	if err != nil {
 		return r, errCollection
 	}
+	marks, err := barbell500.ForwardEquities(macro, crypto, inverse, f)
+	if err != nil {
+		return r, errCollection
+	}
+	episodes, err := barbell500.ComputeDrawdownEpisodes(crypto.Sessions, marks)
+	if err != nil {
+		return r, errCollection
+	}
+	wire, err := episodeWire(episodes)
+	if err != nil {
+		return r, errCollection
+	}
 	r = barbellReceipt{
-		Schema: barbellForwardSchema, CryptoSHA: fmt.Sprintf("%x", sha256.Sum256(cryptoRaw)), ETFSHA: fmt.Sprintf("%x", sha256.Sum256(etfRaw)),
+		DrawdownEpisodes: wire,
+		Schema:           barbellForwardSchema, CryptoSHA: fmt.Sprintf("%x", sha256.Sum256(cryptoRaw)), ETFSHA: fmt.Sprintf("%x", sha256.Sum256(etfRaw)),
 		Strategy: "barbell500-volcap-lowvol", Mode: "fixed", State: f.State, AsOf: f.AsOf,
 		Tier3Locked: true, Route: barbell500.Route, Status: "NOT_QUALIFIED",
 		BreakerTrips: f.BreakerTrips, ETFHeld: f.ETFHeld, CryptoHeld: f.CryptoHeld, BarsProcessed: f.BarsProcessed,
@@ -285,6 +387,9 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 		r.State == "warmup" && (equity != money.Int(500) || !dd.IsZero() || r.ETFHeld != "" || r.CryptoHeld != "" || etf != money.Int(225)) {
 		return r, nil, errCollection
 	}
+	if _, err := r.episodes(); err != nil {
+		return r, nil, errCollection
+	}
 	return r, data, nil
 }
 
@@ -299,6 +404,19 @@ func priorBarbell(root *os.Root, name string, next barbellReceipt) ([]byte, erro
 		old.State == "active" && next.State == "warmup" ||
 		old.AsOf.Equal(next.AsOf) && (old.CryptoSHA != next.CryptoSHA || old.ETFSHA != next.ETFSHA) {
 		return nil, errCollection
+	}
+	previous, err := old.episodes()
+	if err != nil {
+		return nil, errCollection
+	}
+	current, err := next.episodes()
+	if err != nil {
+		return nil, errCollection
+	}
+	for i, episode := range previous {
+		if episode.Recovered && (i >= len(current) || current[i] != episode) {
+			return nil, errCollection
+		}
 	}
 	return data, nil
 }
