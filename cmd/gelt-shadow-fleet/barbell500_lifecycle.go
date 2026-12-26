@@ -122,7 +122,7 @@ func evalBarbellLifecycle(args []string, out io.Writer, now time.Time) error {
 		return errCollection
 	}
 	for _, inverse := range []bool{false, true} {
-		book := selectForwardBook(values["strategy"] == "120d", inverse)
+		book := selectForwardBook(values["strategy"], inverse)
 		r, raw, err := readBarbellForward(root, book.name)
 		if err != nil || r.AsOf != audit.AsOf || r.ETFSHA != audit.ETFSHA || r.CryptoSHA != audit.CryptoSHA {
 			return errCollection
