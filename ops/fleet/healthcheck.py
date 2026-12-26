@@ -766,10 +766,8 @@ def barbell_history(doc):
             or m != sum(session(first + timedelta(days=i)) for i in range((cutoff-first).days))
             or (doc["state"] == "warmup") != (n < 55 or m < 60)):
         raise ValueError("invalid barbell coverage")
-    # Forward activates at the close, but signals use prior observations
-    # at the open. LowVol needs 121 prior ETF closes and Donchian 56 days.
-    last_day = cutoff - timedelta(days=1)
-    last_session = last_day
+    # Signals at the open need 121 prior ETF closes for LowVol and 56 days for Donchian.
+    last_day = last_session = cutoff - timedelta(days=1)
     while not session(last_session):
         last_session -= timedelta(days=1)
     etf_ready = m >= 122 and (last_session - start).days >= 55
@@ -793,8 +791,7 @@ def episode_value(value):
     # EpisodeValue emits shortest positive decimals or reduced, recurring ratios.
     if isinstance(value, dict) and list(value) == ["numerator", "denominator"]:
         n, d = value.values()
-        if (len(n) + len(d) + 1 > 4096
-                or not all(re.fullmatch("[1-9][0-9]*", s) for s in (n, d))):
+        if len(n) + len(d) + 1 > 4096 or not all(re.fullmatch("[1-9][0-9]*", s) for s in (n, d)):
             raise ValueError("invalid episode ratio")
         result = Fraction(int(n), int(d))
         divisor = result.denominator
@@ -813,7 +810,7 @@ def episode_value(value):
     return result
 
 
-def barbell_episodes(doc, dd, could_trade):
+def barbell_episodes(doc, dd, equity, could_trade):
     rows = doc["drawdown_episodes"]
     if not isinstance(rows, list) or (rows and not could_trade):
         raise ValueError("invalid episode list")
@@ -837,11 +834,13 @@ def barbell_episodes(doc, dd, could_trade):
         elif i != len(rows)-1 or row["recovery_date"] != "" or end + timedelta(days=1) != cutoff:
             raise ValueError("invalid open episode")
         h, low, depth = (episode_value(row[k]) for k in ("peak_equity", "trough_equity", "drawdown_pct"))
-        if h < high or not 50 <= low < h or (h-low)/h != depth:
+        if (h < high or not 50 <= low < h or (h-low)/h != depth
+                or fall == duration and (low * 100 + Fraction(1, 2)) // 1 != equity * 100):
             raise ValueError("invalid episode accounting")
         earliest, high, worst = end, h, max(worst, depth)
-    # Go big.Rat.FloatString rounds positive ties up at six percentage places.
-    if (worst * 100_000_000 + Fraction(1, 2)) // 1 != dd * 1_000_000:
+    # Go rounds ties up. The latch uses exact depth since a $425 breach from any peak >= $500 implies >= 15%.
+    if ((worst * 100_000_000 + Fraction(1, 2)) // 1 != dd * 1_000_000
+            or bool(doc["breaker_trips"]) != (worst >= Fraction(3, 20))):
         raise ValueError("inconsistent maximum drawdown")
 
 
@@ -860,20 +859,21 @@ def barbell_document(raw, mode):
     could_trade = barbell_history(doc)
     equity, reserve, etf, crypto = (wire_number(doc[k], 2) for k in
                                     ("equity", "reserve_cash", "etf_cap", "crypto_cap"))
-    dd = wire_number(doc["max_dd_pct"], 6)
-    state, trips = doc["state"], doc["breaker_trips"]
-    # Initial peak is at least $500. Account for half a cent and half a
-    # millionth of one percentage point when reconciling rounded wire fields.
+    dd, state, trips = wire_number(doc["max_dd_pct"], 6), doc["state"], doc["breaker_trips"]
+    half_cent, half_ulp = Fraction("0.005"), Fraction("0.0000005")
     if (reserve != 50 or equity < reserve or etf + crypto != 450 or min(etf, crypto) < 150
             or mode == "fixed" and etf != 225 or dd > 100
-            or equity + Fraction("0.005") < 500 - 5 * (dd + Fraction("0.0000005"))
+            or equity + half_cent < 500 - 5 * (dd + half_ulp)
             or state not in ("warmup", "active", "breaker_halted")
             or type(trips) is not int or trips != int(state == "breaker_halted")
-            or bool(trips) != (dd >= 15) or not trips and equity <= 425
+            or not trips and (equity + half_cent <= 425 or dd - half_ulp >= 15)
+            or trips and equity - half_cent > 425 and dd + half_ulp < 15
             or not could_trade and (equity != 500 or dd or etf != 225)):
         raise ValueError("inconsistent barbell accounting")
     if "drawdown_episodes" in doc:
-        barbell_episodes(doc, dd, could_trade)
+        barbell_episodes(doc, dd, equity, could_trade)
+    elif bool(trips) != (dd >= 15) or not trips and equity <= 425:
+        raise ValueError("inconsistent legacy barbell breaker")
     return doc
 
 
