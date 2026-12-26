@@ -54,21 +54,25 @@ type ManifestReport struct {
 type replayFunc func(Tape, Tape, Mode) (Result, error)
 
 var manifestReplays = map[[3]string]replayFunc{
-	{"macro6_120d", "volcap_55_20", "fixed_25bp"}:        ReplayWith120dVolCapFixed25bp,
-	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"}:   ReplayWithLowVolFixed25bp,
-	{"macro6_monthmin_veto", "volcap_55_20", "fixed"}:    ReplayWithMonthMinFixed,
-	{"macro6_monthmin_veto", "volcap_55_20", "invvol"}:   ReplayWithMonthMinInvVol,
-	{"macro6_120d", "volcap_55_20", "invvol"}:            ReplayWith120dVolCapInvVol,
-	{"macro6_120d", "donchian_55_20", "invvol"}:          ReplayWith120dDonchianInvVol,
-	{"macro6_120d", "donchian_55_20", "fixed"}:           ReplayWithMode,
-	{"macro6_120d", "volcap_55_20", "fixed"}:             ReplayWithVolCap,
-	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:        ReplayWithLowVol,
-	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:       ReplayWithInvVol,
-	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}:     ReplayWithSPYScale,
-	{"macro6_trend200", "volcap_55_20", "fixed"}:         ReplayWithTrend200Fixed,
-	{"macro6_trend200", "volcap_55_20", "invvol"}:        ReplayWithTrend200InvVol,
-	{"macro6_skew252_monthly", "volcap_55_20", "fixed"}:  ReplayWithSkew252Fixed,
-	{"macro6_skew252_monthly", "volcap_55_20", "invvol"}: ReplayWithSkew252InvVol,
+	{"macro6_120d", "signedvar_55_20", "invvol"}:          signedReplay(plan120d, "invvol"),
+	{"macro6_120d", "signedvar_55_20", "fixed_25bp"}:      signedReplay(plan120d, "fixed_25bp"),
+	{"macro6_lowvol_60", "signedvar_55_20", "invvol"}:     signedReplay(dailyLowVolPlan, "invvol"),
+	{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"}: signedReplay(dailyLowVolPlan, "fixed_25bp"),
+	{"macro6_120d", "volcap_55_20", "fixed_25bp"}:         ReplayWith120dVolCapFixed25bp,
+	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"}:    ReplayWithLowVolFixed25bp,
+	{"macro6_monthmin_veto", "volcap_55_20", "fixed"}:     ReplayWithMonthMinFixed,
+	{"macro6_monthmin_veto", "volcap_55_20", "invvol"}:    ReplayWithMonthMinInvVol,
+	{"macro6_120d", "volcap_55_20", "invvol"}:             ReplayWith120dVolCapInvVol,
+	{"macro6_120d", "donchian_55_20", "invvol"}:           ReplayWith120dDonchianInvVol,
+	{"macro6_120d", "donchian_55_20", "fixed"}:            ReplayWithMode,
+	{"macro6_120d", "volcap_55_20", "fixed"}:              ReplayWithVolCap,
+	{"macro6_lowvol_60", "volcap_55_20", "fixed"}:         ReplayWithLowVol,
+	{"macro6_lowvol_60", "volcap_55_20", "invvol"}:        ReplayWithInvVol,
+	{"macro6_lowvol_60", "volcap_55_20", "spyscale"}:      ReplayWithSPYScale,
+	{"macro6_trend200", "volcap_55_20", "fixed"}:          ReplayWithTrend200Fixed,
+	{"macro6_trend200", "volcap_55_20", "invvol"}:         ReplayWithTrend200InvVol,
+	{"macro6_skew252_monthly", "volcap_55_20", "fixed"}:   ReplayWithSkew252Fixed,
+	{"macro6_skew252_monthly", "volcap_55_20", "invvol"}:  ReplayWithSkew252InvVol,
 }
 
 var (
@@ -330,12 +334,16 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 	default:
 		return nil, errInvalid
 	}
+	policy := pathPolicy{window: 20}
+	if m.CryptoVariant == "signedvar_55_20" {
+		policy.gate = btcSignedGate(c.rows["BTC/USD"])
+	}
 	var years []ManifestYear
 	for i, run := range runs {
 		if run.Stress != int64(i+1) {
 			return nil, errInvalid
 		}
-		marks, got, err := manifestPath(e, c, plan, scaled, m.Allocator, mode, run.Stress)
+		marks, got, err := policy.path(e, c, plan, scaled, m.Allocator, mode, run.Stress)
 		if err != nil || got.Sides != run.Sides || got.Switches != run.Switches || got.Fees != run.Fees ||
 			got.Final != run.Final || got.MaxDD != run.MaxDD || got.Halted != run.Halted || got.Dust != run.Dust ||
 			!slices.Equal(got.Hard, run.Hard) || !slices.Equal(got.Peak, run.Peak) || !maps.Equal(got.Flattened, run.Flattened) {
@@ -362,12 +370,12 @@ type manifestControl struct {
 	limits invLimits
 }
 
-func (ctrl *manifestControl) step(index [2]int, etf string, atHigh bool) (bool, error) {
-	resize := index[0] >= 0 && len(ctrl.marks[0]) >= 21 && atHigh
+func (ctrl *manifestControl) step(index [2]int, etf string, atHigh bool, policy pathPolicy) (bool, error) {
+	resize := index[0] >= 0 && len(ctrl.marks[0]) > policy.window && atHigh
 	if resize {
-		ctrl.limits = invSplit(invVariance(ctrl.marks[0]), invVariance(ctrl.marks[1]))
+		ctrl.limits = invSplit(policy.variance(ctrl.marks[0]), policy.variance(ctrl.marks[1]))
 	}
-	ctrl.signal = ctrl.books[1].choose(index[1], ctrl.signal)
+	ctrl.signal = policy.choose(ctrl.books[1].panel, index[1], ctrl.signal)
 	err := ctrl.books.execute(index, [2]string{etf, ctrl.signal}, invLimits{capUSD, capUSD}, false)
 	if err != nil {
 		return false, err
@@ -379,6 +387,22 @@ func (ctrl *manifestControl) step(index [2]int, etf string, atHigh bool) (bool, 
 }
 
 func manifestPath(e, c panel, plan []string, scaled []spyDecision, allocator string, mode Mode, stress int64) ([]money.Decimal, Run, error) {
+	return pathPolicy{window: 20}.path(e, c, plan, scaled, allocator, mode, stress)
+}
+
+type pathPolicy struct {
+	window int
+	gate   []bool // nil keeps the original breakout rules
+}
+
+func (p pathPolicy) choose(c panel, i int, held string) string {
+	if p.gate != nil && !p.gate[i] {
+		return ""
+	}
+	return c.choose(i, held)
+}
+
+func (p pathPolicy) path(e, c panel, plan []string, scaled []spyDecision, allocator string, mode Mode, stress int64) ([]money.Decimal, Run, error) {
 	books := invBooks{book(e, stress), book(c, stress)}
 	ctrl := manifestControl{limits: invLimits{capUSD, capUSD}}
 	inverse := allocator == "invvol"
@@ -419,11 +443,11 @@ func manifestPath(e, c panel, plan []string, scaled []spyDecision, allocator str
 				if session {
 					targets[0] = plan[j]
 				}
-				targets[1] = c.choose(index[1], old[1])
+				targets[1] = p.choose(c, index[1], old[1])
 				if inverse {
 					atHigh := a.Final == a.high && books.equity(index).Cmp(a.high) >= 0
 					var err error
-					resize, err = ctrl.step(index, targets[0], atHigh)
+					resize, err = ctrl.step(index, targets[0], atHigh, p)
 					if err != nil {
 						return nil, Run{}, err
 					}
