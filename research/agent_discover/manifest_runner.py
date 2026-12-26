@@ -227,8 +227,7 @@ def evaluate(binary, work, item, venue, pins, timeout, *, named=False):
     expected = dict(pins, source=venue, manifest_sha256=digest(data),
                     candidate=doc["candidate"], enforce_breaker=doc["enforce_breaker"])
     if named:
-        expected["cost_profile"] = ("batch23_etf_5_5_crypto_25_25_bp" if doc["allocator"] == "invvol"
-                                    else "legacy_etf_5_5_crypto_15_25_bp")
+        expected["cost_profile"] = manifest_bridge.cost_profile(doc)
     try:
         report = report_json(child.stdout)
         tiers = metrics(report, code, expected)
@@ -325,8 +324,9 @@ def comparison_markdown(board):
              f"Rows follow {venues[0].title()} rank. Equal results can have different ranks.", "",
              "## As-configured comparisons", "",
              "The $500 account includes a $50 reserve. ETF entry/exit fees are 5/5 bp. "
-             "Crypto charges 25/25 bp for InvVol and 15/25 bp otherwise, before stress. "
-             "Cross-allocator differences include fees. Enforce latches the breaker. Audit records breaches.", "",
+             "Before stress, crypto charges 25/25 bp for InvVol and fixed_25bp and 15/25 bp for legacy "
+             "fixed and SPYScale. Compare InvVol with fixed_25bp to isolate sizing. "
+             "Enforce latches the breaker. Audit records breaches.", "",
              "| Candidate | ETF | Crypto | Allocator | Mode | " +
              " | ".join(v.title() + " rank · verdict" for v in venues) + " |",
              "|---|---|---|---|---|" + "---|" * len(venues)]

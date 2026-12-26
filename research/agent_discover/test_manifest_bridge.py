@@ -19,6 +19,10 @@ CASES = (
     ("macro6_skew252_monthly", "volcap_55_20", "invvol"),
     ("macro6_120d", "volcap_55_20", "invvol"),
     ("macro6_120d", "donchian_55_20", "invvol"),
+    ("macro6_120d", "volcap_55_20", "fixed_25bp"),
+    ("macro6_lowvol_60", "volcap_55_20", "fixed_25bp"),
+    ("macro6_monthmin_veto", "volcap_55_20", "fixed"),
+    ("macro6_monthmin_veto", "volcap_55_20", "invvol"),
 )
 
 
@@ -115,7 +119,7 @@ class Manifest(unittest.TestCase):
 
     def test_manifest_set_has_no_label_or_order_loophole(self):
         self.assertEqual(bridge.ALLOWED, frozenset(CASES))
-        rows = [request(i) for i in range(11)]
+        rows = [request(i) for i in range(len(CASES))]
         expected = {"barbell-" + digest(bridge.emit(row)) + ".json": bridge.emit(row)
                     for row in rows}
         self.assertEqual(bridge.manifest_files(rows), expected)

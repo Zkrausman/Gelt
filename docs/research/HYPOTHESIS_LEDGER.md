@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–29
+# Hypothesis ledger · Batches 1–30
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -37,6 +37,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [27 · ETF trend gate](batch27-trend200-manifest.md) | rejected | `macro6_trend200` matched low-vol net and DD exactly in all 12 Train+Val comparisons. Zero breaker trips. No incremental protection observed. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true. |
 | [28 · Monthly ETF skewness](batch28-skew252-manifest.md) | rejected | `macro6_skew252_monthly` earned less than monthly LowVol in 24/24 combined cases with deeper DD in 18/24. Lower 2022 ETF-only DD in 6/6. Zero trips. |
 | [29 · 120-session rotation with bounded InvVol](batch29-120d-invvol-manifest.md) | active | `macro6_120d_volcap_invvol` and `macro6_120d_donchian_invvol` reduced DD in 12/12 comparisons with fixed and raised net in 8/12. Higher net in 2024, lower in partial 2023. Research reference only. |
+| [30 · Matched sizing and ETF veto](batch30-sizing-isolation-and-veto.md) | active | At 25/25 bp crypto, InvVol lowered DD in 12/12 pairs and raised net in 7/12 versus `fixed_25bp`. `macro6_monthmin_veto` vetoed 21/631 LowVol winners. Its fixed net gain came from partial 2023. No selection. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -405,3 +406,15 @@ Across both breakouts and all three fee tiers, InvVol earned more than
 fixed in 0/12 paired 2023 slices, 12/12 in 2024 and 6/12 in 2025. The
 first and last years are partial. No breaker trips. Keep as a descriptive
 reference without selecting or qualifying a strategy.
+
+### Batch 30 · Isolating the allocation effect
+
+[Batch 30](batch30-sizing-isolation-and-veto.md) compares the same ETF
+signals and VolCap breakout with identical fees. The 120-session split
+raised net in 5/6 cases, daily LowVol in 2/6. Both reduced maximum
+drawdown at each venue and stress. The 21-session minimum screen used
+only completed closes and the already selected LowVol winner. The veto
+raised net in 6/6 legacy fixed cases and 3/6 InvVol cases, lowering
+drawdown in 6/6 and 1/6 respectively. Fixed trailed its ungated control
+in every 2024 and partial 2025 slice. Keep the matched controls as a
+research reference. No promotion or change to the frozen decision.

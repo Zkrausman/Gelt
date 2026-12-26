@@ -304,3 +304,58 @@ func TestSkew252ManifestCLI(t *testing.T) {
 		checkManifestYears(t, got)
 	}
 }
+
+func TestBatch30ManifestCLI(t *testing.T) {
+	dir := t.TempDir()
+	e, c := manifestFixture(false), manifestFixture(true)
+	// LowVol buys GLD on the first open, then vetoes a still-positive
+	// winner at the 21-session low. The weekly control holds five sessions.
+	for i, ts := range e.Sessions {
+		if ts == 1678060800 {
+			for j := i - 20; j < i-1; j++ {
+				e.Bars["GLD"][j][1] = "108"
+			}
+			e.Bars["GLD"][i][1] = "105"
+			e.Bars["GLD"][i+2][0] = "120"
+			e.Bars["GLD"][i+5][0] = "115"
+		}
+	}
+	// Keep the quiet breakout until the last open, avoiding repeated
+	// full-window scans of a flat crypto tail.
+	btc := c.Bars["BTC/USD"]
+	btc[56][1], btc[57][0], btc[len(btc)-1][0] = "100", "100", "110"
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	writeFixture(t, ep, e)
+	writeFixture(t, cp, c)
+	for _, tc := range []struct {
+		name, profile, saleRatio string
+		replay                   func(barbell500.Tape, barbell500.Tape, barbell500.Mode) (barbell500.Result, error)
+	}{
+		{"barbell500-120d-volcap-fixed-25bp", "batch23_etf_5_5_crypto_25_25_bp", "1.15", barbell500.ReplayWith120dVolCapFixed25bp},
+		{"barbell500-volcap-lowvol-fixed-25bp", "batch23_etf_5_5_crypto_25_25_bp", "1.2", barbell500.ReplayWithLowVolFixed25bp},
+		{"barbell500-volcap-monthmin-fixed", "legacy_etf_5_5_crypto_15_25_bp", "1.1", barbell500.ReplayWithMonthMinFixed},
+		{"barbell500-volcap-monthmin-invvol", "batch23_etf_5_5_crypto_25_25_bp", "1.1", barbell500.ReplayWithMonthMinInvVol},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join("testdata/manifests", tc.name+".json")
+			data := runManifest(t, 0, "-barbell-manifest", path, "-etf-tape", ep, "-crypto-tape", cp)
+			var got barbell500.ManifestReport
+			want, err := tc.replay(e, c, barbell500.EnforceBreaker)
+			if err != nil || json.Unmarshal(data, &got) != nil || got.Candidate != tc.name || got.CostProfile != tc.profile ||
+				got.Status != "EVALUATED" || !got.EnforceBreaker || !got.Tier3Locked || got.Route != barbell500.Route ||
+				got.Qualification != "NOT_QUALIFIED" || !reflect.DeepEqual(got.Result, want) || len(got.Runs) != 3 ||
+				got.Runs[0].Sides[0] != 2 || got.Runs[0].Sides[1] != 2 {
+				t.Fatalf("compiled replay mismatch: %v %+v", err, got)
+			}
+			// All ETF fills precede the first eligible inverse-vol resize.
+			for _, run := range got.Runs {
+				f := money.Int(5 * run.Stress).Quo(money.Int(10000))
+				wantFees := money.Int(225).Quo(money.Int(1).Add(f)).Mul(f).Mul(money.Int(1).Add(money.MustParse(tc.saleRatio)))
+				if run.Fees[0] != wantFees {
+					t.Fatalf("unexpected ETF exit for %s: %s", tc.name, run.Fees[0])
+				}
+			}
+			checkManifestYears(t, got)
+		})
+	}
+}
