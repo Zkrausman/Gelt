@@ -22,7 +22,7 @@ const optionsPortfolioOp = "replay-options-portfolio"
 // the request as a flag value. Their strict parsers reject mixed invocations.
 func optionsReplayRequested(args []string) bool {
 	return requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp) ||
-		requestedOptionsOp(args, optionsPortfolioOp)
+		requestedOptionsOp(args, optionsPortfolioOp) || requestedOptionsOp(args, optionsCompareOp)
 }
 
 func requestedOptionsOp(args []string, op string) bool {
@@ -42,6 +42,9 @@ func requestedOptionsOp(args []string, op string) bool {
 }
 
 func replayOptionsSnapshots(args []string, out io.Writer) error {
+	if requestedOptionsOp(args, optionsCompareOp) {
+		return compareOptionsStrategies(args, out)
+	}
 	op := optionsReplayOp
 	if requestedOptionsOp(args, optionsPortfolioOp) {
 		op = optionsPortfolioOp
@@ -121,7 +124,7 @@ func replayOptionsSnapshots(args []string, out io.Writer) error {
 
 type optionsRequest struct {
 	dir, observed, root, watchOut string
-	kind, termsFile               string
+	kind, termsFile, compareOut   string
 	limits                        options.SpreadLimits
 	roots                         []string
 	spots                         map[string]money.Decimal
@@ -151,8 +154,14 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 	} else {
 		keys = append(keys, "root", "spot")
 	}
+	if op == optionsReplayOp || op == optionsCompareOp {
+		keys = append(keys, "roots", "spots", "cooldown-sessions", "contract-terms-file")
+	}
+	if op == optionsCompareOp {
+		keys = append(keys, "out")
+	}
 	if op == optionsReplayOp {
-		keys = append(keys, "roots", "spots", "cooldown-sessions", "kind", "contract-terms-file")
+		keys = append(keys, "kind")
 		boolFlag("rolling")
 	}
 	if op == optionsWatchOp {
@@ -181,6 +190,12 @@ func parseOptionsRequest(args []string, op string) (optionsRequest, error) {
 	}
 	req := optionsRequest{dir: values["dir"], observed: values["observed-at-file"],
 		watchOut: values["watch-out"], cash: cash, fee: fee, closeDTE: closeDTE}
+	if op == optionsCompareOp {
+		if slices.Contains(args, "--") || !req.parseComparison(values) {
+			return optionsRequest{}, errOperator
+		}
+		return req, nil
+	}
 	if op == optionsPortfolioOp {
 		if slices.Contains(args, "--") || !optionPrice.MatchString(values["cash"]) || !optionPrice.MatchString(values["fee"]) ||
 			strconv.Itoa(closeDTE) != values["close-dte"] || !req.parsePortfolio(values["roots"], values["spots"]) ||
