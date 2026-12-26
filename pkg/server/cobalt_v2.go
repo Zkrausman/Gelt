@@ -29,6 +29,7 @@ type console struct {
 	lowVolPath     string
 	benchPath      string
 	boardPath      string
+	auditPath      string
 	fixedPath      string
 	invVolPath     string
 	options        optionsClock
@@ -49,6 +50,7 @@ func NewCobaltConsole(paths CobaltFiles) http.Handler {
 		files: paths, slots: make(chan struct{}, 16),
 		fixedPath:  os.Getenv("GELT_COBALT_BARBELL_FORWARD"),
 		invVolPath: os.Getenv("GELT_COBALT_BARBELL_INVVOL"),
+		auditPath:  os.Getenv("GELT_COBALT_OPTIONS_AUDIT"),
 		boardPath:  os.Getenv("GELT_COBALT_LEADERBOARD"),
 		benchPath:  os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
 		etfPath:    os.Getenv("GELT_COBALT_ETF_FORWARD"),
@@ -156,7 +158,10 @@ func (c *console) fingerprint() string {
 	_ = json.NewEncoder(h).Encode(c.options.summary(time.Now().UTC()))
 	_ = json.NewEncoder(h).Encode(benchSummary(c.benchPath))
 	_ = json.NewEncoder(h).Encode(manifestLeaderboard(c.boardPath))
-	_ = json.NewEncoder(h).Encode(c.barbellForward(time.Now().UTC()))
+	_ = json.NewEncoder(h).Encode(optionsAudit(c.auditPath))
+	forward, summaries := c.forwardSnapshot(time.Now().UTC())
+	_ = json.NewEncoder(h).Encode(forward)
+	_ = json.NewEncoder(h).Encode(summaries)
 	c.hash = hex.EncodeToString(h.Sum(nil))
 	c.checked = time.Now()
 	return c.hash
@@ -192,6 +197,8 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	Audit        optionsAuditView   `json:"options_audit"`
+	Episodes     forwardSummaries   `json:"forward_episodes"`
 	Leaderboard  manifestBoard      `json:"leaderboard"`
 	Forward      barbellForwardView `json:"barbell_forward"`
 	LowVol       lowVolView         `json:"etf_lowvol"`
@@ -221,7 +228,8 @@ func (c *console) stateAt(now time.Time) consoleState {
 	s.Options = c.options.summary(now)
 	s.Bench = benchSummary(c.benchPath)
 	s.Leaderboard = manifestLeaderboard(c.boardPath)
-	s.Forward = c.barbellForward(now)
+	s.Audit = optionsAudit(c.auditPath)
+	s.Forward, s.Episodes = c.forwardSnapshot(now)
 	raw, status := readReport(p.Fleet, leaderboardLimit)
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {
 		s.Fleet = *rows

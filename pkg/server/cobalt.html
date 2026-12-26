@@ -436,6 +436,18 @@ polyline+polyline{stroke:#ffad78}
 </div>
 <div id="forward-books">UNAVAILABLE</div>
 </aside>
+<aside id="options-audit" aria-labelledby="audit-title">
+<div class="forward-heading">
+<h2 id="audit-title">Options Corpus Audit</h2>
+<div class="forward-locks">
+<span>NOT_QUALIFIED</span><span>Tier 3 locked</span><span>ROUTE_SHADOW_ONLY</span><span class="floor">Live unlock · $2,500.00</span>
+</div>
+</div>
+<div class="audit-meta">
+<strong>Indicative != OPRA</strong><span id="audit-terms">UNAVAILABLE</span>
+</div>
+<div id="audit-results"></div>
+</aside>
 <aside id="leaderboard" aria-labelledby="board-title">
 <div class="forward-heading">
 <h2 id="board-title">Train+Val Manifest Leaderboard</h2>
@@ -791,10 +803,10 @@ async function refresh(){
   if(!response.ok)throw Error();
   const s=await response.json();
   if(current!==request)return;
-  barbell(s.barbell500,s.etf_lowvol);optionsClock(s.options);benchStatus(s.bench);forwardBooks(s.barbell_forward);manifestBoard(s.leaderboard);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
+  barbell(s.barbell500,s.etf_lowvol);optionsClock(s.options);benchStatus(s.bench);forwardBooks(s.barbell_forward,s.forward_episodes);optionsAudit(s.options_audit);manifestBoard(s.leaderboard);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
   statusNode.textContent=(polling?"Polling":"Snapshot")+" · "+new Date().toISOString().slice(11,19)+" UTC";
  }catch{
-  if(current===request){barbell(null);optionsClock(null);benchStatus(null);forwardBooks(null);manifestBoard(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
+  if(current===request){barbell(null);optionsClock(null);benchStatus(null);forwardBooks(null);optionsAudit(null);manifestBoard(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
  }
 }
 function fallback(){

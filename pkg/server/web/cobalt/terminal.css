@@ -325,3 +325,54 @@ main a { display: inline-block }
   #board-results tbody tr th { font-size: 12px }
   #board-results tr { padding: 7px 4px }
 }
+
+#options-audit {
+  grid-column: 1/-1;
+  min-width: 0;
+  border: 1px solid #365477;
+  background: #0e1b2e;
+  border-radius: 12px;
+  padding: 14px 18px;
+}
+#audit-title { margin: 0 }
+#audit-title:before { content: none }
+.audit-meta, #audit-results caption {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+  color: #b7cee8;
+  font: 13px/1.5 system-ui, sans-serif;
+}
+.audit-meta { margin-top: 9px }
+.audit-meta strong, #options-audit .caution { color: #ffce93 }
+#audit-terms, .episode-pill {
+  display: inline-block;
+  border-radius: 5px;
+  padding: 2px 7px;
+  color: #c9ddf4;
+  background: #213957;
+  font: 12px/1.5 ui-monospace, monospace;
+}
+#audit-terms.verified { color: #84e9cd; background: #143936 }
+#audit-terms.caution { background: #3f301b }
+#audit-results p { margin: 9px 0 0; color: #b7cee8; font-size: 13px }
+#audit-results table { margin: 8px 0 0 }
+#audit-results caption { display: table-caption; padding: 0 0 7px; text-align: left }
+#audit-results th, #audit-results td { text-align: right; padding: 6px 12px }
+#audit-results th:first-child { text-align: left }
+#audit-results thead { background: #122741 }
+#audit-results tbody th { color: #a5ceff; font-size: 13px }
+#audit-results td:nth-last-child(-n+2) { color: #90e3d0 }
+#forward-books .episode-pill { margin: 0 0 10px; color: #d4e7ff; background: #1c3856 }
+@media (max-width: 540px) {
+  #options-audit { padding: 10px 11px }
+  #audit-title { font-size: 16px }
+  .audit-meta, #audit-results caption { gap: 3px 8px; font-size: 11px }
+  #forward-books article { padding: 9px 11px }
+  #audit-terms, #forward-books .episode-pill { font-size: 10px; padding: 2px 5px }
+  #audit-results th, #audit-results td, #audit-results tbody th { font-size: 11px; padding: 5px 2px }
+  #audit-results th:nth-child(2), #audit-results th:nth-child(3) { width: 20% }
+  #forward-books .episode-pill { margin-bottom: 6px }
+  #forward-books dl { margin: 7px 0 }
+}
