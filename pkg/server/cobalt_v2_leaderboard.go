@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"math/big"
@@ -34,6 +37,7 @@ type manifestBoard struct {
 type manifestRow struct {
 	Candidate string                   `json:"candidate"`
 	Allocator string                   `json:"allocator"`
+	Plateau   string                   `json:"plateau,omitempty"`
 	Enforce   bool                     `json:"enforce_breaker"`
 	Venues    map[string]manifestScore `json:"venues"`
 }
@@ -116,19 +120,80 @@ func manifestLeaderboard(path string) manifestBoard {
 	var venues []string
 	var rows []json.RawMessage
 	var tapes map[string]json.RawMessage
-	if len(raw) == 0 || !uniquePublication(raw) || !manifestFields(raw, map[string]any{
+	if len(raw) == 0 || !uniquePublication(raw) {
+		return view
+	}
+	var plateau json.RawMessage
+	fields := map[string]any{
 		"schema": &schema, "split": &split, "status": &status, "route": &route,
 		"tier3_locked": &locked, "holdout_materialized": &holdout, "evaluator_sha256": &digest,
 		"venue_order": &venues, "rows": &rows, "tapes": &tapes,
-	}) || schema != "gelt.barbell.comparison.v1" || split != "trainval" || status != view.Qualification ||
+	}
+	if !manifestFields(raw, fields) {
+		fields["plateau"] = &plateau
+		if !manifestFields(raw, fields) {
+			return view
+		}
+	}
+	if schema != "gelt.barbell.comparison.v1" || split != "trainval" || status != view.Qualification ||
 		route != view.Route || !locked || holdout || !tapeDigest.MatchString(digest) ||
 		!slices.Equal(venues, []string{"coinbase", "alpaca"}) || !validManifestTapes(tapes) {
 		return view
 	}
 	if results := manifestResults(rows, venues); results != nil {
+		if plateau != nil && (len(results) != 19 || !verifyManifestPlateau(plateau, rows, tapes, results)) {
+			return view
+		}
 		view.Status, view.Rows = "AVAILABLE", results
 	}
 	return view
+}
+
+// The Batch 31 grid covers only the original VolCap center. Bind the
+// publication to that evidence and the exact reference inputs and scores.
+// Ranks may change when the comparison adds unrelated manifests.
+func verifyManifestPlateau(meta json.RawMessage, rows []json.RawMessage, tapes map[string]json.RawMessage, results []manifestRow) bool {
+	const source = "0d1922bc0fec06e99dd1820c3b85e5fc107ba30d6962f3c2ebaac3e57bca81c0"
+	const binding = "5cf77f6e9d4acf1c2c44a61e83212858704e80750d826cb2c9875ca9bf7b08a7"
+	var candidate, digest string
+	var passed, neighbors int
+	var verified bool
+	if !manifestFields(meta, map[string]any{
+		"candidate": &candidate, "source_sha256": &digest, "verified": &verified,
+		"passed_neighbors": &passed, "neighbors": &neighbors,
+	}) || !verified || digest != source || candidate != "barbell500-120d-volcap-invvol" || passed != 26 || neighbors != 26 {
+		return false
+	}
+	for i, row := range results {
+		if row.Candidate != candidate {
+			continue
+		}
+		// Canonicalize the already validated objects without rounding ratios
+		// or depending on whitespace and JSON key order.
+		raw, err := json.Marshal([]any{tapes, rows[i]})
+		if err != nil {
+			return false
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		var pair [2]map[string]any
+		if decoder.Decode(&pair) != nil {
+			return false
+		}
+		venues, _ := pair[1]["venues"].(map[string]any)
+		for _, value := range venues {
+			score, _ := value.(map[string]any)
+			delete(score, "rank")
+		}
+		canonical, err := json.Marshal(pair)
+		sum := sha256.Sum256(canonical)
+		if err != nil || hex.EncodeToString(sum[:]) != binding {
+			return false
+		}
+		results[i].Plateau = "26/26"
+		return true
+	}
+	return false
 }
 
 func validManifestTapes(tapes map[string]json.RawMessage) bool {
@@ -172,6 +237,10 @@ var manifestTuples = []manifestTuple{
 	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"},
 	{"macro6_monthmin_veto", "volcap_55_20", "fixed"},
 	{"macro6_monthmin_veto", "volcap_55_20", "invvol"},
+	{"macro6_120d", "signedvar_55_20", "invvol"},
+	{"macro6_120d", "signedvar_55_20", "fixed_25bp"},
+	{"macro6_lowvol_60", "signedvar_55_20", "invvol"},
+	{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"},
 }
 
 var manifestNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+|/[1-9][0-9]*)?$`)
@@ -184,7 +253,7 @@ func manifestLabel(s string) bool {
 }
 
 func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
-	if !slices.Contains([]int{7, 9, 11, 15}, len(rows)) {
+	if !slices.Contains([]int{7, 9, 11, 15, 19}, len(rows)) {
 		return nil
 	}
 	results := make([]manifestRow, len(rows))
