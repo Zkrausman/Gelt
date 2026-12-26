@@ -136,6 +136,21 @@ func auditRows(report auditPublication) (map[string]auditRoot, bool) {
 		sum.EligibleDebitPairs == a.EligibleDebitPairs && sum.EligibleCreditPairs == a.EligibleCreditPairs
 }
 
+// A root occurs at least once in each reported capture. To maximize
+// within-capture pairs, concentrate usable quotes in the fullest capture
+// first, reserving a quote (possibly rejected) for each remaining capture.
+func (s auditStats) maxPairs(usable int) int64 {
+	var pairs int64
+	quotes := s.Quotes
+	for captures := s.Captures; captures > 0 && usable > 1; captures-- {
+		n := min(usable, optionsQuoteLimit, quotes-(captures-1))
+		pairs += int64(n) * int64(n-1) / 2
+		quotes -= n
+		usable -= n
+	}
+	return pairs
+}
+
 func projectAuditRoot(s auditStats) (auditRoot, bool) {
 	if s.Quotes < s.Captures || s.Quotes > s.Captures*optionsQuoteLimit {
 		return auditRoot{}, false
@@ -151,11 +166,11 @@ func projectAuditRoot(s auditStats) (auditRoot, bool) {
 	}
 	// Each pair needs two usable quotes. Partial attestations can still
 	// yield eligible pairs, but only among verified contracts.
-	pairs := func(n int) int64 { return int64(n) * int64(min(n, optionsQuoteLimit)-1) / 2 }
-	eligible := pairs(min(usable, s.Quotes-s.UnverifiedQuotes))
+	possible := s.maxPairs(usable)
+	eligible := s.maxPairs(min(usable, s.Quotes-s.UnverifiedQuotes))
 	for _, counts := range [][2]int{{s.DebitCandidates, s.EligibleDebitPairs}, {s.CreditCandidates, s.EligibleCreditPairs}} {
 		candidates, approved := counts[0], counts[1]
-		if approved < 0 || approved > candidates || int64(candidates) > pairs(usable) || int64(approved) > eligible ||
+		if approved < 0 || approved > candidates || int64(candidates) > possible || int64(approved) > eligible ||
 			s.UnverifiedQuotes == 0 && approved != candidates {
 			return auditRoot{}, false
 		}

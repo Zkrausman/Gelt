@@ -21,7 +21,7 @@ const auditSetting = "GELT_COBALT_OPTIONS_AUDIT"
 // 50/3 bps quote, QQQ a zero spread and IBIT only a stale observation.
 func publishAuditFixture(t *testing.T, binary string, verified bool) (string, string) {
 	t.Helper()
-	dir, out := clockFixtureDir(t), clockFixtureDir(t)
+	dir := clockFixtureDir(t)
 	rows := []string{}
 	terms := map[string]json.RawMessage{}
 	for _, q := range [][4]string{
@@ -35,9 +35,18 @@ func publishAuditFixture(t *testing.T, binary string, verified bool) (string, st
 	}
 	data := `{"utc_date":"2025-02-06","feed":"indicative","quotes":[` + strings.Join(rows, ",") + `]}`
 	writeBench(t, filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(data)))), data)
+	if !verified {
+		terms = nil
+	}
+	return exportAuditFixture(t, binary, dir, terms)
+}
+
+func exportAuditFixture(t *testing.T, binary, dir string, terms map[string]json.RawMessage) (string, string) {
+	t.Helper()
+	out := clockFixtureDir(t)
 	path := filepath.Join(out, "audit.json")
 	args := []string{"-op", "audit-options-corpus", "-dir", dir, "-out", path}
-	if verified {
+	if terms != nil {
 		raw, err := json.Marshal(terms)
 		mustCobalt(t, err)
 		file := filepath.Join(out, "terms.json")
@@ -125,8 +134,40 @@ func TestCobaltOptionsAudit(t *testing.T) {
 	}
 	mustCobalt(t, os.Remove(path))
 	auditState(t, on, "UNAVAILABLE")
+	t.Run("split", func(t *testing.T) { checkSplitCaptures(t, binary) })
 	t.Run("private", func(t *testing.T) { checkAuditFiles(t, raw) })
 	t.Run("invalid", func(t *testing.T) { checkAuditSchema(t, raw) })
+}
+
+// A vertical requires both legs in the same capture. Even matching
+// aggregate and root counts cannot pair two single-quote captures.
+func checkSplitCaptures(t *testing.T, binary string) {
+	dir := clockFixtureDir(t)
+	terms := map[string]json.RawMessage{}
+	for _, day := range []string{"2025-02-05", "2025-02-06"} {
+		var rows []string
+		for _, symbol := range []string{"QQQ250221C00100000", "SPY250221C00100000"} {
+			rows = append(rows, fmt.Sprintf(`{"symbol":"%s","bid":"1.01","ask":"1.02","timestamp":"%sT00:00:00Z"}`, symbol, day))
+			terms[symbol] = json.RawMessage(`{"multiplier":"100","deliverable_shares":"100","adjusted":false}`)
+		}
+		data := fmt.Sprintf(`{"utc_date":"%s","feed":"indicative","quotes":[%s]}`, day, strings.Join(rows, ","))
+		writeBench(t, filepath.Join(dir, fmt.Sprintf("%x.json", sha256.Sum256([]byte(data)))), data)
+	}
+	path, raw := exportAuditFixture(t, binary, dir, terms)
+	t.Setenv(auditSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	if v := auditState(t, h, "AVAILABLE"); v.Captures != 2 || v.Roots["SPY"].Debit != 0 {
+		t.Fatal("expected two independent single-quote SPY captures")
+	}
+	var report options.CorpusAudit
+	mustCobalt(t, json.Unmarshal([]byte(raw), &report))
+	for _, stats := range []*options.CorpusStats{report.Roots["SPY"], &report.Aggregate} {
+		stats.DebitCandidates, stats.EligibleDebitPairs = 1, 1
+	}
+	bad, err := json.Marshal(report)
+	mustCobalt(t, err)
+	writeBench(t, path, string(bad)+"\n")
+	auditState(t, h, "UNAVAILABLE")
 }
 
 func checkAuditFiles(t *testing.T, raw string) {
