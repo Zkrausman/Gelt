@@ -139,7 +139,7 @@ checks syntax with placeholder targets and an inert executable in an isolated
 root. It cannot establish user namespace support or installed configuration.
 
 ```bash
-python3 -B -m unittest ops.fleet.test_barbell_healthcheck ops.fleet.test_healthcheck_edges -v && flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh
+python3 -B -m unittest ops.fleet.test_barbell_healthcheck ops.fleet.test_healthcheck_edges ops.fleet.test_options_audit_healthcheck -v && flock /tmp/zack-gelt-heavy-tests.lock bash ops/fleet/test_fleet_ops.sh
 ```
 
 The shell check also exercises the two offline commands below with synthetic
@@ -148,13 +148,21 @@ It never launches Cobalt, starts a timer or requests a market-data update.
 
 ### Cobalt inputs and clock evidence
 
-Review the complete unit templates with the SHA-256 pins in
-`ops/fleet/healthcheck.py`. The Cobalt command clears inherited variables
-with `/usr/bin/env -i` and passes exactly two startup assignments.
+Review the complete unit templates against the SHA-256 pins in
+`ops/fleet/healthcheck.py` and its required sibling `options_audit_health.py`.
+Keep the two reviewed files together, including for isolated Python invocations.
+Cobalt clears inherited variables with `/usr/bin/env -i` and accepts these
+eight startup assignments.
 
 ```text
 GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json
 GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots
+GELT_COBALT_ETF_LOWVOL=%h/.local/state/gelt-shadow/etf-forward/etf.lowvol.forward.json
+GELT_COBALT_BENCH_SUMMARY=%h/.local/state/gelt-shadow/bench/cobalt.bench.json
+GELT_COBALT_BARBELL_FORWARD=%h/.local/state/gelt-shadow/barbell-forward/barbell.forward.json
+GELT_COBALT_BARBELL_INVVOL=%h/.local/state/gelt-shadow/barbell-forward/barbell.invvol.forward.json
+GELT_COBALT_LEADERBOARD=%h/.local/state/gelt-shadow/bench/barbell500-unified-trainval-leaderboard.json
+GELT_COBALT_OPTIONS_AUDIT=%h/.local/state/gelt-shadow/options-audit/options.audit.json
 ```
 
 Systemd expands `%h`. The console reads only the selected sources and stays
@@ -163,7 +171,8 @@ Any deployment or service start needs separate approval.
 
 Use these read-only checks only for an authorized, quiescent staging
 tree, as the intended user with the matching absolute home. The first
-checks all ten templates and both paths. It permits absent publications
+checks all twelve templates, including the exact Cobalt command and
+`WantedBy=default.target`. It permits absent publications
 before the collector creates them. It rejects symlink components, unsafe
 ETF report types or links, and an existing options directory unless it is
 owned by the user and exactly 0700. It never enumerates that inventory.
@@ -198,11 +207,47 @@ Keep three kinds of evidence separate.
    filter, file time or dashboard date cannot supply that evidence.
    Missing or stale legs mean hold. Never infer fills.
 
+### Offline options audit
+
+The review-only `gelt-options-audit.timer` requests a weekday check at
+21:15 UTC with no missed-run catch-up. The matching network-isolated
+oneshot runs `audit-options-corpus` against local `options-snapshots/`
+and writes only `options-audit/options.audit.json` under the shadow root.
+It clears the environment and discards the duplicate report on stdout.
+The leaderboard remains a separate, operator-supplied Train+Val file.
+Cobalt validates its contents. The template check pins its path only.
+
+The snapshot and audit templates share a private 0700 directory,
+`options-audit/`. Both pass `-observed-at-file` with the absolute path to
+`observed-at.txt` there. The collector takes the UTC time after the final
+page and any watched contracts arrive. It keeps every quote timestamp.
+Two distinct intraday observations can share a UTC date. Pagination gives
+no evidence of simultaneous fills. Repeating the same digest keeps the
+first timestamp, even at the 256-capture limit.
+
+Start with an empty snapshot directory and no sidecar, or a complete
+matching set with trusted acquisition evidence. The collector publishes
+the snapshot first, then atomically replaces the sorted clock file.
+An interruption between those steps leaves an unmatched digest. Collection
+with the sidecar and the scheduled audit both refuse incomplete mappings.
+Preserve the files and the last report. Restore a verified matching set or
+start a separate empty corpus. Never backfill from a quote, file time or
+schedule. A prior report can survive a failed run. Contract eligibility
+requires separate verified terms. All results remain shadow-only.
+
+Both probes check only metadata for these two optional publications.
+`--all-clocks` omits `checks.options_observed_at` and `checks.options_audit`
+independently when absent. Require an owner-only 0700 directory and
+nonempty, owned, single-link 0600 regular files without symlinks. The
+limits are 32 KiB for the clocks and 64 KiB for the report. A green
+metadata check says nothing about content, freshness or timer success.
+Use the audit exit status and review the report before relying on it.
+
 ### Combined $500 forward shadow clock
 
 The two barbell templates are offline review material. They grant no
 installation, activation, credentials or order authority. The oneshot needs
-the reviewed `ops/fleet/healthcheck.py` as `./healthcheck.py` beside the
+the reviewed `healthcheck.py` and `options_audit_health.py` beside the
 reviewed binary under `%h/.local/state/gelt-shadow`. Its application
 environment is empty and its network is private. Only `barbell-forward/`
 is declared writable under the shadow root.
@@ -268,7 +313,7 @@ starting with the entry. If two captures exist on a date, select one with
 verified observation evidence in a separate series and preserve both
 originals. Duplicate dates fail. Use 1–256 captures, at most 8 MiB each
 and 128 MiB combined. Supply exactly one `<digest>.json=<RFC3339Nano-UTC>`
-line per file in the 16 KiB sidecar. The instant must match its UTC date.
+line per file in the 32 KiB sidecar. The instant must match its UTC date.
 Keep the same entry parameters and full history on every sync.
 
 `sync-options-watch` can start with one capture. It replaces only the
@@ -321,7 +366,7 @@ or alternate endpoints. Losing `-spine` would select a different feed.
   It must be outside every Git checkout, including home-directory repositories.
   If this location is unavailable, hold installation. Use 0700 directories,
   a reviewed 0700 executable named `gelt-shadow-fleet`, a private `units/`
-  copy of all ten pinned templates, private `manifests/`, and initially empty
+  copy of all twelve pinned templates, private `manifests/`, and initially empty
   `tape/` and `state/` directories. No other writers. Only the tape directory
   is declared writable for collection and only state for the spine via
   StateDirectory under ProtectSystem=strict. Confirm actual write access

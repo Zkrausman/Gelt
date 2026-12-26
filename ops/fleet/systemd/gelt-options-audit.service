@@ -1,0 +1,16 @@
+[Unit]
+Description=Audit the private indicative options corpus offline
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/state/gelt-shadow
+StateDirectory=gelt-shadow/options-audit
+StateDirectoryMode=0700
+ExecStart=/usr/bin/env -i ./gelt-shadow-fleet -op audit-options-corpus -dir %h/.local/state/gelt-shadow/options-snapshots -observed-at-file %h/.local/state/gelt-shadow/options-audit/observed-at.txt -out %h/.local/state/gelt-shadow/options-audit/options.audit.json
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+StandardOutput=null

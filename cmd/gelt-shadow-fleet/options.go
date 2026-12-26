@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -102,6 +104,10 @@ func snapshotKeys(path string, getenv func(string) string) (string, string, erro
 
 // Verify the entire bounded inventory before fetching and before committing.
 func snapshotInventory(root *os.Root, dir *os.File, name string, size int) (bool, error) {
+	return observedInventory(root, dir, name, size, nil)
+}
+
+func observedInventory(root *os.Root, dir *os.File, name string, size int, times map[string]time.Time) (bool, error) {
 	info, err := root.Stat(".")
 	if err != nil || info.Mode() != os.ModeDir|0700 {
 		return false, errSnapshot
@@ -116,7 +122,7 @@ func snapshotInventory(root *os.Root, dir *os.File, name string, size int) (bool
 	}
 	defer func() { _ = scan.Close() }()
 	entries, err := scan.ReadDir(257)
-	if err != nil && err != io.EOF || len(entries) > 256 {
+	if err != nil && err != io.EOF || len(entries) > 256 || times != nil && len(entries) != len(times) {
 		return false, errSnapshot
 	}
 	exists := false
@@ -131,12 +137,59 @@ func snapshotInventory(root *os.Root, dir *os.File, name string, size int) (bool
 		if err != nil || total > 128<<20 || !json.Valid(raw) || fmt.Sprintf("%x.json", sha256.Sum256(raw)) != n {
 			return false, errSnapshot
 		}
+		if times != nil {
+			var record chainRecord
+			at, found := times[n]
+			if !found || json.Unmarshal(raw, &record) != nil || !observedBy(record, at) {
+				return false, errSnapshot
+			}
+		}
 		exists = exists || n == name
 	}
-	if !exists && (len(entries) == 256 || total+size > 128<<20) {
+	// At capacity, a clocked retry can still match an existing digest.
+	if !exists && (name != "" || times == nil) && (len(entries) == 256 || total+size > 128<<20) {
 		return false, errSnapshot
 	}
 	return exists, nil
+}
+
+// The options dispatcher runs before both legacy collector parsers.
+// Reserve only the explicit collection + observation flag combination.
+func observedCollectionRequested(args []string) bool {
+	if !requestedOptionsOp(args, "collect-options") {
+		return false
+	}
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "-observed-at-file" || name == "--observed-at-file" {
+			return true
+		}
+	}
+	return false
+}
+
+func observedCollection(args []string, out io.Writer, tr http.RoundTripper, now func() time.Time) error {
+	fs := flag.NewFlagSet("collect-options", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	values := map[string]string{}
+	for _, key := range []string{"op", "out", "env-file", "watch-file", "observed-at-file"} {
+		fs.Func(key, "", func(v string) error {
+			if _, seen := values[key]; seen || strings.HasPrefix(v, "-") || v == "" && key != "watch-file" {
+				return errOperator
+			}
+			values[key] = v
+			return nil
+		})
+	}
+	fs.Bool("json", false, "compact JSON")
+	if slices.Contains(args, "--") || fs.Parse(args) != nil || fs.NArg() != 0 ||
+		values["op"] != "collect-options" || values["out"] == "" || values["observed-at-file"] == "" {
+		return errOperator
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return collectObservedOptions(ctx, values["out"], values["env-file"], values["watch-file"],
+		values["observed-at-file"], out, tr, now().UTC(), now)
 }
 
 func collectOptions(ctx context.Context, path, envFile string, w io.Writer, transport http.RoundTripper, day time.Time) error {
@@ -184,6 +237,10 @@ func optionWatch(path string, day time.Time) (map[string]bool, error) {
 }
 
 func collectWatchedOptions(ctx context.Context, path, envFile, watchFile string, w io.Writer, transport http.RoundTripper, day time.Time) error {
+	return collectObservedOptions(ctx, path, envFile, watchFile, "", w, transport, day, time.Now)
+}
+
+func collectObservedOptions(ctx context.Context, path, envFile, watchFile, observed string, w io.Writer, transport http.RoundTripper, day time.Time, now func() time.Time) error {
 	watch, err := optionWatch(watchFile, day)
 	if err != nil {
 		return errSnapshot
@@ -201,7 +258,20 @@ func collectWatchedOptions(ctx context.Context, path, envFile, watchFile string,
 	if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
 		return errSnapshot
 	}
-	if _, err = snapshotInventory(root, dir, "", 0); err != nil {
+	var clocks *captureClocks
+	var times map[string]time.Time
+	if observed != "" {
+		if observed == envFile || observed == watchFile {
+			return errSnapshot
+		}
+		clocks, err = openCaptureClocks(path, observed)
+		if err != nil {
+			return errSnapshot
+		}
+		defer clocks.close()
+		times = clocks.times
+	}
+	if _, err = observedInventory(root, dir, "", 0, times); err != nil {
 		return errSnapshot
 	}
 	key, secret, err := snapshotKeys(envFile, os.Getenv)
@@ -211,6 +281,15 @@ func collectWatchedOptions(ctx context.Context, path, envFile, watchFile string,
 	record, err := recordOptionChains(ctx, key, secret, day, transport, watch)
 	if err != nil {
 		return errSnapshot
+	}
+	// Read the acquisition clock only after all three chains, their final
+	// pages and any supplementary watch batch have arrived.
+	var completed time.Time
+	if clocks != nil {
+		completed = now().UTC()
+		if completed.Before(day) || !observedBy(record, completed) {
+			return errSnapshot
+		}
 	}
 	data, err := json.Marshal(record)
 	if err != nil || len(data) > snapshotLimit {
@@ -232,17 +311,125 @@ func collectWatchedOptions(ctx context.Context, path, envFile, watchFile string,
 	}
 	defer func() { _ = current.Close() }()
 	name := digest + ".json"
-	exists, err := snapshotInventory(current, dir, name, len(data))
+	exists, err := observedInventory(current, dir, name, len(data), times)
 	if err != nil || ctx.Err() != nil {
 		return errSnapshot
 	}
+	if clocks != nil && !clocks.unchanged() {
+		return errSnapshot
+	}
+	if clocks != nil && !exists {
+		for _, at := range times {
+			if !completed.After(at) {
+				return errSnapshot
+			}
+		}
+	}
 	if !exists && publishSnapshot(ctx, current, dir, name, data) != nil {
+		return errSnapshot
+	}
+	// A crash between publications leaves an unmatched digest. Neither
+	// audit nor the next collection may invent a replacement instant.
+	if clocks != nil && !exists && clocks.publish(ctx, name, completed) != nil {
 		return errSnapshot
 	}
 	if _, err = w.Write(append(receipt, '\n')); err != nil {
 		return errSnapshot
 	}
 	return nil
+}
+
+// Keep each quote's own clock, including stale observations. Only the
+// completed acquisition bounds every quote and must match the capture date.
+func observedBy(record chainRecord, at time.Time) bool {
+	if at.Format(time.DateOnly) != record.Date || len(record.Quotes) == 0 {
+		return false
+	}
+	for _, q := range record.Quotes {
+		stamp, err := time.Parse(time.RFC3339Nano, q.Timestamp)
+		if err != nil || stamp.After(at) {
+			return false
+		}
+	}
+	return true
+}
+
+type captureClocks struct {
+	parent, name string
+	root         *os.Root
+	dir          *os.File
+	prior        os.FileInfo
+	times        map[string]time.Time
+}
+
+func openCaptureClocks(snapshots, path string) (*captureClocks, error) {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == snapshots ||
+		strings.HasPrefix(path, snapshots+"/") || strings.HasPrefix(name, ".") ||
+		name == "HEAD" || snapshotName.MatchString(name) ||
+		strings.Contains(strings.ToUpper(path), "SEALED-HOLDOUT-") || strings.Contains(path, "/gelt-datalake/") {
+		return nil, errSnapshot
+	}
+	root, err := etfPrivateRoot(parent)
+	if err != nil {
+		return nil, errSnapshot
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		_ = root.Close()
+		return nil, errSnapshot
+	}
+	c := &captureClocks{parent: parent, name: name, root: root, dir: dir}
+	if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		c.close()
+		return nil, errSnapshot
+	}
+	c.prior, err = root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		c.times = make(map[string]time.Time)
+		return c, nil
+	}
+	if err == nil {
+		c.times, err = observationTimes(root, name)
+	}
+	if err != nil || !auditUnchanged(root, name, c.prior) {
+		c.close()
+		return nil, errSnapshot
+	}
+	return c, nil
+}
+
+func (c *captureClocks) close() {
+	_ = c.dir.Close()
+	_ = c.root.Close()
+}
+
+func (c *captureClocks) unchanged() bool {
+	root, err := etfPrivateRoot(c.parent)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	locked, err := c.dir.Stat()
+	return err == nil && auditUnchanged(root, ".", locked) && auditUnchanged(root, c.name, c.prior)
+}
+
+func (c *captureClocks) publish(ctx context.Context, name string, at time.Time) error {
+	c.times[name] = at
+	var buf bytes.Buffer
+	for _, file := range slices.Sorted(maps.Keys(c.times)) {
+		fmt.Fprintf(&buf, "%s=%s\n", file, c.times[file].Format(time.RFC3339Nano))
+	}
+	update := forwardUpdate{name: c.name, data: buf.Bytes()}
+	defer func() {
+		if update.tmp != "" {
+			_ = c.root.Remove(update.tmp)
+		}
+	}()
+	if buf.Len() > observationLimit || ctx.Err() != nil || !c.unchanged() || update.stage(c.root) != nil || ctx.Err() != nil {
+		return errSnapshot
+	}
+	return commitAudit(c.root, c.parent, c.dir, &update, c.prior)
 }
 
 func publishSnapshot(ctx context.Context, root *os.Root, dir *os.File, name string, data []byte) error {

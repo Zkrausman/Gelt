@@ -18,6 +18,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"gelt/internal/options"
 )
 
 const fixtureID = "invented-test-id"
@@ -498,5 +500,226 @@ func TestWatchOptionFailures(t *testing.T) {
 	}
 	if strings.Contains(log.String(), fixtureSecret) || strings.Contains(log.String(), fixtureID) {
 		t.Fatal("credential leak")
+	}
+}
+
+// Return two pages per root. The first page has an old quote, the last
+// arrives after the invocation clock. No request leaves this transport.
+func clockedCapture(t *testing.T, args []string, start, finish time.Time) (string, error) {
+	t.Helper()
+	calls, reads := 0, 0
+	tr := collectTransport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		q := r.URL.Query()
+		root := q.Get("root_symbol")
+		strike, token, stamp := "00100000", `"more"`, start.Add(-16*time.Minute)
+		if q.Get("page_token") == "more" {
+			strike, token, stamp = "00105000", "null", start.Add(time.Second)
+		}
+		symbol := root + start.AddDate(0, 0, 15).Format("060102") + "C" + strike
+		body := fmt.Sprintf(`{"snapshots":{%q:{"latestQuote":{"bp":1,"ap":1.1,"t":%q}}},"next_page_token":%s}`,
+			symbol, stamp.Format(time.RFC3339Nano), token)
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	now := func() time.Time {
+		reads++
+		if reads == 1 {
+			return start
+		}
+		if calls != 6 || reads != 2 {
+			t.Fatal("completion clock not sampled exactly once after pagination", calls, reads)
+		}
+		return finish
+	}
+	var out bytes.Buffer
+	if !optionsReplayRequested(args) || !observedCollectionRequested(args) {
+		t.Fatal("missing collector dispatch")
+	}
+	err := observedCollection(args, &out, tr, now)
+	if err != nil {
+		if out.Len() != 0 {
+			t.Fatal("receipt on failure")
+		}
+		return "", err
+	}
+	var receipt struct {
+		Digest string `json:"sha256"`
+	}
+	if reads != 2 || json.Unmarshal(out.Bytes(), &receipt) != nil || len(receipt.Digest) != 64 {
+		t.Fatal("missing completion or receipt", out.String())
+	}
+	return receipt.Digest + ".json", nil
+}
+
+func TestCollectOptionsObservedRoundTrip(t *testing.T) {
+	dir, audit := collectorScratch(t), collectorScratch(t)
+	path, report := filepath.Join(audit, "observed-at.txt"), filepath.Join(audit, "options.audit.json")
+	args := []string{"-op", "collect-options", "-out", dir, "-env-file", fixtureFile(t), "-observed-at-file", path}
+	check := []string{"-op", optionsAuditOp, "-dir", dir, "-observed-at-file", path, "-out", report}
+	read := func(file string) string {
+		t.Helper()
+		data, err := os.ReadFile(file) // #nosec G304 -- private synthetic fixture
+		info, statErr := os.Lstat(file)
+		if err != nil || statErr != nil || info.Mode() != 0600 {
+			t.Fatal("missing or unsafe publication", err, statErr)
+		}
+		return string(data)
+	}
+	first := time.Date(2025, 2, 6, 15, 0, 0, 0, time.UTC)
+	var rows []string
+	for _, start := range []time.Time{first, first.Add(4*time.Hour + 45*time.Minute)} {
+		finish := start.Add(2*time.Second + 123456789*time.Nanosecond)
+		name, err := clockedCapture(t, args, start, finish)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, name+"="+finish.Format(time.RFC3339Nano)+"\n")
+		slices.Sort(rows)
+		if read(path) != strings.Join(rows, "") {
+			t.Fatal("unexpected observation mapping", read(path))
+		}
+		raw := read(filepath.Join(dir, name))
+		var snapshot chainRecord
+		if json.Unmarshal([]byte(raw), &snapshot) != nil || len(snapshot.Quotes) != 6 ||
+			snapshot.Quotes[0].Timestamp != start.Add(-16*time.Minute).Format(time.RFC3339Nano) ||
+			snapshot.Quotes[1].Timestamp != start.Add(time.Second).Format(time.RFC3339Nano) {
+			t.Fatal("individual quote times lost")
+		}
+		if again, err := clockedCapture(t, args, start, finish.Add(time.Minute)); err != nil || again != name ||
+			read(path) != strings.Join(rows, "") {
+			t.Fatal("retry replaced original observation", err)
+		}
+	}
+	good := string(runOperatorCLI(t, 0, check...))
+	var result options.CorpusAudit
+	if read(report) != good || json.Unmarshal([]byte(good), &result) != nil ||
+		result.Aggregate.Captures != 2 || result.Aggregate.Quotes != 12 || result.Aggregate.RejectedStale != 6 {
+		t.Fatal("audit lost intraday captures or accepted stale quotes", good)
+	}
+	refuse := func() {
+		t.Helper()
+		tr := collectTransport(func(*http.Request) (*http.Response, error) {
+			t.Fatal("invalid inventory reached transport")
+			return nil, errSnapshot
+		})
+		if observedCollection(args, io.Discard, tr, time.Now) != errSnapshot ||
+			len(runOperatorCLI(t, 1, check...)) != 0 || read(report) != good {
+			t.Fatal("bad observation accepted or report overwritten")
+		}
+	}
+	valid := read(path)
+	for _, bad := range []string{rows[0], valid + rows[0], valid + "broken\n", strings.Repeat("x", (32<<10)+1),
+		valid + strings.Repeat("a", 64) + ".json=2025-02-06T20:00:00Z\n",
+		strings.Replace(valid, "2025-02-06", "2025-02-05", 1),
+		strings.Replace(valid, "15:00:02.123456789", "15:00:00", 1)} {
+		if os.WriteFile(path, []byte(bad), 0600) != nil {
+			t.Fatal("invalid fixture")
+		}
+		refuse()
+		if read(path) != bad {
+			t.Fatal("corruption overwritten")
+		}
+	}
+	if os.Remove(path) != nil {
+		t.Fatal("remove fixture")
+	}
+	refuse()
+	// Model a crash after the snapshot link, before the clock rename.
+	if os.WriteFile(path, []byte(valid), 0600) != nil {
+		t.Fatal("restore fixture")
+	}
+	writeReplayDay(t, dir, 15, "20:00:00")
+	refuse()
+	if read(path) != valid {
+		t.Fatal("invented missing clock")
+	}
+}
+
+func TestCaptureClocksPrivatePaths(t *testing.T) {
+	dir, parent, env := collectorScratch(t), collectorScratch(t), fixtureFile(t)
+	path := filepath.Join(parent, "observed.txt")
+	link := filepath.Join(collectorScratch(t), "link")
+	if os.Symlink(parent, link) != nil || os.Symlink(env, path) != nil {
+		t.Fatal("link fixture")
+	}
+	args := []string{"--op=collect-options", "-out", dir, "-env-file", env}
+	tr := collectTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("unsafe flags reached transport")
+		return nil, errSnapshot
+	})
+	deny := func(file string, extra ...string) {
+		t.Helper()
+		request := append(append(slices.Clone(args), "--observed-at-file="+file), extra...)
+		if !optionsReplayRequested(request) || observedCollection(request, io.Discard, tr, time.Now) == nil {
+			t.Fatal("unsafe sidecar", file)
+		}
+	}
+	for _, file := range []string{"", "relative", path, parent + "/./clock", link + "/clock", env, dir, dir + "/clock", dir + "/sub/clock"} {
+		deny(file)
+	}
+	for _, flags := range [][]string{{"-observed-at-file", path}, {"-op", optionsReplayOp}, {"-mode", "live-forward"}, {"-paper"}, {"--"}} {
+		deny(parent+"/clock", flags...)
+	}
+	if os.Chmod(parent, 0750) != nil { // #nosec G302 -- non-private test directory
+		t.Fatal("chmod")
+	}
+	deny(parent + "/clock")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("staging inside corpus")
+	}
+}
+
+func TestCaptureClocksCompletionBoundary(t *testing.T) {
+	dir, parent := collectorScratch(t), collectorScratch(t)
+	path := filepath.Join(parent, "observed.txt")
+	args := []string{"-op", "collect-options", "-out", dir, "-env-file", fixtureFile(t), "-observed-at-file", path}
+	start := time.Date(2025, 2, 6, 23, 59, 57, 0, time.UTC)
+	for _, end := range []time.Time{start.Add(time.Millisecond), start.Add(3 * time.Second)} {
+		if _, err := clockedCapture(t, args, start, end); err == nil {
+			t.Fatal("accepted future quote or acquisition crossing UTC date")
+		}
+	}
+	for _, folder := range []string{dir, parent} {
+		if entries, err := os.ReadDir(folder); err != nil || len(entries) != 0 {
+			t.Fatal("published invalid observation")
+		}
+	}
+}
+
+func TestCaptureClocksCapacity(t *testing.T) {
+	dir, parent := collectorScratch(t), collectorScratch(t)
+	path := filepath.Join(parent, "observed.txt")
+	var rows strings.Builder
+	for i := range 255 {
+		stamp := fmt.Sprintf("14:00:00.%09d", 10*i+1)
+		name := filepath.Base(writeReplayDay(t, dir, 15, stamp))
+		fmt.Fprintf(&rows, "%s=2025-02-06T%sZ\n", name, stamp)
+	}
+	if os.WriteFile(path, []byte(rows.String()), 0600) != nil {
+		t.Fatal("full clock fixture")
+	}
+	args := []string{"--op=collect-options", "-out", dir, "-env-file", fixtureFile(t), "--observed-at-file=" + path,
+		"-watch-file", watchFixture(t, "SPY250221C00100000\n")}
+	start := time.Date(2025, 2, 6, 15, 0, 0, 0, time.UTC)
+	finish := start.Add(2*time.Second + 1)
+	name, err := clockedCapture(t, args, start, finish)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := clockedCapture(t, args, start, finish.Add(time.Minute)); err != nil || retry != name {
+		t.Fatal("retry at capacity", err)
+	}
+	if _, err := clockedCapture(t, args, start.Add(time.Hour), finish.Add(time.Hour)); err == nil {
+		t.Fatal("accepted capture 257")
+	}
+	times, err := readObservationTimes(path)
+	if err != nil || len(times) != 256 || !times[name].Equal(finish) {
+		t.Fatal("lost original observation at capacity", err)
+	}
+	raw := runOperatorCLI(t, 0, "-op", optionsAuditOp, "-dir", dir, "-observed-at-file", path)
+	var report options.CorpusAudit
+	if json.Unmarshal(raw, &report) != nil || report.Aggregate.Captures != 256 {
+		t.Fatal("incomplete full-corpus audit")
 	}
 }

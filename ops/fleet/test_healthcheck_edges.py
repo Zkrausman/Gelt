@@ -196,6 +196,8 @@ class ShadowChecks(unittest.TestCase):
         self.assertIn(f'ExecStart=/usr/bin/env -i "{setting}" "{options}" "{low}" "{bench}" '
                       '"GELT_COBALT_BARBELL_FORWARD=%h/.local/state/gelt-shadow/barbell-forward/barbell.forward.json" '
                       '"GELT_COBALT_BARBELL_INVVOL=%h/.local/state/gelt-shadow/barbell-forward/barbell.invvol.forward.json" '
+                      '"GELT_COBALT_LEADERBOARD=%h/.local/state/gelt-shadow/bench/barbell500-unified-trainval-leaderboard.json" '
+                      '"GELT_COBALT_OPTIONS_AUDIT=%h/.local/state/gelt-shadow/options-audit/options.audit.json" '
                       './gelt-shadow-fleet ', original)
         self.assertEqual(original.count("GELT_COBALT_OPTIONS_DIR="), 1)
         self.enterContext(patch.object(Path, "home", return_value=self.root))

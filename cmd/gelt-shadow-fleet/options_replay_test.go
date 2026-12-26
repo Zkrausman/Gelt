@@ -380,15 +380,18 @@ func TestOptionsObservedMapping(t *testing.T) {
 			refuseOptionsReplay(t, append(args, observationFile(t, bad))...)
 		})
 	}
-	var oversized strings.Builder
-	for i := range 190 {
-		fmt.Fprintf(&oversized, "%064x.json=%s\n", i, first)
+	var full strings.Builder
+	for i := range 256 {
+		fmt.Fprintf(&full, "%064x.json=2026-12-22T19:45:00.%09dZ\n", i, i*10+1)
 	}
-	if oversized.Len() <= 16<<10 {
-		t.Fatal("fixture not oversized")
+	if times, err := readObservationTimes(observationFile(t, full.String())); err != nil || len(times) != 256 || full.Len() != 25856 {
+		t.Fatal("full nanosecond clock inventory", full.Len(), err)
 	}
-	if _, err := readObservationTimes(observationFile(t, oversized.String())); err == nil {
-		t.Fatal("accepted oversized sidecar")
+	for _, bad := range []string{full.String() + fmt.Sprintf("%064x.json=%s\n", 256, first),
+		strings.Repeat("x", (32<<10)+1), row + b + "=" + first} {
+		if _, err := readObservationTimes(observationFile(t, bad)); err == nil {
+			t.Fatal("accepted excess or duplicate clocks")
+		}
 	}
 	link := filepath.Join(privateReplayDir(t), "link")
 	if err := os.Symlink(valid, link); err != nil {

@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from datetime import datetime as Timestamp
 from fractions import Fraction
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,18 @@ import re
 import shutil
 import stat
 import sys
+
+
+# -IS omits the script directory. Load only the reviewed sibling without
+# adding the working directory or the service state tree to sys.path.
+if __package__:
+    from . import options_audit_health as audit
+else:
+    sys.dont_write_bytecode = True
+    sibling = Path(__file__).resolve().with_name("options_audit_health.py")
+    spec = importlib.util.spec_from_file_location("options_audit_health", sibling)
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
 
 
 def read_file(path):
@@ -96,9 +109,8 @@ def probe(args):
 UNITS = {
     "gelt-shadow-barbell.service": "a41d97da3819e8c7a60d3d72c83967420ac8f1c377c15281cc748ec944b60e89",
     "gelt-shadow-barbell.timer": "b7d46da2fdd5a3473c95dbb59108e3da65f261975e36af1cced5e8f6ac58f7b5",
-    "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
-    "gelt-shadow-cobalt.service": "42700135b09e65ff7ed9e63e76882aff0bb2b726644773dbc10ea8063f897995",
+    **audit.UNITS,
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
     "gelt-shadow-etf.service": "6a93ffbc8d3ef1a6fd226f6d5470c3c10dcc0dddf3475944fd05e104bfc5e01c",
@@ -149,26 +161,7 @@ def pinned_unit(directory, name, pin):
     raw = bounded(directory / name, 4096)
     if hashlib.sha256(raw).hexdigest() != pin:
         return False
-    if name != "gelt-shadow-cobalt.service":
-        return True
-    # Also guard the six explicit startup assignments independently of
-    # future hash updates. No ambient environment or inferred sibling paths.
-    settings = (
-        ("ETF_FORWARD", "etf-forward/etf.forward.json"),
-        ("OPTIONS_DIR", "options-snapshots"),
-        ("ETF_LOWVOL", "etf-forward/etf.lowvol.forward.json"),
-        ("BENCH_SUMMARY", "bench/cobalt.bench.json"),
-        ("BARBELL_FORWARD", "barbell-forward/barbell.forward.json"),
-        ("BARBELL_INVVOL", "barbell-forward/barbell.invvol.forward.json"),
-    )
-    flags = " ".join(f'"GELT_COBALT_{key}=%h/.local/state/gelt-shadow/{leaf}"'
-                     for key, leaf in settings)
-    command = (f"ExecStart=/usr/bin/env -i {flags} ./gelt-shadow-fleet -op serve-cobalt "
-               "-addr 127.0.0.1:8090 -fleet state/forward/current/fleet.export.json "
-               "-lifecycle state/forward/current/snapshot.json")
-    return (raw.count(b"GELT_COBALT_") == len(settings) and raw.count(b"ExecStart=") == 1
-            and command.encode() in raw.splitlines() and raw.count(b"[Install]") == 1
-            and raw.count(b"WantedBy") == 1 and raw.endswith(b"\n[Install]\nWantedBy=default.target\n"))
+    return name != "gelt-shadow-cobalt.service" or audit.cobalt_command(raw)
 
 
 def cobalt_report_path():
@@ -230,7 +223,8 @@ def templates(directory):
         return ({p.name for p in plain(directory).iterdir()} == UNITS.keys()
                 and all(pinned_unit(directory, name, pin) for name, pin in UNITS.items())
                 and cobalt_report_path() and cobalt_options_path()
-                and bench_check(Path.home() / ".local/state/gelt-shadow") is not False)
+                and bench_check(Path.home() / ".local/state/gelt-shadow") is not False
+                and all(audit.check(Path.home() / ".local/state/gelt-shadow", publication_directory).values()))
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -937,6 +931,7 @@ def all_clocks(root, env, minimum):
     bench = bench_check(root, excluded)
     if bench is not None:
         checks["cobalt_bench"] = bench
+    checks.update(audit.check(root, publication_directory, excluded))
     barbell, states = barbell_report(root, now, excluded)
     if barbell != "unavailable":
         checks["barbell_forward"] = barbell == "current"

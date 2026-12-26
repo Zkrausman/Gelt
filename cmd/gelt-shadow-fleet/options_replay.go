@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -18,10 +19,10 @@ const optionsReplayOp = "replay-options-snapshots"
 
 const optionsPortfolioOp = "replay-options-portfolio"
 
-// Reserve all offline option modes before another operator can consume
-// the request as a flag value. Their strict parsers reject mixed invocations.
+// Reserve the options modes with dedicated parsers before the legacy
+// operator can consume flags as values. Mixed invocations fail parsing.
 func optionsReplayRequested(args []string) bool {
-	return requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp) ||
+	return observedCollectionRequested(args) || requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp) ||
 		requestedOptionsOp(args, optionsPortfolioOp) || requestedOptionsOp(args, optionsCompareOp)
 }
 
@@ -42,6 +43,9 @@ func requestedOptionsOp(args []string, op string) bool {
 }
 
 func replayOptionsSnapshots(args []string, out io.Writer) error {
+	if observedCollectionRequested(args) {
+		return observedCollection(args, out, nil, time.Now)
+	}
 	if requestedOptionsOp(args, optionsCompareOp) {
 		return compareOptionsStrategies(args, out)
 	}
@@ -349,34 +353,42 @@ func (req *optionsRequest) parsePortfolio(roots, spots string) bool {
 	return true
 }
 
-// The sidecar is owner-supplied capture evidence. Never substitute a quote
+const observationLimit = 32 << 10
+
+// The sidecar is explicit capture evidence. Never substitute a quote
 // timestamp, scheduled time, file metadata or the current clock.
 func readObservationTimes(path string) (map[string]time.Time, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, errSnapshot
 	}
-	root, err := snapshotRoot(filepath.Dir(path))
+	root, err := etfPrivateRoot(filepath.Dir(path))
 	if err != nil {
 		return nil, errSnapshot
 	}
 	defer func() { _ = root.Close() }()
-	raw, err := readPrivate(root, filepath.Base(path), 16<<10)
+	return observationTimes(root, filepath.Base(path))
+}
+
+func observationTimes(root *os.Root, file string) (map[string]time.Time, error) {
+	raw, err := readPrivate(root, file, observationLimit)
 	if err != nil {
 		return nil, errSnapshot
 	}
 	times := make(map[string]time.Time)
+	seen := make(map[time.Time]bool)
 	for line := range strings.Lines(string(raw)) {
 		name, stamp, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
 		if !ok || !snapshotName.MatchString(name) {
 			return nil, errSnapshot
 		}
-		if _, exists := times[name]; exists {
+		if _, exists := times[name]; exists || len(times) == 256 {
 			return nil, errSnapshot
 		}
 		at, err := time.Parse(time.RFC3339Nano, stamp)
-		if err != nil || at.UTC().Format(time.RFC3339Nano) != stamp {
+		if err != nil || at.IsZero() || seen[at] || at.UTC().Format(time.RFC3339Nano) != stamp {
 			return nil, errSnapshot
 		}
+		seen[at] = true
 		times[name] = at.UTC()
 	}
 	return times, nil
@@ -448,7 +460,7 @@ func readSortedOptionsSeries(path, observedFile string, minimum int) ([]options.
 		records[i] = options.Snapshot{Name: name, Data: raw, At: at}
 	}
 	// A directory is an unordered set. Neither enumeration order nor the
-	// content digest supplies a sequence. Only utc_date defines chronology.
+	// content digest supplies a sequence. Order by trusted observation, or UTC date without a sidecar.
 	slices.SortFunc(records, func(a, b options.Snapshot) int { return a.At.Compare(b.At) })
 	return records, nil
 }
