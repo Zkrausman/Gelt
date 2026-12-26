@@ -443,6 +443,16 @@ else:
             write(self.fixed, encoded(doc))
             self.status("invalid" if trips else "current")
 
+    def test_final_trough_must_round_to_equity(self):
+        self.publish()
+        doc = boundary_receipt("510.0000024", "0.149999996")
+        doc["drawdown_episodes"][0]["peak_equity"] = "600"
+        write(self.fixed, encoded(doc))
+        self.status("invalid")
+        for equity, expected in (("425.00", "invalid"), ("425.01", "current")):
+            write(self.fixed, encoded(boundary_receipt("425.005", "0.14999", equity=equity, dd="14.999000")))
+            self.status(expected)
+
     def test_recovered_breaker_stays_latched(self):
         self.publish()
         doc = boundary_receipt("495", "0.01", equity="495.00")

@@ -791,8 +791,7 @@ def episode_value(value):
     # EpisodeValue emits shortest positive decimals or reduced, recurring ratios.
     if isinstance(value, dict) and list(value) == ["numerator", "denominator"]:
         n, d = value.values()
-        if (len(n) + len(d) + 1 > 4096
-                or not all(re.fullmatch("[1-9][0-9]*", s) for s in (n, d))):
+        if len(n) + len(d) + 1 > 4096 or not all(re.fullmatch("[1-9][0-9]*", s) for s in (n, d)):
             raise ValueError("invalid episode ratio")
         result = Fraction(int(n), int(d))
         divisor = result.denominator
@@ -811,7 +810,7 @@ def episode_value(value):
     return result
 
 
-def barbell_episodes(doc, dd, could_trade):
+def barbell_episodes(doc, dd, equity, could_trade):
     rows = doc["drawdown_episodes"]
     if not isinstance(rows, list) or (rows and not could_trade):
         raise ValueError("invalid episode list")
@@ -835,7 +834,8 @@ def barbell_episodes(doc, dd, could_trade):
         elif i != len(rows)-1 or row["recovery_date"] != "" or end + timedelta(days=1) != cutoff:
             raise ValueError("invalid open episode")
         h, low, depth = (episode_value(row[k]) for k in ("peak_equity", "trough_equity", "drawdown_pct"))
-        if h < high or not 50 <= low < h or (h-low)/h != depth:
+        if (h < high or not 50 <= low < h or (h-low)/h != depth
+                or fall == duration and (low * 100 + Fraction(1, 2)) // 1 != equity * 100):
             raise ValueError("invalid episode accounting")
         earliest, high, worst = end, h, max(worst, depth)
     # Go rounds ties up. The latch uses exact depth since a $425 breach from any peak >= $500 implies >= 15%.
@@ -871,7 +871,7 @@ def barbell_document(raw, mode):
             or not could_trade and (equity != 500 or dd or etf != 225)):
         raise ValueError("inconsistent barbell accounting")
     if "drawdown_episodes" in doc:
-        barbell_episodes(doc, dd, could_trade)
+        barbell_episodes(doc, dd, equity, could_trade)
     elif bool(trips) != (dd >= 15) or not trips and equity <= 425:
         raise ValueError("inconsistent legacy barbell breaker")
     return doc
