@@ -66,7 +66,7 @@ if (search) {
 
 /* Cobalt ops: barbell forward */
 // Loaded in the nonce-bound ops page. The offline viewer has no forward data.
-function forwardBooks(view) {
+function forwardBooks(view, summaries) {
   const root = document.getElementById("forward-books");
   root.replaceChildren();
   const locked = view?.tier3_locked === true && view.route === "ROUTE_SHADOW_ONLY" &&
@@ -100,6 +100,14 @@ function forwardBooks(view) {
     metric("Equity", "$" + book.equity_usd);
     metric("Net return", (positive ? "+" : "") + net + "%", positive ? "gain" : net.startsWith("-") ? "loss" : "");
     metric("Max drawdown", book.max_dd_pct + "%");
+    const summary = summaries?.[mode];
+    let pill = "Drawdown episodes unavailable";
+    if (summary?.count === 0) pill = "0 drawdown episodes";
+    else if (Number.isSafeInteger(summary?.count) && summary.count > 0 && /^\d+\.\d{2}$/.test(summary.worst_pct)) {
+      pill = summary.count + (summary.count === 1 ? " drawdown episode" : " drawdown episodes") +
+        " · Worst " + summary.worst_pct + "%";
+    }
+    add(card, "span", pill, "episode-pill");
     const footer = add(card, "div", null, "forward-meta");
     const tripped = book.breaker_state === "TRIPPED";
     add(footer, "span", "Breaker " + book.breaker_state, tripped ? "trip" : "armed");
@@ -184,4 +192,54 @@ function manifestBoard(view) {
   fees.onclick = event => {
     if (event.target.matches("button")) render(event.target.value);
   };
+}
+
+// Never infer eligibility from candidate counts.
+function optionsAudit(view) {
+  const results = document.getElementById("audit-results");
+  const terms = document.getElementById("audit-terms");
+  const roots = ["SPY", "QQQ", "IBIT"];
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const decimal = v => typeof v === "string" && /^\d+\.\d{2}$/.test(v);
+  function valid(row) {
+    if (!row || !count(row.rejected_stale) || !count(row.eligible_debit_pairs) || !count(row.eligible_credit_pairs)) return false;
+    const median = row.median_spread_drag_bps;
+    const p90 = row.p90_spread_drag_bps;
+    return (median === null && p90 === null) || (decimal(median) && decimal(p90));
+  }
+  results.replaceChildren();
+  if (view?.status !== "AVAILABLE" || view.tier3_locked !== true || view.route !== "ROUTE_SHADOW_ONLY" ||
+      view.qualification !== "NOT_QUALIFIED" || view.options_live_unlock_usd !== "2500.00" ||
+      view.feed !== "indicative" || view.disclaimer !== "Indicative != OPRA" ||
+      !["VERIFIED_STANDARD_CONTRACTS", "UNVERIFIED_CONTRACT_TERMS"].includes(view.contract_terms_status) ||
+      !count(view.captures) || !view.captures || !roots.every(name => valid(view.roots?.[name]))) {
+    terms.className = "absent";
+    terms.textContent = "UNAVAILABLE";
+    add(results, "p", "No validated options corpus audit available.");
+    return;
+  }
+  terms.className = view.contract_terms_status === "VERIFIED_STANDARD_CONTRACTS" ? "verified" : "caution";
+  terms.textContent = view.contract_terms_status;
+  const table = add(results, "table");
+  add(table, "caption", view.captures + (view.captures === 1 ? " capture" : " captures") +
+    " · Spread drag (bps) · Eligible pairs ≤ $250");
+  const head = add(add(table, "thead"), "tr");
+  for (const label of ["Root", "Median", "P90", "Stale", "Debit", "Credit"]) {
+    const th = add(head, "th", label);
+    th.scope = "col";
+    if (label === "Stale") th.title = "Rejected stale quotes";
+  }
+  const body = add(table, "tbody");
+  for (const name of roots) {
+    const row = view.roots[name];
+    const tr = add(body, "tr");
+    add(tr, "th", name).scope = "row";
+    for (const value of [row.median_spread_drag_bps, row.p90_spread_drag_bps]) {
+      const cell = add(tr, "td", value ?? "—");
+      if (value === null) cell.setAttribute("aria-label", "Unavailable");
+    }
+    add(tr, "td", row.rejected_stale, row.rejected_stale ? "caution" : "");
+    add(tr, "td", row.eligible_debit_pairs);
+    add(tr, "td", row.eligible_credit_pairs);
+  }
 }
