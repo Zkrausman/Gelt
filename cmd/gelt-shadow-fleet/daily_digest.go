@@ -86,25 +86,29 @@ type optionsClock struct {
 	Freshness   string   `json:"quote_freshness"`
 }
 type barbellClock struct {
-	Mode   string            `json:"mode"`
-	AsOf   time.Time         `json:"as_of"`
-	State  string            `json:"state"`
-	Equity money.WireDecimal `json:"equity"`
-	Status string            `json:"status"`
+	Mode         string            `json:"mode"`
+	Status       string            `json:"status"`
+	AsOf         time.Time         `json:"as_of,omitzero"`
+	State        string            `json:"state,omitempty"`
+	Equity       money.WireDecimal `json:"equity,omitzero"`
+	NetUSD       money.WireDecimal `json:"net_usd,omitzero"`
+	NetReturnPct money.WireDecimal `json:"net_return_pct,omitzero"`
+	MaxDDPct     money.WireDecimal `json:"max_dd_pct,omitzero"`
+	Breaker      string            `json:"breaker_state,omitempty"`
 }
 
 type morningDigest struct {
-	Tier3Locked   bool           `json:"tier3_locked"`
-	Route         string         `json:"route"`
-	Crypto        cryptoClock    `json:"crypto"`
-	ETF           etfClock       `json:"etf"`
-	LowVol        companionClock `json:"etf_lowvol"`
-	Options       optionsClock   `json:"options"`
-	Watch         *int           `json:"active_watch_count,omitempty"`
-	Disclaimer    string         `json:"disclaimer"`
-	Unlock        string         `json:"options_live_unlock_usd"`
-	Qualification []digestPin    `json:"qualification"`
-	Barbell       []barbellClock `json:"barbell_forward,omitempty"`
+	Tier3Locked   bool            `json:"tier3_locked"`
+	Route         string          `json:"route"`
+	Crypto        cryptoClock     `json:"crypto"`
+	ETF           etfClock        `json:"etf"`
+	LowVol        companionClock  `json:"etf_lowvol"`
+	Options       optionsClock    `json:"options"`
+	Watch         *int            `json:"active_watch_count,omitempty"`
+	Disclaimer    string          `json:"disclaimer"`
+	Unlock        string          `json:"options_live_unlock_usd"`
+	Qualification []digestPin     `json:"qualification"`
+	Barbell       [2]barbellClock `json:"barbell_forward"`
 }
 
 func dailyDigest(args []string, out io.Writer, now time.Time) error {
@@ -159,8 +163,13 @@ func (d morningDigest) markdown() string {
 		fmt.Fprintf(&b, " · %s · %d quotes · latest %s", strings.Join(o.Roots, ", "), o.Quotes, o.LatestQuote)
 	}
 	fmt.Fprintf(&b, " · quote freshness %s\n", o.Freshness)
-	for _, book := range d.Barbell {
-		fmt.Fprintf(&b, "- Barbell %s — %s · %s · equity $%s · %s\n", book.Mode, book.AsOf.Format(time.DateOnly), book.State, book.Equity.String(), book.Status)
+	for i, book := range d.Barbell {
+		fmt.Fprintf(&b, "- Barbell %s — %s", [2]string{"Fixed", "Bounded InvVol"}[i], book.Status)
+		if !book.AsOf.IsZero() {
+			fmt.Fprintf(&b, " · %s · %s · equity $%s · net $%s (%s%%) · maxDD %s%% · breaker %s",
+				book.AsOf.Format(time.DateOnly), book.State, book.Equity, book.NetUSD, book.NetReturnPct, book.MaxDDPct, book.Breaker)
+		}
+		b.WriteByte('\n')
 	}
 	if d.Watch != nil {
 		fmt.Fprintf(&b, "- Active watch — %d\n", *d.Watch)
@@ -240,11 +249,7 @@ func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 		}
 		d.Watch = &count
 	}
-	for _, name := range []string{fixedForwardName, inverseForwardName} {
-		if r, _, err := readBarbellForward(root, name); err == nil && !r.AsOf.After(now) {
-			d.Barbell = append(d.Barbell, barbellClock{r.Mode, r.AsOf, r.State, r.Equity, r.Status})
-		}
-	}
+	d.Barbell = digestBarbells(root, now)
 	var due string
 	if sessions, err := etfshadow.Sessions(now); err == nil {
 		due = sessions[len(sessions)-1].Format(time.DateOnly)
@@ -271,6 +276,47 @@ func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 		}
 	}
 	return d, nil
+}
+
+func digestBarbells(root *os.Root, now time.Time) [2]barbellClock {
+	books := [2]barbellClock{{Mode: "fixed", Status: "UNAVAILABLE"}, {Mode: "invvol", Status: "UNAVAILABLE"}}
+	dir, err := digestChild(root, "barbell-forward", true)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// Earlier manual exports used the shadow root itself. Never mix
+		// locations or fall back when a scheduled directory is unsafe.
+		dir = root
+	case err != nil:
+		return books
+	default:
+		defer func() { _ = dir.Close() }()
+	}
+	for i, name := range []string{fixedForwardName, inverseForwardName} {
+		r, _, err := readBarbellForward(dir, name)
+		if err != nil || r.AsOf.After(now) {
+			continue
+		}
+		equity, err := money.Parse(r.Equity.String())
+		if err != nil {
+			continue
+		}
+		change := equity.Sub(money.Int(500))
+		net, err := money.NewWireDecimal(change, 2)
+		if err != nil {
+			continue
+		}
+		pct, err := money.NewWireDecimal(change.Quo(money.Int(5)), 3)
+		if err != nil {
+			continue
+		}
+		breaker := "ARMED"
+		if r.BreakerTrips == 1 {
+			breaker = "TRIPPED"
+		}
+		books[i] = barbellClock{Mode: r.Mode, Status: r.Status, AsOf: r.AsOf, State: r.State,
+			Equity: r.Equity, NetUSD: net, NetReturnPct: pct, MaxDDPct: r.MaxDDPct, Breaker: breaker}
+	}
+	return books
 }
 
 func digestWatch(boundary, path string, today time.Time) (int, error) {
