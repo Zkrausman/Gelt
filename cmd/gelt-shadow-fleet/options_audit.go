@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"gelt/internal/options"
 )
@@ -18,7 +22,7 @@ func auditOptionsCorpus(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(optionsAuditOp, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
-	for _, key := range []string{"op", "dir", "observed-at-file", "contract-terms-file", "close-dte"} {
+	for _, key := range []string{"op", "dir", "out", "observed-at-file", "contract-terms-file", "close-dte"} {
 		fs.Func(key, "", func(v string) error {
 			if values[key] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -58,5 +62,118 @@ func auditOptionsCorpus(args []string, out io.Writer) error {
 	if err != nil {
 		return errSnapshot
 	}
-	return json.NewEncoder(out).Encode(report)
+	data, err := json.Marshal(report)
+	if err != nil {
+		return errSnapshot
+	}
+	data = append(data, '\n')
+	if path := values["out"]; path != "" {
+		if path == values["observed-at-file"] || path == values["contract-terms-file"] ||
+			filepath.Dir(path) == values["dir"] || publishAudit(path, data) != nil {
+			return errSnapshot
+		}
+	}
+	_, err = out.Write(data)
+	return err
+}
+
+// Only replace a prior canonical audit. Refuse unrelated private files,
+// including other operators' receipts, even in a shared output directory.
+func priorAudit(root *os.Root, name string) (os.FileInfo, error) {
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errSnapshot
+	}
+	data, err := readPrivate(root, name, forwardLimit)
+	var report options.CorpusAudit
+	if err != nil || json.Unmarshal(data, &report) != nil || !report.Tier3Locked ||
+		report.Route != "ROUTE_SHADOW_ONLY" || report.Qualification != "NOT_QUALIFIED" ||
+		report.Feed != "indicative" || report.Disclaimer != "Indicative != OPRA" ||
+		report.OptionsLiveUnlockUSD != "2500.00" || report.Roots["SPY"] == nil ||
+		report.Roots["QQQ"] == nil || report.Roots["IBIT"] == nil {
+		return nil, errSnapshot
+	}
+	canonical, err := json.Marshal(report)
+	if err != nil || !bytes.Equal(data, append(canonical, '\n')) || !auditUnchanged(root, name, info) {
+		return nil, errSnapshot
+	}
+	return info, nil
+}
+
+// Compare inode and change time, including same-length in-place writes.
+func auditUnchanged(root *os.Root, name string, before os.FileInfo) bool {
+	after, err := root.Lstat(name)
+	if before == nil {
+		return errors.Is(err, os.ErrNotExist)
+	}
+	return err == nil && os.SameFile(before, after) && before.Size() == after.Size() &&
+		before.Sys().(*syscall.Stat_t).Ctim == after.Sys().(*syscall.Stat_t).Ctim
+}
+
+func publishAudit(path string, data []byte) error {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || name == "HEAD" ||
+		strings.HasPrefix(name, ".") || snapshotName.MatchString(name) ||
+		strings.Contains(strings.ToUpper(path), "SEALED-HOLDOUT-") || strings.Contains(path, "/gelt-datalake/") {
+		return errSnapshot
+	}
+	root, err := etfPrivateRoot(parent)
+	if err != nil {
+		return errSnapshot
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := root.Open(".")
+	if err != nil {
+		return errSnapshot
+	}
+	defer func() { _ = dir.Close() }()
+	if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return errSnapshot
+	}
+	prior, err := priorAudit(root, name)
+	if err != nil {
+		return errSnapshot
+	}
+	update := forwardUpdate{name: name, data: data}
+	defer func() {
+		if update.tmp != "" {
+			_ = root.Remove(update.tmp)
+		}
+	}()
+	if update.stage(root) != nil || commitAudit(root, parent, dir, &update, prior) != nil {
+		return errSnapshot
+	}
+	return nil
+}
+
+func commitAudit(root *os.Root, parent string, dir *os.File, update *forwardUpdate, prior os.FileInfo) error {
+	// Pin the directory after staging changes its ctime, then walk the
+	// original absolute path again before publishing through the locked fd.
+	locked, err := dir.Stat()
+	if err != nil {
+		return errSnapshot
+	}
+	staged, err := root.Lstat(update.tmp)
+	if err != nil {
+		return errSnapshot
+	}
+	raw, err := readPrivate(root, update.tmp, forwardLimit)
+	if err != nil || !bytes.Equal(raw, update.data) {
+		return errSnapshot
+	}
+	current, err := etfPrivateRoot(parent)
+	if err != nil {
+		return errSnapshot
+	}
+	defer func() { _ = current.Close() }()
+	if !auditUnchanged(current, update.tmp, staged) ||
+		!auditUnchanged(current, update.name, prior) || !auditUnchanged(current, ".", locked) ||
+		commitForward(dir, update.tmp, update.name, prior == nil) != nil {
+		return errSnapshot
+	}
+	update.tmp = ""
+	return dir.Sync()
 }
