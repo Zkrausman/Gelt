@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the completed UTC day after both shadow collectors
+
+[Timer]
+OnCalendar=*-*-* 00:15:00 UTC
+Persistent=false
+Unit=gelt-shadow-barbell.service
+
+[Install]
+WantedBy=timers.target

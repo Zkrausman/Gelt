@@ -1,0 +1,516 @@
+"""Disposable receipt, unit and compiled command checks. No systemd manager."""
+from configparser import ConfigParser
+from contextlib import redirect_stdout
+from datetime import date, datetime, timedelta, timezone
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from ops.fleet import healthcheck as h
+
+
+UNITS = Path(__file__).with_name("systemd")
+NOW = datetime(2025, 7, 3, 0, 15, tzinfo=timezone.utc)
+NAMES = ("barbell.forward.json", "barbell.invvol.forward.json")
+
+
+def encoded(value):
+    return json.dumps(value, separators=(",", ":")).encode()
+
+
+def write(path, raw):
+    path.write_bytes(raw)
+    path.chmod(0o600)
+
+
+def receipt(inverse=False):
+    return dict(schema="gelt.barbell.forward.v1", crypto_tape_sha256="c"*64, etf_tape_sha256="e"*64,
+                strategy="barbell500-volcap-lowvol" + ("-invvol" if inverse else ""),
+                mode="invvol" if inverse else "fixed", state="active", as_of="2025-07-03T00:00:00Z",
+                tier3_locked=True, route="ROUTE_SHADOW_ONLY", status="NOT_QUALIFIED",
+                equity="535.61", reserve_cash="50.00", etf_cap="150.00" if inverse else "225.00",
+                crypto_cap="300.00" if inverse else "225.00", max_dd_pct="0.112219",
+                breaker_trips=0, etf_held="GLD", crypto_held="BTC/USD", bars_processed=91,
+                etf_bars_processed=124, crypto_first_date="2025-04-03T00:00:00Z",
+                etf_first_date="2025-01-02T00:00:00Z")
+
+
+def service_command(home):
+    config = ConfigParser(interpolation=None)
+    config.read(UNITS / "gelt-shadow-barbell.service")
+    args = shlex.split(config["Service"]["ExecStart"])
+    if args[:4] != [":/usr/bin/env", "-i", "/bin/sh", "-ec"]:
+        raise AssertionError("expected isolated shell")
+    args[0] = args[0][1:]
+    return [arg.replace("%h", str(home)) for arg in args]
+
+
+class ForwardPair(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve() / "fixture home $test"
+        self.root = self.home / ".local/state/gelt-shadow"
+        self.folder = self.root / "barbell-forward"
+        self.folder.mkdir(mode=0o700, parents=True)
+        self.fixed, self.inverse = (self.folder / name for name in NAMES)
+        self.enterContext(patch.object(Path, "home", return_value=self.home))
+
+    def publish(self):
+        write(self.fixed, encoded(receipt()))
+        write(self.inverse, encoded(receipt(True)))
+
+    def status(self, expected, now=NOW):
+        actual, states = h.barbell_report(self.root, now)
+        self.assertEqual(actual, expected)
+        return states
+
+    def test_template_pins_and_sandbox(self):
+        units = self.home / "units"
+        shutil.copytree(UNITS, units)
+        self.assertTrue(h.templates(units))
+        for suffix in ("service", "timer"):
+            path = units / ("gelt-shadow-barbell." + suffix)
+            raw = path.read_bytes()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), h.UNITS[path.name])
+            path.unlink()
+            self.assertFalse(h.templates(units))
+            path.write_bytes(raw + b"\n")
+            self.assertFalse(h.templates(units))
+            path.write_bytes(raw)
+        self.assertTrue(h.templates(units))
+        config = ConfigParser(interpolation=None)
+        config.read(units / "gelt-shadow-barbell.service")
+        svc = config["Service"]
+        self.assertEqual(svc["Type"], "oneshot")
+        self.assertEqual(svc["WorkingDirectory"], "%h/.local/state/gelt-shadow")
+        self.assertEqual(svc["StateDirectory"], "gelt-shadow/barbell-forward")
+        for key, value in dict(UMask="0077", StateDirectoryMode="0700", PrivateNetwork="yes",
+                               ProtectSystem="strict", PrivateTmp="yes", NoNewPrivileges="yes").items():
+            self.assertEqual(svc[key], value)
+        self.assertFalse({"environment", "environmentfile", "loadcredential"} & set(svc))
+        timer = ConfigParser(interpolation=None)
+        timer.read(units / "gelt-shadow-barbell.timer")
+        self.assertEqual(dict(timer["Timer"]), dict(oncalendar="*-*-* 00:15:00 UTC",
+                         persistent="false", unit="gelt-shadow-barbell.service"))
+        self.assertEqual(timer["Install"]["WantedBy"], "timers.target")
+
+    def test_command_arguments_and_failure(self):
+        # Record the actual arguments after shell expansion, including a home
+        # with spaces and a literal dollar. Never launch a service manager.
+        program = self.root / "gelt-shadow-fleet"
+        program.write_text("""#!/usr/bin/python3 -IS
+import json, os, sys
+if "UNRELATED" in os.environ:
+    sys.exit(8)
+with open("calls", "a") as trace:
+    print(json.dumps(sys.argv[1:]), file=trace)
+if os.path.exists("fail"):
+    sys.exit(9)
+""")
+        program.chmod(0o700)
+        (self.root / "healthcheck.py").write_text("""import os, sys
+if "UNRELATED" in os.environ or sys.argv[2:] != [os.getcwd()]:
+    sys.exit(8)
+if sys.argv[1] == "--barbell-inputs":
+    print("a"*64)
+elif sys.argv[1] == "--barbell-published":
+    open("checked", "x").close()
+else:
+    sys.exit(7)
+""")
+        kwargs = dict(cwd=self.root, env={"UNRELATED": "discard"}, capture_output=True)
+        command = service_command(self.home)
+        calls, checked = self.root / "calls", self.root / "checked"
+        common = ["-etf-tape", str(self.root / "etf-snapshots" / ("a"*64+".json")),
+                  "-crypto-tape", str(self.root / "tape/bars.json"), "-out", str(self.folder)]
+        op = ["-op", "simulate-barbell-forward"]
+        subprocess.run(command, check=True, **kwargs)
+        self.assertEqual(list(map(json.loads, calls.read_text().splitlines())),
+                         [op + common, op + ["-invvol"] + common])
+        checked.unlink()
+        calls.unlink()
+        (self.root / "fail").touch()
+        self.assertEqual(subprocess.run(command, **kwargs).returncode, 9)
+        self.assertEqual(json.loads(calls.read_text()), op + common)
+        self.assertFalse(checked.exists())
+
+    def test_all_clocks_cli(self):
+        def check(code, status):
+            out = io.StringIO()
+            args = ["healthcheck", "--all-clocks", str(self.root)]
+            with patch.object(sys, "argv", args), patch.object(h, "datetime") as clock, \
+                    patch.object(h, "shadow_inputs", return_value={"shadow_only": True}), \
+                    patch.object(h, "options_clock", return_value=True), \
+                    patch.object(h, "etf_report", return_value=("current", None)), redirect_stdout(out):
+                clock.now.return_value = NOW
+                self.assertEqual(h.main(), code, out.getvalue())
+            result = json.loads(out.getvalue())
+            self.assertEqual(result["barbell_status"], status)
+            self.assertEqual(result["healthy"], code == 0)
+            self.assertEqual(result["checks"].get("barbell_forward"),
+                             None if status == "unavailable" else not code)
+            self.assertNotIn(str(self.home), out.getvalue())
+            return result["barbell_states"]
+
+        env = self.home / ".config/gelt-shadow/marketdata.env"
+        env.parent.mkdir(mode=0o700, parents=True)
+        env.touch(mode=0o600)
+        self.folder.rmdir()
+        check(0, "unavailable")
+        self.assertFalse(self.folder.exists())
+        self.folder.mkdir(mode=0o700)
+        check(0, "unavailable")
+        self.publish()
+        self.assertEqual(check(0, "current"), {"fixed": "active", "invvol": "active"})
+        self.inverse.unlink()
+        check(1, "invalid")
+        self.publish()
+        self.fixed.unlink()
+        check(1, "invalid")
+        self.publish()
+        self.fixed.write_bytes(b"{}")
+        check(1, "invalid")
+
+    def test_wire_and_history(self):
+        self.publish()
+        self.status("current")
+        self.status("invalid", NOW - timedelta(days=1))
+        self.status("stale", NOW + timedelta(days=1))
+        for field, value in (
+                ("schema", "gelt.barbell.forward.v2"), ("route", "other"), ("tier3_locked", 1),
+                ("status", "PASS"), ("mode", "invvol"), ("strategy", "wrong"), ("state", "unknown"),
+                ("etf_tape_sha256", "F"*64), ("crypto_tape_sha256", "0"*63), ("unexpected", 1),
+                ("as_of", "2025-07-03T00:00:00+00:00"), ("bars_processed", True),
+                ("bars_processed", 92), ("etf_bars_processed", 123), ("etf_bars_processed", 124.0),
+                ("crypto_first_date", "2025-04-03T01:00:00Z"), ("etf_first_date", "2025-01-01T00:00:00Z"),
+                ("etf_held", "SPY"), ("crypto_held", "SOL/USD"), ("equity", 535.61),
+                ("equity", "50/3"), ("equity", "535.6"), ("equity", "0535.61"), ("equity", "5e2"),
+                ("equity", "490.00"), ("reserve_cash", "50.01"), ("etf_cap", "225.01"),
+                ("max_dd_pct", "-0.000001"), ("max_dd_pct", "0.1122190"),
+                ("breaker_trips", False), ("breaker_trips", 1), ("state", "breaker_halted")):
+            with self.subTest(field=field, value=value):
+                write(self.fixed, encoded({**receipt(), field: value}))
+                self.status("invalid")
+        original = receipt()
+        for field in ("crypto_first_date", "etf_first_date", "etf_bars_processed"):
+            legacy = original.copy()
+            del legacy[field]
+            write(self.fixed, encoded(legacy))
+            self.status("invalid")
+        for raw in (b"", b"[]", b"\xff", b"x"*65537, encoded(original)+b"{}",
+                    b'{"tier3_locked":false,' + encoded(original)[1:]):
+            write(self.fixed, raw)
+            self.status("invalid")
+
+    def test_pair_identity(self):
+        self.publish()
+        for delta in (dict(crypto_tape_sha256="a"*64), dict(etf_tape_sha256="b"*64),
+                      dict(bars_processed=90, crypto_first_date="2025-04-04T00:00:00Z"),
+                      dict(etf_bars_processed=123, etf_first_date="2025-01-03T00:00:00Z")):
+            other = encoded({**receipt(True), **delta})
+            self.assertTrue(h.barbell_document(other, "invvol"))
+            write(self.inverse, other)
+            self.status("invalid")
+        write(self.inverse, encoded(receipt()))
+        self.status("invalid")
+
+    def test_exact_caps_and_breaker(self):
+        self.publish()
+        for inverse, etf, crypto in ((False, "224.99", "225.01"), (True, "149.99", "300.01"),
+                                     (True, "300.01", "149.99"), (True, "175.01", "275.00")):
+            with self.subTest(etf=etf):
+                write(self.inverse if inverse else self.fixed,
+                      encoded(dict(receipt(inverse), etf_cap=etf, crypto_cap=crypto)))
+                self.status("invalid")
+                self.publish()
+        for equity, dd, trips, state, expected in (
+                ("425.01", "14.999999", 0, "active", "current"),
+                ("425.00", "14.999999", 0, "active", "invalid"),
+                ("500.00", "15.000000", 0, "active", "invalid"),
+                ("425.00", "15.000000", 1, "breaker_halted", "current"),
+                ("575.00", "18.000000", 1, "breaker_halted", "current"),
+                ("425.00", "14.999999", 1, "breaker_halted", "invalid"),
+                ("425.00", "15.000000", 2, "breaker_halted", "invalid"),
+                ("49.99", "95.000000", 1, "breaker_halted", "invalid"),
+                ("500.00", "100.000001", 1, "breaker_halted", "invalid")):
+            with self.subTest(equity=equity, dd=dd, state=state):
+                write(self.fixed, encoded(dict(receipt(), state=state, equity=equity,
+                                               breaker_trips=trips, max_dd_pct=dd)))
+                states = self.status(expected)
+                if expected == "current":
+                    self.assertEqual(states["fixed"], state)
+
+    def test_warmup(self):
+        for inverse, name in enumerate(NAMES):
+            doc = dict(receipt(inverse), state="warmup", equity="500.00", max_dd_pct="0.000000",
+                       etf_held="", crypto_held="", bars_processed=54, crypto_first_date="2025-05-10T00:00:00Z",
+                       etf_cap="225.00", crypto_cap="225.00")
+            write(self.folder / name, encoded(doc))
+        self.status("current")
+        for delta in (dict(state="active"), dict(etf_held="GLD"), dict(equity="500.01"),
+                      dict(max_dd_pct="0.000001"), dict(etf_cap="200.00", crypto_cap="250.00")):
+            write(self.inverse, encoded({**doc, **delta}))
+            self.status("invalid")
+
+    def test_active_before_first_eligible_trade(self):
+        # Day 55 flips the state at the end of the day. No prior open
+        # could trade even with extensive ETF pre-roll history.
+        for inverse, name in enumerate(NAMES):
+            write(self.folder / name, encoded(dict(receipt(inverse), bars_processed=55,
+                                                   crypto_first_date="2025-05-09T00:00:00Z")))
+        self.status("invalid")
+        initial = dict(equity="500.00", max_dd_pct="0.000000", etf_held="", crypto_held="",
+                       etf_cap="225.00", crypto_cap="225.00", bars_processed=55,
+                       crypto_first_date="2025-05-09T00:00:00Z")
+        for inverse, name in enumerate(NAMES):
+            write(self.folder / name, encoded(dict(receipt(inverse), **initial)))
+        self.status("current")
+        for inverse, name in enumerate(NAMES):
+            base = dict(receipt(inverse), **initial)
+            for change in (dict(equity="500.01"), dict(max_dd_pct="0.000001"),
+                           dict(etf_held="GLD"), dict(crypto_held="BTC/USD"),
+                           dict(etf_cap="224.99", crypto_cap="225.01"),
+                           dict(state="breaker_halted", breaker_trips=1, max_dd_pct="15.000000")):
+                with self.subTest(mode=base["mode"], change=change):
+                    write(self.folder / name, encoded({**base, **change}))
+                    self.status("invalid")
+            write(self.folder / name, encoded(base))
+        # July 2 is a session. Day 56 may trade ETF with 121 prior closes,
+        # but the crypto breakout needs another completed observation.
+        for inverse, name in enumerate(NAMES):
+            doc = dict(receipt(inverse), **initial)
+            doc.update(bars_processed=56, crypto_first_date="2025-05-08T00:00:00Z",
+                       etf_held="GLD", equity="499.89", max_dd_pct="0.022489")
+            write(self.folder / name, encoded(doc))
+        self.status("current")
+        write(self.inverse, encoded(dict(doc, crypto_held="BTC/USD")))
+        self.status("invalid")
+
+    def test_unsafe_paths_and_env_alias(self):
+        self.publish()
+        for path in (self.folder, self.fixed, self.inverse):
+            original = path.stat().st_mode
+            path.chmod(0o755 if path == self.folder else 0o640)
+            self.status("invalid")
+            path.chmod(original)
+        for path in (self.fixed, self.inverse, self.folder, self.root):
+            saved = path.rename(path.with_name("original"))
+            path.symlink_to(saved)
+            self.status("invalid")
+            path.unlink()
+            saved.rename(path)
+        alias = self.folder / "linked"
+        os.link(self.fixed, alias)
+        self.status("invalid")
+        alias.unlink()
+        with patch.object(h, "bounded", side_effect=AssertionError("opened protected input")):
+            self.assertEqual(h.barbell_report(self.root, NOW, self.inverse.stat())[0], "invalid")
+        self.inverse.unlink()
+        os.mkfifo(self.inverse, 0o600)
+        self.status("invalid")
+        self.inverse.unlink()
+        self.inverse.symlink_to("missing")
+        self.status("invalid")
+        with patch("os.open", side_effect=AssertionError("opened restricted root")):
+            for part in ("..", ".gelt-brk150-paper", "gelt-datalake", "sealed-holdout-fixture"):
+                self.assertEqual(h.barbell_report(self.root / part, NOW)[0], "invalid")
+
+    def test_descriptor_open_and_pre_open_swap(self):
+        self.publish()
+        original = os.open
+        opened = []
+
+        def inspect(name, flags, *args, **kwargs):
+            if str(name) in NAMES:
+                self.assertIsNotNone(kwargs.get("dir_fd"))
+                self.assertTrue(flags & os.O_NOFOLLOW)
+                self.assertTrue(flags & os.O_NONBLOCK)
+                self.assertEqual(flags & os.O_ACCMODE, os.O_RDONLY)
+                opened.append(str(name))
+            return original(name, flags, *args, **kwargs)
+
+        with patch("os.open", side_effect=inspect):
+            self.status("current")
+        self.assertEqual(opened, list(NAMES))
+        read = h.bounded
+
+        def replace(*args, **kwargs):
+            self.fixed.rename(self.folder / "prior")
+            write(self.fixed, encoded(receipt()))
+            with patch("builtins.open", side_effect=AssertionError("opened replacement")):
+                return read(*args, **kwargs)
+
+        with patch.object(h, "bounded", side_effect=replace):
+            self.status("invalid")
+        with patch("os.geteuid", return_value=os.geteuid()+1):
+            self.status("invalid")
+
+    def test_publication_races(self):
+        read = h.bounded
+        for change in ("rename", "remove", "edit", "repoint", "permissions"):
+            self.publish()
+
+            def swap(*args, **kwargs):
+                raw = read(*args, **kwargs)
+                if args[0].name == self.inverse.name:
+                    if change == "repoint":
+                        self.folder.rename(self.root / "old")
+                        self.folder.mkdir(mode=0o700)
+                        self.publish()
+                    elif change == "remove":
+                        self.fixed.unlink()
+                    elif change == "rename":
+                        self.fixed.rename(self.folder / "before")
+                        write(self.fixed, encoded(receipt()))
+                    elif change == "permissions":
+                        self.fixed.chmod(0o644)
+                    else:
+                        self.fixed.write_bytes(encoded(dict(receipt(), equity="535.62")))
+                return raw
+
+            with self.subTest(change=change), patch.object(h, "bounded", side_effect=swap):
+                self.status("invalid")
+        self.publish()
+        self.status("current")
+
+
+def frames(count):
+    result = []
+    for i in range(count):
+        opened = date(2025, 4, 3) + timedelta(days=i)
+        closed = opened + timedelta(days=1)
+        bars = []
+        for symbol in ("BTC", "ETH", "SOL", "AVAX", "LINK", "LTC"):
+            price = str(100 + i if symbol == "BTC" else 100)
+            bars.append(dict(Symbol=symbol+"/USD", T=str(opened)+"T00:00:00Z",
+                             O=price, H=price, L=price, C=price, V="1", Timeframe="1d", Closed=True,
+                             provenance=f"coinbase-exchange received_at={closed}T00:05:00Z"))
+        result.append(dict(as_of=str(closed)+"T00:00:00Z", bars=bars))
+    return result
+
+
+def macro(through):
+    # Independently enumerated 2025 sessions, including the July 3 early close.
+    dates = []
+    day = date(2025, 1, 1)
+    while day <= through:
+        if day.weekday() < 5 and (day.month, day.day) not in {
+                (1, 1), (1, 9), (1, 20), (2, 17), (4, 18), (5, 26), (6, 19), (7, 4)}:
+            dates.append(str(day) + ("T05:00:00Z" if day < date(2025, 3, 9) else "T04:00:00Z"))
+        day += timedelta(days=1)
+    bars = {s: [dict(t=t, o=100+i, c=100+i) for i, t in enumerate(dates)]
+            for s in ("GLD", "QQQ", "SMH", "SPY", "TLT", "XLE")}
+    return dict(as_of=str(through)+"T22:05:00Z", calendar="NYSE-2025-2027-v1",
+                tier3_locked=True, route="ROUTE_SHADOW_ONLY", bars=bars)
+
+
+class CompiledReplay:
+    """The shell harness supplies its own freshly built offline binary."""
+
+    def runTest(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        home = Path(temp.name).resolve() / "daily $fixture home"
+        root = home / ".local/state/gelt-shadow"
+        for folder in ("tape", "etf-snapshots", "etf-forward", "barbell-forward"):
+            (root / folder).mkdir(mode=0o700, parents=True)
+        binary = root / "gelt-shadow-fleet"
+        shutil.copyfile(self.binary, binary)
+        binary.chmod(0o700)
+        # Exercise the reviewed CLI with a disposable clock. No runtime
+        # date override exists in the production checker or the unit.
+        shutil.copyfile(h.__file__, root / "reviewed.py")
+        (root / "healthcheck.py").write_text('''import datetime, runpy
+from pathlib import Path
+class Clock(datetime.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fromisoformat(Path("clock").read_text()).astimezone(tz)
+datetime.datetime = Clock
+runpy.run_path("reviewed.py", run_name="__main__")
+''')
+        command = service_command(home)
+        tape = root / "tape/bars.json"
+        output = root / "barbell-forward"
+        paths = [output / name for name in NAMES]
+
+        def publish_etf(day):
+            data = encoded(macro(day))
+            path = root / "etf-snapshots" / (hashlib.sha256(data).hexdigest()+".json")
+            write(path, data)
+            subprocess.run([binary, "-op", "simulate-etf-shadow", "-lowvol", "-tape", path,
+                            "-out", root / "etf-forward"], cwd=root, env={}, capture_output=True, check=True)
+            return path
+
+        def read_pair():
+            return [(p.stat().st_ino, p.read_bytes()) for p in paths]
+
+        def run(at, ok, bars=None, sessions=None):
+            (root / "clock").write_text(at.isoformat())
+            before = read_pair() if paths[0].exists() else []
+            result = subprocess.run(command, cwd=root, env={"UNRELATED": "discard"},
+                                    capture_output=True, timeout=15)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+            if not ok:
+                self.assertEqual(read_pair() if before else list(output.iterdir()), before)
+                return
+            self.assertEqual(set(output.iterdir()), set(paths))
+            self.assertEqual(h.barbell_report(root, at)[0], "current")
+            for path, mode in zip(paths, ("fixed", "invvol")):
+                doc = h.barbell_document(path.read_bytes(), mode)
+                self.assertEqual(doc["bars_processed"], bars)
+                self.assertEqual(doc["etf_bars_processed"], sessions)
+                self.assertEqual(doc["crypto_first_date"], "2025-04-03T00:00:00Z")
+                self.assertEqual(doc["etf_first_date"], "2025-01-02T00:00:00Z")
+                self.assertEqual(doc["crypto_tape_sha256"], hashlib.sha256(tape.read_bytes()).hexdigest())
+
+        write(tape, encoded(frames(91)))
+        run(NOW, False)  # No ETF pointer, no publication.
+        initial = publish_etf(date(2025, 7, 2))
+        write(root / "etf-snapshots" / ("f"*64+".json"), b"not the selected snapshot")
+        run(NOW, True, 91, 124)
+        for path in paths:
+            self.assertEqual(json.loads(path.read_bytes())["etf_tape_sha256"], initial.stem)
+        previous = read_pair()
+        run(NOW, True, 91, 124)
+        self.assertEqual(read_pair(), previous)
+        tomorrow = NOW + timedelta(days=1)
+        write(tape, encoded(frames(92)))
+        run(tomorrow, False)  # Missing required July 3 session.
+        write(tape, encoded(frames(91)))
+        updated = publish_etf(date(2025, 7, 3))
+        run(NOW.replace(hour=22, minute=6), False)  # ETF alone cannot advance the account.
+        run(tomorrow, False)  # Stale crypto is still ineligible at tomorrow's tick.
+        self.assertEqual(read_pair(), previous)
+        write(tape, encoded(frames(92)))
+        run(tomorrow, True, 92, 125)
+        self.assertTrue(all(json.loads(p.read_bytes())["etf_tape_sha256"] == updated.stem for p in paths))
+        write(tape, encoded(frames(93)))
+        run(NOW + timedelta(days=2), True, 93, 125)  # July 4 closure carries the prior close.
+        write(tape, encoded(frames(94)[1:]))
+        run(NOW + timedelta(days=3), False)  # Later cutoff, lost first day.
+        write(tape, encoded(frames(94)))
+        prior = json.loads(paths[0].read_bytes())
+        del prior["etf_first_date"]
+        write(paths[0], encoded(prior))
+        run(NOW + timedelta(days=3), False)
+        self.assertEqual(h.barbell_report(root, NOW + timedelta(days=3))[0], "invalid")
+
+
+if __name__ == "__main__":
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(ForwardPair)
+    class CommandTest(CompiledReplay, unittest.TestCase):
+        binary = Path(sys.argv[1]).resolve()
+
+    suite.addTest(CommandTest())
+    sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())
