@@ -92,6 +92,10 @@ func (books invBooks) executeForward(index [2]int, targets [2]string, limits inv
 // SimulateForward uses only synthetic starting cash. No owner inventory is
 // credited. Both modes enforce the combined latch at the 1x cost tier.
 func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error) {
+	return simulateForward(etf, crypto, inverse, false, nil)
+}
+
+func simulateForward(etf ForwardETF, crypto Tape, inverse, use120d bool, marks []money.Decimal) (Forward, error) {
 	days := crypto.Sessions
 	if !validDates(days, true) || (crypto.Source != "coinbase" && crypto.Source != "synthetic") {
 		return Forward{}, errInvalid
@@ -107,6 +111,10 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 		return Forward{}, err
 	}
 
+	var plan []string
+	if use120d {
+		plan = forwardPlan120d(e, etf.Sessions, dates, days[0], through)
+	}
 	books := invBooks{book(e, 1), book(c, 1)}
 	control := invPair(e, c, 1)
 	if inverse {
@@ -132,8 +140,10 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 		var targets [2]string
 		resize := false
 		if !a.Halted {
-			if completed >= 60 && i >= 55 {
-				if session {
+			if result.State == "active" {
+				if session && use120d {
+					targets[0] = plan[j]
+				} else if session {
 					targets[0] = lowVolWinner(e, j)
 				}
 				targets[1] = c.choose(i, books[1].held)
@@ -144,7 +154,7 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 					limits = invSplit(invVariance(history[0]), invVariance(history[1]))
 					resize = true
 				}
-				if completed >= 60 && i >= 55 {
+				if result.State == "active" {
 					signal = c.choose(i, signal)
 				}
 				if err := control.executeForward(index, [2]string{targets[0], signal}, equal, false); err != nil {
@@ -163,6 +173,9 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 		if err := a.record(ts, books.equity(index)); err != nil {
 			return Forward{}, err
 		}
+		if marks != nil {
+			marks[i] = a.Final
+		}
 		if session {
 			completed++
 		}
@@ -172,7 +185,7 @@ func SimulateForward(etf ForwardETF, crypto Tape, inverse bool) (Forward, error)
 		}
 		if a.Halted {
 			result.State, result.BreakerTrips = "breaker_halted", 1
-		} else if completed >= 60 && result.BarsProcessed >= 55 {
+		} else if ForwardReady(completed, result.BarsProcessed, use120d) {
 			result.State = "active"
 		}
 	}
