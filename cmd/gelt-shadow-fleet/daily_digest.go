@@ -86,36 +86,73 @@ type optionsClock struct {
 	Freshness   string   `json:"quote_freshness"`
 }
 type barbellClock struct {
-	Mode         string            `json:"mode"`
-	Status       string            `json:"status"`
-	AsOf         time.Time         `json:"as_of,omitzero"`
-	State        string            `json:"state,omitempty"`
-	Equity       money.WireDecimal `json:"equity,omitzero"`
-	NetUSD       money.WireDecimal `json:"net_usd,omitzero"`
-	NetReturnPct money.WireDecimal `json:"net_return_pct,omitzero"`
-	MaxDDPct     money.WireDecimal `json:"max_dd_pct,omitzero"`
-	Breaker      string            `json:"breaker_state,omitempty"`
+	receiptSHA, etfSHA, cryptoSHA string
+	first                         time.Time
+	Mode                          string            `json:"mode"`
+	Status                        string            `json:"status"`
+	AsOf                          time.Time         `json:"as_of,omitzero"`
+	State                         string            `json:"state,omitempty"`
+	Equity                        money.WireDecimal `json:"equity,omitzero"`
+	NetUSD                        money.WireDecimal `json:"net_usd,omitzero"`
+	NetReturnPct                  money.WireDecimal `json:"net_return_pct,omitzero"`
+	MaxDDPct                      money.WireDecimal `json:"max_dd_pct,omitzero"`
+	Breaker                       string            `json:"breaker_state,omitempty"`
 }
 
+type lifecycleSummary struct {
+	Status string        `json:"status"`
+	AsOf   time.Time     `json:"as_of,omitzero"`
+	Books  []bookSummary `json:"books,omitempty"`
+}
+type bookSummary struct {
+	Mode        string `json:"mode"`
+	State       string `json:"state"`
+	Action      string `json:"action"`
+	Transitions int    `json:"transition_count"`
+}
+type auditSummary struct {
+	Status    string       `json:"status"`
+	Terms     string       `json:"contract_terms_status,omitempty"`
+	Aggregate *auditTotals `json:"aggregate,omitempty"`
+}
+type auditTotals struct {
+	Captures            int                `json:"captures"`
+	Quotes              int                `json:"quotes"`
+	RejectedStale       int                `json:"rejected_stale"`
+	UnverifiedQuotes    int                `json:"unverified_contract_quotes"`
+	EligibleDebitPairs  int                `json:"eligible_debit_pairs"`
+	EligibleCreditPairs int                `json:"eligible_credit_pairs"`
+	Median              *money.WireDecimal `json:"median_spread_drag_bps"`
+	P90                 *money.WireDecimal `json:"p90_spread_drag_bps"`
+}
+type comparisonSummary struct {
+	Status string                  `json:"status"`
+	Terms  string                  `json:"contract_terms_status,omitempty"`
+	Cash   money.Decimal           `json:"initial_cash_usd,omitzero"`
+	Stress []options.FeeComparison `json:"fee_stress,omitempty"`
+}
 type morningDigest struct {
-	Tier3Locked   bool            `json:"tier3_locked"`
-	Route         string          `json:"route"`
-	Crypto        cryptoClock     `json:"crypto"`
-	ETF           etfClock        `json:"etf"`
-	LowVol        companionClock  `json:"etf_lowvol"`
-	Options       optionsClock    `json:"options"`
-	Watch         *int            `json:"active_watch_count,omitempty"`
-	Disclaimer    string          `json:"disclaimer"`
-	Unlock        string          `json:"options_live_unlock_usd"`
-	Qualification []digestPin     `json:"qualification"`
-	Barbell       [2]barbellClock `json:"barbell_forward"`
+	Lifecycle     lifecycleSummary  `json:"barbell_lifecycle"`
+	Audit         auditSummary      `json:"options_audit"`
+	Comparison    comparisonSummary `json:"options_compare"`
+	Tier3Locked   bool              `json:"tier3_locked"`
+	Route         string            `json:"route"`
+	Crypto        cryptoClock       `json:"crypto"`
+	ETF           etfClock          `json:"etf"`
+	LowVol        companionClock    `json:"etf_lowvol"`
+	Options       optionsClock      `json:"options"`
+	Watch         *int              `json:"active_watch_count,omitempty"`
+	Disclaimer    string            `json:"disclaimer"`
+	Unlock        string            `json:"options_live_unlock_usd"`
+	Qualification []digestPin       `json:"qualification"`
+	Barbell       [2]barbellClock   `json:"barbell_forward"`
 }
 
 func dailyDigest(args []string, out io.Writer, now time.Time) error {
 	fs := flag.NewFlagSet("daily-digest", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
-	for _, name := range []string{"op", "shadow-root", "format", "watch-file"} {
+	for _, name := range []string{"op", "shadow-root", "format", "watch-file", "barbell-lifecycle-file", "options-audit-file", "options-compare-file"} {
 		fs.Func(name, "", func(v string) error {
 			if values[name] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -131,6 +168,7 @@ func dailyDigest(args []string, out io.Writer, now time.Time) error {
 	if err != nil {
 		return errOperator
 	}
+	report.loadReceipts(values, now.UTC())
 	if values["format"] == "md" {
 		_, err = io.WriteString(out, report.markdown())
 	} else {
@@ -170,6 +208,22 @@ func (d morningDigest) markdown() string {
 				book.AsOf.Format(time.DateOnly), book.State, book.Equity, book.NetUSD, book.NetReturnPct, book.MaxDDPct, book.Breaker)
 		}
 		b.WriteByte('\n')
+	}
+	fmt.Fprintf(&b, "- Barbell lifecycle — %s", d.Lifecycle.Status)
+	for _, book := range d.Lifecycle.Books {
+		fmt.Fprintf(&b, " · %s %s (%d transitions)", book.Mode, book.State, book.Transitions)
+	}
+	fmt.Fprintf(&b, "\n- Options audit — %s", d.Audit.Status)
+	if a := d.Audit.Aggregate; a != nil {
+		fmt.Fprintf(&b, " · %s · %d captures · %d quotes · eligible debit %d / credit %d", d.Audit.Terms, a.Captures, a.Quotes, a.EligibleDebitPairs, a.EligibleCreditPairs)
+	}
+	fmt.Fprintf(&b, "\n- Options comparison — %s %s\n", d.Comparison.Status, d.Comparison.Terms)
+	for _, row := range d.Comparison.Stress {
+		credit := "UNAVAILABLE"
+		if row.Credit != nil {
+			credit = "$" + row.Credit.FinalEquity.String()
+		}
+		fmt.Fprintf(&b, "  - %d× fees · final equity debit $%s / credit %s\n", row.Multiplier, row.Debit.FinalEquity.String(), credit)
 	}
 	if d.Watch != nil {
 		fmt.Fprintf(&b, "- Active watch — %d\n", *d.Watch)
@@ -232,6 +286,7 @@ func digestRoot(path, boundary string) (*os.Root, error) {
 
 func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 	d := morningDigest{Tier3Locked: true, Route: etfshadow.Route, Disclaimer: "indicative ≠ OPRA · Inventory does not establish quote usability", Unlock: "2500.00"}
+	d.Lifecycle.Status, d.Audit.Status, d.Comparison.Status = "UNAVAILABLE", "UNAVAILABLE", "UNAVAILABLE"
 	d.Crypto.Status, d.ETF.Status, d.Options.Status, d.Options.Freshness = "unavailable", "unavailable", "unavailable", "unavailable"
 	d.LowVol.Status = "unavailable"
 	root, err := digestRoot(path, path)
@@ -292,7 +347,7 @@ func digestBarbells(root *os.Root, now time.Time) [2]barbellClock {
 		defer func() { _ = dir.Close() }()
 	}
 	for i, name := range []string{fixedForwardName, inverseForwardName} {
-		r, _, err := readBarbellForward(dir, name)
+		r, raw, err := readBarbellForward(dir, name)
 		if err != nil || r.AsOf.After(now) {
 			continue
 		}
@@ -313,7 +368,8 @@ func digestBarbells(root *os.Root, now time.Time) [2]barbellClock {
 		if r.BreakerTrips == 1 {
 			breaker = "TRIPPED"
 		}
-		books[i] = barbellClock{Mode: r.Mode, Status: r.Status, AsOf: r.AsOf, State: r.State,
+		books[i] = barbellClock{receiptSHA: fmt.Sprintf("%x", sha256.Sum256(raw)), etfSHA: r.ETFSHA, cryptoSHA: r.CryptoSHA, first: r.CryptoFirstDate,
+			Mode: r.Mode, Status: r.Status, AsOf: r.AsOf, State: r.State,
 			Equity: r.Equity, NetUSD: net, NetReturnPct: pct, MaxDDPct: r.MaxDDPct, Breaker: breaker}
 	}
 	return books
@@ -672,4 +728,244 @@ func (o *optionsClock) load(dir *os.Root, now time.Time, due string) error {
 	}
 	*o = inventory
 	return nil
+}
+
+// The three producers publish exactly one json.Marshal value plus LF.
+// A missing or invalid publication affects only its own summary.
+func digestReceipt(path string, limit int64, dst any) bool {
+	name := filepath.Base(path)
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || strings.HasPrefix(name, ".") || name == "HEAD" ||
+		strings.Contains(strings.ToUpper(path), "SEALED-HOLDOUT-") || strings.Contains(path, "/gelt-datalake/") {
+		return false
+	}
+	root, err := etfPrivateRoot(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	before, err := root.Lstat(name)
+	if err != nil {
+		return false
+	}
+	raw, err := readPrivate(root, name, limit)
+	if err != nil || !auditUnchanged(root, name, before) || json.Unmarshal(raw, dst) != nil {
+		return false
+	}
+	canonical, err := json.Marshal(dst)
+	return err == nil && bytes.Equal(raw, append(canonical, '\n'))
+}
+
+func (d *morningDigest) loadReceipts(values map[string]string, now time.Time) {
+	var l barbellAudit
+	if digestReceipt(values["barbell-lifecycle-file"], benchMaxBytes, &l) && d.validLifecycle(l, now) {
+		d.Lifecycle = lifecycleSummary{Status: l.Qualification, AsOf: l.AsOf}
+		for _, b := range l.Books {
+			d.Lifecycle.Books = append(d.Lifecycle.Books, bookSummary{b.Mode, b.State, b.Action, len(b.Transitions)})
+		}
+	}
+	var a options.CorpusAudit
+	if digestReceipt(values["options-audit-file"], forwardLimit, &a) &&
+		validOptionHeader(a.Tier3Locked, a.Route, a.Qualification, a.OptionsLiveUnlockUSD, a.Feed, a.Disclaimer, a.ContractTermsStatus, a.CloseDTE) &&
+		validCorpus(a) {
+		s := a.Aggregate
+		totals := auditTotals{Captures: s.Captures, Quotes: s.Quotes, RejectedStale: s.RejectedStale, UnverifiedQuotes: s.UnverifiedQuotes,
+			EligibleDebitPairs: s.EligibleDebitPairs, EligibleCreditPairs: s.EligibleCreditPairs}
+		// Only the display percentiles may recur. Match the Cobalt basis-point scale.
+		if s.MedianSpreadBPS != nil {
+			m, errM := money.NewWireDecimal(*s.MedianSpreadBPS, 2)
+			p, errP := money.NewWireDecimal(*s.P90SpreadBPS, 2)
+			if errM == nil && errP == nil {
+				totals.Median, totals.P90 = &m, &p
+			}
+		}
+		if s.MedianSpreadBPS == nil || totals.Median != nil {
+			d.Audit = auditSummary{a.Qualification, a.ContractTermsStatus, &totals}
+		}
+	}
+	var c options.StrategyComparison
+	if digestReceipt(values["options-compare-file"], forwardLimit, &c) &&
+		validOptionHeader(c.Tier3Locked, c.Route, c.Qualification, c.OptionsLiveUnlockUSD, c.Feed, c.Disclaimer, c.ContractTermsStatus, c.CloseDTE) &&
+		validComparison(c, now) {
+		d.Comparison = comparisonSummary{c.Qualification, c.ContractTermsStatus, c.InitialCash, c.FeeStress}
+	}
+}
+
+func (d morningDigest) validLifecycle(l barbellAudit, now time.Time) bool {
+	if l.Schema != "gelt.barbell.lifecycle.v1" || !l.Tier3Locked || l.Route != d.Route || l.Qualification != "NOT_QUALIFIED" ||
+		!l.AsOf.Equal(now.Truncate(24*time.Hour)) || l.AsOf.Location() != time.UTC || len(l.Books) != 2 ||
+		!snapshotName.MatchString(l.ETFSHA+".json") || !snapshotName.MatchString(l.CryptoSHA+".json") ||
+		l.ETFSHA == l.CryptoSHA || l.Books[0].ReceiptSHA == l.Books[1].ReceiptSHA {
+		return false
+	}
+	for i, b := range l.Books {
+		f := d.Barbell[i]
+		if b.Mode != f.Mode || !b.Verified || !b.Tier3Locked || b.Route != d.Route || b.Qualification != l.Qualification ||
+			!snapshotName.MatchString(b.ReceiptSHA+".json") || b.Transitions == nil ||
+			f.receiptSHA != "" && (f.receiptSHA != b.ReceiptSHA || f.etfSHA != l.ETFSHA || f.cryptoSHA != l.CryptoSHA || !f.AsOf.Equal(l.AsOf)) {
+			return false
+		}
+		state, hard := "SHADOW", false
+		var last time.Time
+		for _, step := range b.Transitions {
+			at, err := time.Parse(time.DateOnly, step.Date)
+			if err != nil || !at.After(last) || !at.Before(l.AsOf) || !at.After(f.first) || step.From != state || hard {
+				return false
+			}
+			switch {
+			case step.Reason == "HARD_BREAKER" && step.To == "DEMOTED":
+				hard = true
+			case step.Reason == "DRAWDOWN_DECAY" && state == "SHADOW" && step.To == "DEMOTED" && (last.IsZero() || at.Sub(last) >= 5*24*time.Hour):
+			case step.Reason == "PEAK_RECOVERED" && state == "DEMOTED" && step.To == "COOLDOWN":
+			case step.Reason == "COOLDOWN_COMPLETE" && state == "COOLDOWN" && step.To == "SHADOW":
+			case step.Reason == "COOLDOWN_RESET" && state == "COOLDOWN" && step.To == "DEMOTED":
+			default:
+				return false
+			}
+			if state == "COOLDOWN" && at.Sub(last) != 24*time.Hour {
+				return false
+			}
+			state, last = step.To, at
+		}
+		action := map[string]string{"SHADOW": "OBSERVE", "DEMOTED": "DEMOTED_TO_SHADOW", "COOLDOWN": "COOLDOWN"}
+		if state != b.State || b.Action != action[state] || state == "COOLDOWN" && !last.AddDate(0, 0, 1).Equal(l.AsOf) ||
+			f.receiptSHA != "" && (hard != (f.Breaker == "TRIPPED") || f.State == "warmup" && len(b.Transitions) != 0) {
+			return false
+		}
+	}
+	return true
+}
+
+func validOptionHeader(locked bool, route, qualification, unlock, feed, disclaimer, terms string, dte int) bool {
+	return locked && route == "ROUTE_SHADOW_ONLY" && qualification == "NOT_QUALIFIED" && unlock == "2500.00" &&
+		feed == "indicative" && disclaimer == "Indicative != OPRA" && dte >= 2 && dte < 45 &&
+		(terms == "VERIFIED_STANDARD_CONTRACTS" || terms == "UNVERIFIED_CONTRACT_TERMS")
+}
+
+func validCorpus(r options.CorpusAudit) bool {
+	a := r.Aggregate
+	if len(r.Roots) != 3 || a.Captures < 1 || a.Captures > 256 || a.Quotes < 2*a.Captures ||
+		(a.UnverifiedQuotes == 0) != (r.ContractTermsStatus == "VERIFIED_STANDARD_CONTRACTS") || !validCorpusStats(a) {
+		return false
+	}
+	var total options.CorpusStats
+	for _, name := range []string{"SPY", "QQQ", "IBIT"} {
+		s := r.Roots[name]
+		if s == nil || s.Captures < 0 || s.Captures > a.Captures || !validCorpusStats(*s) {
+			return false
+		}
+		if s.Quotes == a.Quotes && a.MedianSpreadBPS != nil && (s.MedianSpreadBPS == nil ||
+			*s.MedianSpreadBPS != *a.MedianSpreadBPS || *s.P90SpreadBPS != *a.P90SpreadBPS) {
+			return false
+		}
+		total.Captures += s.Captures
+		total.Quotes += s.Quotes
+		total.RejectedZero += s.RejectedZero
+		total.RejectedCrossed += s.RejectedCrossed
+		total.RejectedStale += s.RejectedStale
+		total.UnverifiedQuotes += s.UnverifiedQuotes
+		total.DebitCandidates += s.DebitCandidates
+		total.CreditCandidates += s.CreditCandidates
+		total.EligibleDebitPairs += s.EligibleDebitPairs
+		total.EligibleCreditPairs += s.EligibleCreditPairs
+	}
+	if total.Captures < a.Captures {
+		return false
+	}
+	total.Captures = a.Captures
+	a.MedianSpreadBPS, a.P90SpreadBPS = nil, nil
+	return total == a
+}
+
+func validCorpusStats(s options.CorpusStats) bool {
+	const maxQuotes = 15064
+	if s.Quotes < s.Captures || s.Quotes > s.Captures*maxQuotes {
+		return false
+	}
+	for _, n := range []int{s.UnverifiedQuotes, s.RejectedZero, s.RejectedCrossed, s.RejectedStale} {
+		if n < 0 || n > s.Quotes {
+			return false
+		}
+	}
+	usable := s.Quotes - s.RejectedZero - s.RejectedCrossed - s.RejectedStale
+	// Pairs must come from a single capture. Reserve at least one quote
+	// per remaining capture before maximizing the current capture's pairs.
+	maxPairs := func(count int) int64 {
+		var pairs int64
+		left := s.Quotes
+		for k := s.Captures; k > 0 && count > 1; k-- {
+			n := min(count, maxQuotes, left-k+1)
+			pairs += int64(n) * int64(n-1) / 2
+			left -= n
+			count -= n
+		}
+		return pairs
+	}
+	for _, pair := range [][2]int{{s.DebitCandidates, s.EligibleDebitPairs}, {s.CreditCandidates, s.EligibleCreditPairs}} {
+		n, eligible := pair[0], pair[1]
+		if eligible < 0 || eligible > n || int64(n) > maxPairs(usable) || int64(eligible) > maxPairs(min(usable, s.Quotes-s.UnverifiedQuotes)) ||
+			s.UnverifiedQuotes == 0 && n != eligible {
+			return false
+		}
+	}
+	m, p := s.MedianSpreadBPS, s.P90SpreadBPS
+	if usable == 0 {
+		return m == nil && p == nil
+	}
+	return usable > 0 && m != nil && p != nil && m.Sign() >= 0 && m.Cmp(*p) <= 0 && p.Cmp(money.Int(10000)) < 0 && (usable > 1 || *m == *p)
+}
+
+func validComparison(c options.StrategyComparison, now time.Time) bool {
+	n := len(c.Observations)
+	if n < 2 || n > 256 || len(c.Spots) < 1 || len(c.Spots) > 3 || len(c.FeeStress) != 3 || c.CooldownSessions < 1 ||
+		c.InitialCash.Sign() <= 0 || c.InitialCash.Cmp(money.Int(250)) > 0 || !optionPrice.MatchString(c.InitialCash.String()) {
+		return false
+	}
+	for root, spot := range c.Spots {
+		if !optionRoot(root) || spot.Sign() <= 0 || !optionPrice.MatchString(spot.String()) {
+			return false
+		}
+	}
+	records := make([]options.Snapshot, n)
+	seen := map[string]bool{}
+	for i, o := range c.Observations {
+		if !snapshotName.MatchString(o.Snapshot) || seen[o.Snapshot] || o.At.Location() != time.UTC || o.At.After(now) ||
+			i > 0 && o.At.Truncate(24*time.Hour).Sub(records[i-1].At.Truncate(24*time.Hour)) != 24*time.Hour {
+			return false
+		}
+		seen[o.Snapshot] = true
+		records[i].At = o.At
+	}
+	if !options.ConsecutiveSnapshotSessions(records) {
+		return false
+	}
+	for i, row := range c.FeeStress {
+		if row.Multiplier != i+1 || !optionPrice.MatchString(row.Fee.String()) || row.Fee != c.FeeStress[0].Fee.Mul(money.Int(int64(i+1))) ||
+			row.Fee.Mul(money.Int(4)).Cmp(c.InitialCash) >= 0 || (row.Credit != nil) != (c.ContractTermsStatus == "VERIFIED_STANDARD_CONTRACTS") ||
+			!validStrategy(c, row.Fee, row.Debit) || row.Credit != nil && !validStrategy(c, row.Fee, *row.Credit) {
+			return false
+		}
+	}
+	return true
+}
+
+func validStrategy(c options.StrategyComparison, fee money.Decimal, r options.StrategyResult) bool {
+	if len(r.Cycles) != len(c.Spots) {
+		return false
+	}
+	cycles := 0
+	for root, count := range r.Cycles {
+		if _, ok := c.Spots[root]; !ok || count < 0 || count > len(c.Observations)/2 ||
+			count > 1 && c.CooldownSessions > (len(c.Observations)-2*count)/(count-1) {
+			return false
+		}
+		cycles += count
+	}
+	for _, v := range []money.Decimal{r.PeakCommitted, r.Fees, r.Realized, r.FinalEquity} {
+		if !optionPrice.MatchString(v.Abs().String()) {
+			return false
+		}
+	}
+	return r.PeakCommitted.Sign() >= 0 && r.PeakCommitted.Cmp(c.InitialCash) <= 0 && r.FinalEquity.Sign() >= 0 &&
+		r.Fees == fee.Mul(money.Int(int64(4*cycles))) && r.FinalEquity == c.InitialCash.Add(r.Realized) &&
+		(cycles == 0 && r.PeakCommitted.IsZero() && r.Realized.IsZero() || cycles > 0 && r.PeakCommitted.Cmp(fee.Mul(money.Int(4))) > 0)
 }
