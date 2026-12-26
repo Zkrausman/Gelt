@@ -98,7 +98,7 @@ UNITS = {
     "gelt-shadow-barbell.timer": "b7d46da2fdd5a3473c95dbb59108e3da65f261975e36af1cced5e8f6ac58f7b5",
     "gelt-options-snapshot.service": "cc9a322e43a750f20a61ef68f5673a8f0bddd60f47e21675e2dda2589dba691e",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
-    "gelt-shadow-cobalt.service": "44f12799626b2160a7562bc9b6632ab156b145893f0e5122282f3ca6df9c4876",
+    "gelt-shadow-cobalt.service": "42700135b09e65ff7ed9e63e76882aff0bb2b726644773dbc10ea8063f897995",
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
     "gelt-shadow-etf.service": "6a93ffbc8d3ef1a6fd226f6d5470c3c10dcc0dddf3475944fd05e104bfc5e01c",
@@ -151,19 +151,24 @@ def pinned_unit(directory, name, pin):
         return False
     if name != "gelt-shadow-cobalt.service":
         return True
-    # Also guard the four explicit startup assignments independently of
+    # Also guard the six explicit startup assignments independently of
     # future hash updates. No ambient environment or inferred sibling paths.
     settings = (
         ("ETF_FORWARD", "etf-forward/etf.forward.json"),
         ("OPTIONS_DIR", "options-snapshots"),
         ("ETF_LOWVOL", "etf-forward/etf.lowvol.forward.json"),
         ("BENCH_SUMMARY", "bench/cobalt.bench.json"),
+        ("BARBELL_FORWARD", "barbell-forward/barbell.forward.json"),
+        ("BARBELL_INVVOL", "barbell-forward/barbell.invvol.forward.json"),
     )
     flags = " ".join(f'"GELT_COBALT_{key}=%h/.local/state/gelt-shadow/{leaf}"'
                      for key, leaf in settings)
-    prefix = f"ExecStart=/usr/bin/env -i {flags} ./gelt-shadow-fleet -op serve-cobalt "
-    return raw.count(b"GELT_COBALT_") == len(settings) and any(
-        line.startswith(prefix.encode()) for line in raw.splitlines())
+    command = (f"ExecStart=/usr/bin/env -i {flags} ./gelt-shadow-fleet -op serve-cobalt "
+               "-addr 127.0.0.1:8090 -fleet state/forward/current/fleet.export.json "
+               "-lifecycle state/forward/current/snapshot.json")
+    return (raw.count(b"GELT_COBALT_") == len(settings) and raw.count(b"ExecStart=") == 1
+            and command.encode() in raw.splitlines() and raw.count(b"[Install]") == 1
+            and raw.count(b"WantedBy") == 1 and raw.endswith(b"\n[Install]\nWantedBy=default.target\n"))
 
 
 def cobalt_report_path():
@@ -749,10 +754,70 @@ def wire_number(text, scale):
     return Fraction(text)
 
 
+EPISODE_FIELDS = """peak_date trough_date recovery_date recovered peak_equity trough_equity
+drawdown_pct peak_to_trough_sessions duration_sessions""".split()
+
+
+def episode_value(value):
+    # EpisodeValue emits shortest positive decimals or reduced, recurring ratios.
+    if isinstance(value, dict) and list(value) == ["numerator", "denominator"]:
+        n, d = value.values()
+        if (len(n) + len(d) + 1 > 4096
+                or not all(re.fullmatch("[1-9][0-9]*", s) for s in (n, d))):
+            raise ValueError("invalid episode ratio")
+        result = Fraction(int(n), int(d))
+        divisor = result.denominator
+        for factor in (2, 5):
+            while divisor % factor == 0:
+                divisor //= factor
+        if divisor == 1 or result.denominator != int(d):
+            raise ValueError("noncanonical episode ratio")
+    elif isinstance(value, str) and len(value) <= 4096 and re.fullmatch(
+            r"(?:0|[1-9][0-9]*)(?:[.][0-9]*[1-9])?", value):
+        result = Fraction(value)
+    else:
+        raise ValueError("invalid episode value")
+    if not 0 < result <= 17976931348623157 * 10**292:
+        raise ValueError("episode value out of range")
+    return result
+
+
+def barbell_episodes(doc, dd, could_trade):
+    rows = doc["drawdown_episodes"]
+    if not isinstance(rows, list) or (rows and not could_trade):
+        raise ValueError("invalid episode list")
+    earliest, cutoff = midnight(doc["crypto_first_date"]), midnight(doc["as_of"])
+    high, worst = 500, Fraction(0)
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or list(row) != EPISODE_FIELDS:
+            raise ValueError("invalid episode fields")
+        peak = date.fromisoformat(row["peak_date"])
+        fall, duration = row["peak_to_trough_sessions"], row["duration_sessions"]
+        if (peak.isoformat() != row["peak_date"] or not earliest <= peak < cutoff
+                or type(fall) is not int or type(duration) is not int
+                or not 1 <= fall <= duration < doc["bars_processed"]
+                or row["trough_date"] != (peak + timedelta(days=fall)).isoformat()
+                or type(row["recovered"]) is not bool):
+            raise ValueError("invalid episode timeline")
+        end = peak + timedelta(days=duration)
+        if row["recovered"]:
+            if duration == fall or end >= cutoff or row["recovery_date"] != end.isoformat():
+                raise ValueError("invalid recovery")
+        elif i != len(rows)-1 or row["recovery_date"] != "" or end + timedelta(days=1) != cutoff:
+            raise ValueError("invalid open episode")
+        h, low, depth = (episode_value(row[k]) for k in ("peak_equity", "trough_equity", "drawdown_pct"))
+        if h < high or not 50 <= low < h or (h-low)/h != depth:
+            raise ValueError("invalid episode accounting")
+        earliest, high, worst = end, h, max(worst, depth)
+    # Go big.Rat.FloatString rounds positive ties up at six percentage places.
+    if (worst * 100_000_000 + Fraction(1, 2)) // 1 != dd * 1_000_000:
+        raise ValueError("inconsistent maximum drawdown")
+
+
 def barbell_document(raw, mode):
     doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
     strategy = "barbell500-volcap-lowvol" + ("-invvol" if mode == "invvol" else "")
-    if (not isinstance(doc, dict) or list(doc) != BARBELL_FIELDS
+    if (not isinstance(doc, dict) or list(doc) not in (BARBELL_FIELDS, BARBELL_FIELDS + ["drawdown_episodes"])
             or json.dumps(doc, separators=(",", ":")).encode() != raw
             or doc["schema"] != "gelt.barbell.forward.v1" or doc["mode"] != mode
             or doc["strategy"] != strategy or doc["tier3_locked"] is not True
@@ -776,12 +841,15 @@ def barbell_document(raw, mode):
             or bool(trips) != (dd >= 15) or not trips and equity <= 425
             or not could_trade and (equity != 500 or dd or etf != 225)):
         raise ValueError("inconsistent barbell accounting")
+    if "drawdown_episodes" in doc:
+        barbell_episodes(doc, dd, could_trade)
     return doc
 
 
 def barbell_report(root, now, excluded=None, inputs=None):
     try:
-        rows = private_bundle(root / "barbell-forward", BARBELL_NAMES, 64 << 10, excluded)
+        # Match the producer's forwardLimit for lossless episode histories.
+        rows = private_bundle(root / "barbell-forward", BARBELL_NAMES, 512 << 10, excluded)
         if not rows:
             return "unavailable", {}
         fixed, inverse = (barbell_document(raw, mode) for raw, mode in zip(rows, ("fixed", "invvol")))

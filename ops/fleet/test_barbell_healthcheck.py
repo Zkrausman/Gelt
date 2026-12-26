@@ -104,6 +104,27 @@ class ForwardPair(unittest.TestCase):
                          persistent="false", unit="gelt-shadow-barbell.service"))
         self.assertEqual(timer["Install"]["WantedBy"], "timers.target")
 
+    def test_cobalt_install_and_assignments_survive_repin(self):
+        name = "gelt-shadow-cobalt.service"
+        path = self.home / name
+        raw = (UNITS / name).read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(), h.UNITS[name])
+        self.assertTrue(h.pinned_unit(UNITS, name, h.UNITS[name]))
+        install = b"[Install]\nWantedBy=default.target\n"
+        self.assertTrue(raw.endswith(install))
+        cases = [raw.replace(install, other) for other in
+                 (b"", b"WantedBy=default.target\n", install * 2, install.replace(b"default", b"other"))]
+        cases.append(raw.replace(b"127.0.0.1", b"0.0.0.0"))
+        for key, leaf in zip(("FORWARD", "INVVOL"), NAMES):
+            flag = f'"GELT_COBALT_BARBELL_{key}=%h/.local/state/gelt-shadow/barbell-forward/{leaf}"'.encode()
+            self.assertEqual(raw.count(flag), 1)
+            for bad in (b"", flag + b" " + flag, flag.replace(b"%h/", b""), flag.replace(b"%h", b"/tmp"),
+                        flag.replace(b"barbell-forward/", b"barbell-forward/../")):
+                cases.append(raw.replace(flag, bad))
+        for changed in cases:
+            write(path, changed)
+            self.assertFalse(h.pinned_unit(self.home, name, hashlib.sha256(changed).hexdigest()))
+
     def test_command_arguments_and_failure(self):
         # Record the actual arguments after shell expansion, including a home
         # with spaces and a literal dollar. Never launch a service manager.
@@ -212,6 +233,64 @@ else:
             write(self.fixed, raw)
             self.status("invalid")
 
+    def test_drawdown_episodes(self):
+        self.publish()
+        first = dict(peak_date="2025-06-27", trough_date="2025-06-28", recovery_date="2025-06-30",
+                     recovered=True, peak_equity="500", trough_equity="495", drawdown_pct="0.01",
+                     peak_to_trough_sessions=1, duration_sessions=3)
+        last = dict(first, peak_date="2025-06-30", trough_date="2025-07-01", recovery_date="",
+                    recovered=False, peak_equity="525", trough_equity="500",
+                    drawdown_pct=dict(numerator="1", denominator="21"), duration_sessions=2)
+        doc = dict(receipt(), equity="512.50", max_dd_pct="4.761905", drawdown_episodes=[first, last])
+        write(self.fixed, encoded(doc))
+        self.status("current")
+        for change in (dict(unexpected=True), dict(peak_date="20250630"), dict(peak_date="2025-06-29"),
+                       dict(trough_date="2025-07-02"), dict(recovery_date="2025-07-02"),
+                       dict(recovered=0), dict(recovered=True), dict(peak_to_trough_sessions=True),
+                       dict(duration_sessions=2.0), dict(duration_sessions=1), dict(duration_sessions=3),
+                       dict(peak_equity="525.0"), dict(peak_equity=525), dict(trough_equity="500.01"),
+                       dict(drawdown_pct="1/21"), dict(drawdown_pct="0.04761905"),
+                       dict(drawdown_pct=dict(numerator="2", denominator="42")),
+                       dict(drawdown_pct=dict(numerator="1", denominator="0")),
+                       dict(drawdown_pct=dict(numerator="1", denominator="21", extra=0))):
+            with self.subTest(change=change):
+                write(self.fixed, encoded(dict(doc, drawdown_episodes=[first, dict(last, **change)])))
+                self.status("invalid")
+        for rows in (None, {}, [], [None], [first], [last, first], [first, first, last],
+                     [dict(first, recovery_date="2025-06-29"), last],
+                     [dict(first, drawdown_pct=dict(numerator="1", denominator="100")), last],
+                     [first, {k: v for k, v in last.items() if k != "recovered"}]):
+            write(self.fixed, encoded(dict(doc, drawdown_episodes=rows)))
+            self.status("invalid")
+        raw = encoded(doc)
+        for bad in (raw.replace(b'"recovered":true', b'"recovered":true,"recovered":true'),
+                    raw.replace(b'"denominator":"21"', b'"denominator":"21","denominator":"21"'),
+                    raw.replace(b"4.761905", b"4.761904"), raw.replace(b"2025-06-27", b"2025-04-02")):
+            write(self.fixed, bad)
+            self.status("invalid")
+
+    def test_episode_history_size_and_precision(self):
+        self.publish()
+        # Retain a tiny exact perturbation beyond the displayed 1% depth.
+        rows = []
+        for i in range(16):
+            peak = date(2025, 5, 30) + timedelta(days=2*i)
+            rows.append(dict(peak_date=str(peak), trough_date=str(peak + timedelta(days=1)),
+                             recovery_date=str(peak + timedelta(days=2)), recovered=True,
+                             peak_equity="500", trough_equity="494." + "9"*2100,
+                             drawdown_pct="0.01" + "0"*2100 + "2",
+                             peak_to_trough_sessions=1, duration_sessions=2))
+        doc = dict(receipt(), max_dd_pct="1.000000", drawdown_episodes=rows)
+        self.assertGreater(len(encoded(doc)), 64 << 10)
+        write(self.fixed, encoded(doc))
+        self.status("current")
+        rows[-1]["drawdown_pct"] = "0.01"
+        write(self.fixed, encoded(doc))
+        self.status("invalid")
+        write(self.fixed, b"x" * ((512 << 10) + 1))
+        with patch.object(h, "bounded", side_effect=AssertionError("opened oversized receipt")):
+            self.status("invalid")
+
     def test_pair_identity(self):
         self.publish()
         for delta in (dict(crypto_tape_sha256="a"*64), dict(etf_tape_sha256="b"*64),
@@ -254,7 +333,7 @@ else:
         for inverse, name in enumerate(NAMES):
             doc = dict(receipt(inverse), state="warmup", equity="500.00", max_dd_pct="0.000000",
                        etf_held="", crypto_held="", bars_processed=54, crypto_first_date="2025-05-10T00:00:00Z",
-                       etf_cap="225.00", crypto_cap="225.00")
+                       etf_cap="225.00", crypto_cap="225.00", drawdown_episodes=[])
             write(self.folder / name, encoded(doc))
         self.status("current")
         for delta in (dict(state="active"), dict(etf_held="GLD"), dict(equity="500.01"),
@@ -468,6 +547,8 @@ runpy.run_path("reviewed.py", run_name="__main__")
             self.assertEqual(h.barbell_report(root, at)[0], "current")
             for path, mode in zip(paths, ("fixed", "invvol")):
                 doc = h.barbell_document(path.read_bytes(), mode)
+                self.assertTrue(doc["drawdown_episodes"])
+                self.assertTrue(doc["drawdown_episodes"][0]["recovered"])
                 self.assertEqual(doc["bars_processed"], bars)
                 self.assertEqual(doc["etf_bars_processed"], sessions)
                 self.assertEqual(doc["crypto_first_date"], "2025-04-03T00:00:00Z")
@@ -479,6 +560,27 @@ runpy.run_path("reviewed.py", run_name="__main__")
         initial = publish_etf(date(2025, 7, 2))
         write(root / "etf-snapshots" / ("f"*64+".json"), b"not the selected snapshot")
         run(NOW, True, 91, 124)
+        # Read the real producer pair from its scheduled directory. The
+        # digest must neither rewrite receipts nor expose lossless journals.
+        before = read_pair()
+        result = subprocess.run([binary, "-op", "daily-digest", "-shadow-root", root],
+                                cwd=root, env={}, capture_output=True, check=True)
+        self.assertEqual(read_pair(), before)
+        digest = json.loads(result.stdout)
+        self.assertIs(digest["tier3_locked"], True)
+        self.assertEqual(digest["route"], "ROUTE_SHADOW_ONLY")
+        self.assertEqual([b["mode"] for b in digest["barbell_forward"]], ["fixed", "invvol"])
+        for path, book in zip(paths, digest["barbell_forward"]):
+            doc = json.loads(path.read_bytes())
+            for key in ("as_of", "state", "status", "equity", "max_dd_pct"):
+                self.assertEqual(book[key], doc[key])
+            self.assertEqual(book["breaker_state"], "ARMED")
+            self.assertNotIn("drawdown_episodes", book)
+            broken = json.loads(path.read_bytes())
+            broken["drawdown_episodes"][0]["trough_equity"] = "0"
+            write(path, encoded(broken))
+            self.assertEqual(h.barbell_report(root, NOW)[0], "invalid")
+            write(path, encoded(doc))
         for path in paths:
             self.assertEqual(json.loads(path.read_bytes())["etf_tape_sha256"], initial.stem)
         previous = read_pair()

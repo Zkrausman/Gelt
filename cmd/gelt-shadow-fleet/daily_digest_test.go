@@ -333,39 +333,135 @@ func TestDigestLowVolPrivateInputs(t *testing.T) {
 
 func TestBarbellForwardDigest(t *testing.T) {
 	root := collectorScratch(t)
+	dir := filepath.Join(root, "barbell-forward")
 	etf := forwardFixture(t, 2)
 	now := etf.AsOf.AddDate(0, 0, 1)
-	read := func(count int) morningDigest {
+	read := func(fixed, inverse string) morningDigest {
 		t.Helper()
 		d, err := readDigest(root, "", now)
-		if err != nil || len(d.Barbell) != count || len(d.Qualification) != 4 {
+		if err != nil || len(d.Qualification) != 4 || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" ||
+			d.Barbell[0].Status != fixed || d.Barbell[1].Status != inverse {
 			t.Fatalf("unexpected digest %+v %v", d, err)
+		}
+		for i, mode := range []string{"fixed", "invvol"} {
+			b := d.Barbell[i]
+			if b.Mode != mode || b.Status == "UNAVAILABLE" && string(forwardJSON(t, b)) !=
+				`{"mode":"`+mode+`","status":"UNAVAILABLE"}` {
+				t.Fatal(b)
+			}
 		}
 		return d
 	}
-	original := read(0)
-	if bytes.Contains(forwardJSON(t, original), []byte("barbell_forward")) || strings.Contains(original.markdown(), "Barbell ") {
-		t.Fatal("phantom forward clock")
+	const missing, valid = "UNAVAILABLE", "NOT_QUALIFIED"
+	original := read(missing, missing)
+	if !strings.Contains(original.markdown(), "Barbell Fixed — UNAVAILABLE\n- Barbell Bounded InvVol — UNAVAILABLE\n") {
+		t.Fatal(original.markdown())
 	}
 	for i, name := range []string{fixedForwardName, inverseForwardName} {
 		r, err := barbellRecord(forwardJSON(t, etf), forwardJSON(t, daily734(now.Truncate(24*time.Hour))), i == 1, now)
 		if err != nil {
 			t.Fatal(err)
 		}
-		digestFixture(t, root, name, forwardJSON(t, r))
-		d := read(i + 1)
-		if d.Barbell[i].Mode != r.Mode || !strings.Contains(d.markdown(), "Barbell "+r.Mode+" — 2025-01-04 · warmup · equity $500.00 · NOT_QUALIFIED") {
+		if i == 0 {
+			digestFixture(t, root, name, forwardJSON(t, r))
+			read(valid, missing) // Legacy direct export.
+		}
+		digestFixture(t, dir, name, forwardJSON(t, r))
+		d := read(valid, []string{missing, valid}[i])
+		if d.Barbell[i].Mode != r.Mode || !strings.Contains(d.markdown(),
+			"2025-01-04 · warmup · equity $500.00 · net $0.00 (0.000%) · maxDD 0.000000% · breaker ARMED") {
 			t.Fatal(d.markdown())
 		}
 	}
-	digestFixture(t, root, fixedForwardName, []byte("{}"))
-	if d := read(1); d.Barbell[0].Mode != "invvol" {
-		t.Fatalf("companion suppressed %+v", d)
-	}
-	if err := os.Chmod(filepath.Join(root, inverseForwardName), 0400); err != nil {
+	now = now.AddDate(0, 0, -1)
+	read(missing, missing)
+	now = now.AddDate(0, 0, 1)
+	digestFixture(t, dir, fixedForwardName, []byte("{}"))
+	read(missing, valid)
+	if err := os.Chmod(filepath.Join(dir, inverseForwardName), 0400); err != nil {
 		t.Fatal(err)
 	}
-	if d := read(0); !bytes.Equal(forwardJSON(t, d), forwardJSON(t, original)) || d.markdown() != original.markdown() {
+	if d := read(missing, missing); !bytes.Equal(forwardJSON(t, d), forwardJSON(t, original)) || d.markdown() != original.markdown() {
 		t.Fatal("invalid receipts changed unrelated summaries")
+	}
+	if err := os.Chmod(filepath.Join(dir, inverseForwardName), 0600); err != nil {
+		t.Fatal(err)
+	}
+	read(missing, valid)
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, info.Mode().Perm()&^0200); err != nil {
+		t.Fatal(err)
+	}
+	read(missing, missing)
+	if err := os.Chmod(dir, info.Mode().Perm()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, dir); err != nil {
+		t.Fatal(err)
+	}
+	read(missing, missing)
+}
+
+func TestDailyDigestBarbellEpisodes(t *testing.T) {
+	root := collectorScratch(t)
+	dir := filepath.Join(root, "barbell-forward")
+	tape, frames, now := historyInputs736(t)
+	etf := historyETF736(t, tape, 34, 125)
+	for _, crash := range []bool{false, true} {
+		want, breaker := "active", "ARMED"
+		if crash {
+			want, breaker = "breaker_halted", "TRIPPED"
+			for i := 90; i < len(frames); i++ {
+				b := &frames[i].Bars[0]
+				b.O, b.H, b.L, b.C = "10", "10", "10", "10"
+			}
+		}
+		var receipts [2]barbellReceipt
+		for i, name := range []string{fixedForwardName, inverseForwardName} {
+			r, err := barbellRecord(etf, forwardJSON(t, frames), i == 1, now)
+			if err != nil || r.State != want || r.DrawdownEpisodes == "" || r.DrawdownEpisodes == "[]" {
+				t.Fatal(r, err)
+			}
+			receipts[i] = r
+			digestFixture(t, dir, name, forwardJSON(t, r))
+		}
+		run := func(format string) string {
+			t.Helper()
+			var out bytes.Buffer
+			if err := dailyDigest([]string{"-op", "daily-digest", "-shadow-root", root, "-format", format}, &out, now); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(out.String(), "drawdown_episodes") || strings.Contains(out.String(), root) ||
+				!strings.Contains(out.String(), "ROUTE_SHADOW_ONLY") {
+				t.Fatal(out.String())
+			}
+			return out.String()
+		}
+		raw, md := run("json"), run("md")
+		var result struct {
+			Locked bool           `json:"tier3_locked"`
+			Books  []barbellClock `json:"barbell_forward"`
+		}
+		if err := json.Unmarshal([]byte(raw), &result); err != nil || !result.Locked || len(result.Books) != 2 ||
+			!strings.Contains(md, "tier3_locked: true") || strings.Count(md, "breaker "+breaker) != 2 {
+			t.Fatal(raw, md, err)
+		}
+		for i, r := range receipts {
+			b := result.Books[i]
+			equity, err := money.Parse(r.Equity.String())
+			net := equity.Sub(money.Int(500))
+			if err != nil || b.Mode != r.Mode || b.State != want || b.Breaker != breaker || b.Status != "NOT_QUALIFIED" ||
+				b.Equity != r.Equity || b.MaxDDPct != r.MaxDDPct || b.NetUSD.String() != net.Fixed(2) ||
+				b.NetReturnPct.String() != net.Mul(money.Int(100)).Quo(money.Int(500)).Fixed(3) ||
+				!strings.Contains(md, "net $"+net.Fixed(2)) || !strings.Contains(md, "maxDD "+r.MaxDDPct.String()+"%") {
+				t.Fatal(b, md, err)
+			}
+		}
 	}
 }
