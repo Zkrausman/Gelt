@@ -350,6 +350,7 @@ func plateauBoard(t *testing.T) string {
 	board["rows"], err = json.Marshal(rows)
 	mustCobalt(t, err)
 	board["tapes"] = ref["tapes"]
+	board["evaluator_sha256"] = json.RawMessage(`"3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b"`)
 	source, err := os.ReadFile("../../docs/research/batch31-120d-plateau-and-btc-var.json")
 	mustCobalt(t, err)
 	var meta struct {
@@ -381,6 +382,8 @@ func TestCobaltManifestBoardPlateau(t *testing.T) {
 		}
 	}
 	for _, pair := range [][2]string{
+		{"3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b", strings.Repeat("0", 64)},
+		{`"evaluator_sha256":"3`, `"evaluator_sha256":"4`},
 		{`"verified":true`, `"verified":false`}, {`"verified":true`, `"verified":true,"Verified":true`},
 		{`"neighbors":26`, `"neighbors":27`}, {`"passed_neighbors":26`, `"passed_neighbors":25`},
 		{`"neighbors":26`, `"neighbors":"26"`}, {`"verified":true,`, ""},

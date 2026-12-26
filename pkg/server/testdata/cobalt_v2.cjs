@@ -270,6 +270,7 @@ function boardFixture(dir) {
   const file=path.join(dir,"comparison.json");
   const write=()=>fs.writeFileSync(file,JSON.stringify(board),{mode:0o600});
   const legacy=JSON.stringify(board);
+  board.evaluator_sha256="3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b";
   const grid=fs.readFileSync("docs/research/batch31-120d-plateau-and-btc-var.json");
   const {neighbors,passed_neighbors}=JSON.parse(grid);
   board.plateau={candidate:"barbell500-120d-volcap-invvol",verified:true,neighbors,passed_neighbors,

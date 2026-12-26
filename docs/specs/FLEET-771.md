@@ -30,6 +30,14 @@ A 19-row file may include this exact top-level `plateau` object.
 }
 ```
 
+For badged comparisons, `evaluator_sha256` must also match
+`3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b`.
+This is the 19-row-capable reference build at `253309a3c2ce09232e04eb65a77dcec2d7a36115`.
+The older 15-row binary predates signed variance. Reproduce on Linux amd64
+(v1) with Go 1.26.12, `CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$bin" ./cmd/gelt-qualify`
+and `sha256sum "$bin"`. A different build requires a reviewed pin update
+to carry the badge. Unbadged comparisons keep their existing digest checks.
+
 The source pin identifies the [Batch 31 aggregate](../research/batch31-120d-plateau-and-btc-var.json).
 The 26 neighbors exclude the 120/5/20 center and passed the 2× test
 on both venues. A separate SHA-256 binds the comparison to the

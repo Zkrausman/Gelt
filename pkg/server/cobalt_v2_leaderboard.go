@@ -141,7 +141,10 @@ func manifestLeaderboard(path string) manifestBoard {
 		return view
 	}
 	if results := manifestResults(rows, venues); results != nil {
-		if plateau != nil && (len(results) != 19 || !verifyManifestPlateau(plateau, rows, tapes, results)) {
+		// Reproducible 19-tuple-capable evaluator build pinned in FLEET-771.
+		const plateauEvaluator = "3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b"
+		if plateau != nil && (len(results) != 19 || digest != plateauEvaluator ||
+			!verifyManifestPlateau(plateau, rows, tapes, results)) {
 			return view
 		}
 		view.Status, view.Rows = "AVAILABLE", results
