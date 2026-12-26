@@ -557,10 +557,15 @@ func TestCollectOptionsObservedRoundTrip(t *testing.T) {
 	path, report := filepath.Join(audit, "observed-at.txt"), filepath.Join(audit, "options.audit.json")
 	args := []string{"-op", "collect-options", "-out", dir, "-env-file", fixtureFile(t), "-observed-at-file", path}
 	check := []string{"-op", optionsAuditOp, "-dir", dir, "-observed-at-file", path, "-out", report}
-	read := func(file string) string {
+	read := func(folder, file string) string {
 		t.Helper()
-		data, err := os.ReadFile(file) // #nosec G304 -- private synthetic fixture
-		info, statErr := os.Lstat(file)
+		root, err := os.OpenRoot(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = root.Close() }()
+		data, err := root.ReadFile(file)
+		info, statErr := root.Lstat(file)
 		if err != nil || statErr != nil || info.Mode() != 0600 {
 			t.Fatal("missing or unsafe publication", err, statErr)
 		}
@@ -576,10 +581,10 @@ func TestCollectOptionsObservedRoundTrip(t *testing.T) {
 		}
 		rows = append(rows, name+"="+finish.Format(time.RFC3339Nano)+"\n")
 		slices.Sort(rows)
-		if read(path) != strings.Join(rows, "") {
-			t.Fatal("unexpected observation mapping", read(path))
+		if read(audit, "observed-at.txt") != strings.Join(rows, "") {
+			t.Fatal("unexpected observation mapping", read(audit, "observed-at.txt"))
 		}
-		raw := read(filepath.Join(dir, name))
+		raw := read(dir, name)
 		var snapshot chainRecord
 		if json.Unmarshal([]byte(raw), &snapshot) != nil || len(snapshot.Quotes) != 6 ||
 			snapshot.Quotes[0].Timestamp != start.Add(-16*time.Minute).Format(time.RFC3339Nano) ||
@@ -587,13 +592,13 @@ func TestCollectOptionsObservedRoundTrip(t *testing.T) {
 			t.Fatal("individual quote times lost")
 		}
 		if again, err := clockedCapture(t, args, start, finish.Add(time.Minute)); err != nil || again != name ||
-			read(path) != strings.Join(rows, "") {
+			read(audit, "observed-at.txt") != strings.Join(rows, "") {
 			t.Fatal("retry replaced original observation", err)
 		}
 	}
 	good := string(runOperatorCLI(t, 0, check...))
 	var result options.CorpusAudit
-	if read(report) != good || json.Unmarshal([]byte(good), &result) != nil ||
+	if read(audit, "options.audit.json") != good || json.Unmarshal([]byte(good), &result) != nil ||
 		result.Aggregate.Captures != 2 || result.Aggregate.Quotes != 12 || result.Aggregate.RejectedStale != 6 {
 		t.Fatal("audit lost intraday captures or accepted stale quotes", good)
 	}
@@ -604,11 +609,11 @@ func TestCollectOptionsObservedRoundTrip(t *testing.T) {
 			return nil, errSnapshot
 		})
 		if observedCollection(args, io.Discard, tr, time.Now) != errSnapshot ||
-			len(runOperatorCLI(t, 1, check...)) != 0 || read(report) != good {
+			len(runOperatorCLI(t, 1, check...)) != 0 || read(audit, "options.audit.json") != good {
 			t.Fatal("bad observation accepted or report overwritten")
 		}
 	}
-	valid := read(path)
+	valid := read(audit, "observed-at.txt")
 	for _, bad := range []string{rows[0], valid + rows[0], valid + "broken\n", strings.Repeat("x", (32<<10)+1),
 		valid + strings.Repeat("a", 64) + ".json=2025-02-06T20:00:00Z\n",
 		strings.Replace(valid, "2025-02-06", "2025-02-05", 1),
@@ -617,7 +622,7 @@ func TestCollectOptionsObservedRoundTrip(t *testing.T) {
 			t.Fatal("invalid fixture")
 		}
 		refuse()
-		if read(path) != bad {
+		if read(audit, "observed-at.txt") != bad {
 			t.Fatal("corruption overwritten")
 		}
 	}
@@ -631,7 +636,7 @@ func TestCollectOptionsObservedRoundTrip(t *testing.T) {
 	}
 	writeReplayDay(t, dir, 15, "20:00:00")
 	refuse()
-	if read(path) != valid {
+	if read(audit, "observed-at.txt") != valid {
 		t.Fatal("invented missing clock")
 	}
 }
@@ -721,5 +726,25 @@ func TestCaptureClocksCapacity(t *testing.T) {
 	var report options.CorpusAudit
 	if json.Unmarshal(raw, &report) != nil || report.Aggregate.Captures != 256 {
 		t.Fatal("incomplete full-corpus audit")
+	}
+}
+
+func TestCaptureClocksRejectCorruptSnapshotBeforeFetch(t *testing.T) {
+	dir, parent := collectorScratch(t), collectorScratch(t)
+	path := filepath.Join(parent, "observed.txt")
+	raw := []byte(`{"utc_date":"2025-02-06","quotes":[{"timestamp":"2025-02-06T14:00:00Z"}]}`)
+	name := fmt.Sprintf("%x.json", sha256.Sum256(raw))
+	row := name + "=2025-02-06T15:00:00Z\n"
+	if os.WriteFile(filepath.Join(dir, name), raw, 0600) != nil || os.WriteFile(path, []byte(row), 0600) != nil {
+		t.Fatal("corrupt snapshot fixture")
+	}
+	args := []string{"-op", "collect-options", "-out", dir, "-observed-at-file", path, "-env-file", fixtureFile(t)}
+	tr := collectTransport(func(*http.Request) (*http.Response, error) {
+		t.Fatal("digest-valid malformed capture reached acquisition")
+		return nil, errSnapshot
+	})
+	var out bytes.Buffer
+	if err := observedCollection(args, &out, tr, time.Now); err != errSnapshot || out.Len() != 0 {
+		t.Fatal("accepted malformed prior capture", err)
 	}
 }

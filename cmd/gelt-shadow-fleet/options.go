@@ -27,6 +27,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"gelt/internal/options"
 )
 
 var errSnapshot = errors.New("options snapshot refused or unavailable")
@@ -138,9 +140,10 @@ func observedInventory(root *os.Root, dir *os.File, name string, size int, times
 			return false, errSnapshot
 		}
 		if times != nil {
-			var record chainRecord
+			// Validate the exact audit schema before acquisition. The second
+			// pass rehashes the same set, so it needn't recompute pair stats.
 			at, found := times[n]
-			if !found || json.Unmarshal(raw, &record) != nil || !observedBy(record, at) {
+			if !found || name == "" && !auditableSnapshot(n, raw, at) {
 				return false, errSnapshot
 			}
 		}
@@ -287,9 +290,6 @@ func collectObservedOptions(ctx context.Context, path, envFile, watchFile, obser
 	var completed time.Time
 	if clocks != nil {
 		completed = now().UTC()
-		if completed.Before(day) || !observedBy(record, completed) {
-			return errSnapshot
-		}
 	}
 	data, err := json.Marshal(record)
 	if err != nil || len(data) > snapshotLimit {
@@ -311,6 +311,9 @@ func collectObservedOptions(ctx context.Context, path, envFile, watchFile, obser
 	}
 	defer func() { _ = current.Close() }()
 	name := digest + ".json"
+	if clocks != nil && (completed.Before(day) || !auditableSnapshot(name, data, completed)) {
+		return errSnapshot
+	}
 	exists, err := observedInventory(current, dir, name, len(data), times)
 	if err != nil || ctx.Err() != nil {
 		return errSnapshot
@@ -339,19 +342,12 @@ func collectObservedOptions(ctx context.Context, path, envFile, watchFile, obser
 	return nil
 }
 
-// Keep each quote's own clock, including stale observations. Only the
-// completed acquisition bounds every quote and must match the capture date.
-func observedBy(record chainRecord, at time.Time) bool {
-	if at.Format(time.DateOnly) != record.Date || len(record.Quotes) == 0 {
-		return false
-	}
-	for _, q := range record.Quotes {
-		stamp, err := time.Parse(time.RFC3339Nano, q.Timestamp)
-		if err != nil || stamp.After(at) {
-			return false
-		}
-	}
-	return true
+// The audit accepts stale quotes as evidence, but rejects malformed
+// records, date mismatches and quotes after the acquisition clock.
+func auditableSnapshot(name string, data []byte, at time.Time) bool {
+	record := options.Snapshot{Name: name, Data: data, At: at}
+	_, err := (options.ContractTerms{}).AuditCorpus([]options.Snapshot{record}, 2)
+	return err == nil
 }
 
 type captureClocks struct {
