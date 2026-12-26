@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"gelt/internal/options"
@@ -131,4 +133,137 @@ func TestAuditOptionsCorpusPrivateFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(dir, terms, false)
+}
+
+func TestAuditExportCLI(t *testing.T) {
+	dir, parent := privateReplayDir(t), privateReplayDir(t)
+	writeReplayDay(t, dir, 15, "00:00:00")
+	args := []string{"-op", optionsAuditOp, "-dir", dir}
+	want := runOperatorCLI(t, 0, args...)
+	path := filepath.Join(parent, "audit.json")
+	export := func(args []string) os.FileInfo {
+		t.Helper()
+		raw := runOperatorCLI(t, 0, append(args, "-out", path)...)
+		saved, err := os.ReadFile(path) // #nosec G304 -- synthetic output in a test-owned directory
+		if err != nil || !bytes.Equal(raw, saved) || !bytes.Equal(raw, want) {
+			t.Fatal(err, string(raw), string(saved))
+		}
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode() != 0600 || info.Sys().(*syscall.Stat_t).Nlink != 1 ||
+			int(info.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+			t.Fatal(info, err)
+		}
+		entries, err := os.ReadDir(parent)
+		if err != nil || len(entries) != 1 || entries[0].Name() != "audit.json" {
+			t.Fatal("staging leak", entries, err)
+		}
+		return info
+	}
+	initial := export(args)
+	writeReplayDay(t, dir, 14, "00:00:00")
+	want = runOperatorCLI(t, 0, args...)
+	if os.SameFile(initial, export(args)) {
+		t.Fatal("receipt rewritten in place")
+	}
+}
+
+func TestAuditExportRefusals(t *testing.T) {
+	dir, parent := privateReplayDir(t), privateReplayDir(t)
+	capture := writeReplayDay(t, dir, 15, "00:00:00")
+	private := observationFile(t, "{}")
+	clock := observationFile(t, filepath.Base(capture)+"=2025-02-06T00:00:00Z\n")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"-op", optionsAuditOp, "-dir", dir, "-observed-at-file", clock, "-contract-terms-file", private}
+	path := filepath.Join(parent, "audit.json")
+	var buf bytes.Buffer
+	must(auditOptionsCorpus(append(args, "-out", path), &buf))
+	original := bytes.Clone(buf.Bytes())
+	refuse := func(target string, extra ...string) {
+		t.Helper()
+		buf.Reset()
+		cmd := append(append(slices.Clone(args), "-out", target), extra...)
+		if err := auditOptionsCorpus(cmd, &buf); err == nil || buf.Len() != 0 {
+			t.Fatalf("published to %q", target)
+		}
+	}
+	must(os.Symlink(path, path+".link"))
+	must(os.Symlink(parent, parent+".link"))
+	must(syscall.Mkfifo(path+".fifo", 0600))
+	must(os.Mkdir(path+".dir", 0700))
+	must(os.WriteFile(path+".other", []byte("unrelated"), 0600))
+	for _, target := range []string{"", "audit.json", parent + "/./audit.json", path + ".link",
+		filepath.Join(parent+".link", "audit.json"), path + ".fifo", path + ".dir", path + ".other",
+		clock, private, capture, filepath.Join(dir, "new.json"), filepath.Join(parent, strings.Repeat("a", 64)+".json")} {
+		refuse(target)
+	}
+	refuse(path, "--out="+path)
+	must(os.Link(path, path+".hard"))
+	refuse(path)
+	must(os.Remove(path + ".hard"))
+	must(os.Chmod(path, 0400))
+	refuse(path)
+	must(os.Chmod(path, 0600))
+	lock, err := os.Open(parent) // #nosec G304 -- private fixture directory
+	must(err)
+	must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+	refuse(path)
+	must(lock.Close())
+	must(os.WriteFile(capture, []byte("corrupt"), 0600))
+	refuse(path)
+	saved, err := os.ReadFile(path) // #nosec G304 -- private fixture receipt
+	if err != nil || !bytes.Equal(saved, original) {
+		t.Fatal("changed prior receipt", err)
+	}
+}
+
+func TestAuditExportRechecks(t *testing.T) {
+	for _, fault := range []string{"parent", "destination", "staged", "first write"} {
+		t.Run(fault, func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			parent := privateReplayDir(t)
+			root, err := etfPrivateRoot(parent)
+			must(err)
+			defer func() { must(root.Close()) }()
+			dir, err := root.Open(".")
+			must(err)
+			defer func() { must(dir.Close()) }()
+			u := forwardUpdate{name: "audit.json", data: []byte("next")}
+			var prior os.FileInfo
+			if fault != "first write" {
+				must(root.WriteFile(u.name, []byte("old"), 0600))
+				prior, err = root.Lstat(u.name)
+				must(err)
+			}
+			must(u.stage(root))
+			want := "old"
+			switch fault {
+			case "parent":
+				must(os.Rename(parent, parent+".away"))
+				must(os.Mkdir(parent, 0700))
+			case "destination", "first write":
+				want = "new"
+				must(root.WriteFile("other", []byte(want), 0600))
+				must(root.Rename("other", u.name))
+			case "staged":
+				must(root.WriteFile(u.tmp, []byte("bad!"), 0600))
+			}
+			if commitAudit(root, parent, dir, &u, prior) == nil {
+				t.Fatal("accepted publication race")
+			}
+			got, err := root.ReadFile(u.name)
+			if err != nil || string(got) != want {
+				t.Fatal(string(got), err)
+			}
+		})
+	}
 }
