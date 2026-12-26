@@ -59,7 +59,7 @@ if config.get("shuffle"):
 report = dict(status="FAIL" if code else "EVALUATED", qualification="NOT_QUALIFIED",
               candidate=doc["candidate"], tier3_locked=True, route="ROUTE_SHADOW_ONLY",
               source=source, split="trainval", enforce_breaker=doc["enforce_breaker"],
-              cost_profile=("batch23_etf_5_5_crypto_25_25_bp" if doc["allocator"] == "invvol"
+              cost_profile=("batch23_etf_5_5_crypto_25_25_bp" if doc["allocator"] in ("invvol", "fixed_25bp")
                             else "legacy_etf_5_5_crypto_15_25_bp"),
               manifest_sha256=pin(manifest), etf_tape_sha256=pin(etf), crypto_tape_sha256=pin(crypto),
               gates=dict(all_passed=code == 0), runs=runs)
@@ -126,6 +126,54 @@ class Runner(unittest.TestCase):
             path.write_bytes(encode(dict(spot, source=source)))
         self.etf.write_bytes(encode(dict(decode(self.etf.read_bytes()), source="macro")))
         return ("--coinbase-crypto-tape", self.crypto, "--alpaca-crypto-tape", self.alpaca)
+
+    def test_batch30_pinned_report_profiles(self):
+        for index in range(11, 15):
+            self.add(f"{index}.json", change=request(index))
+        (self.root / "config").write_bytes(encode(self.config))
+        batch, funds, spot, venue, pins = runner.preflight(self.directory, self.etf, self.crypto)
+        (self.root / "candidates").mkdir()
+        (self.root / "etf.json").write_bytes(funds)
+        (self.root / "crypto.json").write_bytes(spot)
+        self.assertEqual(len(batch), 4)
+        for item in batch:
+            profile = manifest_bridge.cost_profile(item[2])
+            report, tiers, _ = runner.evaluate(self.bin, self.root, item, venue,
+                                                dict(pins, cost_profile=profile), 10)
+            self.assertEqual(report["cost_profile"], profile)
+            self.assertEqual(set(tiers), {1, 2, 3})
+        wrong = dict(pins, cost_profile="legacy_etf_5_5_crypto_15_25_bp")
+        with self.assertRaises(runner.EvaluatorError):
+            runner.evaluate(self.bin, self.root, batch[0], venue, wrong, 10)
+        self.add("bad.json", change=request(11, crypto_variant="donchian_55_20"))
+        self.calls.unlink()
+        self.blocked()
+
+    def test_named_matched_fixed_controls_require_two_sided_25bp(self):
+        flags = self.named_tapes()
+        for index in (11, 12):
+            self.add(f"{index}.json", change=request(index))
+        result = self.command(*flags, legacy=False)
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        rows = decode(result.stdout)["rows"]
+        self.assertEqual({row["etf_variant"] for row in rows}, {"macro6_120d", "macro6_lowvol_60"})
+        for row in rows:
+            self.assertEqual(row["allocator"], "fixed_25bp")
+            self.assertEqual(set(row["venues"]), {"coinbase", "alpaca"})
+            for score in row["venues"].values():
+                self.assertEqual(score["cost_profile"], "batch23_etf_5_5_crypto_25_25_bp")
+                self.assertEqual(set(score["runs"]), {"1x", "2x", "3x"})
+        caption = (self.out / "results" / "leaderboard.md").read_text()
+        self.assertIn("25/25 bp for InvVol and fixed_25bp", caption)
+        for name in self.config:
+            with self.subTest(manifest=name):
+                self.config[name] = dict(venues={"alpaca": dict(override=dict(
+                    cost_profile="legacy_etf_5_5_crypto_15_25_bp"))})
+                target = self.root / "wrong-fees"
+                bad = self.command(*flags, legacy=False, output=target)
+                self.assertEqual((bad.returncode, bad.stdout), (2, b""))
+                self.assertFalse(target.exists())
+                self.config[name] = {}
 
     def test_named_venue_exact_scores_and_fresh_reports(self):
         flags = self.named_tapes()

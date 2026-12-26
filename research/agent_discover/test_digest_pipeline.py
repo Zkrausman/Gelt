@@ -185,7 +185,7 @@ class Digest(unittest.TestCase):
         self.assertEqual(list(self.out.iterdir()), [self.out / ".pending"])
 
     def test_manifest_window_cli_and_receipts(self):
-        rows = [request(i, enforce_breaker=i % 2 == 0) for i in range(5)]
+        rows = [request(i, enforce_breaker=i % 2 == 0) for i in range(len(bridge.ALLOWED))]
         raw = encode(dict(cards=[card()], manifests=rows))
         proc = subprocess.run(
             [sys.executable, "-B", "-m", "research.agent_discover",
@@ -203,7 +203,7 @@ class Digest(unittest.TestCase):
         self.assertIs(receipt["tier3_locked"], True)
         self.assertIsNone(receipt["factory_input_sha256"])
         self.assertEqual(queue["manifests"], receipt["manifests"])
-        self.assertEqual(len(queue["manifests"]), 5)
+        self.assertEqual(len(queue["manifests"]), len(rows))
         self.assertEqual({p.name for p in target.iterdir()},
                          {"proposals.json", "receipt.json", *queue["manifests"]})
         by_id = {}
@@ -261,6 +261,8 @@ class Digest(unittest.TestCase):
                     dict(valid, manifests=[request(), request(1, candidate="reference-0")]),
                     dict(valid, manifests=[request(), request(2, split="holdout")]),
                     dict(valid, manifests=[request(1, allocator="spyscale")]),
+                    dict(valid, manifests=[request(0, allocator="fixed_25bp")]),
+                    dict(valid, manifests=[request(13, crypto_variant="donchian_55_20")]),
                     dict(valid, manifests=[request(3, hard_floor_usd=425)]),
                     dict(valid, manifests=[request(2, cost_multipliers=[True, 2, 3])]),
                     dict(valid, manifests=[request(2, route="ROUTE_SHADOW_ONLY")]),

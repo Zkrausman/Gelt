@@ -54,6 +54,10 @@ type ManifestReport struct {
 type replayFunc func(Tape, Tape, Mode) (Result, error)
 
 var manifestReplays = map[[3]string]replayFunc{
+	{"macro6_120d", "volcap_55_20", "fixed_25bp"}:        ReplayWith120dVolCapFixed25bp,
+	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"}:   ReplayWithLowVolFixed25bp,
+	{"macro6_monthmin_veto", "volcap_55_20", "fixed"}:    ReplayWithMonthMinFixed,
+	{"macro6_monthmin_veto", "volcap_55_20", "invvol"}:   ReplayWithMonthMinInvVol,
 	{"macro6_120d", "volcap_55_20", "invvol"}:            ReplayWith120dVolCapInvVol,
 	{"macro6_120d", "donchian_55_20", "invvol"}:          ReplayWith120dDonchianInvVol,
 	{"macro6_120d", "donchian_55_20", "fixed"}:           ReplayWithMode,
@@ -194,7 +198,7 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 		return ManifestReport{}, err
 	}
 	profile := "legacy_etf_5_5_crypto_15_25_bp"
-	if m.Allocator == "invvol" {
+	if m.Allocator == "invvol" || m.Allocator == "fixed_25bp" {
 		profile = "batch23_etf_5_5_crypto_25_25_bp"
 	}
 	var monthly []monthlyComparison
@@ -314,14 +318,14 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 		plan = plan120d(e, etf.Sessions)
 	case m.ETFVariant == "macro6_skew252_monthly":
 		plan = monthlyPlan(e, etf.Sessions, start, end-day, skew252Winner)
-	case m.ETFVariant == "macro6_lowvol_60" || m.ETFVariant == "macro6_trend200":
-		pick := lowVolWinner
-		if m.ETFVariant == "macro6_trend200" {
-			pick = trend200Winner
-		}
+	case m.ETFVariant == "macro6_monthmin_veto":
+		plan, _, _ = monthMinPlan(e, etf.Sessions)
+	case m.ETFVariant == "macro6_lowvol_60":
+		plan = dailyLowVolPlan(e, etf.Sessions)
+	case m.ETFVariant == "macro6_trend200":
 		plan = make([]string, len(etf.Sessions))
 		for _, i := range e.index {
-			plan[i] = pick(e, i)
+			plan[i] = trend200Winner(e, i)
 		}
 	default:
 		return nil, errInvalid
@@ -331,9 +335,11 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 		if run.Stress != int64(i+1) {
 			return nil, errInvalid
 		}
-		marks, err := manifestMarks(e, c, plan, scaled, m.Allocator == "invvol", mode, run)
-		if err != nil {
-			return nil, err
+		marks, got, err := manifestPath(e, c, plan, scaled, m.Allocator, mode, run.Stress)
+		if err != nil || got.Sides != run.Sides || got.Switches != run.Switches || got.Fees != run.Fees ||
+			got.Final != run.Final || got.MaxDD != run.MaxDD || got.Halted != run.Halted || got.Dust != run.Dust ||
+			!slices.Equal(got.Hard, run.Hard) || !slices.Equal(got.Peak, run.Peak) || !maps.Equal(got.Flattened, run.Flattened) {
+			return nil, errInvalid
 		}
 		part, err := calendarYears(marks, run)
 		if err != nil {
@@ -372,14 +378,18 @@ func (ctrl *manifestControl) step(index [2]int, etf string, atHigh bool) (bool, 
 	return resize, nil
 }
 
-func manifestMarks(e, c panel, plan []string, scaled []spyDecision, inverse bool, mode Mode, want Run) ([]money.Decimal, error) {
-	books := invBooks{book(e, want.Stress), book(c, want.Stress)}
+func manifestPath(e, c panel, plan []string, scaled []spyDecision, allocator string, mode Mode, stress int64) ([]money.Decimal, Run, error) {
+	books := invBooks{book(e, stress), book(c, stress)}
 	ctrl := manifestControl{limits: invLimits{capUSD, capUSD}}
+	inverse := allocator == "invvol"
+	if inverse || allocator == "fixed_25bp" {
+		books = invPair(e, c, stress)
+	}
 	if inverse {
-		books, ctrl.books = invPair(e, c, want.Stress), invPair(e, c, want.Stress)
+		ctrl.books = invPair(e, c, stress)
 	}
 	left := spyFund{sleeve: books[0], divisor: 1}
-	var a audit
+	a := audit{Run: Run{Stress: stress, Hard: []string{}, Peak: []string{}}}
 	marks := make([]money.Decimal, 0, (end-start)/day)
 	for ts := int64(start); ts < end; ts += day {
 		j, session := e.index[ts]
@@ -396,11 +406,11 @@ func manifestMarks(e, c panel, plan []string, scaled []spyDecision, inverse bool
 					d.symbol = ""
 				}
 				if err := left.rebalance(j, d, capUSD); err != nil {
-					return nil, err
+					return nil, Run{}, err
 				}
 			}
 			if err := books[1].step(ts, a.Halted); err != nil {
-				return nil, err
+				return nil, Run{}, err
 			}
 		} else {
 			var targets [2]string
@@ -415,12 +425,12 @@ func manifestMarks(e, c panel, plan []string, scaled []spyDecision, inverse bool
 					var err error
 					resize, err = ctrl.step(index, targets[0], atHigh)
 					if err != nil {
-						return nil, err
+						return nil, Run{}, err
 					}
 				}
 			}
 			if err := books.execute(index, targets, ctrl.limits, resize); err != nil {
-				return nil, err
+				return nil, Run{}, err
 			}
 		}
 		if a.Halted {
@@ -434,7 +444,7 @@ func manifestMarks(e, c panel, plan []string, scaled []spyDecision, inverse bool
 			}
 		}
 		if err := a.record(ts, books.equity(index)); err != nil {
-			return nil, err
+			return nil, Run{}, err
 		}
 		marks = append(marks, a.Final)
 		if mode == EnforceBreaker && (a.hard || a.peak) {
@@ -442,14 +452,10 @@ func manifestMarks(e, c panel, plan []string, scaled []spyDecision, inverse bool
 		}
 	}
 	for k, b := range books {
-		if b.held != "" || !b.units.IsZero() || b.mark != b.cash || b.sides != want.Sides[k] ||
-			b.switches != want.Switches[k] || b.fees != want.Fees[k] {
-			return nil, errInvalid
+		if b.held != "" || !b.units.IsZero() || b.mark != b.cash || allocator == "fixed_25bp" && b.sides%2 != 0 {
+			return nil, Run{}, errInvalid
 		}
+		a.Sides[k], a.Switches[k], a.Fees[k] = b.sides, b.switches, b.fees
 	}
-	if a.Final != want.Final || a.MaxDD != want.MaxDD || a.Halted != want.Halted || a.Dust != want.Dust ||
-		!slices.Equal(a.Hard, want.Hard) || !slices.Equal(a.Peak, want.Peak) || !maps.Equal(a.Flattened, want.Flattened) {
-		return nil, errInvalid
-	}
-	return marks, nil
+	return marks, a.Run, nil
 }

@@ -18,6 +18,10 @@ ALLOWED = frozenset({
     ("macro6_skew252_monthly", "volcap_55_20", "invvol"),
     ("macro6_120d", "volcap_55_20", "invvol"),
     ("macro6_120d", "donchian_55_20", "invvol"),
+    ("macro6_120d", "volcap_55_20", "fixed_25bp"),
+    ("macro6_lowvol_60", "volcap_55_20", "fixed_25bp"),
+    ("macro6_monthmin_veto", "volcap_55_20", "fixed"),
+    ("macro6_monthmin_veto", "volcap_55_20", "invvol"),
 })
 DECIMALS = {"hard_floor_usd": "425.00", "peak_dd_pct": "0.15"}
 PINS = {"etf_tape_sha256", "crypto_tape_sha256"}
@@ -57,6 +61,14 @@ def validate_manifest(value):
     return choice
 
 
+def cost_profile(doc):
+    """Expected compiled report profile for an admitted economic tuple."""
+    _, _, allocator = validate_manifest(doc)
+    if allocator in ("invvol", "fixed_25bp"):
+        return "batch23_etf_5_5_crypto_25_25_bp"
+    return "legacy_etf_5_5_crypto_15_25_bp"
+
+
 def build_manifest(request):
     """Expand defaults without masking explicit nulls or invalid overrides."""
     if type(request) is not dict:
@@ -78,7 +90,7 @@ def emit(request):
 def manifest_files(requests):
     """One comparison per tuple, regardless of labels, mode or input pins."""
     if type(requests) is not list or not 1 <= len(requests) <= len(ALLOWED):
-        raise ValueError("expected one to eleven manifest requests")
+        raise ValueError(f"expected one to {len(ALLOWED)} manifest requests")
     names, choices, files = set(), set(), {}
     for request in requests:
         raw = emit(request)
