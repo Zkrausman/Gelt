@@ -46,27 +46,14 @@ func barbellMatches(r barbellReceipt, f barbell500.Forward) bool {
 		r.MaxDDPct.String() == f.MaxDDPct.Fixed(6)
 }
 
-func evaluateBarbellBook(r barbellReceipt, etf barbell500.ForwardETF, crypto barbell500.Tape, now time.Time) (router.BarbellDecision, error) {
-	inverse := r.Mode == "invvol"
-	f, err := barbell500.SimulateForward(etf, crypto, inverse)
+func evaluateBarbellBook(book forwardBook, r barbellReceipt, etf barbell500.ForwardETF, crypto barbell500.Tape, now time.Time) (router.BarbellDecision, error) {
+	f, marks, episodes, err := book.replay(etf, crypto)
 	if err != nil || !barbellMatches(r, f) {
 		return router.BarbellDecision{}, errCollection
 	}
-	marks, err := barbell500.ForwardEquities(etf, crypto, inverse, f)
-	if err != nil {
+	wire, err := episodeWire(episodes)
+	if err != nil || wire != r.DrawdownEpisodes {
 		return router.BarbellDecision{}, errCollection
-	}
-	rows, err := r.episodes()
-	if err != nil || rows == nil {
-		return router.BarbellDecision{}, errCollection
-	}
-	episodes := make([]barbell500.DrawdownEpisode, len(rows))
-	for i, row := range rows {
-		episodes[i] = barbell500.DrawdownEpisode{
-			PeakDate: row.PeakDate, TroughDate: row.TroughDate, RecoveryDate: row.RecoveryDate, Recovered: row.Recovered,
-			PeakEquity: row.PeakEquity.Decimal(), TroughEquity: row.TroughEquity.Decimal(), DrawdownPct: row.DrawdownPct.Decimal(),
-			PeakToTroughSessions: row.PeakToTroughSessions, DurationSessions: row.DurationSessions,
-		}
 	}
 	return router.RouteBarbell(lifecycle.BarbellEvidence{
 		Mode: r.Mode, AsOf: r.AsOf, Verified: true, Tier3Locked: r.Tier3Locked, BreakerTrips: r.BreakerTrips,
@@ -78,6 +65,7 @@ func barbellLifecycleArgs(args []string) (map[string]string, error) {
 	fs := flag.NewFlagSet(barbellLifecycleOp, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
+	barbellStrategyFlag(fs, values)
 	for _, key := range []string{"op", "receipts", "etf-tape", "crypto-tape", "out"} {
 		fs.Func(key, "", func(v string) error {
 			if v == "" || values[key] != "" {
@@ -133,12 +121,13 @@ func evalBarbellLifecycle(args []string, out io.Writer, now time.Time) error {
 	if err != nil {
 		return errCollection
 	}
-	for _, name := range []string{fixedForwardName, inverseForwardName} {
-		r, raw, err := readBarbellForward(root, name)
+	for _, inverse := range []bool{false, true} {
+		book := selectForwardBook(values["strategy"] == "120d", inverse)
+		r, raw, err := readBarbellForward(root, book.name)
 		if err != nil || r.AsOf != audit.AsOf || r.ETFSHA != audit.ETFSHA || r.CryptoSHA != audit.CryptoSHA {
 			return errCollection
 		}
-		decision, err := evaluateBarbellBook(r, macro, crypto, now)
+		decision, err := evaluateBarbellBook(book, r, macro, crypto, now)
 		if err != nil {
 			return errCollection
 		}

@@ -29,6 +29,56 @@ const (
 	inverseForwardName   = "barbell.invvol.forward.json"
 )
 
+// Each private filename binds a single strategy and allocation mode.
+// Keep the legacy lowvol names and wire identifiers byte-for-byte.
+type forwardBook struct {
+	name, strategy, mode string
+	use120d              bool
+}
+
+var forwardBooks = [...]forwardBook{
+	{fixedForwardName, "barbell500-volcap-lowvol", "fixed", false},
+	{inverseForwardName, "barbell500-volcap-lowvol-invvol", "invvol", false},
+	{"barbell.120d.forward.json", "barbell500-120d-volcap-fixed", "fixed", true},
+	{"barbell.120d.invvol.forward.json", "barbell500-120d-volcap-invvol", "invvol", true},
+}
+
+func barbellStrategyFlag(fs *flag.FlagSet, values map[string]string) {
+	fs.Func("strategy", "lowvol (default) or 120d", func(v string) error {
+		if values["strategy"] != "" || (v != "lowvol" && v != "120d") {
+			return errOperator
+		}
+		values["strategy"] = v
+		return nil
+	})
+}
+
+func selectForwardBook(use120d, inverse bool) forwardBook {
+	for _, book := range forwardBooks {
+		if book.use120d == use120d && (book.mode == "invvol") == inverse {
+			return book
+		}
+	}
+	return forwardBook{}
+}
+
+func (b forwardBook) replay(etf barbell500.ForwardETF, crypto barbell500.Tape) (barbell500.Forward, []money.Decimal, []barbell500.DrawdownEpisode, error) {
+	inverse := b.mode == "invvol"
+	if b.use120d {
+		return barbell500.SimulateForward120dWithEpisodes(etf, crypto, inverse)
+	}
+	f, err := barbell500.SimulateForward(etf, crypto, inverse)
+	if err != nil {
+		return barbell500.Forward{}, nil, nil, err
+	}
+	marks, err := barbell500.ForwardEquities(etf, crypto, inverse, f)
+	if err != nil {
+		return barbell500.Forward{}, nil, nil, err
+	}
+	episodes, err := barbell500.ComputeDrawdownEpisodes(crypto.Sessions, marks)
+	return f, marks, episodes, err
+}
+
 type barbellReceipt struct {
 	Schema           string            `json:"schema"`
 	CryptoSHA        string            `json:"crypto_tape_sha256"`
@@ -273,6 +323,10 @@ func forwardMacro(t etfshadow.Tape, through time.Time) (barbell500.ForwardETF, e
 }
 
 func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbellReceipt, error) {
+	return selectForwardBook(false, inverse).record(etfRaw, cryptoRaw, now)
+}
+
+func (b forwardBook) record(etfRaw, cryptoRaw []byte, now time.Time) (barbellReceipt, error) {
 	var r barbellReceipt
 	etf, err := barbellETF(etfRaw)
 	if err != nil || etf.AsOf.After(now) {
@@ -287,15 +341,7 @@ func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbe
 	if err != nil {
 		return r, errCollection
 	}
-	f, err := barbell500.SimulateForward(macro, crypto, inverse)
-	if err != nil {
-		return r, errCollection
-	}
-	marks, err := barbell500.ForwardEquities(macro, crypto, inverse, f)
-	if err != nil {
-		return r, errCollection
-	}
-	episodes, err := barbell500.ComputeDrawdownEpisodes(crypto.Sessions, marks)
+	f, _, episodes, err := b.replay(macro, crypto)
 	if err != nil {
 		return r, errCollection
 	}
@@ -306,14 +352,10 @@ func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbe
 	r = barbellReceipt{
 		DrawdownEpisodes: wire,
 		Schema:           barbellForwardSchema, CryptoSHA: fmt.Sprintf("%x", sha256.Sum256(cryptoRaw)), ETFSHA: fmt.Sprintf("%x", sha256.Sum256(etfRaw)),
-		Strategy: "barbell500-volcap-lowvol", Mode: "fixed", State: f.State, AsOf: f.AsOf,
+		Strategy: b.strategy, Mode: b.mode, State: f.State, AsOf: f.AsOf,
 		Tier3Locked: true, Route: barbell500.Route, Status: "NOT_QUALIFIED",
 		BreakerTrips: f.BreakerTrips, ETFHeld: f.ETFHeld, CryptoHeld: f.CryptoHeld, BarsProcessed: f.BarsProcessed,
 		ETFBarsProcessed: f.ETFBarsProcessed, CryptoFirstDate: f.CryptoFirstDate, ETFFirstDate: f.ETFFirstDate,
-	}
-	if inverse {
-		r.Strategy += "-invvol"
-		r.Mode = "invvol"
 	}
 	for _, field := range []struct {
 		dest  *money.WireDecimal
@@ -332,12 +374,12 @@ func barbellRecord(etfRaw, cryptoRaw []byte, inverse bool, now time.Time) (barbe
 
 // The two counts and the exclusive end determine both starts. Require
 // UTC explicitly because equal instants can have different offsets.
-func (r barbellReceipt) validHistory() bool {
+func (r barbellReceipt) validHistory(use120d bool) bool {
 	if r.AsOf.Location() != time.UTC || r.AsOf.Unix() <= 0 || r.AsOf != r.AsOf.Truncate(24*time.Hour) ||
 		r.BarsProcessed < 1 || r.BarsProcessed > shadowfleet.CoinbaseLimit ||
 		r.CryptoFirstDate.Location() != time.UTC || !r.CryptoFirstDate.Equal(r.AsOf.AddDate(0, 0, -r.BarsProcessed)) ||
 		r.ETFFirstDate.Location() != time.UTC || r.ETFBarsProcessed < 1 ||
-		(r.State == "warmup") != (r.BarsProcessed < 55 || r.ETFBarsProcessed < 60) {
+		(r.State == "warmup") == barbell500.ForwardReady(r.ETFBarsProcessed, r.BarsProcessed, use120d) {
 		return false
 	}
 	dates, err := forwardSessions(r.AsOf)
@@ -353,15 +395,18 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	if err != nil || json.Unmarshal(data, &r) != nil {
 		return r, nil, errCollection
 	}
-	mode, strategy := "fixed", "barbell500-volcap-lowvol"
-	if name == inverseForwardName {
-		mode, strategy = "invvol", strategy+"-invvol"
+	var book forwardBook
+	for _, b := range forwardBooks {
+		if name == b.name {
+			book = b
+			break
+		}
 	}
 	canonical, err := json.Marshal(r)
 	if err != nil || !bytes.Equal(canonical, data) || r.Schema != barbellForwardSchema ||
-		r.Mode != mode || r.Strategy != strategy || !r.Tier3Locked || r.Route != barbell500.Route || r.Status != "NOT_QUALIFIED" ||
+		book.name == "" || r.Mode != book.mode || r.Strategy != book.strategy || !r.Tier3Locked || r.Route != barbell500.Route || r.Status != "NOT_QUALIFIED" ||
 		!snapshotName.MatchString(r.ETFSHA+".json") || !snapshotName.MatchString(r.CryptoSHA+".json") ||
-		!r.validHistory() ||
+		!r.validHistory(book.use120d) || book.use120d && r.DrawdownEpisodes == "" ||
 		!slices.Contains([]string{"active", "warmup", "breaker_halted"}, r.State) ||
 		r.BreakerTrips < 0 || r.BreakerTrips > 1 || (r.State == "breaker_halted") != (r.BreakerTrips == 1) ||
 		!slices.Contains([]string{"", "BTC/USD", "ETH/USD"}, r.CryptoHeld) ||
@@ -383,7 +428,7 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	equity, reserve, etf, crypto, dd := amounts[0], amounts[1], amounts[2], amounts[3], amounts[4]
 	if reserve != money.Int(50) || equity.Cmp(reserve) < 0 || dd.Sign() < 0 || dd.Cmp(money.Int(100)) > 0 ||
 		etf.Add(crypto) != money.Int(450) || etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 ||
-		mode == "fixed" && etf != money.Int(225) ||
+		r.Mode == "fixed" && etf != money.Int(225) ||
 		r.State == "warmup" && (equity != money.Int(500) || !dd.IsZero() || r.ETFHeld != "" || r.CryptoHeld != "" || etf != money.Int(225)) {
 		return r, nil, errCollection
 	}
@@ -479,6 +524,7 @@ func simulateBarbellForward(args []string, w io.Writer, now time.Time) error {
 	fs := flag.NewFlagSet(barbellForwardOp, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
+	barbellStrategyFlag(fs, values)
 	for _, key := range []string{"op", "etf-tape", "crypto-tape", "out"} {
 		fs.Func(key, "", func(v string) error {
 			if v == "" || strings.HasPrefix(v, "-") || values[key] != "" {
@@ -501,11 +547,8 @@ func simulateBarbellForward(args []string, w io.Writer, now time.Time) error {
 		return errOperator
 	}
 	path := values["out"]
-	inverse := values["invvol"] != ""
-	name := fixedForwardName
-	if inverse {
-		name = inverseForwardName
-	}
+	book := selectForwardBook(values["strategy"] == "120d", values["invvol"] != "")
+	name := book.name
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || values["etf-tape"] == "" || values["crypto-tape"] == "" ||
 		values["etf-tape"] == filepath.Join(path, name) || values["crypto-tape"] == filepath.Join(path, name) {
 		return errOperator
@@ -518,7 +561,7 @@ func simulateBarbellForward(args []string, w io.Writer, now time.Time) error {
 	if err != nil {
 		return errCollection
 	}
-	r, err := barbellRecord(etf, crypto, inverse, now)
+	r, err := book.record(etf, crypto, now)
 	if err != nil {
 		return errCollection
 	}
