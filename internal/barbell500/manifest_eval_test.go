@@ -65,9 +65,9 @@ func TestManifestRefusalsBeforeTapeAccess(t *testing.T) {
 
 func TestUnsupportedManifests(t *testing.T) {
 	for _, tuple := range [][3]string{
-		{"macro6_120d", "donchian_55_20", "invvol"},
+		{"macro6_120d", "donchian_55_20", "other"},
 		{"macro6_120d", "donchian_55_20", "spyscale"},
-		{"macro6_120d", "volcap_55_20", "invvol"},
+		{"macro6_120d", "volcap_55_20", "other"},
 		{"macro6_120d", "volcap_55_20", "spyscale"},
 		{"macro6_lowvol_60", "donchian_55_20", "fixed"},
 		{"macro6_lowvol_60", "donchian_55_20", "invvol"},
@@ -231,7 +231,7 @@ func TestTrend200ManifestParity(t *testing.T) {
 }
 
 func TestSkew252ManifestComparisons(t *testing.T) {
-	if len(manifestReplays) != 9 {
+	if len(manifestReplays) != 11 {
 		t.Fatalf("unexpected dispatch set: %d", len(manifestReplays))
 	}
 	e, c, _ := skewFixture()
@@ -270,5 +270,102 @@ func TestSkew252ManifestComparisons(t *testing.T) {
 				t.Fatalf("standalone stress %v: %+v", key, r)
 			}
 		}
+	}
+}
+
+func TestManifestYearsCrossYearGap(t *testing.T) {
+	e, c := yearGapFixture()
+	dir := t.TempDir()
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	putTape(t, ep, e)
+	putTape(t, cp, c)
+	for _, variant := range []string{"volcap", "donchian"} {
+		name := "barbell500-120d-" + variant + "-invvol"
+		raw, err := fs.ReadFile(os.DirFS("../../cmd/gelt-qualify/testdata/manifests"), name+".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := EvaluateManifest(raw, ep, cp)
+		if err != nil || got.Status != "FAIL" || got.Qualification != "NOT_QUALIFIED" ||
+			got.Candidate != name || len(got.Years) != 9 || len(got.Runs) != 3 {
+			t.Fatalf("unexpected %s report: %v", variant, err)
+		}
+		for i, run := range got.Runs {
+			// Enter Dec 31, then gap down on Jan 1. Both breakers latch
+			// on one date and sell on Jan 2. No artificial year-end fill.
+			f := money.Int(25 * run.Stress).Quo(money.Int(10000))
+			size := capUSD.Quo(one.Add(f))
+			open := money.Int(500)
+			dec := open.Sub(size.Mul(f))
+			jan := dec.Sub(size.Quo(money.Int(2)))
+			final := money.Int(275).Add(size.Mul(money.MustParse("1.1")).Mul(one.Sub(f)))
+			if !run.Halted || run.Flattened["BTC/USD"] != "2024-01-02" ||
+				!slices.Equal(run.Hard, []string{"2024-01-01"}) || !slices.Equal(run.Peak, run.Hard) {
+				t.Fatalf("gap failed to latch: %+v", run)
+			}
+			want := []ManifestYear{
+				{run.Stress, 2023, open, dec, dec.Quo(open).Sub(one), one.Sub(dec.Quo(open)), 0},
+				{run.Stress, 2024, dec, final, final.Quo(dec).Sub(one), one.Sub(jan.Quo(dec)), 1},
+				{run.Stress, 2025, final, final, money.Decimal{}, money.Decimal{}, 0},
+			}
+			if !slices.Equal(got.Years[3*i:3*i+3], want) {
+				t.Fatalf("unexpected calendar path: %+v vs %+v", got.Years[3*i:3*i+3], want)
+			}
+		}
+	}
+}
+
+func TestManifestYearsCausalityAndReconciliation(t *testing.T) {
+	e, c := yearGapFixture()
+	m := candidateManifest{ETFVariant: "macro6_120d", CryptoVariant: "volcap_55_20", Allocator: "invvol"}
+	path := func() ([]ManifestYear, []Run) {
+		res, err := ReplayWith120dVolCapInvVol(e, c, Audit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		years, err := manifestYears(m, e, c, Audit, res.Runs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return years, res.Runs
+	}
+	before, _ := path()
+	btc := c.Bars["BTC/USD"]
+	n := len(btc)
+	btc[n-3][1], btc[n-1][0] = "105", "125"
+	after, runs := path()
+	for i := range runs {
+		j := 3 * i
+		if !slices.Equal(before[j:j+2], after[j:j+2]) || before[j+2].Net == after[j+2].Net ||
+			after[j+1].Trips != 1 || runs[i].Halted {
+			t.Fatal("future fill affected prior years or failed to affect 2025")
+		}
+	}
+	runs[0].Fees[1] = runs[0].Fees[1].Add(one)
+	if _, err := manifestYears(m, e, c, Audit, runs); err == nil {
+		t.Fatal("published years from an unreconciled path")
+	}
+}
+
+func TestCalendarYearsLocalHighAndTripDates(t *testing.T) {
+	marks := make([]money.Decimal, (end-start)/day)
+	for i := range marks {
+		marks[i] = money.Int(500)
+	}
+	marks[1] = money.Int(600)
+	marks[302] = money.Int(475) // 2024-01-01
+	r := Run{Stress: 1, Final: money.Int(500), MaxDD: one.Sub(money.Int(475).Quo(money.Int(600))),
+		Peak: []string{"2023-03-07"}}
+	years, err := calendarYears(marks, r)
+	if err != nil || years[0].Trips != 1 || years[1].Trips != 0 || years[1].MaxDD != money.MustParse("0.05") ||
+		!years[2].MaxDD.IsZero() || !years[2].Net.IsZero() {
+		t.Fatalf("high or continuing breaker reset incorrectly: %+v %v", years, err)
+	}
+	if _, err := calendarYears(marks[:len(marks)-1], r); err == nil {
+		t.Fatal("incomplete calendar accepted")
+	}
+	r.Peak = []string{"2025-09-11"}
+	if _, err := calendarYears(marks, r); err == nil {
+		t.Fatal("out-of-window episode accepted")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"gelt/internal/barbell500"
+	"gelt/internal/money"
 )
 
 func runManifest(t *testing.T, code int, args ...string) []byte {
@@ -90,6 +91,37 @@ func manifestFixture(spot bool) barbell500.Tape {
 
 const lowVolID = "barbell500-volcap-lowvol"
 
+func checkManifestYears(t *testing.T, report barbell500.ManifestReport) {
+	t.Helper()
+	if len(report.Years) != 9 || len(report.Runs) != 3 {
+		t.Fatal("missing yearly scores")
+	}
+	for i, run := range report.Runs {
+		equity := money.Int(500)
+		trips := 0
+		for j, y := range report.Years[3*i : 3*i+3] {
+			if y.Stress != run.Stress || y.Year != 2023+j || y.Opening != equity ||
+				y.MaxDD.Sign() < 0 || y.MaxDD.Cmp(run.MaxDD) > 0 {
+				t.Fatalf("unexpected annual slice: %+v", y)
+			}
+			equity = equity.Mul(money.Int(1).Add(y.Net))
+			if y.Closing != equity {
+				t.Fatalf("return fails to compound: %+v", y)
+			}
+			trips += y.Trips
+		}
+		dates := map[string]bool{}
+		for _, events := range [][]string{run.Hard, run.Peak} {
+			for _, date := range events {
+				dates[date] = true
+			}
+		}
+		if equity != run.Final || trips != len(dates) {
+			t.Fatalf("annual path disagrees with stress %d", run.Stress)
+		}
+	}
+}
+
 func TestManifestCLIParity(t *testing.T) {
 	dir := t.TempDir()
 	e, c := manifestFixture(false), manifestFixture(true)
@@ -104,6 +136,8 @@ func TestManifestCLIParity(t *testing.T) {
 	}{
 		{"macro", barbell500.ReplayWithMode},
 		{"macro-volcap", barbell500.ReplayWithVolCap},
+		{"barbell500-120d-donchian-invvol", barbell500.ReplayWith120dDonchianInvVol},
+		{"barbell500-120d-volcap-invvol", barbell500.ReplayWith120dVolCapInvVol},
 		{lowVolID, barbell500.ReplayWithLowVol},
 		{lowVolID + "-spyscale", barbell500.ReplayWithSPYScale},
 		{lowVolID + "-invvol", barbell500.ReplayWithInvVol},
@@ -116,6 +150,12 @@ func TestManifestCLIParity(t *testing.T) {
 					crypto = "donchian_55_20"
 				}
 				raw = []byte(strings.NewReplacer(lowVolID, tc.id, "macro6_lowvol_60", "macro6_120d", "volcap_55_20", crypto).Replace(string(reference(t, lowVolID))))
+			} else if strings.HasPrefix(tc.id, "barbell500-120d-") {
+				var err error
+				raw, err = fs.ReadFile(os.DirFS("testdata/manifests"), tc.id+".json")
+				if err != nil {
+					t.Fatal(err)
+				}
 			} else {
 				raw = reference(t, tc.id)
 			}
@@ -155,6 +195,7 @@ func TestManifestCLIParity(t *testing.T) {
 				got.ManifestSHA256 != fmt.Sprintf("%x", sha256.Sum256(raw)) {
 				t.Fatalf("replay mismatch %v: %s vs %+v", err, data, want)
 			}
+			checkManifestYears(t, got)
 			key := want.Runs[0].Final.String()
 			if seen[key] {
 				t.Fatalf("fixture failed to distinguish %s at 1x: %s", tc.id, key)
@@ -260,5 +301,6 @@ func TestSkew252ManifestCLI(t *testing.T) {
 			len(got.Runs) != 3 || got.Runs[0].Sides[0] < 2 || got.Runs[0].Sides[1] < 2 {
 			t.Fatalf("%s: manifest dispatch, profile or fills mismatch: %v", name, err)
 		}
+		checkManifestYears(t, got)
 	}
 }

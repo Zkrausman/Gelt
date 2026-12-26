@@ -1,0 +1,12 @@
+{
+  "schema": "gelt.barbell.candidate.v1",
+  "candidate": "barbell500-120d-volcap-invvol",
+  "split": "trainval",
+  "etf_variant": "macro6_120d",
+  "crypto_variant": "volcap_55_20",
+  "allocator": "invvol",
+  "hard_floor_usd": "425.00",
+  "peak_dd_pct": "0.15",
+  "enforce_breaker": true,
+  "cost_multipliers": [1, 2, 3]
+}
