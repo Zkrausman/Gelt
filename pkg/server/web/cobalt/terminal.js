@@ -123,6 +123,12 @@ function manifestBoard(view) {
   const note = document.getElementById("board-note");
   const fees = document.getElementById("board-fees");
   const venues = [["coinbase", "Coinbase"], ["alpaca", "Alpaca"]];
+  const profiles = new Map([
+    ["fixed", "Fixed · 15/25 bp"],
+    ["spyscale", "SPY scale · 15/25 bp"],
+    ["invvol", "Inverse volatility · 25/25 bp"],
+    ["fixed_25bp", "Fixed · 25/25 bp"],
+  ]);
   function validScore(score) {
     return Number.isInteger(score?.rank) && score.rank >= 1 && score.rank <= view.rows.length &&
       ["EVALUATED", "FAIL"].includes(score.evaluation) && ["1x", "2x", "3x"].every(tier => {
@@ -133,8 +139,8 @@ function manifestBoard(view) {
   }
   const ready = view?.status === "AVAILABLE" && view.tier3_locked === true &&
     view.route === "ROUTE_SHADOW_ONLY" && view.qualification === "NOT_QUALIFIED" &&
-    view.owner_btc_floor === "0.000207247" && Array.isArray(view.rows) && [7, 9].includes(view.rows.length) &&
-    view.rows.every(row => row?.candidate && typeof row.enforce_breaker === "boolean" &&
+    view.owner_btc_floor === "0.000207247" && Array.isArray(view.rows) && [7, 9, 11, 15].includes(view.rows.length) &&
+    view.rows.every(row => row?.candidate && profiles.has(row.allocator) && typeof row.enforce_breaker === "boolean" &&
       venues.every(([key]) => validScore(row.venues?.[key])));
   fees.hidden = !ready;
   document.getElementById("leaderboard").classList.toggle("missing", !ready);
@@ -172,6 +178,8 @@ function manifestBoard(view) {
       const tr = add(rows, "tr");
       const label = add(tr, "th", row.candidate);
       label.scope = "row";
+      add(label, "br");
+      add(label, "small", profiles.get(row.allocator) + " base crypto fees");
       if (!row.enforce_breaker) add(label, "span", "Audit only", "alert");
       for (const [key, title] of venues) {
         const score = row.venues[key];

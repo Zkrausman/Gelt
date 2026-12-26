@@ -32,6 +32,8 @@ func syntheticBoard(t *testing.T, count int) string {
 		{"macro6_lowvol_60", "volcap_55_20", "spyscale"},
 		{"macro6_skew252_monthly", "volcap_55_20", "fixed"},
 		{"macro6_skew252_monthly", "volcap_55_20", "invvol"},
+		{"macro6_120d", "volcap_55_20", "invvol"},
+		{"macro6_120d", "donchian_55_20", "invvol"},
 	}
 	for i, tuple := range tuples[:count] {
 		candidate := fmt.Sprintf("example-%d", i+1)
@@ -122,7 +124,7 @@ func TestCobaltManifestBoard(t *testing.T) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	mustCobalt(t, err)
 	defer func() { _ = root.Close() }()
-	for _, count := range []int{7, 9} {
+	for _, count := range []int{7, 9, 11} {
 		raw := syntheticBoard(t, count)
 		writeBench(t, path, raw)
 		boardState(t, off, 0)
@@ -165,6 +167,49 @@ func TestCobaltManifestBoard(t *testing.T) {
 		t.Fatal("withdrawal did not change refresh fingerprint")
 	}
 	boardState(t, on, 0)
+}
+
+func TestCobaltManifestBoardBatch30(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/research/barbell500-unified-trainval-leaderboard.json")
+	mustCobalt(t, err)
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	writeBench(t, path, string(raw))
+	view := boardState(t, h, 15)
+
+	var publication map[string]any
+	mustCobalt(t, json.Unmarshal(raw, &publication))
+	rows := publication["rows"].([]any)
+	reject := func() {
+		t.Helper()
+		bad, err := json.Marshal(publication)
+		mustCobalt(t, err)
+		writeBench(t, path, string(bad))
+		boardState(t, h, 0)
+	}
+	matched := 0
+	for i, value := range rows {
+		row := value.(map[string]any)
+		if view.Rows[i].Candidate != row["candidate"] || view.Rows[i].Allocator != row["allocator"] {
+			t.Fatalf("wrong candidate or allocator at rank %d", i+1)
+		}
+		if row["allocator"] != "fixed_25bp" {
+			continue
+		}
+		matched++
+		for _, value := range row["venues"].(map[string]any) {
+			score := value.(map[string]any)
+			score["cost_profile"] = "legacy_etf_5_5_crypto_15_25_bp"
+			reject()
+			score["cost_profile"] = "batch23_etf_5_5_crypto_25_25_bp"
+		}
+	}
+	if matched != 2 {
+		t.Fatalf("got %d fixed_25bp manifests, want 2", matched)
+	}
+	publication["rows"] = rows[:14]
+	reject()
 }
 
 func TestCobaltManifestBoardPrivate(t *testing.T) {
@@ -225,7 +270,9 @@ func TestCobaltManifestBoardMalformed(t *testing.T) {
 		writeBench(t, path, bad)
 		boardState(t, h, 0)
 	}
-	for _, bad := range []string{"", valid + "{}", syntheticBoard(t, 6), syntheticBoard(t, 8)} {
+	// A later, valid fixed tuple cannot replace a missing historical tuple.
+	mixed := strings.Replace(syntheticBoard(t, 11), "macro6_skew252_monthly", "macro6_monthmin_veto", 1)
+	for _, bad := range []string{"", valid + "{}", syntheticBoard(t, 6), syntheticBoard(t, 8), syntheticBoard(t, 10), mixed} {
 		writeBench(t, path, bad)
 		boardState(t, h, 0)
 	}
