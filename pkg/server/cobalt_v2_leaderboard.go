@@ -19,7 +19,7 @@ import (
 	"gelt/internal/router"
 )
 
-// Allow room for the nine-tuple publication and long exact return ratios.
+// Allow room for the full publication and long exact return ratios.
 const manifestBoardLimit = 256 << 10
 
 type manifestBoard struct {
@@ -33,6 +33,7 @@ type manifestBoard struct {
 
 type manifestRow struct {
 	Candidate string                   `json:"candidate"`
+	Allocator string                   `json:"allocator"`
 	Enforce   bool                     `json:"enforce_breaker"`
 	Venues    map[string]manifestScore `json:"venues"`
 }
@@ -152,10 +153,9 @@ func validManifestTapes(tapes map[string]json.RawMessage) bool {
 	return true
 }
 
-// The original seven and the two Skew252 additions are complete sets.
-// Never infer an absent strategy from a rank or manufacture empty scores.
 type manifestTuple struct{ etf, crypto, allocator string }
 
+// Append in publication order so each supported prefix is a complete registry.
 var manifestTuples = []manifestTuple{
 	{"macro6_120d", "donchian_55_20", "fixed"},
 	{"macro6_120d", "volcap_55_20", "fixed"},
@@ -166,6 +166,12 @@ var manifestTuples = []manifestTuple{
 	{"macro6_trend200", "volcap_55_20", "invvol"},
 	{"macro6_skew252_monthly", "volcap_55_20", "fixed"},
 	{"macro6_skew252_monthly", "volcap_55_20", "invvol"},
+	{"macro6_120d", "volcap_55_20", "invvol"},
+	{"macro6_120d", "donchian_55_20", "invvol"},
+	{"macro6_120d", "volcap_55_20", "fixed_25bp"},
+	{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"},
+	{"macro6_monthmin_veto", "volcap_55_20", "fixed"},
+	{"macro6_monthmin_veto", "volcap_55_20", "invvol"},
 }
 
 var manifestNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+|/[1-9][0-9]*)?$`)
@@ -178,7 +184,7 @@ func manifestLabel(s string) bool {
 }
 
 func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
-	if len(rows) != 7 && len(rows) != 9 {
+	if !slices.Contains([]int{7, 9, 11, 15}, len(rows)) {
 		return nil
 	}
 	results := make([]manifestRow, len(rows))
@@ -201,6 +207,7 @@ func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
 			return nil
 		}
 		seen[tuple], names[name], candidates[row.Candidate] = true, true, true
+		row.Allocator = tuple.allocator
 		row.Venues = make(map[string]manifestScore)
 		for _, venue := range venues {
 			score, rank, ok := decodeManifestScore(scores[venue], tuple.allocator)
@@ -247,7 +254,7 @@ func decodeManifestScore(raw []byte, allocator string) (manifestScore, manifestR
 	var profile, digest string
 	var runs map[string]json.RawMessage
 	want := "legacy_etf_5_5_crypto_15_25_bp"
-	if allocator == "invvol" {
+	if allocator == "invvol" || allocator == "fixed_25bp" {
 		want = "batch23_etf_5_5_crypto_25_25_bp"
 	}
 	if !manifestFields(raw, map[string]any{
