@@ -1,0 +1,279 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const boardSetting = "GELT_COBALT_LEADERBOARD"
+
+// Synthetic comparison.v1 data only. Alpaca reverses the first two ranks.
+// A long recurring ratio exercises the compiled runner's >512-byte scores.
+func syntheticBoard(t *testing.T, count int) string {
+	t.Helper()
+	digest := strings.Repeat("a", 64)
+	tape := map[string]any{"first_utc": "2023-01-01T00:00:00Z", "last_utc": "2024-01-01T00:00:00Z",
+		"sessions": 252, "sha256": digest}
+	var rows []any
+	tuples := []manifestTuple{
+		{"macro6_120d", "donchian_55_20", "fixed"},
+		{"macro6_120d", "volcap_55_20", "fixed"},
+		{"macro6_lowvol_60", "volcap_55_20", "fixed"},
+		{"macro6_trend200", "volcap_55_20", "fixed"},
+		{"macro6_lowvol_60", "volcap_55_20", "invvol"},
+		{"macro6_trend200", "volcap_55_20", "invvol"},
+		{"macro6_lowvol_60", "volcap_55_20", "spyscale"},
+		{"macro6_skew252_monthly", "volcap_55_20", "fixed"},
+		{"macro6_skew252_monthly", "volcap_55_20", "invvol"},
+	}
+	for i, tuple := range tuples[:count] {
+		candidate := fmt.Sprintf("example-%d", i+1)
+		profile := "legacy_etf_5_5_crypto_15_25_bp"
+		if tuple.allocator == "invvol" {
+			profile = "batch23_etf_5_5_crypto_25_25_bp"
+		}
+		venues := map[string]any{}
+		for _, venue := range []string{"coinbase", "alpaca"} {
+			rank := i + 1
+			if venue == "alpaca" && rank <= 2 {
+				rank = 3 - rank
+			}
+			evaluation := "EVALUATED"
+			if rank == count {
+				evaluation = "FAIL"
+			}
+			runs := map[string]any{}
+			for tier, net := range map[string]string{
+				"1x": "1/" + strings.Repeat("9", 640), "2x": strconv.Itoa(6 - rank), "3x": "-50/3",
+			} {
+				trips := 0
+				if tier == "3x" {
+					trips = 1
+				}
+				runs[tier] = map[string]any{"net_return_pct": net, "max_dd_pct": "20/3",
+					"breaker_trips": trips, "hard": trips, "peak": trips}
+			}
+			venues[venue] = map[string]any{"evaluation": evaluation, "cost_profile": profile,
+				"rank": rank, "report_sha256": digest, "runs": runs}
+		}
+		rows = append(rows, map[string]any{"candidate": candidate, "manifest": candidate + ".json",
+			"manifest_sha256": digest, "etf_variant": tuple.etf, "crypto_variant": tuple.crypto,
+			"allocator": tuple.allocator, "enforce_breaker": true, "venues": venues})
+	}
+	raw, err := json.Marshal(map[string]any{
+		"schema": "gelt.barbell.comparison.v1", "split": "trainval", "holdout_materialized": false,
+		"status": "NOT_QUALIFIED", "route": "ROUTE_SHADOW_ONLY", "tier3_locked": true,
+		"evaluator_sha256": digest, "venue_order": []string{"coinbase", "alpaca"},
+		"tapes": map[string]any{"coinbase": tape, "alpaca": tape, "etf": tape}, "rows": rows,
+	})
+	mustCobalt(t, err)
+	return string(raw)
+}
+
+func boardState(t *testing.T, h http.Handler, count int) manifestBoard {
+	t.Helper()
+	body := opsRequest(t, h, "GET", "/api/state?leaderboard=private.json&qualification=PASS", 200)
+	for _, forbidden := range []string{"50/3", "20/3", "private.json", "PASS", ".json", "sha256", "first_utc", "last_utc", "cost_profile"} {
+		if strings.Contains(body, forbidden) {
+			t.Fatalf("unexpected leaderboard output %q", forbidden)
+		}
+	}
+	var doc struct {
+		Board manifestBoard `json:"leaderboard"`
+	}
+	mustCobalt(t, json.Unmarshal([]byte(body), &doc))
+	b := doc.Board
+	if !b.Tier3Locked || b.Route != "ROUTE_SHADOW_ONLY" || b.Qualification != "NOT_QUALIFIED" || b.OwnerFloor != "0.000207247" {
+		t.Fatal("missing leaderboard locks")
+	}
+	if count == 0 {
+		if b.Status != "UNAVAILABLE" || b.Rows != nil {
+			t.Fatal("expected unavailable without claims")
+		}
+	} else if b.Status != "AVAILABLE" || len(b.Rows) != count {
+		t.Fatalf("got %s, %d rows, want %d", b.Status, len(b.Rows), count)
+	}
+	return b
+}
+
+func TestCobaltManifestBoard(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, "")
+	off := NewCobaltConsole(CobaltFiles{})
+	t.Setenv(boardSetting, path)
+	on := NewCobaltConsole(CobaltFiles{}).(*console)
+	t.Setenv(boardSetting, "")
+	boardState(t, on, 0)
+	page := opsRequest(t, on, "GET", "/", 200)
+	for _, want := range []string{"Train+Val Manifest Leaderboard", "manifestBoard(s.leaderboard)", "manifestBoard(null)", "function manifestBoard", "#board-results", "aria-pressed", "run.breaker_trips"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("missing %s", want)
+		}
+	}
+	opsRequest(t, on, "POST", "/api/state", 405)
+	opsRequest(t, on, "GET", "/api/leaderboard", 404)
+	root, err := os.OpenRoot(filepath.Dir(path))
+	mustCobalt(t, err)
+	defer func() { _ = root.Close() }()
+	for _, count := range []int{7, 9} {
+		raw := syntheticBoard(t, count)
+		writeBench(t, path, raw)
+		boardState(t, off, 0)
+		view := boardState(t, on, count)
+		for i, row := range view.Rows {
+			if len(row.Venues) != 2 || row.Candidate != fmt.Sprintf("example-%d", i+1) || !row.Enforce {
+				t.Fatal("wrong manifest")
+			}
+			for _, venue := range []string{"coinbase", "alpaca"} {
+				score := row.Venues[venue]
+				rank := i + 1
+				if venue == "alpaca" && rank <= 2 {
+					rank = 3 - rank
+				}
+				if score.Rank != rank || (score.Evaluation == "FAIL") != (rank == count) || len(score.Runs) != 3 {
+					t.Fatal("wrong venue score")
+				}
+				for tier, want := range map[string]string{"1x": "0.00", "2x": strconv.Itoa(6-rank) + ".00", "3x": "-16.67"} {
+					got := score.Runs[tier]
+					trips := "0"
+					if tier == "3x" {
+						trips = "1"
+					}
+					if got.Net.String() != want || got.DD.String() != "6.67" || got.Trips.String() != trips {
+						t.Fatalf("%s %s: got %+v", venue, tier, got)
+					}
+				}
+			}
+		}
+		after, err := root.ReadFile("private.json")
+		mustCobalt(t, err)
+		if string(after) != raw {
+			t.Fatal("publication changed")
+		}
+	}
+	before := on.fingerprint()
+	mustCobalt(t, os.Remove(path))
+	on.checked = time.Time{}
+	if on.fingerprint() == before {
+		t.Fatal("withdrawal did not change refresh fingerprint")
+	}
+	boardState(t, on, 0)
+}
+
+func TestCobaltManifestBoardPrivate(t *testing.T) {
+	dir := clockFixtureDir(t)
+	path := filepath.Join(dir, "private.json")
+	raw := syntheticBoard(t, 7)
+	exact := raw + strings.Repeat(" ", manifestBoardLimit-len(raw))
+	writeBench(t, path, exact)
+	t.Setenv(boardSetting, path)
+	on := NewCobaltConsole(CobaltFiles{})
+	boardState(t, on, 7)
+	writeBench(t, path, exact+" ")
+	boardState(t, on, 0)
+	writeBench(t, path, raw)
+	link := filepath.Join(dir, "link")
+	mustCobalt(t, os.Symlink(path, link))
+	alias := filepath.Join(t.TempDir(), "alias")
+	mustCobalt(t, os.Symlink(dir, alias))
+	for _, bad := range []string{"private.json", dir, dir + "/./private.json", link, filepath.Join(alias, "private.json")} {
+		t.Setenv(boardSetting, bad)
+		boardState(t, NewCobaltConsole(CobaltFiles{}), 0)
+	}
+	for _, mode := range []os.FileMode{0400, 0640, 0644, 0700} {
+		mustCobalt(t, os.Chmod(path, mode))
+		boardState(t, on, 0)
+	}
+	mustCobalt(t, os.Chmod(path, 0600))
+	boardState(t, on, 7)
+	mustCobalt(t, os.Link(path, filepath.Join(dir, "extra")))
+	boardState(t, on, 0)
+}
+
+func TestCobaltManifestBoardMalformed(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	valid := syntheticBoard(t, 7)
+	writeBench(t, path, valid)
+	boardState(t, h, 7)
+	for _, pair := range [][2]string{
+		{"comparison.v1", "comparison.v2"}, {"trainval", "other"}, {"NOT_QUALIFIED", "PASS"},
+		{"ROUTE_SHADOW_ONLY", "other"}, {`"tier3_locked":true`, `"tier3_locked":false`},
+		{`"holdout_materialized":false`, `"holdout_materialized":null`},
+		{"2024-01-01", "2025-09-11"}, {"example-1", "example-2"}, {"example-1", "../example"},
+		{"macro6_120d", "macro6_unknown"}, {"donchian_55_20", "volcap_55_20"},
+		{`"rank":2`, `"rank":1`}, {`"rank":2`, `"rank":2,"Rank":2`},
+		{`"net_return_pct":"4"`, `"net_return_pct":"6"`},
+		{`"breaker_trips":0`, `"breaker_trips":null`}, {`"breaker_trips":0,`, ""},
+		{`"breaker_trips":0`, `"breaker_trips":1`}, {"20/3", "100.00001"}, {"20/3", "1/0"},
+		{"-50/3", "-90.00001"}, {"-50/3", "1e99"}, {"-50/3", strings.Repeat("1", 4097)},
+		{"3x", "4x"}, {"alpaca", "unlisted"}, {"EVALUATED", "PASS"}, {"max_dd_pct", "MAX_DD_PCT"},
+		{"example-1", "\xff"}, {`"split"`, `"qualification":"PASS","split"`},
+	} {
+		bad := strings.Replace(valid, pair[0], pair[1], 1)
+		if bad == valid {
+			t.Fatalf("missing mutation target %q", pair[0])
+		}
+		writeBench(t, path, bad)
+		boardState(t, h, 0)
+	}
+	for _, bad := range []string{"", valid + "{}", syntheticBoard(t, 6), syntheticBoard(t, 8)} {
+		writeBench(t, path, bad)
+		boardState(t, h, 0)
+	}
+}
+
+func TestCobaltManifestBoardExactRanks(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	// Both scores display as 4.00. Alpaca rank 2 is first in file order.
+	raw := strings.Replace(syntheticBoard(t, 7), `"net_return_pct":"5"`, `"net_return_pct":"40001/10000"`, 1)
+	writeBench(t, path, raw)
+	view := boardState(t, h, 7)
+	if view.Rows[0].Venues["coinbase"].Runs["2x"].Net.String() != "4.00" {
+		t.Fatal("wrong displayed score")
+	}
+	writeBench(t, path, strings.Replace(raw, "40001/10000", "39999/10000", 1))
+	boardState(t, h, 0)
+}
+
+func TestCobaltManifestBoardProducerNames(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	raw := strings.NewReplacer(`"example-1"`, `"Barbell 500"`, `"example-1.json"`, `"v1.0.json"`).Replace(syntheticBoard(t, 7))
+	writeBench(t, path, raw)
+	if got := boardState(t, h, 7).Rows[0].Candidate; got != "Barbell 500" {
+		t.Fatalf("candidate = %q", got)
+	}
+	for _, pair := range [][2]string{
+		{"Barbell 500", "   "}, {"Barbell 500", `Barbell\n500`},
+		{"v1.0.json", "../v1.0.json"}, {"v1.0.json", "v1.0.txt"},
+	} {
+		bad := strings.Replace(raw, pair[0], pair[1], 1)
+		if bad == raw {
+			t.Fatal("missing name mutation target")
+		}
+		writeBench(t, path, bad)
+		boardState(t, h, 0)
+	}
+}
+
+func TestCobaltManifestBoardBreakerWireError(t *testing.T) {
+	// Force a real WireDecimal conversion failure with an invalid scale.
+	if _, ok := manifestCount(1, -1); ok {
+		t.Fatal("accepted invalid wire scale")
+	}
+	if trips, ok := manifestCount(0, 0); !ok || trips.String() != "0" {
+		t.Fatal("lost explicit zero breaker count")
+	}
+}
