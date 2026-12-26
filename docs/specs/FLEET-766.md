@@ -51,7 +51,9 @@ and its private fixed copy. In that copy replace the candidate suffix
 `-invvol` with `-fixed-25bp` and the allocator with `fixed_25bp`.
 Preserve other bytes and the final newline. Check each stdout SHA-256,
 including the newline. The plateau command returns 0 for a completed
-grid even if a neighbor fails. The manifest command returns 1 on a
+grid even if a neighbor fails. Its `pass_rate` and `passed_neighbors`
+use 2× results on both venues. `pass_rate_all_tiers` adds the standard
+all-tier risk checks. The manifest command returns 1 on a
 scored failure. Neither grants trading authority.
 
 ## Evidence

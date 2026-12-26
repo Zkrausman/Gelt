@@ -34,7 +34,7 @@ func TestPlateauCLI(t *testing.T) {
 	seen := map[[3]int]bool{}
 	for _, row := range report.Grid {
 		key := [3]int{row.Lookback, row.Cadence, row.Window}
-		if seen[key] || len(row.Venues) != 2 || row.Passed || row.Passed2x {
+		if seen[key] || len(row.Venues) != 2 || row.Passed || row.PassedAllTiers {
 			t.Fatal("invalid grid point", key)
 		}
 		seen[key] = true

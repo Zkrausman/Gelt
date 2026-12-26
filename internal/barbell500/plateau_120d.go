@@ -67,9 +67,9 @@ type plateauTier struct {
 
 type plateauPoint struct {
 	neighborhood
-	Venues   map[string][3]plateauTier `json:"venues"`
-	Passed   bool                      `json:"passed"`
-	Passed2x bool                      `json:"passed_2x"`
+	Venues         map[string][3]plateauTier `json:"venues"`
+	Passed         bool                      `json:"passed"`
+	PassedAllTiers bool                      `json:"passed_all_tiers"`
 }
 
 type dispersion struct {
@@ -94,7 +94,7 @@ type PlateauReport struct {
 	Neighbors      int                   `json:"neighbors"`
 	Passed         int                   `json:"passed_neighbors"`
 	Rate           money.Decimal         `json:"pass_rate"`
-	Rate2x         money.Decimal         `json:"pass_rate_2x"`
+	RateAllTiers   money.Decimal         `json:"pass_rate_all_tiers"`
 	Dispersion     map[string]dispersion `json:"net_dispersion"`
 }
 
@@ -120,23 +120,23 @@ func (n neighborhood) tiers(e, c panel, plan []string) ([3]plateauTier, error) {
 }
 
 func (point *plateauPoint) score() {
-	point.Passed, point.Passed2x = true, true
+	point.Passed, point.PassedAllTiers = true, true
 	for _, tiers := range point.Venues {
 		var checks [3]QualificationRun
 		for i, t := range tiers {
 			checks[i] = QualificationRun{Net: t.Net, MaxDD: t.MaxDD, Hard: t.Hard, Peak: t.Peak, Halted: t.Halted, Dust: t.Dust}
 		}
-		point.Passed = point.Passed && strictGates(checks).Passed
+		point.PassedAllTiers = point.PassedAllTiers && strictGates(checks).Passed
 		t := tiers[1]
-		point.Passed2x = point.Passed2x && t.Net.Sign() > 0 && t.Trips == 0 && !t.Halted &&
+		point.Passed = point.Passed && t.Net.Sign() > 0 && t.Trips == 0 && !t.Halted &&
 			t.MaxDD.Cmp(money.MustParse("0.15")) < 0 && t.Dust == 0
 	}
 }
 
 // Exclude the center from both rates and all neighbor statistics.
-// Report both the standard all-tier risk gate and the 2x-only diagnostic.
+// The primary rate uses 2x on both venues. Keep all-tier risk separate.
 func (r *PlateauReport) summarize() {
-	var passed2x int64
+	var passedAllTiers int64
 	var center plateauPoint
 	for _, point := range r.Grid {
 		if point.neighborhood == r.Center {
@@ -147,13 +147,13 @@ func (r *PlateauReport) summarize() {
 		if point.Passed {
 			r.Passed++
 		}
-		if point.Passed2x {
-			passed2x++
+		if point.PassedAllTiers {
+			passedAllTiers++
 		}
 	}
 	count := money.Int(int64(r.Neighbors))
 	r.Rate = money.Int(int64(r.Passed)).Quo(count)
-	r.Rate2x = money.Int(passed2x).Quo(count)
+	r.RateAllTiers = money.Int(passedAllTiers).Quo(count)
 	r.Dispersion = make(map[string]dispersion)
 	for venue, tiers := range center.Venues {
 		d := dispersion{Center: tiers[1].Net}

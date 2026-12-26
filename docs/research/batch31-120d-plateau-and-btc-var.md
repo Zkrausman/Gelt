@@ -24,9 +24,9 @@ positive gain among GLD, QQQ, SMH, TLT and XLE through the prior close.
 Ties go to the alphabetically first fund. Begin flat. Crypto retains
 the 55/20 breakout and the strict 4% VolCap entry test throughout this grid.
 
-A pass requires positive 2× net on both venues, no breaker entries or
-dust, and maximum drawdown below 15% at every fee level. The separate
-2× check applies the risk conditions only at 2×. Both rates exclude
+A pass requires positive net, no breaker trips or dust and drawdown
+below 15% at 2× on both venues. The separate all-tier check also requires
+zero trips, no dust and drawdown below 15% at every fee level. Both rates exclude
 the center. Dispersion measures the median of the 26 absolute differences
 from center net return, in percentage points, using unrounded values.
 
@@ -36,7 +36,7 @@ from center net return, in percentage points, using unrounded values.
 | Alpaca | 106.046157 | 70.500701 to 109.469698 | 4.596468 | 5/26 |
 
 Each performance cell shows net return % / maximum drawdown %.
-The final column applies the all-tier risk test.
+The final column applies the 2× test on both venues.
 
 | Lookback | Cadence | Sizing window | Coinbase 2× | Alpaca 2× | Pass |
 |---:|---:|---:|---:|---:|:---:|

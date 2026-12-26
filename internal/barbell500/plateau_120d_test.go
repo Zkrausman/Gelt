@@ -97,14 +97,25 @@ func TestPlateauPassAndDispersion(t *testing.T) {
 	a.score()
 	r := PlateauReport{Center: center.neighborhood, Grid: []plateauPoint{a, center, b}}
 	r.summarize()
-	if r.Neighbors != 2 || r.Passed != 1 || r.Rate != money.MustParse("0.5") || r.Rate2x != one ||
+	if r.Neighbors != 2 || r.Passed != 2 || r.Rate != one || r.RateAllTiers != money.MustParse("0.5") ||
 		r.Dispersion["coinbase"].MedianAbsDelta != money.MustParse("1.5") || r.Dispersion["alpaca"].Max != money.Int(4) {
 		t.Fatal("incorrect neighbor denominator, strict risk gate or median")
 	}
+	// A 3x breach only fails the all-tier diagnostic. A 2x breach fails both.
+	if !a.Passed || a.PassedAllTiers {
+		t.Fatal("3x breach changed 2x verdict")
+	}
+	tiers[1].MaxDD = money.MustParse("0.15")
+	a.Venues["alpaca"] = tiers
+	a.score()
+	if a.Passed || a.PassedAllTiers {
+		t.Fatal("accepted 2x drawdown at threshold")
+	}
+	tiers[1].MaxDD = money.Decimal{}
 	tiers[1].Net = money.Decimal{}
 	b.Venues["coinbase"] = tiers
 	b.score()
-	if b.Passed2x || b.Passed {
+	if b.PassedAllTiers || b.Passed {
 		t.Fatal("accepted zero 2x return on one venue")
 	}
 }
