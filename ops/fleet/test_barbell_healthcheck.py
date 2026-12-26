@@ -202,6 +202,78 @@ else:
         self.fixed.write_bytes(b"{}")
         check(1, "invalid")
 
+    def etf_receipt(self, day):
+        path = self.root / "etf-forward/etf.forward.json"
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        books = [dict(held="", target="", sleeve=cap, bps=fee, latest_decision=None,
+                      equity=cap, spy_equity=cap) for cap in (225, 450) for fee in (5, 10, 15)]
+        doc = dict(schema="gelt.etf.forward.v1", tier3_locked=True, route="ROUTE_SHADOW_ONLY",
+                   calendar="NYSE-2025-2027-v1", tape_sha256="a"*64, as_of=day+"T22:05:00Z", books=books)
+        write(path, encoded(doc))
+        return path
+
+    def test_etf_holiday_and_next_deadline(self):
+        # Previous session, closure, next session. Early closes still require a publication.
+        for previous, closed, following in (
+                ("2025-01-08", "2025-01-09", "2025-01-10"),
+                ("2025-04-17", "2025-04-18", "2025-04-21"),
+                ("2026-04-02", "2026-04-03", "2026-04-06"),
+                ("2027-03-25", "2027-03-26", "2027-03-29"),
+                ("2026-07-02", "2026-07-03", "2026-07-06"),
+                ("2027-07-02", "2027-07-05", "2027-07-06"),
+                ("2026-11-25", "2026-11-26", "2026-11-27"),
+                ("2026-12-24", "2026-12-25", "2026-12-28"),
+                ("2027-12-23", "2027-12-24", "2027-12-27"),
+                ("2022-12-30", "2023-01-02", "2023-01-03")):
+            with self.subTest(closure=closed):
+                path = self.etf_receipt(previous)
+                holiday = datetime.fromisoformat(closed+"T23:00:00+00:00")
+                deadline = datetime.fromisoformat(following+"T22:05:00+00:00")
+                self.assertEqual(h.etf_report(path, holiday, None), ("current", None))
+                self.assertEqual(h.etf_clock(path, deadline-timedelta(microseconds=1), None), "current")
+                self.assertEqual(h.etf_clock(path, deadline, None), "stale")
+                self.etf_receipt(following)
+                self.assertEqual(h.etf_clock(path, holiday, None), "invalid")
+                self.assertEqual(h.etf_clock(path, deadline, None), "current")
+
+    def test_etf_missed_session_stays_stale(self):
+        for previous, check in (("2026-12-23", "2026-12-25"),  # missed Christmas Eve
+                                ("2027-12-30", "2028-01-02"),  # Saturday New Year leaves Friday open
+                                ("2021-06-17", "2021-06-18"),  # before NYSE adopted Juneteenth
+                                ("2026-10-09", "2026-10-12"),  # federal holiday, exchange open
+                                ("2026-11-10", "2026-11-11")):
+            with self.subTest(check=check):
+                now = datetime.fromisoformat(check+"T22:05:00+00:00")
+                self.assertEqual(h.etf_clock(self.etf_receipt(previous), now, None), "stale")
+
+    def test_etf_calendar_matches_pinned_barbell_sessions(self):
+        day = date(2025, 1, 1)
+        while day < date(2028, 1, 1):
+            self.assertEqual(day.weekday() < 5 and not h.nyse_holiday(day), h.session(day), day)
+            day += timedelta(days=1)
+
+    def test_etf_christmas_all_clocks(self):
+        path = self.etf_receipt("2026-12-24")
+        env = self.home / ".config/gelt-shadow/marketdata.env"
+        env.parent.mkdir(mode=0o700, parents=True)
+        env.touch(mode=0o600)
+        for day, status, healthy in ((25, "current", True), (27, "current", True),
+                                     (28, "stale", False), (29, "invalid", False)):
+            with self.subTest(day=day):
+                if status == "invalid":
+                    write(path, b"{}")
+                output = io.StringIO()
+                with patch.object(sys, "argv", ["healthcheck", "--all-clocks", str(self.root)]), \
+                        patch.object(h, "datetime") as clock, redirect_stdout(output), \
+                        patch.object(h, "shadow_inputs", return_value={"shadow_only": True}), \
+                        patch.object(h, "options_clock", return_value=True):
+                    clock.now.return_value = datetime(2026, 12, day, 22, 5, tzinfo=timezone.utc)
+                    self.assertEqual(h.main(), int(not healthy), output.getvalue())
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["etf_status"], status)
+                self.assertIs(result["checks"]["etf_forward"], healthy)
+                self.assertIs(result["healthy"], healthy)
+
     def test_wire_and_history(self):
         self.publish()
         self.status("current")

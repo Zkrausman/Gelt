@@ -603,6 +603,37 @@ def etf_companion(path, primary, excluded):
         return False
 
 
+def good_friday(year):
+    # Meeus/Jones/Butcher Gregorian computus, two days before Easter Sunday.
+    a = year % 19
+    b, c = divmod(year, 100)
+    d, e = divmod(b, 4)
+    g = (b - (b + 8) // 25 + 1) // 3
+    h = (19*a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    offset = (32 + 2*e + 2*i - h - k) % 7
+    correction = (a + 11*h + 22*offset) // 451
+    month, day = divmod(h + offset - 7*correction + 114, 31)
+    return date(year, month, day + 1) - timedelta(days=2)
+
+
+def nyse_holiday(day):
+    year, month, n = day.year, day.month, day.day
+
+    def observed(m, d):
+        holiday = date(year, m, d)
+        return holiday + timedelta(days={5: -1, 6: 1}.get(holiday.weekday(), 0))
+
+    # Saturday New Year's Day never closes the preceding year-end Friday.
+    monday = day.weekday() == 0
+    return (day == date(2025, 1, 9) or month == 1 and (n == 1 or monday and n == 2)
+            or monday and 15 <= n <= 21 and (month == 2 or month == 1 and year >= 1998)
+            or month in (3, 4) and day == good_friday(year)
+            or monday and (month == 5 and n >= 25 or month == 9 and n <= 7)
+            or month == 11 and day.weekday() == 3 and 22 <= n <= 28
+            or year >= 2022 and day == observed(6, 19) or day in (observed(7, 4), observed(12, 25)))
+
+
 def etf_report(path, now, excluded):
     try:
         try:
@@ -616,7 +647,7 @@ def etf_report(path, now, excluded):
                 or not etf_balance(data["books"])):
             return "invalid", None
         due = now.replace(hour=22, minute=5, second=0, microsecond=0)
-        while due > now or due.weekday() >= 5:
+        while due > now or due.weekday() >= 5 or nyse_holiday(due.date()):
             due -= timedelta(days=1)
         status = "current" if published >= due else "stale"
         return status, etf_companion(path, data, excluded)
