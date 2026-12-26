@@ -286,7 +286,7 @@ class Runner(unittest.TestCase):
         self.blocked()
         self.add("a.json")
         for bad in (dict(split="holdout"), dict(split=None), dict(schema="other"),
-                    dict(allocator="invvol"), dict(peak_dd_pct="0.15001"),
+                    dict(allocator="spyscale"), dict(peak_dd_pct="0.15001"),
                     dict(crypto_tape_sha256="0"*64), dict(etf_tape_sha256="a"*64),
                     dict(unknown=True), dict(cost_multipliers=[True, 2, 3])):
             with self.subTest(change=bad):

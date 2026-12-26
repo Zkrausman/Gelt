@@ -260,7 +260,7 @@ class Digest(unittest.TestCase):
                     dict(valid, manifests=[request(), request(candidate="renamed")]),
                     dict(valid, manifests=[request(), request(1, candidate="reference-0")]),
                     dict(valid, manifests=[request(), request(2, split="holdout")]),
-                    dict(valid, manifests=[request(1, allocator="invvol")]),
+                    dict(valid, manifests=[request(1, allocator="spyscale")]),
                     dict(valid, manifests=[request(3, hard_floor_usd=425)]),
                     dict(valid, manifests=[request(2, cost_multipliers=[True, 2, 3])]),
                     dict(valid, manifests=[request(2, route="ROUTE_SHADOW_ONLY")]),

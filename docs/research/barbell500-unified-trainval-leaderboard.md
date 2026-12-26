@@ -10,15 +10,17 @@ The $500 account includes a $50 reserve. ETF entry/exit fees are 5/5 bp. Crypto 
 
 | Candidate | ETF | Crypto | Allocator | Mode | Coinbase rank · verdict | Alpaca rank · verdict |
 |---|---|---|---|---|---|---|
-| barbell500-120d-volcap | macro6_120d | volcap_55_20 | fixed | Enforce | 1 · EVALUATED | 1 · EVALUATED |
-| barbell500-120d-donchian | macro6_120d | donchian_55_20 | fixed | Enforce | 2 · EVALUATED | 2 · EVALUATED |
-| barbell500-volcap-lowvol | macro6_lowvol_60 | volcap_55_20 | fixed | Enforce | 3 · EVALUATED | 3 · EVALUATED |
-| barbell500-volcap-trend200-fixed | macro6_trend200 | volcap_55_20 | fixed | Enforce | 4 · EVALUATED | 4 · EVALUATED |
-| barbell500-volcap-lowvol-invvol | macro6_lowvol_60 | volcap_55_20 | invvol | Enforce | 5 · EVALUATED | 5 · EVALUATED |
-| barbell500-volcap-trend200-invvol | macro6_trend200 | volcap_55_20 | invvol | Enforce | 6 · EVALUATED | 6 · EVALUATED |
-| barbell500-volcap-lowvol-spyscale | macro6_lowvol_60 | volcap_55_20 | spyscale | Enforce | 7 · EVALUATED | 7 · EVALUATED |
-| barbell500-volcap-skew252-fixed | macro6_skew252_monthly | volcap_55_20 | fixed | Enforce | 8 · EVALUATED | 8 · EVALUATED |
-| barbell500-volcap-skew252-invvol | macro6_skew252_monthly | volcap_55_20 | invvol | Enforce | 9 · EVALUATED | 9 · EVALUATED |
+| barbell500-120d-volcap-invvol | macro6_120d | volcap_55_20 | invvol | Enforce | 1 · EVALUATED | 1 · EVALUATED |
+| barbell500-120d-donchian-invvol | macro6_120d | donchian_55_20 | invvol | Enforce | 2 · EVALUATED | 4 · EVALUATED |
+| barbell500-120d-volcap | macro6_120d | volcap_55_20 | fixed | Enforce | 3 · EVALUATED | 2 · EVALUATED |
+| barbell500-120d-donchian | macro6_120d | donchian_55_20 | fixed | Enforce | 4 · EVALUATED | 3 · EVALUATED |
+| barbell500-volcap-lowvol | macro6_lowvol_60 | volcap_55_20 | fixed | Enforce | 5 · EVALUATED | 5 · EVALUATED |
+| barbell500-volcap-trend200-fixed | macro6_trend200 | volcap_55_20 | fixed | Enforce | 6 · EVALUATED | 6 · EVALUATED |
+| barbell500-volcap-lowvol-invvol | macro6_lowvol_60 | volcap_55_20 | invvol | Enforce | 7 · EVALUATED | 7 · EVALUATED |
+| barbell500-volcap-trend200-invvol | macro6_trend200 | volcap_55_20 | invvol | Enforce | 8 · EVALUATED | 8 · EVALUATED |
+| barbell500-volcap-lowvol-spyscale | macro6_lowvol_60 | volcap_55_20 | spyscale | Enforce | 9 · EVALUATED | 9 · EVALUATED |
+| barbell500-volcap-skew252-fixed | macro6_skew252_monthly | volcap_55_20 | fixed | Enforce | 10 · EVALUATED | 10 · EVALUATED |
+| barbell500-volcap-skew252-invvol | macro6_skew252_monthly | volcap_55_20 | invvol | Enforce | 11 · EVALUATED | 11 · EVALUATED |
 
 ## Cost sensitivity
 
@@ -26,6 +28,12 @@ Net return and maximum drawdown are percentages. Trips count distinct breach dat
 
 | Candidate | Cost | Coinbase net | Max DD | Trips | Alpaca net | Max DD | Trips |
 |---|---:|---:|---:|---:|---:|---:|---:|
+| barbell500-120d-volcap-invvol | 1x | 105.108263% | 7.362691% | 0 | 104.856670% | 7.371905% | 0 |
+| barbell500-120d-volcap-invvol | 2x | 106.289964% | 7.734395% | 0 | 106.046157% | 7.772537% | 0 |
+| barbell500-120d-volcap-invvol | 3x | 104.372469% | 7.548759% | 0 | 104.048095% | 7.589196% | 0 |
+| barbell500-120d-donchian-invvol | 1x | 106.476243% | 7.362691% | 0 | 106.168753% | 7.371905% | 0 |
+| barbell500-120d-donchian-invvol | 2x | 103.375505% | 7.734395% | 0 | 103.132848% | 7.772537% | 0 |
+| barbell500-120d-donchian-invvol | 3x | 97.710405% | 7.548759% | 0 | 97.387289% | 7.589196% | 0 |
 | barbell500-120d-volcap | 1x | 104.519446% | 10.388713% | 0 | 108.713003% | 10.390909% | 0 |
 | barbell500-120d-volcap | 2x | 101.668706% | 10.485604% | 0 | 106.025387% | 10.487828% | 0 |
 | barbell500-120d-volcap | 3x | 98.826770% | 10.583554% | 0 | 103.346087% | 10.585808% | 0 |
@@ -63,3 +71,42 @@ Net return and maximum drawdown are percentages. Trips count distinct breach dat
 | Alpaca | 2023-03-05T00:00:00Z | 2025-09-10T00:00:00Z | 921 |
 
 ETF history includes warm-up. The cutoff is 2025-09-11 UTC, exclusive. These historical comparisons confer no qualification or trading authority. The JSON companion records exact fractions and SHA-256 identities for the evaluator, tapes, manifests and fresh reports.
+
+## Calendar-year consistency
+
+All 198 calendar slices had positive net returns and zero breaker trips.
+This table gives 2× account net % / maximum drawdown % for each venue.
+The 2023 slice begins March 5 and 2025 ends September 10 UTC. Only
+2024 is a full year. Open positions and the breaker carry across January 1.
+Drawdown uses a fresh local high seeded by the preceding account mark.
+
+| Candidate | Venue | 2023 partial | 2024 | 2025 partial |
+|---|---|---:|---:|---:|
+| barbell500-120d-volcap-invvol | Coinbase | 32.761503 / 7.734395 | 36.770235 / 5.391727 | 13.609420 / 5.538798 |
+| barbell500-120d-volcap-invvol | Alpaca | 32.813458 / 7.772537 | 36.760384 / 5.364411 | 13.438930 / 5.668546 |
+| barbell500-120d-donchian-invvol | Coinbase | 32.761503 / 7.734395 | 34.576973 / 5.527386 | 13.829735 / 5.561466 |
+| barbell500-120d-donchian-invvol | Alpaca | 32.813458 / 7.772537 | 34.578718 / 5.497473 | 13.647971 / 5.694696 |
+| barbell500-120d-volcap | Coinbase | 36.089960 / 8.120812 | 31.431532 / 10.485604 | 12.749041 / 6.935968 |
+| barbell500-120d-volcap | Alpaca | 36.110345 / 8.128184 | 31.379135 / 10.487828 | 15.213456 / 6.793232 |
+| barbell500-120d-donchian | Coinbase | 36.089960 / 8.120812 | 30.098295 / 10.592434 | 12.879692 / 7.001849 |
+| barbell500-120d-donchian | Alpaca | 36.110345 / 8.128184 | 30.025062 / 10.596408 | 15.371888 / 6.857337 |
+| barbell500-volcap-lowvol | Coinbase | 26.509128 / 6.460280 | 36.638077 / 7.680996 | 11.523506 / 7.167229 |
+| barbell500-volcap-lowvol | Alpaca | 26.529512 / 6.460280 | 36.580874 / 7.723065 | 14.073246 / 7.016543 |
+| barbell500-volcap-trend200-fixed | Coinbase | 26.509128 / 6.460280 | 36.638077 / 7.680996 | 11.523506 / 7.167229 |
+| barbell500-volcap-trend200-fixed | Alpaca | 26.529512 / 6.460280 | 36.580874 / 7.723065 | 14.073246 / 7.016543 |
+| barbell500-volcap-lowvol-invvol | Coinbase | 25.362658 / 5.329511 | 37.145328 / 6.107988 | 11.736419 / 6.223567 |
+| barbell500-volcap-lowvol-invvol | Alpaca | 25.402887 / 5.341169 | 37.179253 / 6.122171 | 11.393249 / 6.369029 |
+| barbell500-volcap-trend200-invvol | Coinbase | 25.362658 / 5.329511 | 37.145328 / 6.107988 | 11.736419 / 6.223567 |
+| barbell500-volcap-trend200-invvol | Alpaca | 25.402887 / 5.341169 | 37.179253 / 6.122171 | 11.393249 / 6.369029 |
+| barbell500-volcap-lowvol-spyscale | Coinbase | 26.509128 / 6.460280 | 35.152413 / 7.680996 | 7.632785 / 7.341565 |
+| barbell500-volcap-lowvol-spyscale | Alpaca | 26.529512 / 6.460280 | 35.095449 / 7.723065 | 10.209548 / 7.179520 |
+| barbell500-volcap-skew252-fixed | Coinbase | 26.518591 / 3.874609 | 30.267459 / 7.965941 | 8.879768 / 7.806356 |
+| barbell500-volcap-skew252-fixed | Alpaca | 26.538976 / 3.896916 | 30.211287 / 7.969931 | 11.553321 / 7.624441 |
+| barbell500-volcap-skew252-invvol | Coinbase | 22.123641 / 2.969715 | 15.052670 / 6.044856 | 16.155882 / 8.508954 |
+| barbell500-volcap-skew252-invvol | Alpaca | 22.116498 / 2.987315 | 15.070452 / 6.042755 | 19.071304 / 8.574326 |
+
+[Batch 29](batch29-120d-invvol-manifest.md) compares the 120-session
+pairs. [Exact annual scores](batch29-120d-invvol-manifest.json) cover
+all 11 manifests at 1×, 2× and 3×. The leaderboard JSON preserves the
+runner's comparison schema. The current Cobalt reader accepts only seven
+or nine manifests and will show this eleven-row publication as unavailable.

@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–28
+# Hypothesis ledger · Batches 1–29
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -36,6 +36,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [26B · Native-volume CMF28](batch26b-cmf28-real-volume.md) | rejected | Train+Val CMF28 had lower net and deeper DD than VolCap in 12/12 standalone and 16/16 combined audits. At 2× fixed, lag 0, CMF28 audit net/DD was 12.745626%/17.201648% on Coinbase and 73.954316%/18.707343% on Alpaca. Breakers tripped in 13/16 CMF28 accounts and 0/16 VolCap accounts. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true · holdout_materialized: false. |
 | [27 · ETF trend gate](batch27-trend200-manifest.md) | rejected | `macro6_trend200` matched low-vol net and DD exactly in all 12 Train+Val comparisons. Zero breaker trips. No incremental protection observed. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true. |
 | [28 · Monthly ETF skewness](batch28-skew252-manifest.md) | rejected | `macro6_skew252_monthly` earned less than monthly LowVol in 24/24 combined cases with deeper DD in 18/24. Lower 2022 ETF-only DD in 6/6. Zero trips. |
+| [29 · 120-session rotation with bounded InvVol](batch29-120d-invvol-manifest.md) | active | `macro6_120d_volcap_invvol` and `macro6_120d_donchian_invvol` reduced DD in 12/12 comparisons with fixed and raised net in 8/12. Higher net in 2024, lower in partial 2023. Research reference only. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -389,3 +390,18 @@ next-open execution. Each pair gives account net % / maximum DD %.
 Batches 27 and 28 used 10 bp per ETF side and 30/50 bp crypto entry/exit
 for fixed, 50/50 bp for InvVol at 2×. Neither study tripped a breaker.
 No selection or qualification.
+
+### Batch 29 · Annual consistency of 120-session rotation
+
+The [two new InvVol pairs](batch29-120d-invvol-manifest.md) reuse the
+five-session ETF clock and the bounded 20-day allocation. From 2023-03-05
+through 2025-09-10, VolCap with InvVol returned 106.289964% on Coinbase
+and 106.046157% on Alpaca at 2× fees, with maximum account DD of
+7.734395% and 7.772537%. It beat fixed VolCap on Alpaca by only 0.020771
+percentage points. At 2×, ETF fees were 10 bp per side and crypto fees
+were 50/50 bp for InvVol versus 30/50 bp for fixed.
+
+Across both breakouts and all three fee tiers, InvVol earned more than
+fixed in 0/12 paired 2023 slices, 12/12 in 2024 and 6/12 in 2025. The
+first and last years are partial. No breaker trips. Keep as a descriptive
+reference without selecting or qualifying a strategy.

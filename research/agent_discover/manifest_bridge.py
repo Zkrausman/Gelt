@@ -16,6 +16,8 @@ ALLOWED = frozenset({
     ("macro6_trend200", "volcap_55_20", "invvol"),
     ("macro6_skew252_monthly", "volcap_55_20", "fixed"),
     ("macro6_skew252_monthly", "volcap_55_20", "invvol"),
+    ("macro6_120d", "volcap_55_20", "invvol"),
+    ("macro6_120d", "donchian_55_20", "invvol"),
 })
 DECIMALS = {"hard_floor_usd": "425.00", "peak_dd_pct": "0.15"}
 PINS = {"etf_tape_sha256", "crypto_tape_sha256"}
@@ -76,7 +78,7 @@ def emit(request):
 def manifest_files(requests):
     """One comparison per tuple, regardless of labels, mode or input pins."""
     if type(requests) is not list or not 1 <= len(requests) <= len(ALLOWED):
-        raise ValueError("expected one to nine manifest requests")
+        raise ValueError("expected one to eleven manifest requests")
     names, choices, files = set(), set(), {}
     for request in requests:
         raw = emit(request)
