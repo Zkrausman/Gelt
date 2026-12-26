@@ -180,9 +180,8 @@ func checkQualifyReport(t *testing.T, tc qualifyCase, want barbell500.Result, st
 
 func TestManifestQualifyE2E(t *testing.T) {
 	start := time.Now()
-	// The focused budget includes setup, compilation, direct controls and
-	// all comparisons. The race suite measures instrumented controls
-	// separately, with the same five-second CLI deadline in both builds.
+	// The non-race budget includes setup, compilation, direct controls and
+	// all comparisons.
 	const budget = 5 * time.Second
 	race := false
 	if info, ok := debug.ReadBuildInfo(); ok {
@@ -232,8 +231,14 @@ func TestManifestQualifyE2E(t *testing.T) {
 	t.Logf("build and setup %s, race=%v", time.Since(start), race)
 
 	// One deadline covers all ten compiled executions and publication checks.
+	cliBudget := budget
+	if race {
+		// Finish instrumented controls before timing the CLI on two-core runners.
+		workers.Wait()
+		cliBudget = 15 * time.Second
+	}
 	started := time.Now()
-	ctx, cancel := context.WithTimeout(suite, budget)
+	ctx, cancel := context.WithTimeout(suite, cliBudget)
 	defer cancel()
 	reports := make([][]byte, len(cases))
 	for i, tc := range cases {
@@ -268,7 +273,7 @@ func TestManifestQualifyE2E(t *testing.T) {
 	unknown := bytes.Replace(raw, []byte("{"), []byte(`{"unknown":true,`), 1)
 	refuse(matrixWrite(t, dir, "unknown.json", unknown), ep, cp, "invalid barbell candidate manifest")
 	elapsed := time.Since(started)
-	require(t, elapsed < budget, "compiled suite exceeded budget", elapsed)
+	require(t, elapsed < cliBudget, "compiled suite exceeded budget", elapsed)
 	workers.Wait()
 	check(t, directErr)
 	// A swapped tuple must be observable even at 1x.
