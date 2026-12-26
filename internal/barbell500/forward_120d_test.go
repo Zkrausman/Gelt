@@ -145,3 +145,30 @@ func TestForward120dVolCap(t *testing.T) {
 		}
 	}
 }
+
+func TestForward120dBlockedExitFreezesCapsAtHigh(t *testing.T) {
+	e, c := forwardFixture734(t, time.Date(2025, 7, 15, 0, 0, 0, 0, time.UTC), 93)
+	btc := c.Bars[pair[0]]
+	for i := 89; i <= 91; i++ {
+		btc[i][0] = "101"
+	}
+	btc[91][1], btc[92][0] = "1", "1"
+	e.Bars["QQQ"][129].Close = money.Int(300)
+	e.Bars["GLD"][130].Open = money.Int(200)
+	before, err := SimulateForward120d(e, prefix120d(c, 92), true)
+	if err != nil || before.ETFHeld != "GLD" || before.CryptoHeld != pair[0] ||
+		before.ETFCap != capUSD || before.CryptoCap != capUSD {
+		t.Fatal("invalid Sunday control", before, err)
+	}
+	// GLD doubles, covering the BTC gap. The account can rotate into
+	// QQQ, but the blocked BTC exit must freeze both caps before sizing.
+	got, err := SimulateForward120d(e, c, true)
+	rate := money.MustParse("1.0005")
+	proceeds := capUSD.Quo(rate).Mul(money.Int(2)).Mul(money.MustParse("0.9995"))
+	want := money.Int(50).Add(proceeds.Sub(capUSD)).Add(capUSD.Quo(rate)).
+		Add(capUSD.Quo(money.MustParse("1.0025")).Quo(money.Int(100)))
+	if err != nil || got.ETFHeld != "QQQ" || got.CryptoHeld != pair[0] || got.State != "active" ||
+		got.ETFCap != before.ETFCap || got.CryptoCap != before.CryptoCap || got.Equity != want {
+		t.Fatalf("blocked sale changed allocation or purchase: %+v %v want equity %s", got, err, want)
+	}
+}
