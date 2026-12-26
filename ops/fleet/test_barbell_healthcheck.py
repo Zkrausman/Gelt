@@ -44,6 +44,14 @@ def receipt(inverse=False):
                 etf_first_date="2025-01-02T00:00:00Z")
 
 
+def boundary_receipt(trough, depth, trips=0, equity="425.00", dd="15.000000"):
+    episode = dict(peak_date="2025-07-01", trough_date="2025-07-02", recovery_date="",
+                   recovered=False, peak_equity="500", trough_equity=trough, drawdown_pct=depth,
+                   peak_to_trough_sessions=1, duration_sessions=1)
+    return dict(receipt(), equity=equity, max_dd_pct=dd, drawdown_episodes=[episode],
+                breaker_trips=trips, state="breaker_halted" if trips else "active")
+
+
 def service_command(home):
     config = ConfigParser(interpolation=None)
     config.read(UNITS / "gelt-shadow-barbell.service")
@@ -193,6 +201,17 @@ else:
         check(0, "unavailable")
         self.publish()
         self.assertEqual(check(0, "current"), {"fixed": "active", "invvol": "active"})
+        # Identical displays. Only the exact episode distinguishes the two states.
+        for trough, depth, expected in (("425.000001", "0.149999998", 0), ("425", "0.15", 1)):
+            for trips in (0, 1):
+                with self.subTest(trough=trough, trips=trips):
+                    doc = boundary_receipt(trough, depth, trips)
+                    write(self.fixed, encoded(doc))
+                    if trips == expected:
+                        self.assertEqual(check(0, "current")["fixed"], doc["state"])
+                    else:
+                        self.assertEqual(check(1, "invalid"), {})
+        self.publish()
         self.inverse.unlink()
         check(1, "invalid")
         self.publish()
@@ -400,6 +419,41 @@ else:
                 states = self.status(expected)
                 if expected == "current":
                     self.assertEqual(states["fixed"], state)
+
+    def test_rounded_breaker_boundaries(self):
+        self.publish()
+        for trough, depth, equity, dd, expected in (
+                ("425.004", "0.149992", "425.00", "14.999200", 0),
+                ("424.996", "0.150008", "425.00", "15.000800", 1),
+                ("425.000005", "0.14999999", "425.00", "14.999999", 0),
+                ("424.999995", "0.15000001", "425.00", "15.000001", 1),
+                ("424.99", "0.15002", "424.99", "15.002000", 1),
+                ("425.05", "0.1499", "425.05", "14.990000", 0),
+                # Even an untripped account at 14.99% needs at least $425.05.
+                ("425.05", "0.1499", "425.01", "14.990000", None)):
+            for trips in (0, 1):
+                with self.subTest(equity=equity, dd=dd, trips=trips):
+                    write(self.fixed, encoded(boundary_receipt(trough, depth, trips, equity, dd)))
+                    self.status("current" if trips == expected else "invalid")
+
+        # A higher peak isolates the rounded drawdown from the equity floor.
+        for trips in (0, 1):
+            doc = boundary_receipt("510.0000024", "0.149999996", trips, equity="510.00")
+            doc["drawdown_episodes"][0]["peak_equity"] = "600"
+            write(self.fixed, encoded(doc))
+            self.status("invalid" if trips else "current")
+
+    def test_recovered_breaker_stays_latched(self):
+        self.publish()
+        doc = boundary_receipt("495", "0.01", equity="495.00")
+        earlier = dict(doc["drawdown_episodes"][0], peak_date="2025-06-29", trough_date="2025-06-30",
+                       recovery_date="2025-07-01", recovered=True, duration_sessions=2,
+                       trough_equity="425", drawdown_pct="0.15")
+        doc["drawdown_episodes"].insert(0, earlier)
+        write(self.fixed, encoded(doc))
+        self.status("invalid")
+        write(self.fixed, encoded(dict(doc, state="breaker_halted", breaker_trips=1)))
+        self.status("current")
 
     def test_warmup(self):
         for inverse, name in enumerate(NAMES):
