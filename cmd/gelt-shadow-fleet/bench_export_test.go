@@ -309,9 +309,9 @@ func TestBenchExportConjunction(t *testing.T) {
 		}
 	}
 	write(valid)
-	for i := 0; i < len(args); i += 2 {
+	for i := 0; i+1 < len(args); i += 2 {
 		refuseBench(t, slices.Delete(slices.Clone(args), i, i+2))
-		refuseBench(t, append(slices.Clone(args), args[i], args[i+1]))
+		refuseBench(t, append(slices.Clone(args), args[i:i+2]...))
 	}
 	// Only temporary copies of the invented comparison. These names
 	// exercise barbellRoot's lexical exclusions before any file read.
@@ -328,10 +328,12 @@ func TestBenchExportConjunction(t *testing.T) {
 	}
 	refuseBench(t, append(slices.Clone(args), "-lead-net", "1"))
 	refuseBench(t, append(benchExportArgs(dest), "-leaderboard", src))
-	if err := os.Chmod(src, 0644); err != nil {
-		t.Fatal(err)
+	for _, mode := range []os.FileMode{0400, 0640, 0644} {
+		if err := os.Chmod(src, mode); err != nil {
+			t.Fatal(err)
+		}
+		refuseBench(t, args)
 	}
-	refuseBench(t, args)
 	if err := os.Chmod(src, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +360,12 @@ func TestBenchExportConjunction(t *testing.T) {
 	if !barbellBenchRequested(args) || replayBarbellBench(args, &out) != nil {
 		t.Fatal("valid comparison refused")
 	}
-	data, err := os.ReadFile(dest)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	data, err := readPrivate(root, "result.json", benchMaxBytes)
 	if err != nil {
 		t.Fatal(err)
 	}
