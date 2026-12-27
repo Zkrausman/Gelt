@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -10,8 +11,12 @@ import (
 )
 
 func TestVolTargetStressCLI(t *testing.T) {
-	dir := t.TempDir()
-	ep, cp, ap := filepath.Join(dir, "etf"), filepath.Join(dir, "cb"), filepath.Join(dir, "ap")
+	dir, err := os.MkdirTemp("/tmp", "gelt-trainval-test00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ep, cp, ap := filepath.Join(dir, "macro.json"), filepath.Join(dir, "coinbase.json"), filepath.Join(dir, "alpaca.json")
 	e, c := manifestFixture(false), manifestFixture(true)
 	i := slices.Index(e.Sessions, int64(1641168000))
 	e.Bars["GLD"][i-1][1] = "101"

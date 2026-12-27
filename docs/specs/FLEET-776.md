@@ -60,8 +60,21 @@ their parent. Require authenticated payloads and aligned timestamps
 strictly below 1757548800. Encode each as a private scratch file using
 `research.factory.ledger.encode` with source `macro`, `coinbase` or
 `alpaca`, the locked route and tier, sessions, and original open/close
-strings in bars. Check all three SHA-256 values against Batch 32 before
+strings in bars. Create `work` with `mktemp -d /tmp/gelt-trainval-XXXXXXXX`
+and set `umask 077` before writing `macro.json`, `coinbase.json` and
+`alpaca.json`. Check all three SHA-256 values against Batch 32 before
 running. Keep raw tapes outside Git.
+
+For the two new manifests and the stress CLI, all tape paths must
+identify these literal names under the same absolute staging directory
+with a 6–16 character alphanumeric suffix. Paths are checked together
+before any tape I/O. The Linux reader requires an owned 0700 directory
+and owned 0600 regular files with one link, at most 1 MiB apiece.
+Directory and file opens reject symlinks. Staging is for the verified
+exports or wholly synthetic fixtures only. Never stage a raw archive.
+These checks confine input locations. Full content pins still verify the
+bytes read. The 23 earlier manifest combinations keep their original
+input contract.
 
 With `work` pointing at that private directory and the shared
 `/tmp/zack-gelt-heavy-tests.lock` held, run the following.
@@ -85,8 +98,8 @@ venues. Check the full runs and standalone rows against the comparison.
 
 ## Evidence
 
-- The Linux amd64 binary SHA-256 was
-  `7c47064b8007a43979d528205a71dd1ecfdab8472aae782945e17ba08c04297a`.
+- The Linux amd64 binary after the input-boundary correction had SHA-256
+  `cead9f054fc359fca2c87892d5927c2b0ff440181e715fc17566bb8ed1e21d09`.
   Comparison stdout including LF had SHA-256
   `ddafa3aff0e36290cd9c9079c1deed5d2ea62b96d10d753a087f9933382be3b1`.
   The committed JSON retains each field and adds input metadata, costs,

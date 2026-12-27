@@ -176,6 +176,10 @@ func trainvalTape(path string, pin *string) (Tape, string, error) {
 	if err != nil {
 		return Tape{}, "", errors.New("cannot read tape")
 	}
+	return decodeTrainvalTape(raw, pin)
+}
+
+func decodeTrainvalTape(raw []byte, pin *string) (Tape, string, error) {
 	sum := digest(raw)
 	if pin != nil && !strings.EqualFold(*pin, sum) {
 		return Tape{}, "", errors.New("tape SHA-256 mismatch")
@@ -199,11 +203,18 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 	if err != nil {
 		return ManifestReport{}, err
 	}
-	etf, eHash, err := trainvalTape(etfPath, m.ETFPin)
+	read := trainvalTape
+	if m.defended() {
+		if err := defensePaths(etfPath, cryptoPath); err != nil {
+			return ManifestReport{}, err
+		}
+		read = stagedTape
+	}
+	etf, eHash, err := read(etfPath, m.ETFPin)
 	if err != nil {
 		return ManifestReport{}, fmt.Errorf("ETF: %w", err)
 	}
-	crypto, cHash, err := trainvalTape(cryptoPath, m.CryptoPin)
+	crypto, cHash, err := read(cryptoPath, m.CryptoPin)
 	if err != nil {
 		return ManifestReport{}, fmt.Errorf("crypto: %w", err)
 	}

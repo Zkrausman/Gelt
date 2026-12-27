@@ -1,10 +1,17 @@
 package barbell500
 
 import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
 	"gelt/internal/money"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -327,9 +334,72 @@ type VolTargetReport struct {
 	Cases          []defenseCase     `json:"cases"`
 }
 
+var (
+	stageDir = regexp.MustCompile(`^/tmp/gelt-trainval-[A-Za-z0-9]{6,16}$`)
+	errStage = errors.New("expected private Train+Val staging paths")
+)
+
+// Check every path lexically before even inspecting the directory. Only
+// accept the three exports of the isolated reader, never a raw lake path.
+// Compare the original strings to exclude aliases through "." or "..".
+func defensePaths(etf string, crypto ...string) error {
+	dir := filepath.Dir(etf)
+	if !stageDir.MatchString(dir) || etf != dir+"/macro.json" {
+		return errStage
+	}
+	cb, ap := dir+"/coinbase.json", dir+"/alpaca.json"
+	if len(crypto) == 1 && (crypto[0] == cb || crypto[0] == ap) ||
+		len(crypto) == 2 && crypto[0] == cb && crypto[1] == ap {
+		return nil
+	}
+	return errStage
+}
+
+// Anchor the one-component leaf lookup to an owned, private directory.
+// Neither level follows symlinks. Reject aliases and non-regular inputs
+// before reading any bytes, then verify the exact source and content pin.
+func stagedTape(path string, pin *string) (Tape, string, error) {
+	dir, err := unix.Open(filepath.Dir(path), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return Tape{}, "", errStage
+	}
+	defer func() { _ = unix.Close(dir) }()
+	var info unix.Stat_t
+	if unix.Fstat(dir, &info) != nil || int(info.Uid) != os.Geteuid() || info.Mode&0777 != 0700 {
+		return Tape{}, "", errStage
+	}
+	name := filepath.Base(path)
+	fd, err := unix.Openat(dir, name, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return Tape{}, "", errStage
+	}
+	f := os.NewFile(uintptr(fd), name)
+	defer func() { _ = f.Close() }()
+	const limit = 1 << 20
+	if unix.Fstat(fd, &info) != nil || int(info.Uid) != os.Geteuid() || info.Mode&unix.S_IFMT != unix.S_IFREG ||
+		info.Mode&0777 != 0600 || info.Nlink != 1 || info.Size > limit {
+		return Tape{}, "", errStage
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(raw) > limit {
+		return Tape{}, "", errStage
+	}
+	t, h, err := decodeTrainvalTape(raw, pin)
+	if err != nil {
+		return Tape{}, "", err
+	}
+	if t.Source != "synthetic" && name != t.Source+".json" {
+		return Tape{}, "", errStage
+	}
+	return t, h, nil
+}
+
 // VolTargetStress validates all inputs before evaluating any candidate.
 func VolTargetStress(etfPath, coinbasePath, alpacaPath string) (VolTargetReport, error) {
-	etf, eh, err := trainvalTape(etfPath, nil)
+	if err := defensePaths(etfPath, coinbasePath, alpacaPath); err != nil {
+		return VolTargetReport{}, err
+	}
+	etf, eh, err := stagedTape(etfPath, nil)
 	if err != nil {
 		return VolTargetReport{}, err
 	}
@@ -344,7 +414,7 @@ func VolTargetStress(etfPath, coinbasePath, alpacaPath string) (VolTargetReport,
 	}
 	venues := make(map[string]panel)
 	for _, v := range []struct{ name, path string }{{"coinbase", coinbasePath}, {"alpaca", alpacaPath}} {
-		t, h, err := trainvalTape(v.path, nil)
+		t, h, err := stagedTape(v.path, nil)
 		if err != nil {
 			return VolTargetReport{}, err
 		}

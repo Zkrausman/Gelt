@@ -500,8 +500,8 @@ func TestSignedVolCapManifestDispatch(t *testing.T) {
 }
 
 func TestVolTargetMandatoryManifestGate(t *testing.T) {
-	dir := t.TempDir()
-	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	dir := privateStage(t)
+	ep, cp := filepath.Join(dir, "macro.json"), filepath.Join(dir, "coinbase.json")
 	e, c := synthetic(false), synthetic(true)
 	// Profitable common window with no ETF positions. A 30% opening
 	// gap on the second 2022 session fails 12% DD without a 15% trip.

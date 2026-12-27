@@ -1,7 +1,11 @@
 package barbell500
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gelt/internal/money"
@@ -164,5 +168,49 @@ func TestVolTargetIdentity(t *testing.T) {
 		defenseInputs(e, c, "wrong", coinbaseDigest, "coinbase") ||
 		defenseInputs(Tape{Source: "synthetic"}, c, macroDigest, coinbaseDigest, "coinbase") {
 		t.Fatal("venue or pin authentication")
+	}
+}
+
+func privateStage(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "gelt-trainval-test00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func TestVolTargetRejectsPathsBeforeReading(t *testing.T) {
+	dir := privateStage(t)
+	ep, cb, ap := dir+"/macro.json", dir+"/coinbase.json", dir+"/alpaca.json"
+	// A read of this harmless malformed object would give a decode error.
+	if err := os.WriteFile(ep, []byte("bad fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(privateStage(t), "unapproved")
+	if err := os.WriteFile(outside, []byte("bad fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][3]string{{outside, cb, ap}, {ep, outside, ap}, {ep, cb, outside},
+		{ep, ap, cb}, {ep, cb, dir + "/../alpaca.json"}, {ep, cb, privateStage(t) + "/alpaca.json"}} {
+		if _, err := VolTargetStress(args[0], args[1], args[2]); !errors.Is(err, errStage) {
+			t.Fatal("unexpected access before validating all paths", args, err)
+		}
+	}
+	raw := strings.NewReplacer("macro6_lowvol_60", volTarget, "volcap_55_20", "signedvar_volcap_55_20", "fixed", "fixed_25bp", "false", "true").Replace(candidateJSON)
+	if _, err := EvaluateManifest([]byte(raw), ep, outside); !errors.Is(err, errStage) {
+		t.Fatal("manifest opened ETF before rejecting crypto path", err)
+	}
+	for _, link := range []func(string, string) error{os.Symlink, os.Link} {
+		if err := link(outside, cb); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := stagedTape(cb, nil); !errors.Is(err, errStage) {
+			t.Fatal("followed an alias", err)
+		}
+		if err := os.Remove(cb); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
