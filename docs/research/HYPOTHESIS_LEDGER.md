@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–33
+# Hypothesis ledger · Batches 1–34
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -36,11 +36,12 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [26B · Native-volume CMF28](batch26b-cmf28-real-volume.md) | rejected | Train+Val CMF28 had lower net and deeper DD than VolCap in 12/12 standalone and 16/16 combined audits. At 2× fixed, lag 0, CMF28 audit net/DD was 12.745626%/17.201648% on Coinbase and 73.954316%/18.707343% on Alpaca. Breakers tripped in 13/16 CMF28 accounts and 0/16 VolCap accounts. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true · holdout_materialized: false. |
 | [27 · ETF trend gate](batch27-trend200-manifest.md) | rejected | `macro6_trend200` matched low-vol net and DD exactly in all 12 Train+Val comparisons. Zero breaker trips. No incremental protection observed. NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true. |
 | [28 · Monthly ETF skewness](batch28-skew252-manifest.md) | rejected | `macro6_skew252_monthly` earned less than monthly LowVol in 24/24 combined cases with deeper DD in 18/24. Lower 2022 ETF-only DD in 6/6. Zero trips. |
-| [29 · 120-session rotation with bounded InvVol](batch29-120d-invvol-manifest.md) | active | `macro6_120d_volcap_invvol` and `macro6_120d_donchian_invvol` reduced DD in 12/12 comparisons with fixed and raised net in 8/12. Higher net in 2024, lower in partial 2023. Research reference only. |
+| [29 · 120-session rotation with bounded InvVol](batch29-120d-invvol-manifest.md) | rejected | `macro6_120d_volcap_invvol` and `macro6_120d_donchian_invvol` reduced DD in 12/12 comparisons with fixed and raised net in 8/12. Higher net in 2024, lower in partial 2023. Research reference only. Unhedged 120d family retired on 2026-12-26. |
 | [30 · Matched sizing and ETF veto](batch30-sizing-isolation-and-veto.md) | active | At 25/25 bp crypto, InvVol lowered DD in 12/12 pairs and raised net in 7/12 versus `fixed_25bp`. `macro6_monthmin_veto` vetoed 21/631 LowVol winners. Its fixed net gain came from partial 2023. No selection. |
-| [31 · Rotation stability and BTC signed variance](batch31-120d-plateau-and-btc-var.md) | active | All 26 neighbors of `barbell500_120d_volcap_invvol` passed. `btc_monthly_signed_variance_gate` / `signedvar_55_20` raised full net in 24/24 matched pairs but raised DD in three. Research only. |
-| [32 · Signed variance and VolCap](batch32-signedvar-plateau-and-conjunction.md) | active | All 26 neighbors of `barbell500_120d_signedvar_invvol` passed. `signedvar_volcap_55_20` kept 24/24 net gains over VolCap and all three DD increases. Partial 2023 tied throughout. No selection. |
-| [33 · Conjunction plateau](batch33-conjunction-plateau.md) | active | All 26 neighbors of `barbell500_120d_signedvar_volcap_invvol` passed both screens. Worst drawdown was 9.438543%. Only one neighbor beat the center on both venues at 2×. No selection. |
+| [31 · Rotation stability and BTC signed variance](batch31-120d-plateau-and-btc-var.md) | rejected | All 26 neighbors of `barbell500_120d_volcap_invvol` passed. `btc_monthly_signed_variance_gate` / `signedvar_55_20` raised full net in 24/24 matched pairs but raised DD in three. Research only. Unhedged 120d family retired on 2026-12-26. |
+| [32 · Signed variance and VolCap](batch32-signedvar-plateau-and-conjunction.md) | rejected | All 26 neighbors of `barbell500_120d_signedvar_invvol` passed. `signedvar_volcap_55_20` kept 24/24 net gains over VolCap and all three DD increases. Partial 2023 tied throughout. No selection. Unhedged 120d family retired on 2026-12-26. |
+| [33 · Conjunction plateau](batch33-conjunction-plateau.md) | rejected | All 26 neighbors of `barbell500_120d_signedvar_volcap_invvol` passed both screens. Worst drawdown was 9.438543%. Only one neighbor beat the center on both venues at 2×. No selection. Unhedged 120d family retired on 2026-12-26. |
+| [34 · ETF drawdown defenses](batch34-voltarget-and-2022-bear-stress.md) | active | `macro6_lowvol_voltarget12` and `macro6_lowvol_spy200_cap225` passed the historical 2022 gate but earned less on both combined venues at 2×. Research references only. No selection. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -49,6 +50,26 @@ labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
 for machine matching. Its curated history covers 3–20, 22–25 and 26B. The table adds explicit identifiers. Batch 21 awaits release evidence.
 A card passing intake has no implied score.
+
+## 2026-12-26 · Unhedged 120d momentum retired
+
+**Rejected.** The owner supplied the immutable one-shot Go qualification
+verdict for `barbell500-120d-signedvar-volcap-invvol`, SHA-256
+`fde688217b9f845eb59d6daa74b16b901c9f19e7aed6c5654c64b443e460144b`.
+Both venues returned `NOT_QUALIFIED` with `all_passed: false`.
+The owner reported these Coinbase results at 2× fees.
+
+| Window | Net | Maximum DD | Halted |
+|---|---:|---:|---|
+| RETROSPECTIVE_OVERLAP | −8.62% | 15.07% | 2026-04-17 |
+| STRICT_UNSEEN_HOLDOUT | −6.21% | 15.26% | 2026-11-24 |
+
+The strict run had zero dust. No venue metrics were inferred or rerun.
+Both windows are spent. Retire the entire unhedged `barbell500-120d-*`
+momentum family from fitting, tuning and resubmission. The earlier
+Train+Val observations remain historical records. This retirement
+does not adjudicate standalone crypto filters or the LowVol controls.
+Do not use the verdict to design or tune new rules.
 
 ## The frozen $500 decision
 
