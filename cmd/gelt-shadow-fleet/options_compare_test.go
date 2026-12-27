@@ -20,12 +20,17 @@ import (
 
 func compareFlags(t *testing.T) ([]string, string) {
 	t.Helper()
+	return compareQuoteFlags(t, "1", "1.05", "0.6", "0.7")
+}
+
+func compareQuoteFlags(t *testing.T, bid, ask, wingBid, wingAsk string) ([]string, string) {
+	t.Helper()
 	dir := privateReplayDir(t)
 	const lower, upper = "SPY250221C00100000", "SPY250221C00101000"
 	for _, day := range []string{"2025-02-07", "2025-02-06"} {
 		at := day + "T00:00:00Z"
 		record := chainRecord{day, "indicative", []chainQuote{
-			{lower, "1", "1.05", at}, {upper, "0.6", "0.7", at},
+			{lower, bid, ask, at}, {upper, wingBid, wingAsk, at},
 		}}
 		raw, err := json.Marshal(record)
 		if err != nil {
@@ -156,5 +161,62 @@ func TestCompareOptionsTermsAndPrivateExport(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(parent); err != nil || len(entries) != 3 {
 		t.Fatal("staging file leaked", entries, err)
+	}
+}
+
+func TestCompareVerticalSelectorCLI(t *testing.T) {
+	args, terms := compareFlags(t)
+	refuseOptionsReplay(t, append(slices.Clone(args), "-select-vertical")...)
+	args = append(args, "-contract-terms-file", terms)
+	var previous bytes.Buffer
+	if err := compareOptionsStrategies(args, &previous); err != nil {
+		t.Fatal(err)
+	}
+	var legacy options.StrategyComparison
+	if json.Unmarshal(previous.Bytes(), &legacy) != nil {
+		t.Fatal(previous.String())
+	}
+	raw, err := json.Marshal(legacy)
+	if err != nil || !bytes.Equal(append(raw, '\n'), previous.Bytes()) {
+		t.Fatal("default encoding changed")
+	}
+	path := filepath.Join(privateReplayDir(t), "selection.json")
+	args = append(args, "-select-vertical", "-out", path)
+	for range 2 {
+		data := runOperatorCLI(t, 0, args...)
+		saved, err := os.ReadFile(path)
+		var report options.VerticalComparison
+		if err != nil || !bytes.Equal(data, saved) || json.Unmarshal(data, &report) != nil ||
+			report.Selector == nil || len(report.Selector.Selections) != 3 || report.Selector.MaxDragBPS != 150 ||
+			report.Selector.Cap != money.Int(75) {
+			t.Fatal(err, string(data))
+		}
+		for _, row := range report.Selector.Selections {
+			if row.Kind != "NONE" || row.Closed != "" || !row.Committed.IsZero() {
+				t.Fatal(row)
+			}
+		}
+		raw, err = json.Marshal(report.StrategyComparison)
+		if err != nil || !bytes.Equal(append(raw, '\n'), previous.Bytes()) {
+			t.Fatal("control drift")
+		}
+	}
+	for _, arg := range []string{"--select-vertical", "-select-vertical=true", "-select-vertical=false"} {
+		refuseOptionsReplay(t, append(slices.Clone(args), arg)...)
+	}
+}
+
+func TestCompareFundedVerticalCLI(t *testing.T) {
+	args, terms := compareQuoteFlags(t, "1.094", "1.1", "0.7", "0.7")
+	data := runOperatorCLI(t, 0, append(args, "--select-vertical", "-contract-terms-file", terms)...)
+	var report options.VerticalComparison
+	if json.Unmarshal(data, &report) != nil || report.Selector == nil || len(report.Selector.Selections) != 3 {
+		t.Fatal(string(data))
+	}
+	for i, s := range report.Selector.Selections {
+		if s.Kind != "debit" || s.Drag != money.Int(150) || s.Committed != money.Int(40).Add(s.Fees) ||
+			s.Realized != money.MustParse("-0.6").Sub(s.Fees) || s.Multiplier != i+1 {
+			t.Fatal(s)
+		}
 	}
 }
