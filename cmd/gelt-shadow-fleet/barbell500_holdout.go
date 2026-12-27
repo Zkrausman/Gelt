@@ -12,6 +12,8 @@ import (
 	"gelt/internal/barbell500"
 )
 
+const conjunctionCandidate = "barbell500-120d-signedvar-volcap-invvol"
+const conjunctionPin = "fde688217b9f845eb59d6daa74b16b901c9f19e7aed6c5654c64b443e460144b"
 const qualificationPin = "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069"
 
 type qualificationReceipt struct {
@@ -38,17 +40,33 @@ func qualificationInput(path string, limit int64) ([]byte, error) {
 
 func qualificationDigest(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
 
-func checkQualificationManifest(path string) error {
+type qualificationCandidate struct {
+	name, pin string
+	replay    func(barbell500.Tape, barbell500.Tape) (barbell500.Qualification, error)
+}
+
+// Bind the replay and receipt identity to the same bytes. No caller can
+// override one component of the pinned strategy or its cost tiers.
+func readQualificationManifest(path string) (qualificationCandidate, error) {
 	raw, err := qualificationInput(path, 64<<10)
-	if err != nil || qualificationDigest(raw) != qualificationPin {
-		return errOperator
+	if err != nil {
+		return qualificationCandidate{}, errOperator
+	}
+	var candidate qualificationCandidate
+	switch qualificationDigest(raw) {
+	case qualificationPin:
+		candidate = qualificationCandidate{"barbell500-225-225", qualificationPin, barbell500.Qualify}
+	case conjunctionPin:
+		candidate = qualificationCandidate{conjunctionCandidate, conjunctionPin, barbell500.QualifyConjunction}
+	default:
+		return qualificationCandidate{}, errOperator
 	}
 	fields, err := decodeChainPage(raw)
 	if err != nil || fields["schema"] != "gelt.barbell500.qualification.v1" || fields["tier3_locked"] != true ||
-		fields["route"] != barbell500.Route || fields["candidate"] != "barbell500-225-225" || fields["min_hold_sessions"] != json.Number("1") {
-		return errOperator
+		fields["route"] != barbell500.Route || fields["candidate"] != candidate.name || fields["min_hold_sessions"] != json.Number("1") {
+		return qualificationCandidate{}, errOperator
 	}
-	return nil
+	return candidate, nil
 }
 
 // Bind each digest to the exact bytes decoded. Do not reopen a tape to hash it.
@@ -65,7 +83,8 @@ func qualificationTape(path string) (barbell500.Tape, string, error) {
 }
 
 func qualifyBarbell(manifest, etfPath, cryptoPath, path string, w io.Writer) error {
-	if checkQualificationManifest(manifest) != nil {
+	candidate, err := readQualificationManifest(manifest)
+	if err != nil {
 		return errOperator
 	}
 	root, err := barbellRoot(path)
@@ -84,12 +103,12 @@ func qualifyBarbell(manifest, etfPath, cryptoPath, path string, w io.Writer) err
 	if err != nil {
 		return errOperator
 	}
-	q, err := barbell500.Qualify(e, c)
+	q, err := candidate.replay(e, c)
 	if err != nil {
 		return errOperator
 	}
 	receipt := qualificationReceipt{Schema: "gelt.barbell500.holdout_qualification.v1", Tier3Locked: true,
-		Route: barbell500.Route, Candidate: "barbell500-225-225", Source: c.Source, ManifestSHA: qualificationPin,
+		Route: barbell500.Route, Candidate: candidate.name, Source: c.Source, ManifestSHA: candidate.pin,
 		ETFSHA: esh, CryptoSHA: csh, MinHoldSessions: 1, Qualification: q}
 	raw, err := json.Marshal(receipt)
 	if err != nil || len(raw) > barbellLimit || publishBarbell(root, path, raw) != nil {

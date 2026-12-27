@@ -36,6 +36,7 @@ type digestPin struct {
 func digestPins(files embed.FS) ([]digestPin, error) {
 	const dir = "manifests/candidates/qualification"
 	pins := map[string]string{
+		conjunctionCandidate:                conjunctionPin,
 		"barbell500-225-225":                qualificationPin,
 		"barbell500-volcap-lowvol":          barbellBenchPin,
 		"barbell500-volcap-lowvol-invvol":   invVolPin,
