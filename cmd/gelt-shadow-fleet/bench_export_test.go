@@ -233,3 +233,145 @@ func TestBenchExportNoReplace(t *testing.T) {
 		t.Fatal("incomplete or leaked publication")
 	}
 }
+
+// Leave the historical aggregate intact except for reranking it below
+// two invented 120d InvVol scores. No market tapes or account reads.
+func conjunctionInput(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("../../docs/research/barbell500-unified-trainval-leaderboard.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type object = map[string]any
+	var board object
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&board); err != nil {
+		t.Fatal(err)
+	}
+	rows := board["rows"].([]any)
+	for _, value := range rows {
+		for _, s := range value.(object)["venues"].(object) {
+			score := s.(object)
+			rank, err := score["rank"].(json.Number).Int64()
+			if err != nil {
+				t.Fatal(err)
+			}
+			score["rank"] = rank + 2
+		}
+	}
+	for i := range 8 {
+		crypto := []string{"signedvar_volcap_55_20", "signedvar_55_20"}[i%2]
+		etf := []string{"macro6_120d", "macro6_lowvol_60"}[i/4]
+		allocator := []string{"invvol", "fixed_25bp"}[i/2%2]
+		candidate := fmt.Sprintf("invented-%d", i)
+		venues := object{}
+		for _, venue := range []string{"coinbase", "alpaca"} {
+			rank, net, dd := 16+i, fmt.Sprint(7-i), "0"
+			if i < 2 {
+				rank = i + 1
+				if venue == "alpaca" {
+					rank = 3 - rank
+				}
+				net = []string{"331/3", "329/3"}[rank-1]
+				dd = []string{"19/3", "20/3"}[rank-1]
+			}
+			run := object{"net_return_pct": net, "max_dd_pct": dd, "breaker_trips": 0, "hard": 0, "peak": 0}
+			venues[venue] = object{"cost_profile": "batch23_etf_5_5_crypto_25_25_bp", "evaluation": "EVALUATED",
+				"report_sha256": strings.Repeat("a", 64), "rank": rank, "runs": object{"1x": run, "2x": run, "3x": run}}
+		}
+		row := object{"candidate": candidate, "manifest": candidate + ".json", "manifest_sha256": strings.Repeat("b", 64),
+			"etf_variant": etf, "crypto_variant": crypto, "allocator": allocator, "enforce_breaker": true, "venues": venues}
+		if i < 2 {
+			rows = slices.Insert(rows, i, any(row))
+		} else {
+			rows = append(rows, row)
+		}
+	}
+	board["rows"] = rows
+	board["evaluator_sha256"] = strings.Repeat("c", 64)
+	raw, err = json.Marshal(board)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestBenchExportConjunction(t *testing.T) {
+	dir := exportTestDir(t)
+	src, dest := filepath.Join(dir, "input.json"), filepath.Join(dir, "result.json")
+	args := []string{"-op", benchExportOp, "-leaderboard", src, "-evidence", "synthetic", "-out", dest}
+	valid := conjunctionInput(t)
+	write := func(raw []byte) {
+		t.Helper()
+		if err := os.WriteFile(src, raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(valid)
+	for i := 0; i < len(args); i += 2 {
+		refuseBench(t, slices.Delete(slices.Clone(args), i, i+2))
+		refuseBench(t, append(slices.Clone(args), args[i], args[i+1]))
+	}
+	refuseBench(t, append(slices.Clone(args), "-lead-net", "1"))
+	refuseBench(t, append(benchExportArgs(dest), "-leaderboard", src))
+	if err := os.Chmod(src, 0644); err != nil {
+		t.Fatal(err)
+	}
+	refuseBench(t, args)
+	if err := os.Chmod(src, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, pair := range [][2]string{
+		{`"enforce_breaker":true`, `"enforce_breaker":false`},
+		{`"tier3_locked":true`, `"tier3_locked":false`},
+		{`"rank":1,`, `"rank":2,`},
+		{"331/3", "1/0"},
+		{"signedvar_volcap_55_20", "volcap_55_20"},
+	} {
+		bad := bytes.Replace(valid, []byte(pair[0]), []byte(pair[1]), 1)
+		if bytes.Equal(bad, valid) {
+			t.Fatalf("mutation missed %q", pair[0])
+		}
+		write(bad)
+		refuseBench(t, args)
+	}
+	// A valid board led by signed variance must never be called a conjunction leader.
+	write([]byte(strings.NewReplacer(`"signedvar_volcap_55_20"`, `"signedvar_55_20"`,
+		`"signedvar_55_20"`, `"signedvar_volcap_55_20"`).Replace(string(valid))))
+	refuseBench(t, args)
+	write(valid)
+	var out bytes.Buffer
+	if !barbellBenchRequested(args) || replayBarbellBench(args, &out) != nil {
+		t.Fatal("valid comparison refused")
+	}
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var summary benchExportSummary
+	if json.Unmarshal(data, &summary) != nil || summary.Schema != "gelt.cobalt.conjunction-bench.v1" ||
+		summary.Evidence != "synthetic" || summary.Status != "NOT_QUALIFIED" || !summary.Tier3Locked ||
+		summary.Route != "ROUTE_SHADOW_ONLY" || summary.OwnerFloor != "0.000207247" || summary.Scope != "Train+Val only" ||
+		summary.Comparison == nil || summary.Results != nil || summary.Holdout != "" || summary.LeadID != "" {
+		t.Fatal("wrong comparison envelope")
+	}
+	c := summary.Comparison
+	if c.Leader != "coinbase" || c.ETF != "macro6_120d" || c.Allocator != "invvol" || c.Tier != "2x" || len(c.Venues) != 2 {
+		t.Fatal("wrong control selection")
+	}
+	cb, ap := c.Venues["coinbase"], c.Venues["alpaca"]
+	if len(cb) != 3 || len(ap) != 3 || cb["conjunction"].Rank != 1 || ap["conjunction"].Rank != 2 ||
+		cb["signedvar"].Rank != 2 || ap["signedvar"].Rank != 1 || cb["volcap"].Rank != 3 || ap["volcap"].Rank != 3 ||
+		cb["conjunction"].Net.String() != "110.333333333333333333" || cb["signedvar"].DD.String() != "6.666666666666666667" ||
+		cb["signedvar"].NetDelta.String() != "0.666666666666666667" || ap["signedvar"].NetDelta.String() != "-0.666666666666666667" ||
+		cb["signedvar"].DDDelta.String() != "-0.333333333333333333" || cb["conjunction"].DDDelta.String() != "0.000000000000000000" ||
+		cb["volcap"].NetDelta.String() != "4.043369492908148679" {
+		t.Fatalf("incorrect exact comparison: %s", data)
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("%x", sha256.Sum256(data))) || strings.Contains(out.String(), dir) ||
+		bytes.ContainsAny(data, "/") || bytes.Contains(data, []byte("invented")) {
+		t.Fatal("invalid receipt, raw ratio or private data")
+	}
+	refuseBench(t, args)
+}

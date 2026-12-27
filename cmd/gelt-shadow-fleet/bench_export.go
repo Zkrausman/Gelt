@@ -15,6 +15,7 @@ import (
 
 	"gelt/internal/money"
 	"gelt/internal/router"
+	"gelt/pkg/server"
 	"golang.org/x/sys/unix"
 )
 
@@ -36,11 +37,12 @@ type benchExportSummary struct {
 	Tier3Locked bool                          `json:"tier3_locked"`
 	Route       string                        `json:"route"`
 	OwnerFloor  string                        `json:"owner_btc_floor"`
-	LeadID      string                        `json:"lead_id"`
-	Holdout     string                        `json:"holdout_result"`
+	LeadID      string                        `json:"lead_id,omitempty"`
+	Holdout     string                        `json:"holdout_result,omitempty"`
 	Scope       string                        `json:"bench_scope"`
-	Bench       string                        `json:"bench"`
-	Results     map[string]benchExportMetrics `json:"results"`
+	Bench       string                        `json:"bench,omitempty"`
+	Comparison  *server.ConjunctionBench      `json:"comparison,omitempty"`
+	Results     map[string]benchExportMetrics `json:"results,omitempty"`
 }
 
 // Inputs are percentage points. Check the exact bounds before formatting.
@@ -86,14 +88,14 @@ func parseBenchExport(args []string) (benchExportSummary, string, error) {
 			return nil
 		})
 	}
-	for _, key := range []string{"op", "evidence", "out"} {
+	for _, key := range []string{"op", "evidence", "out", "leaderboard"} {
 		register(key)
 	}
 	for _, row := range rows {
 		register(row + "-net")
 		register(row + "-dd")
 	}
-	if fs.Parse(args) != nil || fs.NArg() != 0 || len(values) != 3+2*len(rows) ||
+	if fs.Parse(args) != nil || fs.NArg() != 0 || values["out"] == "" ||
 		args[len(args)-1] == "--" || values["op"] != benchExportOp ||
 		(values["evidence"] != "synthetic" && values["evidence"] != "published") {
 		return empty, "", errOperator
@@ -102,9 +104,24 @@ func parseBenchExport(args []string) (benchExportSummary, string, error) {
 	summary := benchExportSummary{
 		Schema: benchSchema, Evidence: values["evidence"], Status: "NOT_QUALIFIED",
 		Tier3Locked: true, Route: router.ShadowOnly, OwnerFloor: router.OwnerBTCFloor,
-		LeadID: "f8dc7ebc", Holdout: "FAIL", Scope: "Train+Val only",
-		Bench: "volcap + lowvol", Results: make(map[string]benchExportMetrics, len(rows)),
+		Scope: "Train+Val only",
 	}
+	if source := values["leaderboard"]; source != "" {
+		if len(values) != 4 {
+			return empty, "", errOperator
+		}
+		summary.Schema = "gelt.cobalt.conjunction-bench.v1"
+		summary.Comparison = server.ReadConjunctionBench(source)
+		if summary.Comparison == nil {
+			return empty, "", errOperator
+		}
+		return summary, values["out"], nil
+	}
+	if len(values) != 3+2*len(rows) {
+		return empty, "", errOperator
+	}
+	summary.LeadID, summary.Holdout, summary.Bench = "f8dc7ebc", "FAIL", "volcap + lowvol"
+	summary.Results = make(map[string]benchExportMetrics, len(rows))
 	for _, row := range rows {
 		net, err := benchPercentage(values[row+"-net"], false)
 		if err != nil {

@@ -138,13 +138,15 @@ function manifestBoard(view) {
       });
   }
   function validPlateau(row) {
-    return row.plateau === undefined || (view.rows.length === 19 && row.plateau === "26/26" &&
+    return row.plateau === undefined || ([19, 23].includes(view.rows.length) && !row.conjunction && row.plateau === "26/26" &&
       row.candidate === "barbell500-120d-volcap-invvol" && row.allocator === "invvol" && row.enforce_breaker);
   }
   const ready = view?.status === "AVAILABLE" && view.tier3_locked === true &&
     view.route === "ROUTE_SHADOW_ONLY" && view.qualification === "NOT_QUALIFIED" &&
-    view.owner_btc_floor === "0.000207247" && Array.isArray(view.rows) && [7, 9, 11, 15, 19].includes(view.rows.length) &&
+    view.owner_btc_floor === "0.000207247" && Array.isArray(view.rows) && [7, 9, 11, 15, 19, 23].includes(view.rows.length) &&
+    view.rows.filter(row => row?.conjunction === true).length === (view.rows.length === 23 ? 4 : 0) &&
     view.rows.every(row => row?.candidate && validPlateau(row) && profiles.has(row.allocator) && typeof row.enforce_breaker === "boolean" &&
+      (row.conjunction === undefined || (row.conjunction === true && ["fixed_25bp", "invvol"].includes(row.allocator))) &&
       venues.every(([key]) => validScore(row.venues?.[key])));
   fees.hidden = !ready;
   document.getElementById("leaderboard").classList.toggle("missing", !ready);
@@ -183,6 +185,10 @@ function manifestBoard(view) {
       const label = add(tr, "th", row.candidate);
       label.scope = "row";
       add(label, "br");
+      if (row.conjunction) {
+        add(label, "small", "Signed variance + VolCap");
+        add(label, "br");
+      }
       add(label, "small", profiles.get(row.allocator) + " base crypto fees");
       if (row.plateau) {
         add(label, "br");

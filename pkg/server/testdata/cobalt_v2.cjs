@@ -263,8 +263,8 @@ async function captureBarbell(page, paths, requests) {
   assert(requests.filter(url=>url.endsWith("/api/state")).length>=4);
 }
 
-// Append invented scores to the published Train+Val aggregate. Rank one
-// is synthetic so the VolCap badge has to follow the center to rank two.
+// Add two synthetic leaders to the published aggregate. The VolCap
+// badge must follow the center from first to second to third.
 function boardFixture(dir) {
   const board=JSON.parse(fs.readFileSync("docs/research/barbell500-unified-trainval-leaderboard.json"));
   const file=path.join(dir,"comparison.json");
@@ -275,26 +275,31 @@ function boardFixture(dir) {
   const {neighbors,passed_neighbors}=JSON.parse(grid);
   board.plateau={candidate:"barbell500-120d-volcap-invvol",verified:true,neighbors,passed_neighbors,
     source_sha256:createHash("sha256").update(grid).digest("hex")};
-  for(const row of board.rows)for(const score of Object.values(row.venues))score.rank++;
-  for(const [i,[variant,allocator]] of [
-    ["120d","invvol"],["120d","fixed_25bp"],["lowvol_60","invvol"],["lowvol_60","fixed_25bp"]
-  ].entries()){
-    const candidate="synthetic-"+variant+"-signedvar-"+allocator;
-    const rank=i===0?1:16+i;
-    const venues={};
-    for(const venue of board.venue_order){
-      const runs={};
-      for(const [tier,net] of [["1x","0"],["2x",String(i===0?110:20-rank)],["3x","-50/3"]]){
-        runs[tier]={net_return_pct:net,max_dd_pct:"20/3",breaker_trips:0,hard:0,peak:0};
+  function addFamily(signal,net2x) {
+    for(const row of board.rows)for(const score of Object.values(row.venues))score.rank++;
+    for(const [i,[variant,allocator]] of [
+      ["120d","invvol"],["120d","fixed_25bp"],["lowvol_60","invvol"],["lowvol_60","fixed_25bp"]
+    ].entries()){
+      const candidate="synthetic-" + variant + "-" + signal + "-" + allocator;
+      const rank=i===0?1:board.rows.length+1;
+      const venues={};
+      for(const venue of board.venue_order){
+        const runs={};
+        for(const [tier,net] of [["1x","0"],["2x",String(i===0?net2x:20-rank)],["3x","-50/3"]]){
+          runs[tier]={net_return_pct:net,max_dd_pct:"20/3",breaker_trips:0,hard:0,peak:0};
+        }
+        venues[venue]={cost_profile:"batch23_etf_5_5_crypto_25_25_bp",evaluation:"EVALUATED",
+          report_sha256:"a".repeat(64),rank,runs};
       }
-      venues[venue]={cost_profile:"batch23_etf_5_5_crypto_25_25_bp",evaluation:"EVALUATED",
-        report_sha256:"a".repeat(64),rank,runs};
+      board.rows.splice(rank-1,0,{candidate,manifest:candidate+".json",manifest_sha256:"b".repeat(64),
+        crypto_variant:signal+"_55_20",etf_variant:"macro6_"+variant,allocator,enforce_breaker:true,venues});
     }
-    board.rows.splice(rank-1,0,{candidate,manifest:candidate+".json",manifest_sha256:"b".repeat(64),
-      crypto_variant:"signedvar_55_20",etf_variant:"macro6_"+variant,allocator,enforce_breaker:true,venues});
   }
+  addFamily("signedvar",110);
+  const batch31=JSON.stringify(board);
+  addFamily("signedvar_volcap",112);
   write();
-  return {file,legacy,board,write};
+  return {file,legacy,batch31,board,write};
 }
 
 async function captureBoard(page,fixture) {
@@ -328,27 +333,35 @@ async function captureBoard(page,fixture) {
       await page.screenshot({path:path.join(process.argv[3],name)});
     }
   }
-  await rows.nth(18).waitFor();
-  assert.equal(await rows.count(),19);
-  assert.equal(await rows.filter({hasText:"signedvar"}).count(),4);
+  await rows.nth(22).waitFor();
+  assert.equal(await rows.count(),23);
+  assert.equal(await rows.filter({hasText:"Signed variance + VolCap"}).count(),4);
+  assert.match(await rows.first().innerText(),/synthetic-120d-signedvar_volcap-invvol/);
+  assert.match(await rows.nth(1).innerText(),/synthetic-120d-signedvar-invvol/);
   assert.equal(await badge.count(),1);
   assert.equal(await badge.textContent(),"Plateau · 26/26 neighbors");
   assert.equal(await badge.locator("..").evaluate(el=>el.firstChild.textContent),fixture.board.plateau.candidate);
   assert.equal(await card.locator("input,a,select,textarea,form,[contenteditable],button").count(),3);
   assert.equal(await fees.locator('[aria-pressed=true]').getAttribute("value"),"2x");
   await capture("populated");
-  for(const [tier,net] of [["3x","-16.67%"],["1x","0.00%"],["2x","+110.00%"]]){
+  for(const [tier,net] of [["3x","-16.67%"],["1x","0.00%"],["2x","+112.00%"]]){
     await fees.locator('[value="'+tier+'"]').click();
     assert.equal(await rows.first().locator("td").nth(1).innerText(),net);
-    assert.equal(await rows.nth(1).locator(".badge").count(),1);
-    assert.equal(await rows.last().locator("strong").first().textContent(),"#19");
+    assert.equal(await rows.nth(2).locator(".badge").count(),1);
+    assert.equal(await rows.last().locator("strong").first().textContent(),"#23");
   }
   const meta=fixture.board.plateau;
   delete fixture.board.plateau;
   fixture.write();
   await page.reload();
-  await rows.nth(18).waitFor();
+  await rows.nth(22).waitFor();
   assert.equal(await badge.count(),0);
+  fs.writeFileSync(fixture.file,fixture.batch31);
+  await page.reload();
+  await rows.nth(18).waitFor();
+  assert.equal(await rows.count(),19);
+  assert.equal(await rows.nth(1).locator(".badge").count(),1);
+  assert.equal(await rows.filter({hasText:"Signed variance + VolCap"}).count(),0);
   fs.writeFileSync(fixture.file,fixture.legacy);
   await page.reload();
   await rows.nth(14).waitFor();

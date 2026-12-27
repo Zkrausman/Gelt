@@ -43,6 +43,10 @@ func syntheticBoard(t *testing.T, count int) string {
 		{"macro6_120d", "signedvar_55_20", "fixed_25bp"},
 		{"macro6_lowvol_60", "signedvar_55_20", "invvol"},
 		{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"},
+		{"macro6_120d", "signedvar_volcap_55_20", "invvol"},
+		{"macro6_120d", "signedvar_volcap_55_20", "fixed_25bp"},
+		{"macro6_lowvol_60", "signedvar_volcap_55_20", "invvol"},
+		{"macro6_lowvol_60", "signedvar_volcap_55_20", "fixed_25bp"},
 	}
 	for i, tuple := range tuples[:count] {
 		candidate := fmt.Sprintf("example-%d", i+1)
@@ -133,13 +137,13 @@ func TestCobaltManifestBoard(t *testing.T) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	mustCobalt(t, err)
 	defer func() { _ = root.Close() }()
-	for _, count := range []int{7, 9, 11, 15, 19} {
+	for _, count := range []int{7, 9, 11, 15, 19, 23} {
 		raw := syntheticBoard(t, count)
 		writeBench(t, path, raw)
 		boardState(t, off, 0)
 		view := boardState(t, on, count)
 		for i, row := range view.Rows {
-			if row.Plateau != "" || len(row.Venues) != 2 || row.Candidate != fmt.Sprintf("example-%d", i+1) || !row.Enforce {
+			if row.Conjunction != (i >= 19) || row.Plateau != "" || len(row.Venues) != 2 || row.Candidate != fmt.Sprintf("example-%d", i+1) || !row.Enforce {
 				t.Fatal("wrong manifest")
 			}
 			for _, venue := range []string{"coinbase", "alpaca"} {
@@ -334,15 +338,14 @@ func TestCobaltManifestBoardBreakerWireError(t *testing.T) {
 	}
 }
 
-// Build a synthetic 19-row comparison with the published center and tape
-// descriptors plus four synthetic signed-variance rows. No tape is opened.
-func plateauBoard(t *testing.T) string {
+// Extend the published aggregate with invented scores. No tape is opened.
+func plateauBoard(t *testing.T, count int) string {
 	t.Helper()
 	reference, err := os.ReadFile("../../docs/research/barbell500-unified-trainval-leaderboard.json")
 	mustCobalt(t, err)
 	var ref, board map[string]json.RawMessage
 	mustCobalt(t, json.Unmarshal(reference, &ref))
-	mustCobalt(t, json.Unmarshal([]byte(syntheticBoard(t, 19)), &board))
+	mustCobalt(t, json.Unmarshal([]byte(syntheticBoard(t, count)), &board))
 	var original, rows []json.RawMessage
 	mustCobalt(t, json.Unmarshal(ref["rows"], &original))
 	mustCobalt(t, json.Unmarshal(board["rows"], &rows))
@@ -369,7 +372,7 @@ func TestCobaltManifestBoardPlateau(t *testing.T) {
 	path := filepath.Join(clockFixtureDir(t), "private.json")
 	t.Setenv(boardSetting, path)
 	h := NewCobaltConsole(CobaltFiles{})
-	valid := plateauBoard(t)
+	valid := plateauBoard(t, 19)
 	writeBench(t, path, valid)
 	view := boardState(t, h, 19)
 	for i, row := range view.Rows {
@@ -427,6 +430,64 @@ func TestCobaltManifestBoardPlateau(t *testing.T) {
 		original := rows[i]
 		rows[i] = json.RawMessage(strings.Replace(string(original), "batch23_etf_5_5_crypto_25_25_bp", "legacy_etf_5_5_crypto_15_25_bp", 1))
 		reject(rows)
+		rows[i] = original
+	}
+}
+
+func TestCobaltManifestBoardConjunction(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	valid := plateauBoard(t, 23)
+	writeBench(t, path, valid)
+	for i, row := range boardState(t, h, 23).Rows {
+		if row.Conjunction != (i >= 19) || (row.Plateau == "26/26") != (i == 0) {
+			t.Fatalf("misplaced signal or plateau at %d", i)
+		}
+	}
+	for _, pair := range [][2]string{
+		{"signedvar_volcap_55_20", "signedvar_55_20"},
+		{"signedvar_volcap_55_20", "volcap_55_20"},
+		{"signedvar_volcap_55_20", "signedvar_volcap_20_55"},
+		{`"passed_neighbors":26`, `"passed_neighbors":25`},
+		{`"evaluator_sha256":"3`, `"evaluator_sha256":"4`},
+		{"barbell500-120d-volcap-invvol", "example-20"},
+		{`"sessions":921`, `"sessions":922`},
+	} {
+		bad := strings.Replace(valid, pair[0], pair[1], 1)
+		if bad == valid {
+			t.Fatalf("missing mutation target %q", pair[0])
+		}
+		writeBench(t, path, bad)
+		boardState(t, h, 0)
+	}
+	var doc map[string]json.RawMessage
+	mustCobalt(t, json.Unmarshal([]byte(valid), &doc))
+	var rows []json.RawMessage
+	mustCobalt(t, json.Unmarshal(doc["rows"], &rows))
+	delete(doc, "plateau")
+	reject := func(items []json.RawMessage) {
+		t.Helper()
+		var err error
+		doc["rows"], err = json.Marshal(items)
+		mustCobalt(t, err)
+		raw, err := json.Marshal(doc)
+		mustCobalt(t, err)
+		writeBench(t, path, string(raw))
+		boardState(t, h, 0)
+	}
+	for _, n := range []int{20, 21, 22} {
+		reject(rows[:n])
+	}
+	reject(append(rows, rows[0]))
+	reject(append(rows[:18:18], rows[19]))
+	for i := 19; i < 23; i++ {
+		original := rows[i]
+		for _, venue := range []string{"coinbase", "alpaca"} {
+			prefix := `"` + venue + `":{"cost_profile":"`
+			rows[i] = json.RawMessage(strings.Replace(string(original), prefix+"batch23_etf_5_5_crypto_25_25_bp", prefix+"legacy_etf_5_5_crypto_15_25_bp", 1))
+			reject(rows)
+		}
 		rows[i] = original
 	}
 }

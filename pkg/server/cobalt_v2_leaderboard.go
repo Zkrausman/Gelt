@@ -35,14 +35,17 @@ type manifestBoard struct {
 }
 
 type manifestRow struct {
-	Candidate string                   `json:"candidate"`
-	Allocator string                   `json:"allocator"`
-	Plateau   string                   `json:"plateau,omitempty"`
-	Enforce   bool                     `json:"enforce_breaker"`
-	Venues    map[string]manifestScore `json:"venues"`
+	tuple       manifestTuple
+	Conjunction bool                     `json:"conjunction,omitempty"`
+	Candidate   string                   `json:"candidate"`
+	Allocator   string                   `json:"allocator"`
+	Plateau     string                   `json:"plateau,omitempty"`
+	Enforce     bool                     `json:"enforce_breaker"`
+	Venues      map[string]manifestScore `json:"venues"`
 }
 
 type manifestScore struct {
+	exact      manifestRank
 	Rank       int                    `json:"rank"`
 	Evaluation string                 `json:"evaluation"`
 	Runs       map[string]manifestRun `json:"runs"`
@@ -141,9 +144,9 @@ func manifestLeaderboard(path string) manifestBoard {
 		return view
 	}
 	if results := manifestResults(rows, venues); results != nil {
-		// Reproducible 19-tuple-capable evaluator build pinned in FLEET-771.
+		// Reproducible Batch 31/32 evaluator build pinned in FLEET-771.
 		const plateauEvaluator = "3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b"
-		if plateau != nil && (len(results) != 19 || digest != plateauEvaluator ||
+		if plateau != nil && (!slices.Contains([]int{19, 23}, len(results)) || digest != plateauEvaluator ||
 			!verifyManifestPlateau(plateau, rows, tapes, results)) {
 			return view
 		}
@@ -244,6 +247,10 @@ var manifestTuples = []manifestTuple{
 	{"macro6_120d", "signedvar_55_20", "fixed_25bp"},
 	{"macro6_lowvol_60", "signedvar_55_20", "invvol"},
 	{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"},
+	{"macro6_120d", "signedvar_volcap_55_20", "invvol"},
+	{"macro6_120d", "signedvar_volcap_55_20", "fixed_25bp"},
+	{"macro6_lowvol_60", "signedvar_volcap_55_20", "invvol"},
+	{"macro6_lowvol_60", "signedvar_volcap_55_20", "fixed_25bp"},
 }
 
 var manifestNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+|/[1-9][0-9]*)?$`)
@@ -256,7 +263,7 @@ func manifestLabel(s string) bool {
 }
 
 func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
-	if !slices.Contains([]int{7, 9, 11, 15, 19}, len(rows)) {
+	if !slices.Contains([]int{7, 9, 11, 15, 19, 23}, len(rows)) {
 		return nil
 	}
 	results := make([]manifestRow, len(rows))
@@ -279,6 +286,8 @@ func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
 			return nil
 		}
 		seen[tuple], names[name], candidates[row.Candidate] = true, true, true
+		row.tuple = tuple
+		row.Conjunction = tuple.crypto == "signedvar_volcap_55_20"
 		row.Allocator = tuple.allocator
 		row.Venues = make(map[string]manifestScore)
 		for _, venue := range venues {
@@ -286,6 +295,7 @@ func manifestResults(rows []json.RawMessage, venues []string) []manifestRow {
 			if !ok || (venue == "coinbase" && score.Rank != i+1) {
 				return nil
 			}
+			score.exact = rank
 			row.Venues[venue] = score
 			rank.name = name
 			ranks[venue] = append(ranks[venue], rank)
@@ -393,4 +403,74 @@ func manifestCount(count, scale int) (money.WireDecimal, bool) {
 		return money.WireDecimal{}, false
 	}
 	return trips, true
+}
+
+// ConjunctionBench compares the Coinbase 2× leader to matched controls.
+// The same tuple can have a different rank on Alpaca.
+type ConjunctionBench struct {
+	ETF       string                                 `json:"etf_variant"`
+	Allocator string                                 `json:"allocator"`
+	Leader    string                                 `json:"leader_venue"`
+	Tier      string                                 `json:"fee_tier"`
+	Venues    map[string]map[string]ConjunctionScore `json:"venues"`
+}
+
+// ConjunctionScore differences are conjunction minus this row, in percentage points.
+type ConjunctionScore struct {
+	Rank       int               `json:"rank"`
+	Evaluation string            `json:"evaluation"`
+	Net        money.WireDecimal `json:"net_pct"`
+	DD         money.WireDecimal `json:"max_dd_pct"`
+	NetDelta   money.WireDecimal `json:"conjunction_minus_net_pp"`
+	DDDelta    money.WireDecimal `json:"conjunction_minus_dd_pp"`
+}
+
+// ReadConjunctionBench shares the console's private read, tuple and exact
+// rank checks. Never match a control by a user-defined candidate label.
+func ReadConjunctionBench(path string) *ConjunctionBench {
+	board := manifestLeaderboard(path)
+	if len(board.Rows) != 23 || !board.Rows[0].Conjunction || board.Rows[0].Venues["coinbase"].Evaluation != "EVALUATED" {
+		return nil
+	}
+	lead := board.Rows[0]
+	result := &ConjunctionBench{ETF: lead.tuple.etf, Allocator: lead.Allocator, Leader: "coinbase", Tier: "2x",
+		Venues: map[string]map[string]ConjunctionScore{"coinbase": {}, "alpaca": {}}}
+	keys := map[string]string{"volcap_55_20": "volcap", "signedvar_55_20": "signedvar", "signedvar_volcap_55_20": "conjunction"}
+	for _, row := range board.Rows {
+		key := keys[row.tuple.crypto]
+		if key == "" || row.tuple.etf != result.ETF || row.Allocator != result.Allocator {
+			continue
+		}
+		if !row.Enforce {
+			return nil
+		}
+		for venue, score := range row.Venues {
+			top, current := lead.Venues[venue].exact, score.exact
+			comparison := ConjunctionScore{Rank: score.Rank, Evaluation: score.Evaluation}
+			// Subtract before formatting, including for recurring fractions.
+			for _, pair := range []struct {
+				value *big.Rat
+				wire  *money.WireDecimal
+			}{
+				{current.net, &comparison.Net}, {current.dd, &comparison.DD},
+				{new(big.Rat).Sub(top.net, current.net), &comparison.NetDelta},
+				{new(big.Rat).Sub(top.dd, current.dd), &comparison.DDDelta},
+			} {
+				text := pair.value.FloatString(18)
+				if text == "-0.000000000000000000" {
+					text = text[1:]
+				}
+				wire, err := money.ParseWireDecimal(text)
+				if err != nil {
+					return nil
+				}
+				*pair.wire = wire
+			}
+			result.Venues[venue][key] = comparison
+		}
+	}
+	if len(result.Venues["coinbase"]) != 3 || len(result.Venues["alpaca"]) != 3 {
+		return nil
+	}
+	return result
 }
