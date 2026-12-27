@@ -30,7 +30,7 @@ type chaosCLI struct {
 func (c chaosCLI) run(t *testing.T, refusal string, args ...string) []byte {
 	t.Helper()
 	bin := c.bin
-	env := []string{"TZ=UTC", "GOMAXPROCS=2", "TMPDIR=" + c.scratch}
+	env := []string{"TZ=UTC", "GOMAXPROCS=1", "TMPDIR=" + c.scratch}
 	if args[1] == "eval-barbell-lifecycle" || c.fixedClock {
 		bin = c.driver
 		args = append([]string{"-test.run=^TestClosedLoopDigestDriver$", "--"}, args...)

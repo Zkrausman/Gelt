@@ -70,3 +70,12 @@ TestManifestQualifyE2E deadline (5.01s), also observed before changes
 reachable, no new islands or inversions and zero M2 findings. The enclosing
 shell ended with signal 15 after both package results. Offline Python
 research passed 122 tests and the scientific suite passed 103.
+
+The single review correction adds an independent audit-mode check. A
+synthetic Friday high of 600 falls to 425.000001 on Saturday and exactly
+425 on Sunday. The compiled benchmark must record the peak event on
+Saturday and the first hard-floor event on Sunday. This catches removal of
+the floor predicate even when the combined forward latch would still trip.
+The independent capital cases share one deadline and use disjoint temporary
+directories, one Go processor per child and the parent test parallelism limit.
+On 346e964 the corrected suite executed in 3.865049017s (12.79s with builds).

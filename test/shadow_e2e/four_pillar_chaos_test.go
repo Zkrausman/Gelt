@@ -35,13 +35,19 @@ func TestFourPillarChaos(t *testing.T) {
 	t.Run("feed", cli.feed)
 	t.Run("recovery", cli.recovery)
 	t.Run("clock", cli.clock)
-	for _, book := range chaosBooks {
-		t.Run(book.selector, func(t *testing.T) {
-			cli.boundaries(t, book)
-			cli.freeze(t, book)
-			cli.latch(t, book)
-		})
-	}
+	// The full-history floor audit and the four forward books use
+	// disjoint directories. Join all before checking the shared deadline.
+	t.Run("capital", func(t *testing.T) {
+		t.Run("independent-floor", func(t *testing.T) { t.Parallel(); cli.floor(t) })
+		for _, book := range chaosBooks {
+			t.Run(book.selector, func(t *testing.T) {
+				t.Parallel()
+				cli.boundaries(t, book)
+				cli.freeze(t, book)
+				cli.latch(t, book)
+			})
+		}
+	})
 	elapsed := time.Since(start)
 	t.Logf("four pillars excluding offline builds: %s", elapsed)
 	require(t, elapsed < budget && ctx.Err() == nil, "budget exceeded", elapsed)
@@ -255,4 +261,41 @@ func (c chaosCLI) freeze(t *testing.T, b chaosBook) {
 	frames[92].Bars[0].O = "10.025"
 	r, raw = c.pair(t, b, etf, frames).publish(t, true)
 	require(t, r.State == "active" && r.Held == "" && r.Fund == "GLD" && r.CryptoCap == "150.00" && r.ETFCap == "300.00", string(raw))
+}
+
+// Forward exposes a combined latch. The audit-mode bench records each
+// predicate separately and keeps marking the position after a peak breach.
+func (c chaosCLI) floor(t *testing.T) {
+	etf, crypto := benchTapes704()
+	friday := slices.Index(crypto.Sessions, time.Date(2023, 5, 5, 0, 0, 0, 0, time.UTC).Unix())
+	require(t, friday >= 0, "missing Friday session")
+	// GLD carries $200 through the weekend. With $50 reserve and 1/1.0015
+	// BTC, mark $600 on Friday, $425.000001 Saturday, exactly $425 Sunday.
+	btc := crypto.Bars["BTC/USD"]
+	btc[friday][0] = "350.525"
+	btc[friday+1] = []string{"175.2625010015", "107"}
+	btc[friday+2][0] = "175.2625"
+	dir := matrixDir(t)
+	left := matrixWrite(t, dir, "etf.json", matrixJSON(t, etf))
+	right := matrixWrite(t, dir, "crypto.json", matrixJSON(t, crypto))
+	path := filepath.Join(dir, "audit.json")
+	receipt := c.run(t, "", "-op", "replay-barbell500-bench", "-etf-tape", left, "-crypto-tape", right, "-out", path)
+	raw, err := os.ReadFile(filepath.Clean(path))
+	check(t, err)
+	chaosFile(t, path, raw)
+	require(t, string(receipt) == fmt.Sprintf("{\"sha256\":%q}\n", chaosSHA(raw)), "audit digest mismatch")
+	checkMatrixLocks(t, raw)
+	var audit struct {
+		Status string
+		Runs   []struct {
+			Stress     int
+			Hard, Peak []string
+			Halted     bool
+		}
+	}
+	check(t, json.Unmarshal(raw, &audit))
+	require(t, audit.Status == "NOT_QUALIFIED" && len(audit.Runs) == 3, string(raw))
+	base := audit.Runs[0]
+	require(t, base.Stress == 1 && !base.Halted && len(base.Peak) > 0 && base.Peak[0] == "2023-05-06" &&
+		len(base.Hard) > 0 && base.Hard[0] == "2023-05-07", "independent breaker dates", base)
 }
