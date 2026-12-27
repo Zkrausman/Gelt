@@ -120,7 +120,7 @@ import subprocess
 import sys
 
 root = Path(sys.argv[1])
-assert len(list(root.iterdir())) == 10
+assert len(list(root.iterdir())) == 12
 etf = ConfigParser(interpolation=None, strict=True)
 etf.read(root / "gelt-shadow-etf.timer")
 assert dict(etf["Timer"]) == {"oncalendar": "Mon..Fri *-*-* 22:05:00 UTC",
@@ -141,8 +141,8 @@ for path in root.glob("*.service"):
     assert service["WorkingDirectory"] == "%h/.local/state/gelt-shadow"
     for key in ("ProtectHome", "PrivateDevices", "ReadWritePaths", "CapabilityBoundingSet"):
         assert key not in service
-    if path.stem == "gelt-shadow-barbell":
-        # The separate synthetic command drill checks both invocations.
+    if path.stem in ("gelt-shadow-barbell", "gelt-options-audit"):
+        # Separate synthetic drills exercise these offline commands.
         continue
     if path.stem == "gelt-shadow-etf":
         assert service["Type"] == "oneshot" and service["StateDirectoryMode"] == "0700"
@@ -194,16 +194,18 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
                                 "execstart", "timeoutstartsec", "nonewprivileges", "protectsystem",
                                 "privatetmp", "umask"}
         assert service["Type"] == "oneshot" and service["TimeoutStartSec"] == "4min"
-        assert service["StateDirectory"] == "gelt-shadow/options-snapshots"
+        assert service["StateDirectory"] == "gelt-shadow/options-snapshots gelt-shadow/options-audit"
         assert service["StateDirectoryMode"] == "0700"
         assert service["ExecStart"] == (
             ':/usr/bin/env -i ./gelt-shadow-fleet -op collect-options '
             '-out "%h/.local/state/gelt-shadow/options-snapshots" '
+            '-observed-at-file "%h/.local/state/gelt-shadow/options-audit/observed-at.txt" '
             '-env-file "%h/.config/gelt-shadow/marketdata.env"')
         # Substitute only the disposable home, preserving each argv boundary.
         home = root.parent / "options home"
         args = [arg.replace("%h", str(home)) for arg in shlex.split(service["ExecStart"])]
-        assert args[-3] == str(home / ".local/state/gelt-shadow/options-snapshots")
+        assert args[-5] == str(home / ".local/state/gelt-shadow/options-snapshots")
+        assert args[-3] == str(home / ".local/state/gelt-shadow/options-audit/observed-at.txt")
         fixture = home / ".config/gelt-shadow/marketdata.env"
         assert args[-1] == str(fixture)
         fixture.parent.mkdir(mode=0o700, parents=True)
@@ -250,21 +252,25 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
             assert "StateDirectory" not in service
             assert path.stem == "gelt-shadow-cobalt" and service["Type"] == "exec"
             assert service["Restart"] == "on-failure" and service["RestartSec"] == "30s"
-            assert args[:9] == ["/usr/bin/env", "-i",
+            assert args[:11] == ["/usr/bin/env", "-i",
                                 "GELT_COBALT_ETF_FORWARD=%h/.local/state/gelt-shadow/etf-forward/etf.forward.json",
                                 "GELT_COBALT_OPTIONS_DIR=%h/.local/state/gelt-shadow/options-snapshots",
                                 "GELT_COBALT_ETF_LOWVOL=%h/.local/state/gelt-shadow/etf-forward/etf.lowvol.forward.json",
                                 "GELT_COBALT_BENCH_SUMMARY=%h/.local/state/gelt-shadow/bench/cobalt.bench.json",
                                 "GELT_COBALT_BARBELL_FORWARD=%h/.local/state/gelt-shadow/barbell-forward/barbell.forward.json",
                                 "GELT_COBALT_BARBELL_INVVOL=%h/.local/state/gelt-shadow/barbell-forward/barbell.invvol.forward.json",
+                                "GELT_COBALT_LEADERBOARD=%h/.local/state/gelt-shadow/bench/barbell500-unified-trainval-leaderboard.json",
+                                "GELT_COBALT_OPTIONS_AUDIT=%h/.local/state/gelt-shadow/options-audit/options.audit.json",
                                 "./gelt-shadow-fleet"]
             # Exercise the cleared environment with an inert substitute, never the listener.
             home = root.parent / "Cobalt home"
             stage = home / ".local/state/gelt-shadow"
-            prefix = [a.replace("%h", str(home)) for a in args[:8]]
+            prefix = [a.replace("%h", str(home)) for a in args[:10]]
             observed = subprocess.check_output([*prefix, "/usr/bin/env", "-0"],
                                                env={"UNRELATED": "synthetic",
                                                     "GELT_COBALT_BENCH_SUMMARY": "/wrong",
+                                                    "GELT_COBALT_LEADERBOARD": "/wrong",
+                                                    "GELT_COBALT_OPTIONS_AUDIT": "/wrong",
                                                     "GELT_COBALT_ETF_LOWVOL": "/wrong"})
             assert sorted(observed.rstrip(b"\0").decode().split("\0")) == [
                 f"GELT_COBALT_BARBELL_FORWARD={stage}/barbell-forward/barbell.forward.json",
@@ -272,8 +278,10 @@ sys.exit(7 if Path("fail-replay").exists() else 0)
                 f"GELT_COBALT_BENCH_SUMMARY={stage}/bench/cobalt.bench.json",
                 f"GELT_COBALT_ETF_FORWARD={stage}/etf-forward/etf.forward.json",
                 f"GELT_COBALT_ETF_LOWVOL={stage}/etf-forward/etf.lowvol.forward.json",
+                f"GELT_COBALT_LEADERBOARD={stage}/bench/barbell500-unified-trainval-leaderboard.json",
+                f"GELT_COBALT_OPTIONS_AUDIT={stage}/options-audit/options.audit.json",
                 f"GELT_COBALT_OPTIONS_DIR={stage}/options-snapshots"]
-            assert args[9:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
+            assert args[11:] == ["-op", "serve-cobalt", "-addr", "127.0.0.1:8090",
                                 "-fleet", "state/forward/current/fleet.export.json",
                                 "-lifecycle", "state/forward/current/snapshot.json"]
 PY
@@ -289,9 +297,10 @@ if command -v systemd-analyze >/dev/null; then
     touch "$tree/usr/bin/env"
     chmod 755 "$tree/usr/bin/env"
     env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
-        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer,barbell.service,barbell.timer} gelt-options-snapshot.{service,timer}
+        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer,barbell.service,barbell.timer} gelt-options-{snapshot,audit}.{service,timer}
 fi
 python3 -BS -m ops.fleet.test_barbell_healthcheck "$work/gelt-shadow-fleet"
+python3 -BS -m ops.fleet.test_options_audit_healthcheck "$work/gelt-shadow-fleet"
 cobalt="$units/gelt-shadow-cobalt.service"
 sed -i 's|GELT_COBALT_ETF_FORWARD=%h/|GELT_COBALT_ETF_FORWARD=|' "$cobalt"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
@@ -299,7 +308,7 @@ cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
 sed -i 's|GELT_COBALT_OPTIONS_DIR=%h/|GELT_COBALT_OPTIONS_DIR=|' "$cobalt"
 reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
 cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"
-for key in GELT_COBALT_ETF_LOWVOL GELT_COBALT_BENCH_SUMMARY; do
+for key in GELT_COBALT_ETF_LOWVOL GELT_COBALT_BENCH_SUMMARY GELT_COBALT_LEADERBOARD GELT_COBALT_OPTIONS_AUDIT; do
     sed -i "s|$key=%h/|$key=|" "$cobalt"
     reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
     cp ops/fleet/systemd/gelt-shadow-cobalt.service "$cobalt"

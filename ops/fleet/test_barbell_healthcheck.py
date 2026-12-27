@@ -645,6 +645,7 @@ class CompiledReplay:
         # Exercise the reviewed CLI with a disposable clock. No runtime
         # date override exists in the production checker or the unit.
         shutil.copyfile(h.__file__, root / "reviewed.py")
+        shutil.copyfile(h.audit.__file__, root / "options_audit_health.py")
         (root / "healthcheck.py").write_text('''import datetime, runpy
 from pathlib import Path
 class Clock(datetime.datetime):
