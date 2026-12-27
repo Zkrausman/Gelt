@@ -246,6 +246,9 @@ func TestTrend200ManifestParity(t *testing.T) {
 func TestSkew252ManifestComparisons(t *testing.T) {
 	legacy, prior := 0, 0
 	for tuple := range manifestReplays {
+		if tuple[0] == volTarget || tuple[0] == cappedCore {
+			continue
+		}
 		if tuple[1] == "signedvar_volcap_55_20" {
 			continue
 		}
@@ -254,7 +257,7 @@ func TestSkew252ManifestComparisons(t *testing.T) {
 			legacy++
 		}
 	}
-	if legacy != 15 || prior != 19 || len(manifestReplays) != 23 {
+	if legacy != 15 || prior != 19 || len(manifestReplays) != 25 {
 		t.Fatalf("unexpected dispatch set: %d", len(manifestReplays))
 	}
 	e, c, _ := skewFixture()
@@ -491,6 +494,39 @@ func TestSignedVolCapManifestDispatch(t *testing.T) {
 						t.Fatal("incorrect combined gate, exit or fees", r)
 					}
 				}
+			}
+		}
+	}
+}
+
+func TestVolTargetMandatoryManifestGate(t *testing.T) {
+	dir := t.TempDir()
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	e, c := synthetic(false), synthetic(true)
+	// Profitable common window with no ETF positions. A 30% opening
+	// gap on the second 2022 session fails 12% DD without a 15% trip.
+	for _, rows := range e.Bars {
+		for _, r := range rows {
+			r[0], r[1] = "100", "100"
+		}
+	}
+	i := slices.Index(e.Sessions, int64(1641168000))
+	e.Bars["GLD"][i-1][1] = "101"
+	e.Bars["GLD"][i+1][0] = "70"
+	c.Bars["BTC/USD"][57][0] = "110"
+	putTape(t, ep, e)
+	putTape(t, cp, c)
+	for _, tc := range [][2]string{{volTarget, "fixed_25bp"}, {cappedCore, "invvol"}} {
+		raw := strings.NewReplacer("macro6_lowvol_60", tc[0], "volcap_55_20", "signedvar_volcap_55_20", "fixed", tc[1], "false", "true").Replace(candidateJSON)
+		r, err := EvaluateManifest([]byte(raw), ep, cp)
+		if err != nil || r.Bear == nil || r.Bear.Passed || r.Gates.Passed || r.Status != "FAIL" ||
+			!r.Gates.PositiveNet2x || !r.Gates.DrawdownOK || !r.Gates.NoTrips || !r.Gates.NoDust || len(r.Years) != 9 ||
+			r.Bear.Tiers[1].Trips != 0 || r.Bear.Tiers[1].MaxDD.Cmp(money.MustParse("0.12")) <= 0 {
+			t.Fatalf("stress did not independently block %s: %v %+v %+v", tc[0], err, r.Gates, r.Bear)
+		}
+		for _, bad := range []string{strings.Replace(raw, "true", "false", 1), strings.Replace(raw, tc[1], "fixed", 1)} {
+			if _, _, err := parseManifest([]byte(bad)); err == nil {
+				t.Fatal("accepted altered defense", bad)
 			}
 		}
 	}

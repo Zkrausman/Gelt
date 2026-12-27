@@ -48,12 +48,15 @@ type ManifestReport struct {
 	CryptoSHA256   string              `json:"crypto_tape_sha256"`
 	Gates          Gates               `json:"gates"`
 	Years          []ManifestYear      `json:"years"`
+	Bear           *bearStress         `json:"etf_only_2022,omitempty"`
 	Monthly        []monthlyComparison `json:"monthly_comparisons,omitempty"`
 }
 
 type replayFunc func(Tape, Tape, Mode) (Result, error)
 
 var manifestReplays = map[[3]string]replayFunc{
+	{volTarget, "signedvar_volcap_55_20", "fixed_25bp"}:          defenseReplay(volTarget, "fixed_25bp"),
+	{cappedCore, "signedvar_volcap_55_20", "invvol"}:             defenseReplay(cappedCore, "invvol"),
 	{"macro6_120d", "signedvar_volcap_55_20", "invvol"}:          signedVariant(plan120d, "invvol", true),
 	{"macro6_120d", "signedvar_volcap_55_20", "fixed_25bp"}:      signedVariant(plan120d, "fixed_25bp", true),
 	{"macro6_lowvol_60", "signedvar_volcap_55_20", "invvol"}:     signedVariant(dailyLowVolPlan, "invvol", true),
@@ -154,7 +157,14 @@ func parseManifest(raw []byte) (candidateManifest, replayFunc, error) {
 	if run == nil {
 		return candidateManifest{}, nil, errors.New("unsupported manifest combination")
 	}
+	if m.defended() && !*m.EnforceBreaker {
+		return candidateManifest{}, nil, errManifest
+	}
 	return m, run, nil
+}
+
+func (m candidateManifest) defended() bool {
+	return m.ETFVariant == volTarget || m.ETFVariant == cappedCore
 }
 
 func digest(raw []byte) string {
@@ -197,6 +207,21 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 	if err != nil {
 		return ManifestReport{}, fmt.Errorf("crypto: %w", err)
 	}
+	var bear *bearStress
+	if m.defended() {
+		if !defenseInputs(etf, crypto, eHash, cHash, crypto.Source) {
+			return ManifestReport{}, errInvalid
+		}
+		e, err := parse(etf, false)
+		if err != nil {
+			return ManifestReport{}, err
+		}
+		stress, err := planDefense(e, etf.Sessions, m.ETFVariant).bear(e, etf.Sessions)
+		if err != nil {
+			return ManifestReport{}, err
+		}
+		bear = &stress
+	}
 	mode := Audit
 	if *m.EnforceBreaker {
 		mode = EnforceBreaker
@@ -228,6 +253,9 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 		}
 	}
 	gates := strictGates(tiers)
+	if bear != nil {
+		gates.Passed = gates.Passed && bear.Passed
+	}
 	status := "EVALUATED"
 	if !gates.Passed {
 		status = "FAIL"
@@ -236,7 +264,7 @@ func EvaluateManifest(raw []byte, etfPath, cryptoPath string) (ManifestReport, e
 		Result: result, Status: status, Qualification: "NOT_QUALIFIED",
 		Candidate: m.Candidate, Split: m.Split, EnforceBreaker: *m.EnforceBreaker,
 		CostProfile: profile, ManifestSHA256: digest(raw), ETFSHA256: eHash, CryptoSHA256: cHash,
-		Gates: gates, Monthly: monthly, Years: years,
+		Gates: gates, Bear: bear, Monthly: monthly, Years: years,
 	}, nil
 }
 
@@ -319,7 +347,11 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 	c.volCap = m.CryptoVariant == "volcap_55_20" || m.CryptoVariant == "signedvar_volcap_55_20"
 	var plan []string
 	var scaled []spyDecision
+	policy := pathPolicy{window: 20}
 	switch {
+	case m.defended():
+		d := planDefense(e, etf.Sessions, m.ETFVariant)
+		policy.defense, plan = &d, d.symbols
 	case m.Allocator == "spyscale":
 		scaled = spyPlan(e)
 	case m.ETFVariant == "macro6_120d":
@@ -338,7 +370,6 @@ func manifestYears(m candidateManifest, etf, crypto Tape, mode Mode, runs []Run)
 	default:
 		return nil, errInvalid
 	}
-	policy := pathPolicy{window: 20}
 	if m.CryptoVariant == "signedvar_55_20" || m.CryptoVariant == "signedvar_volcap_55_20" {
 		policy.gate = btcSignedGate(c.rows["BTC/USD"])
 	}
@@ -378,6 +409,10 @@ func (ctrl *manifestControl) step(index [2]int, etf string, atHigh bool, policy 
 	resize := index[0] >= 0 && len(ctrl.marks[0]) > policy.window && atHigh
 	if resize {
 		ctrl.limits = invSplit(policy.variance(ctrl.marks[0]), policy.variance(ctrl.marks[1]))
+		if policy.defense != nil && policy.defense.variant == cappedCore && ctrl.limits[0].Cmp(capUSD) > 0 {
+			// Keep the excess idle. Never increase the crypto allocation.
+			ctrl.limits[0] = capUSD
+		}
 	}
 	ctrl.signal = policy.choose(ctrl.books[1].panel, index[1], ctrl.signal)
 	err := ctrl.books.execute(index, [2]string{etf, ctrl.signal}, invLimits{capUSD, capUSD}, false)
@@ -395,9 +430,11 @@ func manifestPath(e, c panel, plan []string, scaled []spyDecision, allocator str
 }
 
 type pathPolicy struct {
-	window int
-	gate   []bool       // nil keeps the original breakout rules
-	trace  *signedTrace // optional fixed-book diagnostics, never used for sizing
+	defense  *defensePlan
+	exposure *exposure
+	window   int
+	gate     []bool       // nil keeps the original breakout rules
+	trace    *signedTrace // optional fixed-book diagnostics, never used for sizing
 }
 
 func (p pathPolicy) choose(c panel, i int, held string) string {
@@ -458,7 +495,7 @@ func (p pathPolicy) path(e, c panel, plan []string, scaled []spyDecision, alloca
 					}
 				}
 			}
-			if err := books.execute(index, targets, ctrl.limits, resize); err != nil {
+			if err := p.execute(books, index, targets, ctrl.limits, resize, flat); err != nil {
 				return nil, Run{}, err
 			}
 		}
@@ -484,7 +521,7 @@ func (p pathPolicy) path(e, c panel, plan []string, scaled []spyDecision, alloca
 		}
 	}
 	for k, b := range books {
-		if b.held != "" || !b.units.IsZero() || b.mark != b.cash || allocator == "fixed_25bp" && b.sides%2 != 0 {
+		if b.held != "" || !b.units.IsZero() || b.mark != b.cash || allocator == "fixed_25bp" && (k == 1 || p.defense == nil || p.defense.variant != volTarget) && b.sides%2 != 0 {
 			return nil, Run{}, errInvalid
 		}
 		a.Sides[k], a.Switches[k], a.Fees[k] = b.sides, b.switches, b.fees
