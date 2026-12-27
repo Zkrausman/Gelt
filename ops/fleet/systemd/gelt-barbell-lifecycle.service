@@ -1,0 +1,33 @@
+[Unit]
+Description=Evaluate the default LowVol fixed and InvVol shadow receipts offline
+After=gelt-shadow-barbell.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/state/gelt-shadow
+StateDirectory=gelt-shadow/barbell-lifecycle
+StateDirectoryMode=0700
+# The evaluator creates new files exclusively. Stage replacements beside the prior report.
+ExecStart=:/usr/bin/env -i /bin/sh -ec 'root="$1"; \
+    pin=$(/usr/bin/python3 -IS ./healthcheck.py --barbell-inputs "$root"); \
+    /usr/bin/python3 -IS ./healthcheck.py --barbell-published "$root"; \
+    dir="$root/barbell-lifecycle"; name=barbell.lifecycle.json; out="$dir/$name"; \
+    uid=$(/usr/bin/id -u); \
+    test "$(/usr/bin/stat -c %%u:%%a:%%F "$dir")" = "$uid:700:directory"; \
+    dest="$dir"; \
+    if test -e "$out" || test -L "$out"; then \
+        test "$(/usr/bin/stat -c %%u:%%a:%%h:%%F "$out")" = "$uid:600:1:regular file"; \
+        dest=$(/usr/bin/mktemp -d "$dir/.next.XXXXXXXX"); \
+        cleanup() { /usr/bin/rm -f "$dest/$name"; /usr/bin/rmdir "$dest"; }; trap cleanup EXIT; \
+    fi; \
+    /usr/bin/env -i ./gelt-shadow-fleet -op eval-barbell-lifecycle -receipts "$root/barbell-forward" \
+        -etf-tape "$root/etf-snapshots/$pin.json" -crypto-tape "$root/tape/bars.json" -out "$dest/$name"; \
+    if test "$dest" != "$dir"; then /usr/bin/mv -T "$dest/$name" "$out"; fi' lifecycle "%h/.local/state/gelt-shadow"
+TimeoutStartSec=15min
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+StandardOutput=null
