@@ -180,11 +180,13 @@ func TestCompareVerticalSelectorCLI(t *testing.T) {
 	if err != nil || !bytes.Equal(append(raw, '\n'), previous.Bytes()) {
 		t.Fatal("default encoding changed")
 	}
-	path := filepath.Join(privateReplayDir(t), "selection.json")
+	parent := privateReplayDir(t)
+	root := watchTestRoot(t, parent)
+	path := filepath.Join(parent, "selection.json")
 	args = append(args, "-select-vertical", "-out", path)
 	for range 2 {
 		data := runOperatorCLI(t, 0, args...)
-		saved, err := os.ReadFile(path)
+		saved, err := root.ReadFile("selection.json")
 		var report options.VerticalComparison
 		if err != nil || !bytes.Equal(data, saved) || json.Unmarshal(data, &report) != nil ||
 			report.Selector == nil || len(report.Selector.Selections) != 3 || report.Selector.MaxDragBPS != 150 ||
