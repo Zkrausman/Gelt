@@ -25,10 +25,15 @@ func plateau(op string, args []string) int {
 	}
 	var report any
 	var err error
-	if op == "-plateau-signedvar" {
+	switch op {
+	case "-plateau-conjunction":
+		report, err = barbell500.PlateauConjunction(etf, cb, ap)
+	case "-plateau-signedvar":
 		report, err = barbell500.PlateauSignedVar(etf, cb, ap)
-	} else {
+	case "-plateau-120d":
 		report, err = barbell500.Plateau120d(etf, cb, ap)
+	default:
+		return 2
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
