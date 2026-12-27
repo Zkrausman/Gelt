@@ -171,7 +171,7 @@ Any deployment or service start needs separate approval.
 
 Use these read-only checks only for an authorized, quiescent staging
 tree, as the intended user with the matching absolute home. The first
-checks all twelve templates, including the exact Cobalt command and
+checks all fourteen templates, including the exact Cobalt command and
 `WantedBy=default.target`. It permits absent publications
 before the collector creates them. It rejects symlink components, unsafe
 ETF report types or links, and an existing options directory unless it is
@@ -243,9 +243,37 @@ limits are 32 KiB for the clocks and 64 KiB for the report. A green
 metadata check says nothing about content, freshness or timer success.
 Use the audit exit status and review the report before relying on it.
 
+### Before Monday’s options audit
+
+For a separately authorized operator only. Finish before Monday’s first
+15:00 UTC collection. Waiting for the 21:15 audit can already block the
+collector. These instructions grant no permission to change the host.
+
+1. Confirm all writers are quiescent. Verify the private shadow root,
+   ownership and link-free paths. Inventory the SHA-256 snapshot names
+   against the exact keys in `options-audit/observed-at.txt`. Preserve a
+   private manifest of original names, hashes and any unmatched keys.
+   Stop on unsafe paths, unexpected files or an uncertain writer.
+2. If the corpus predates the sidecar, or any mapping is missing or
+   ambiguous, quarantine the **whole generation**. Under a new owner-only
+   0700 directory outside the active tree on the same filesystem, preserve
+   `options-snapshots/`, any original sidecar and the previous audit report
+   together. Use no-clobber renames, retain 0600 files and verify the
+   inventory against the manifest. Record absent files as absent.
+   On interruption keep writers paused and reconcile both locations.
+3. Start a separate empty 0700 `options-snapshots/` with a private 0700
+   `options-audit/` and no sidecar or old report in the active set. Only an
+   authorized collector can populate it with actual acquisition times.
+   Never synthesize timestamps from a quote, mtime, filename, timer,
+   quarantine time or another capture. Do not merge legacy files back.
+4. Before accepting Monday’s audit, require a nonempty corpus, one trusted
+   observation per digest, no extra keys, a successful audit exit and a
+   matching new report. On any gap, hold and preserve the evidence.
+   Restore only a complete, verified generation while writers are idle.
+
 ### Combined $500 forward shadow clock
 
-The two barbell templates are offline review material. They grant no
+The forward service and timer are offline review material. They grant no
 installation, activation, credentials or order authority. The oneshot needs
 the reviewed `healthcheck.py` and `options_audit_health.py` beside the
 reviewed binary under `%h/.local/state/gelt-shadow`. Its application
@@ -288,6 +316,38 @@ awaiting an eligible exit. Check the states even when the files are healthy.
 Wire values at the $425 or 15% threshold without a trip fail closed.
 The probe checks receipt consistency only. It cannot prove historical tape
 identity across cutoffs, an actual timer tick or qualification.
+
+### Daily LowVol lifecycle review
+
+The offline `gelt-barbell-lifecycle.timer` requests 00:25 UTC every day
+without catch-up. The 00:15 forward oneshot may run for 15 minutes.
+`After=gelt-shadow-barbell.service` orders the jobs when both are queued,
+so lifecycle may wait until 00:30. It does not start a missed predecessor
+or guarantee success. No manager operation or activation is authorized.
+
+The service selects the ETF digest with `--barbell-inputs` and requires
+`--barbell-published` to confirm both current receipts against that day’s
+ETF and crypto tapes. The default LowVol pair in `barbell-forward/` is
+`barbell.forward.json` (fixed) and `barbell.invvol.forward.json` (InvVol).
+Conjunction and signed-variance files are outside this clock. If fixed
+publishes at 00:24 and inverse is missing or still yesterday’s at the
+00:25 check, expect refusal. Preserve the existing report. Investigate
+the predecessor and both pins before any separately approved retry.
+
+`eval-barbell-lifecycle` independently replays both books. Its first write
+creates `barbell-lifecycle/barbell.lifecycle.json`. The evaluator only
+creates new files, so later runs stage privately under the same directory
+and atomically replace the report on success. A failed run can leave an
+old file. Never interpret its presence or mtime as proof of a tick.
+
+Both probes accept an absent report without evidence of readiness.
+When present, `--all-clocks` reports `checks.barbell_lifecycle`. Require
+an owned 0700 directory and an owned single-link 0600 regular file of
+1–65536 bytes. Both probes require today's UTC midnight cutoff, locked
+shadow-only unqualified metadata and the fixed and InvVol receipt hashes
+and tape pins. Yesterday's report fails from midnight, including before
+00:25. These read-only checks do not replay the tapes. Inspect the actual
+book actions for cooldown or demotion. No action permits trading.
 
 ### Offline watch and barbell bench
 
@@ -366,7 +426,7 @@ or alternate endpoints. Losing `-spine` would select a different feed.
   It must be outside every Git checkout, including home-directory repositories.
   If this location is unavailable, hold installation. Use 0700 directories,
   a reviewed 0700 executable named `gelt-shadow-fleet`, a private `units/`
-  copy of all twelve pinned templates, private `manifests/`, and initially empty
+  copy of all fourteen pinned templates, private `manifests/`, and initially empty
   `tape/` and `state/` directories. No other writers. Only the tape directory
   is declared writable for collection and only state for the spine via
   StateDirectory under ProtectSystem=strict. Confirm actual write access

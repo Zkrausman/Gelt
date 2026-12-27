@@ -52,14 +52,14 @@ def boundary_receipt(trough, depth, trips=0, equity="425.00", dd="15.000000"):
                 breaker_trips=trips, state="breaker_halted" if trips else "active")
 
 
-def service_command(home):
+def service_command(home, unit="gelt-shadow-barbell.service"):
     config = ConfigParser(interpolation=None)
-    config.read(UNITS / "gelt-shadow-barbell.service")
+    config.read_string((UNITS / unit).read_text().replace("\\\n", " "))
     args = shlex.split(config["Service"]["ExecStart"])
     if args[:4] != [":/usr/bin/env", "-i", "/bin/sh", "-ec"]:
         raise AssertionError("expected isolated shell")
     args[0] = args[0][1:]
-    return [arg.replace("%h", str(home)) for arg in args]
+    return [arg.replace("%%", "%") if i == 4 else arg.replace("%h", str(home)) for i, arg in enumerate(args)]
 
 
 class ForwardPair(unittest.TestCase):
@@ -111,6 +111,76 @@ class ForwardPair(unittest.TestCase):
         self.assertEqual(dict(timer["Timer"]), dict(oncalendar="*-*-* 00:15:00 UTC",
                          persistent="false", unit="gelt-shadow-barbell.service"))
         self.assertEqual(timer["Install"]["WantedBy"], "timers.target")
+
+    def test_lifecycle_clock(self):
+        config = ConfigParser(interpolation=None)
+        config.read(UNITS / "gelt-barbell-lifecycle.service")
+        self.assertEqual(config["Unit"]["After"], "gelt-shadow-barbell.service")
+        self.assertEqual(set(config["Unit"]), {"description", "after"})
+        svc = dict(config["Service"])
+        command = svc.pop("execstart")
+        self.assertIn(" -op eval-barbell-lifecycle -receipts ", command)
+        self.assertNotIn("-strategy", command)
+        self.assertEqual(svc, dict(type="oneshot", workingdirectory="%h/.local/state/gelt-shadow",
+                         statedirectory="gelt-shadow/barbell-lifecycle", statedirectorymode="0700",
+                         timeoutstartsec="15min", umask="0077", nonewprivileges="yes", protectsystem="strict",
+                         privatetmp="yes", privatenetwork="yes", restrictaddressfamilies="AF_UNIX",
+                         standardoutput="null"))
+        timer = ConfigParser(interpolation=None)
+        timer.read(UNITS / "gelt-barbell-lifecycle.timer")
+        self.assertEqual(dict(timer["Timer"]), dict(oncalendar="*-*-* 00:25:00 UTC",
+                         persistent="false", unit="gelt-barbell-lifecycle.service"))
+        self.assertEqual(dict(timer["Install"]), {"wantedby": "timers.target"})
+
+    def test_lifecycle_command_and_private_replacement(self):
+        command = service_command(self.home, "gelt-barbell-lifecycle.service")
+        folder = self.root / "barbell-lifecycle"
+        folder.mkdir(mode=0o700)
+        target = folder / "barbell.lifecycle.json"
+        (self.root / "healthcheck.py").write_text("""import os, sys
+assert "UNRELATED" not in os.environ and sys.argv[2:] == [os.getcwd()]
+if sys.argv[1] == "--barbell-inputs":
+    print("a"*64)
+else:
+    assert sys.argv[1] == "--barbell-published"
+    sys.exit(int(os.path.exists("missed")))
+""")
+        program = self.root / "gelt-shadow-fleet"
+        program.write_text("""#!/usr/bin/python3 -IS
+import json, os, sys
+assert "UNRELATED" not in os.environ
+print(json.dumps(sys.argv[1:]))
+with open(sys.argv[-1], "xb") as out:
+    os.fchmod(out.fileno(), 0o600)
+    out.write(b"replacement")
+sys.exit(int(os.path.exists("fail")))
+""")
+        program.chmod(0o700)
+
+        def run(ok):
+            result = subprocess.run(command, cwd=self.root, env={"UNRELATED": "discard"}, capture_output=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+            self.assertEqual(list(folder.iterdir()), [target])
+            return result.stdout
+
+        self.assertEqual(json.loads(run(True)), [
+            "-op", "eval-barbell-lifecycle", "-receipts", str(self.folder),
+            "-etf-tape", str(self.root / "etf-snapshots" / ("a"*64 + ".json")),
+            "-crypto-tape", str(self.root / "tape/bars.json"), "-out", str(target)])
+        write(target, b"prior")
+        missed = self.root / "missed"
+        missed.touch()
+        self.assertEqual(run(False), b"")
+        missed.unlink()
+        (self.root / "fail").touch()
+        self.assertTrue(run(False))
+        self.assertEqual(target.read_bytes(), b"prior")
+        (self.root / "fail").unlink()
+        target.chmod(0o644)
+        self.assertEqual(run(False), b"")
+        target.chmod(0o600)
+        run(True)
+        self.assertEqual(target.read_bytes(), b"replacement")
 
     def test_cobalt_install_and_assignments_survive_repin(self):
         name = "gelt-shadow-cobalt.service"
@@ -660,6 +730,43 @@ runpy.run_path("reviewed.py", run_name="__main__")
         output = root / "barbell-forward"
         paths = [output / name for name in NAMES]
 
+        clocked = root / "clocked"
+        shutil.copyfile(self.clocked, clocked)
+        clocked.chmod(0o700)
+        original = root / "original"
+        life_command = service_command(home, "gelt-barbell-lifecycle.service")
+        life = root / "barbell-lifecycle/barbell.lifecycle.json"
+        life.parent.mkdir(mode=0o700)
+
+        def lifecycle(day, ok):
+            tick = day.replace(minute=25)
+            (root / "clock").write_text(tick.isoformat())
+            before = (life.stat().st_ino, life.read_bytes()) if life.exists() else None
+            binary.rename(original)
+            clocked.rename(binary)
+            try:
+                result = subprocess.run(life_command, cwd=root, env={"UNRELATED": "discard"},
+                                        capture_output=True, timeout=15)
+            finally:
+                binary.rename(clocked)
+                original.rename(binary)
+            self.assertEqual(result.returncode == 0, ok, result.stderr)
+            self.assertEqual(list(life.parent.iterdir()), [life])
+            if ok:
+                self.assertEqual(result.stdout, life.read_bytes())
+                doc = json.loads(result.stdout)
+                self.assertEqual(doc["as_of"], str(tick.date()) + "T00:00:00Z")
+                self.assertEqual([b["receipt_sha256"] for b in doc["books"]],
+                                 [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths])
+            else:
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual((life.stat().st_ino, life.read_bytes()), before)
+            with patch.object(h, "datetime") as clock, patch.object(Path, "home", return_value=home):
+                clock.now.return_value = tick
+                report = h.all_clocks(root, home / "absent.env", 0)
+                self.assertIs(report["checks"]["barbell_lifecycle"], ok)
+                self.assertIs(h.templates(UNITS), ok)
+
         def publish_etf(day):
             data = encoded(macro(day))
             path = root / "etf-snapshots" / (hashlib.sha256(data).hexdigest()+".json")
@@ -721,6 +828,7 @@ runpy.run_path("reviewed.py", run_name="__main__")
         for path in paths:
             self.assertEqual(json.loads(path.read_bytes())["etf_tape_sha256"], initial.stem)
         previous = read_pair()
+        lifecycle(NOW, True)
         run(NOW, True, 91, 124)
         self.assertEqual(read_pair(), previous)
         tomorrow = NOW + timedelta(days=1)
@@ -732,8 +840,30 @@ runpy.run_path("reviewed.py", run_name="__main__")
         run(tomorrow, False)  # Stale crypto is still ineligible at tomorrow's tick.
         self.assertEqual(read_pair(), previous)
         write(tape, encoded(frames(92)))
-        run(tomorrow, True, 92, 125)
+        # Interrupt the 00:15 job after the 00:24 fixed publication. At
+        # 00:25 neither yesterday's inverse nor an absent one can advance it.
+        (root / "clock").write_text(tomorrow.replace(minute=24).isoformat())
+        subprocess.run([binary, "-op", "simulate-barbell-forward", "-etf-tape", updated,
+                        "-crypto-tape", tape, "-out", output], cwd=root, env={}, capture_output=True, check=True)
+        self.assertEqual(json.loads(paths[0].read_bytes())["as_of"], "2025-07-04T00:00:00Z")
+        self.assertEqual(read_pair()[1], previous[1])
+        lifecycle(tomorrow, False)
+        paths[1].unlink()
+        lifecycle(tomorrow, False)
+        write(paths[1], previous[1][1])
+        run(tomorrow.replace(minute=25), True, 92, 125)
         self.assertTrue(all(json.loads(p.read_bytes())["etf_tape_sha256"] == updated.stem for p in paths))
+        # A matching pair with the wrong tape pin must also fail. A bad
+        # snapshot exercises the compiled refusal after the Python preflight.
+        write(tape, encoded(frames(92)) + b" ")
+        lifecycle(tomorrow, False)
+        write(tape, encoded(frames(92)))
+        saved = updated.read_bytes()
+        write(updated, saved + b" ")
+        lifecycle(tomorrow, False)
+        write(updated, saved)
+        lifecycle(tomorrow, True)
+        lifecycle(tomorrow, True)
         write(tape, encoded(frames(93)))
         run(NOW + timedelta(days=2), True, 93, 125)  # July 4 closure carries the prior close.
         write(tape, encoded(frames(94)[1:]))
@@ -750,6 +880,7 @@ if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(ForwardPair)
     class CommandTest(CompiledReplay, unittest.TestCase):
         binary = Path(sys.argv[1]).resolve()
+        clocked = Path(sys.argv[2]).resolve()
 
     suite.addTest(CommandTest())
     sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())

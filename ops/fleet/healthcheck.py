@@ -220,11 +220,13 @@ def cobalt_options_path():
 
 def templates(directory):
     try:
+        root = Path.home() / ".local/state/gelt-shadow"
         return ({p.name for p in plain(directory).iterdir()} == UNITS.keys()
                 and all(pinned_unit(directory, name, pin) for name, pin in UNITS.items())
                 and cobalt_report_path() and cobalt_options_path()
-                and bench_check(Path.home() / ".local/state/gelt-shadow") is not False
-                and all(audit.check(Path.home() / ".local/state/gelt-shadow", publication_directory).values()))
+                and bench_check(root) is not False
+                and all(audit.check(root, publication_directory).values())
+                and all(lifecycle_check(root, datetime.now(timezone.utc)).values()))
     except (OSError, ValueError, RuntimeError):
         return False
 
@@ -911,6 +913,10 @@ def barbell_inputs(root, now):
     return pin, hashlib.sha256(crypto).hexdigest()
 
 
+def lifecycle_check(root, now, excluded=None):
+    return audit.lifecycle(root, now, excluded, private_bundle, unique, BARBELL_NAMES, barbell_document)
+
+
 def all_clocks(root, env, minimum):
     now = datetime.now(timezone.utc)
     try:
@@ -932,6 +938,7 @@ def all_clocks(root, env, minimum):
     if bench is not None:
         checks["cobalt_bench"] = bench
     checks.update(audit.check(root, publication_directory, excluded))
+    checks.update(lifecycle_check(root, now, excluded))
     barbell, states = barbell_report(root, now, excluded)
     if barbell != "unavailable":
         checks["barbell_forward"] = barbell == "current"
@@ -951,10 +958,8 @@ def main():
     mode.add_argument("--etf-forward", type=Path)
     mode.add_argument("--barbell-inputs", type=Path, metavar="SHADOW_ROOT", help="print the selected ETF digest")
     mode.add_argument("--barbell-published", type=Path, metavar="SHADOW_ROOT", help="verify both results against inputs")
-    mode.add_argument("--all-clocks", type=Path, metavar="SHADOW_ROOT",
-                      help="check crypto, ETF, barbell, indicative snapshots and env permissions")
-    parser.add_argument("--env-file", type=Path,
-                        help="stat only (default ~/.config/gelt-shadow/marketdata.env)")
+    mode.add_argument("--all-clocks", type=Path, metavar="SHADOW_ROOT", help="check all clocks and env permissions")
+    parser.add_argument("--env-file", type=Path, help="stat only (default ~/.config/gelt-shadow/marketdata.env)")
     parser.add_argument("--pid-file", type=Path)
     parser.add_argument("--min-free-bytes", type=int, default=1 << 30)
     args = parser.parse_args()

@@ -6,6 +6,29 @@ trap 'rm -rf -- "$work"' EXIT
 # Build before switching HOME to retain the caller's offline compiler cache.
 # The parent verification runner owns the heavy-test lock.
 GOPROXY=off go build -buildvcs=false -p 2 -o "$work/gelt-shadow-fleet" ./cmd/gelt-shadow-fleet
+# Only the disposable lifecycle drill needs a historical clock. Inject the
+# fixture timestamp at the existing CLI time argument, never in the evaluator.
+python3 -IS - "$work" <<'PYTHON'
+import json
+from pathlib import Path
+import sys
+
+work = Path(sys.argv[1])
+main = Path("cmd/gelt-shadow-fleet/main.go").resolve()
+source = main.read_text()
+call = "err = evalBarbellLifecycle(os.Args[1:], os.Stdout, time.Now().UTC())"
+assert source.count(call) == 1
+fixture = work / "fixture.go"
+fixture.write_text(source.replace(call, """
+    raw, readErr := os.ReadFile("clock")
+    if readErr != nil { panic(readErr) }
+    at, parseErr := time.Parse(time.RFC3339, string(raw))
+    if parseErr != nil { panic(parseErr) }
+    err = evalBarbellLifecycle(os.Args[1:], os.Stdout, at)
+"""))
+(work / "fixture.json").write_text(json.dumps({"Replace": {str(main): str(fixture)}}))
+PYTHON
+GOPROXY=off go build -buildvcs=false -p 2 -overlay "$work/fixture.json" -o "$work/clocked" ./cmd/gelt-shadow-fleet
 export HOME="$work" TMPDIR="$work"
 tool=ops/fleet/backup_restore.sh
 src=$work/source
@@ -120,7 +143,7 @@ import subprocess
 import sys
 
 root = Path(sys.argv[1])
-assert len(list(root.iterdir())) == 12
+assert len(list(root.iterdir())) == 14
 etf = ConfigParser(interpolation=None, strict=True)
 etf.read(root / "gelt-shadow-etf.timer")
 assert dict(etf["Timer"]) == {"oncalendar": "Mon..Fri *-*-* 22:05:00 UTC",
@@ -141,7 +164,7 @@ for path in root.glob("*.service"):
     assert service["WorkingDirectory"] == "%h/.local/state/gelt-shadow"
     for key in ("ProtectHome", "PrivateDevices", "ReadWritePaths", "CapabilityBoundingSet"):
         assert key not in service
-    if path.stem in ("gelt-shadow-barbell", "gelt-options-audit"):
+    if path.stem in ("gelt-shadow-barbell", "gelt-options-audit", "gelt-barbell-lifecycle"):
         # Separate synthetic drills exercise these offline commands.
         continue
     if path.stem == "gelt-shadow-etf":
@@ -297,9 +320,10 @@ if command -v systemd-analyze >/dev/null; then
     touch "$tree/usr/bin/env"
     chmod 755 "$tree/usr/bin/env"
     env -i PATH=/usr/bin:/bin HOME="$work" systemd-analyze --root="$tree" --man=no --generators=no verify \
-        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer,barbell.service,barbell.timer} gelt-options-{snapshot,audit}.{service,timer}
+        gelt-shadow-{collect.timer,collect.service,forward.service,cobalt.service,etf.service,etf.timer,barbell.service,barbell.timer} gelt-options-{snapshot,audit}.{service,timer} \
+        gelt-barbell-lifecycle.{service,timer}
 fi
-python3 -BS -m ops.fleet.test_barbell_healthcheck "$work/gelt-shadow-fleet"
+python3 -BS -m ops.fleet.test_barbell_healthcheck "$work/gelt-shadow-fleet" "$work/clocked"
 python3 -BS -m ops.fleet.test_options_audit_healthcheck "$work/gelt-shadow-fleet"
 cobalt="$units/gelt-shadow-cobalt.service"
 sed -i 's|GELT_COBALT_ETF_FORWARD=%h/|GELT_COBALT_ETF_FORWARD=|' "$cobalt"

@@ -65,7 +65,8 @@ class AuditHealth(unittest.TestCase):
         units = self.home / "units"
         shutil.copytree(UNITS, units)
         self.assertTrue(h.templates(units))
-        for name in (SERVICE, TIMER, "gelt-options-snapshot.service"):
+        for name in (SERVICE, TIMER, "gelt-options-snapshot.service",
+                     "gelt-barbell-lifecycle.service", "gelt-barbell-lifecycle.timer"):
             path = units / name
             raw = path.read_bytes()
             self.assertEqual(hashlib.sha256(raw).hexdigest(), h.UNITS[name])
@@ -123,6 +124,75 @@ class AuditHealth(unittest.TestCase):
         self.clock.unlink()
         check(options_audit=True)
         self.assertEqual(self.path.read_bytes(), b"private-canary")
+
+    def test_lifecycle_publication(self):
+        from ops.fleet.test_barbell_healthcheck import NOW, NAMES, receipt, write
+
+        tick = NOW.replace(minute=25)
+        self.assertEqual(h.lifecycle_check(self.root, tick), {})
+        directory = self.root / "barbell-lifecycle"
+        path = directory / "barbell.lifecycle.json"
+        directory.mkdir(mode=0o700, parents=True)
+        self.assertEqual(h.lifecycle_check(self.root, tick), {})
+        forward = self.root / "barbell-forward"
+        forward.mkdir(mode=0o700)
+        lock = dict(tier3_locked=True, qualification="NOT_QUALIFIED", route="ROUTE_SHADOW_ONLY")
+        books = []
+        for inverse, name in enumerate(NAMES):
+            doc = receipt(inverse)
+            raw = encode(doc)
+            write(forward / name, raw)
+            books.append(dict(lock, mode=doc["mode"], verified=True, receipt_sha256=hashlib.sha256(raw).hexdigest(),
+                              state="SHADOW", action="OBSERVE", transitions=[]))
+        report = dict(lock, schema="gelt.barbell.lifecycle.v1", as_of=doc["as_of"], books=books,
+                      etf_tape_sha256=doc["etf_tape_sha256"], crypto_tape_sha256=doc["crypto_tape_sha256"])
+        valid = encode(report) + b"\n"
+
+        def check(ok):
+            self.assertEqual(h.lifecycle_check(self.root, tick), {"barbell_lifecycle": ok})
+
+        write(path, valid.ljust(65536))
+        check(True)
+        with patch.object(h, "bounded", side_effect=AssertionError("opened environment file")):
+            self.assertEqual(h.lifecycle_check(self.root, tick, path.stat()), {"barbell_lifecycle": False})
+        for raw in (b"", b"[]", b"\xff", valid.ljust(65537), b'{"tier3_locked":false,' + valid[1:]):
+            write(path, raw)
+            check(False)
+        for change in (dict(schema="other"), dict(as_of="2025-07-02T00:00:00Z"),
+                       dict(as_of="2025-07-04T00:00:00Z"), dict(tier3_locked=1),
+                       dict(route="other"), dict(qualification="other"), dict(crypto_tape_sha256="a"*64),
+                       dict(etf_tape_sha256="a"*64), dict(books=books[::-1]), dict(books=books[:1])):
+            with self.subTest(change=change):
+                write(path, encode(dict(report, **change)))
+                check(False)
+        for change in (dict(verified=1), dict(tier3_locked=False), dict(route="other"),
+                       dict(action="other"), dict(state="DEMOTED"), dict(transitions=None),
+                       dict(receipt_sha256="a"*64), dict(mode="fixed")):
+            write(path, encode(dict(report, books=[books[0], dict(books[1], **change)])))
+            check(False)
+        write(path, valid)
+        path.chmod(0o640)
+        check(False)
+        path.chmod(0o600)
+        directory.chmod(0o750)
+        check(False)
+        directory.chmod(0o700)
+        with patch("os.geteuid", return_value=os.geteuid()+1):
+            check(False)
+        check(True)
+        alias = self.home / "alias"
+        os.link(path, alias)
+        check(False)
+        path.unlink()
+        path.symlink_to(alias)
+        check(False)
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        check(False)
+        path.unlink()
+        directory.rmdir()
+        directory.symlink_to(self.home)
+        check(False)
 
     def test_metadata_and_env_exclusion(self):
         for key, path, limit in (("options_observed_at", self.clock, 32768),

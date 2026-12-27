@@ -1,0 +1,10 @@
+[Unit]
+Description=Check LowVol shadow demotions after the daily forward replay
+
+[Timer]
+OnCalendar=*-*-* 00:25:00 UTC
+Persistent=false
+Unit=gelt-barbell-lifecycle.service
+
+[Install]
+WantedBy=timers.target
