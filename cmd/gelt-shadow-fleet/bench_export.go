@@ -110,6 +110,12 @@ func parseBenchExport(args []string) (benchExportSummary, string, error) {
 		if len(values) != 4 {
 			return empty, "", errOperator
 		}
+		// Reject restricted paths before the console reader touches the file.
+		root, err := barbellRoot(source)
+		if err != nil {
+			return empty, "", errOperator
+		}
+		defer func() { _ = root.Close() }()
 		summary.Schema = "gelt.cobalt.conjunction-bench.v1"
 		summary.Comparison = server.ReadConjunctionBench(source)
 		if summary.Comparison == nil {

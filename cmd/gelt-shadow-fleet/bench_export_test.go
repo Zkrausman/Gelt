@@ -313,6 +313,19 @@ func TestBenchExportConjunction(t *testing.T) {
 		refuseBench(t, slices.Delete(slices.Clone(args), i, i+2))
 		refuseBench(t, append(slices.Clone(args), args[i], args[i+1]))
 	}
+	// Only temporary copies of the invented comparison. These names
+	// exercise barbellRoot's lexical exclusions before any file read.
+	if err := os.Mkdir(filepath.Join(dir, "gelt-datalake"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"SEALED-HOLDOUT-fixture.json", "sealed-holdout-fixture.json", "gelt-datalake/fixture.json", ".hidden.json", "fixture.txt"} {
+		bad := slices.Clone(args)
+		bad[3] = filepath.Join(dir, name)
+		if err := os.WriteFile(bad[3], valid, 0600); err != nil {
+			t.Fatal(err)
+		}
+		refuseBench(t, bad)
+	}
 	refuseBench(t, append(slices.Clone(args), "-lead-net", "1"))
 	refuseBench(t, append(benchExportArgs(dest), "-leaderboard", src))
 	if err := os.Chmod(src, 0644); err != nil {

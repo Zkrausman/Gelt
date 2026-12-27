@@ -245,6 +245,14 @@ func TestCobaltManifestBoardPrivate(t *testing.T) {
 		t.Setenv(boardSetting, bad)
 		boardState(t, NewCobaltConsole(CobaltFiles{}), 0)
 	}
+	// Restricted names must fail even for otherwise valid synthetic boards.
+	mustCobalt(t, os.Mkdir(filepath.Join(dir, "gelt-datalake"), 0700))
+	for _, name := range []string{"sealed-holdout-fixture.json", "gelt-datalake/fixture.json"} {
+		bad := filepath.Join(dir, name)
+		writeBench(t, bad, raw)
+		t.Setenv(boardSetting, bad)
+		boardState(t, NewCobaltConsole(CobaltFiles{}), 0)
+	}
 	for _, mode := range []os.FileMode{0400, 0640, 0644, 0700} {
 		mustCobalt(t, os.Chmod(path, mode))
 		boardState(t, on, 0)

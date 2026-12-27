@@ -60,7 +60,8 @@ type manifestRun struct {
 // Mirror readBench's owner, single-link, mode and identity checks. Rewalk
 // from / after reading to reject a replaced parent directory as well.
 func readManifestBoard(path string) []byte {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path ||
+		strings.Contains(strings.ToUpper(path), "SEALED-HOLDOUT-") || strings.Contains(path, "/gelt-datalake/") {
 		return nil
 	}
 	dir, name := exportJournal(filepath.Dir(path)), filepath.Base(path)
