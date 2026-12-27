@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–32
+# Hypothesis ledger · Batches 1–33
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -40,6 +40,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [30 · Matched sizing and ETF veto](batch30-sizing-isolation-and-veto.md) | active | At 25/25 bp crypto, InvVol lowered DD in 12/12 pairs and raised net in 7/12 versus `fixed_25bp`. `macro6_monthmin_veto` vetoed 21/631 LowVol winners. Its fixed net gain came from partial 2023. No selection. |
 | [31 · Rotation stability and BTC signed variance](batch31-120d-plateau-and-btc-var.md) | active | All 26 neighbors of `barbell500_120d_volcap_invvol` passed. `btc_monthly_signed_variance_gate` / `signedvar_55_20` raised full net in 24/24 matched pairs but raised DD in three. Research only. |
 | [32 · Signed variance and VolCap](batch32-signedvar-plateau-and-conjunction.md) | active | All 26 neighbors of `barbell500_120d_signedvar_invvol` passed. `signedvar_volcap_55_20` kept 24/24 net gains over VolCap and all three DD increases. Partial 2023 tied throughout. No selection. |
+| [33 · Conjunction plateau](batch33-conjunction-plateau.md) | active | All 26 neighbors of `barbell500_120d_signedvar_volcap_invvol` passed both screens. Worst drawdown was 9.438543%. Only one neighbor beat the center on both venues at 2×. No selection. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -449,3 +450,14 @@ three larger drawdowns persisted on Coinbase fixed 120-session rotation.
 Partial 2023 had identical BTC trades and no ETH entry across all three
 rules. The 0/24 net improvements in Batch 31 were 24 ties. These are
 reused Train+Val observations with no qualification or routing change.
+
+### Batch 33 · Conjunction sensitivity
+
+[The conjunction grid](batch33-conjunction-plateau.md) kept both the
+BTC signed-variance gate and VolCap active across all 27 tuples.
+At 2× fees, median absolute distance from the fixed (28, 120, 20)
+center was 9.781287 percentage points on Coinbase and 10.143611 on
+Alpaca. Combining 35 BTC returns with a 90-session ETF lookback produced
+the six lowest venue returns across the three InvVol windows. All 162
+paths avoided breaker trips. This reuses Train+Val evidence with no
+change to the hypothesis, qualification or routing.
