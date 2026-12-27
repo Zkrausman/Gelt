@@ -339,7 +339,7 @@ func TestBarbellForwardDigest(t *testing.T) {
 	read := func(fixed, inverse string) morningDigest {
 		t.Helper()
 		d, err := readDigest(root, "", now)
-		if err != nil || len(d.Qualification) != 4 || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" ||
+		if err != nil || len(d.Qualification) != 5 || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" ||
 			d.Barbell[0].Status != fixed || d.Barbell[1].Status != inverse {
 			t.Fatalf("unexpected digest %+v %v", d, err)
 		}

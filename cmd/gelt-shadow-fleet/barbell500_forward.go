@@ -44,10 +44,14 @@ var forwardBooks = [...]forwardBook{
 	{"barbell.120d.signedvar.invvol.forward.json", "barbell500-120d-signedvar-invvol", "invvol", "120d-signedvar"},
 	{"barbell.lowvol.signedvar.forward.json", "barbell500-lowvol-signedvar-fixed", "fixed", "lowvol-signedvar"},
 	{"barbell.lowvol.signedvar.invvol.forward.json", "barbell500-lowvol-signedvar-invvol", "invvol", "lowvol-signedvar"},
+	{"barbell.120d.conjunction.forward.json", "barbell500-120d-signedvar-volcap-fixed", "fixed", "120d-conjunction"},
+	{"barbell.120d.conjunction.invvol.forward.json", "barbell500-120d-signedvar-volcap-invvol", "invvol", "120d-conjunction"},
+	{"barbell.lowvol.conjunction.forward.json", "barbell500-lowvol-signedvar-volcap-fixed", "fixed", "lowvol-conjunction"},
+	{"barbell.lowvol.conjunction.invvol.forward.json", "barbell500-lowvol-signedvar-volcap-invvol", "invvol", "lowvol-conjunction"},
 }
 
 func barbellStrategyFlag(fs *flag.FlagSet, values map[string]string) {
-	fs.Func("strategy", "lowvol (default), 120d, 120d-signedvar or lowvol-signedvar", func(v string) error {
+	fs.Func("strategy", "lowvol (default), 120d, 120d-signedvar, lowvol-signedvar, 120d-conjunction or lowvol-conjunction", func(v string) error {
 		if values["strategy"] != "" || v == "" || selectForwardBook(v, false).name == "" {
 			return errOperator
 		}
@@ -69,11 +73,14 @@ func selectForwardBook(selector string, inverse bool) forwardBook {
 }
 
 func (b forwardBook) use120d() bool {
-	return b.selector == "120d" || b.selector == "120d-signedvar"
+	return b.selector == "120d" || b.selector == "120d-signedvar" || b.selector == "120d-conjunction"
 }
 
 func (b forwardBook) replay(etf barbell500.ForwardETF, crypto barbell500.Tape) (barbell500.Forward, []money.Decimal, []barbell500.DrawdownEpisode, error) {
 	inverse := b.mode == "invvol"
+	if b.selector == "120d-conjunction" || b.selector == "lowvol-conjunction" {
+		return barbell500.SimulateForwardConjunctionWithEpisodes(etf, crypto, b.use120d(), inverse)
+	}
 	if b.selector == "120d-signedvar" || b.selector == "lowvol-signedvar" {
 		return barbell500.SimulateForwardSignedVarWithEpisodes(etf, crypto, b.use120d(), inverse)
 	}

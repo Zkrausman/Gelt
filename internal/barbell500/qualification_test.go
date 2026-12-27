@@ -175,3 +175,98 @@ func TestQualificationValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestQualificationConjunctionWindows(t *testing.T) {
+	e, c := qualificationFixture(false), qualificationFixture(true)
+	i := slices.Index(e.Sessions, strictStart)
+	j := slices.Index(c.Sessions, strictStart)
+	// The overlap's ETF terminal open precedes its crypto terminal open.
+	// A new strict book must start with $225 per sleeve, no inherited
+	// exposure and the same 2021 rotation phase.
+	e.Bars["QQQ"][i-3][1], e.Bars["QQQ"][i-1][0] = "110", "120"
+	k := slices.Index(e.Sessions, strictStart+5*day)
+	e.Bars["GLD"][k-1][1], e.Bars["GLD"][k+5][0] = "110", "110"
+	btc, eth := c.Bars["BTC/USD"], c.Bars["ETH/USD"]
+	btc[j-1][1], btc[j][1], btc[j+1][1] = "101", "102", "90"
+	eth[j-1][1], eth[j][1], eth[j+1][1] = "105", "145", "145"
+	eth[j+2][0] = "110"
+	q, err := QualifyConjunction(e, c)
+	if err != nil || !q.Gates.Passed || q.Windows[0].Independent || !q.Windows[1].Independent {
+		t.Fatal(q, err)
+	}
+	for n, r := range q.Windows[1].Runs {
+		x := int64(n + 1)
+		overlap := q.Windows[0].Runs[n]
+		want := capUSD.Mul(money.Int(120)).Mul(money.Int(10000 - 5*x)).Quo(money.Int(100 * (10000 + 5*x)))
+		if overlap.Final != money.Int(275).Add(want) || overlap.Sides != [2]int{2, 0} {
+			t.Fatal("separate last ETF open", overlap)
+		}
+		gross := capUSD.Mul(money.Int(10000)).Quo(money.Int(10000 + 25*x))
+		fees := gross.Mul(money.MustParse("2.10")).Mul(money.Int(25 * x)).Quo(money.Int(10000))
+		if r.Stress != x || r.Halted || r.Sides != [2]int{2, 2} || r.Fees[1] != fees || r.Fees[0].Sign() <= 0 ||
+			r.Final.Cmp(money.Int(500)) <= 0 || r.Net != r.Final.Quo(money.Int(500)).Sub(one) {
+			t.Fatal("strict phase, matched costs or gate exit", r)
+		}
+	}
+	// A strict-window crash must not alter any earlier mark or trade.
+	eth[j+1][0], eth[j+2][0] = "50", "100"
+	crash, err := QualifyConjunction(e, c)
+	if err != nil || crash.Gates.Passed || crash.Gates.NoTrips || crash.Gates.DrawdownOK ||
+		crash.Windows[0].Runs[0].Final != q.Windows[0].Runs[0].Final {
+		t.Fatal(crash, err)
+	}
+	for _, r := range crash.Windows[1].Runs {
+		if !r.Halted || r.Sides != [2]int{0, 2} || r.Flattened["ETH/USD"] != "2026-07-03" {
+			t.Fatal("breaker failed to latch", r)
+		}
+	}
+	c.Route = "ROUTE_PAPER"
+	if _, err := QualifyConjunction(e, c); err == nil {
+		t.Fatal("unlocked qualification")
+	}
+}
+
+func TestQualificationConjunctionTerminal(t *testing.T) {
+	e, c := qualificationFixture(false), qualificationFixture(true)
+	j := slices.Index(c.Sessions, decemberFirst)
+	c.Bars["BTC/USD"][j-2][1], c.Bars["BTC/USD"][j-1][1] = "101", "102"
+	c.Bars["ETH/USD"][j-2][1], c.Bars["ETH/USD"][j-1][1] = "105", "106"
+	c.Bars["ETH/USD"][j][0] = "110"
+	q, err := QualifyConjunction(e, c)
+	if err != nil || !q.Gates.Passed || q.Windows[1].Runs[0].Sides != [2]int{0, 2} {
+		t.Fatal(q, err)
+	}
+	c.Bars["ETH/USD"][j][0] = "1"
+	if _, err := QualifyConjunction(e, c); err == nil {
+		t.Fatal("terminal dust cannot settle")
+	}
+}
+
+func TestQualificationConjunctionSizesFromControl(t *testing.T) {
+	e, c := qualificationFixture(false), qualificationFixture(true)
+	// A profitable crypto round trip in the completed risk window moves
+	// the ETF cap to $300. The next rotation must use transferred cash.
+	j := slices.Index(c.Sessions, strictStart+21*day)
+	btc, eth := c.Bars["BTC/USD"], c.Bars["ETH/USD"]
+	btc[j-1][1], btc[j][1] = "101", "90"
+	eth[j-1][1], eth[j][1], eth[j+1][0] = "105", "140", "110"
+	k := slices.Index(e.Sessions, strictStart+26*day)
+	e.Bars["GLD"][k-1][1] = "110"
+	q, err := QualifyConjunction(e, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range q.Windows[1].Runs {
+		stress := int64(i + 1)
+		fee := 5 * stress
+		proceeds := capUSD.Mul(money.Int(110 * (10000 - 25*stress))).Quo(money.Int(100 * (10000 + 25*stress)))
+		budget := capUSD.Add(proceeds.Sub(money.Int(150)))
+		if budget.Cmp(money.Int(300)) > 0 {
+			budget = money.Int(300)
+		}
+		want := budget.Mul(money.Int(2 * fee)).Quo(money.Int(10000 + fee))
+		if r.Fees[0] != want || r.Sides != [2]int{2, 2} || r.Halted {
+			t.Fatal("expected a resized ETF trade", r, want)
+		}
+	}
+}

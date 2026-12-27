@@ -82,7 +82,7 @@ func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now t
 	if lowVolSet && op != "simulate-etf-shadow" {
 		return errOperator
 	}
-	if op == "qualify-barbell500-holdout" {
+	if op == "qualify-barbell500-holdout" || op == "qualify-barbell" {
 		if fs.NFlag() != 5 || len(values) != 4 || values["manifest"] == "" || values["etf-tape"] == "" ||
 			values["crypto-tape"] == "" || values["out"] == "" || args[len(args)-1] == "--" {
 			return errOperator

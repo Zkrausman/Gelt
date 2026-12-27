@@ -47,6 +47,9 @@ func barbellMatches(r barbellReceipt, f barbell500.Forward) bool {
 }
 
 func evaluateBarbellBook(book forwardBook, r barbellReceipt, etf barbell500.ForwardETF, crypto barbell500.Tape, now time.Time) (router.BarbellDecision, error) {
+	if r.Strategy != book.strategy || r.Mode != book.mode {
+		return router.BarbellDecision{}, errCollection
+	}
 	f, marks, episodes, err := book.replay(etf, crypto)
 	if err != nil || !barbellMatches(r, f) {
 		return router.BarbellDecision{}, errCollection

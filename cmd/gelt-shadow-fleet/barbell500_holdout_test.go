@@ -215,3 +215,82 @@ func TestQualifyBarbellCLI(t *testing.T) {
 		t.Fatal("independent source labels changed results or lost byte provenance")
 	}
 }
+
+func TestQualifyConjunctionCLI(t *testing.T) {
+	const candidate = "barbell500-120d-signedvar-volcap-invvol"
+	const pin = "fde688217b9f845eb59d6daa74b16b901c9f19e7aed6c5654c64b443e460144b"
+	manifest, err := os.ReadFile("manifests/candidates/qualification/" + candidate + ".json")
+	if err != nil || qualificationDigest(manifest) != pin || qualificationPin != "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069" {
+		t.Fatal("qualification pins", err)
+	}
+	e, c := inventedTape(false), inventedTape(true)
+	for _, tape := range []barbell500.Tape{e, c} {
+		for _, rows := range tape.Bars {
+			for i := range rows {
+				rows[i] = []string{"100", "100"}
+			}
+		}
+	}
+	j := slices.Index(c.Sessions, time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC).Unix())
+	btc, eth := c.Bars["BTC/USD"], c.Bars["ETH/USD"]
+	btc[j-1][1], btc[j][1] = "101", "90"
+	eth[j-1][1], eth[j][1], eth[j+1][0] = "105", "140", "110"
+	dir := collectorScratch(t)
+	etf, crypto := forwardJSON(t, e), forwardJSON(t, c)
+	mp := digestFixture(t, dir, "candidate.json", manifest)
+	ep := digestFixture(t, dir, "etf.json", etf)
+	cp := digestFixture(t, dir, "crypto.json", crypto)
+	dst := filepath.Join(dir, "receipt.json")
+	args := []string{"-op", "qualify-barbell", "-manifest", mp, "-etf-tape", ep, "-crypto-tape", cp, "-out", dst}
+	reject := func(flags ...string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := operator(slices.Concat(args, flags), &buf); err == nil || buf.Len() != 0 {
+			t.Fatal("accepted invalid qualification", flags)
+		}
+	}
+	for _, flags := range [][]string{{"-strategy", "lowvol"}, {"-invvol"}, {"-stress", "2"}, {"-enforce-breaker"}, {"-manifest", mp}} {
+		reject(flags...)
+	}
+	for _, bad := range [][]byte{
+		append(slices.Clone(manifest), ' '),
+		bytes.Replace(manifest, []byte(`"entry_bps": 25`), []byte(`"entry_bps": 15`), 1),
+		bytes.Replace(manifest, []byte(`"gate_completed_daily_returns": 28`), []byte(`"gate_completed_daily_returns": 27`), 1),
+	} {
+		digestFixture(t, dir, "candidate.json", bad)
+		reject()
+	}
+	digestFixture(t, dir, "candidate.json", manifest)
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatal("receipt on refusal", err)
+	}
+	var out bytes.Buffer
+	if err := operator(args, &out); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Clean(dst))
+	var r qualificationReceipt
+	if err != nil || json.Unmarshal(raw, &r) != nil || r.Candidate != candidate || r.ManifestSHA != pin ||
+		r.ETFSHA != qualificationDigest(etf) || r.CryptoSHA != qualificationDigest(crypto) || r.Source != "synthetic" ||
+		!r.Tier3Locked || r.Route != "ROUTE_SHADOW_ONLY" || r.MinHoldSessions != 1 ||
+		out.String() != fmt.Sprintf("{\"sha256\":\"%x\"}\n", sha256.Sum256(raw)) {
+		t.Fatal("receipt binding", r, err)
+	}
+	for i, run := range r.Windows[1].Runs {
+		fee := int64(i+1) * 25
+		want := money.Int(275).Add(money.Int(225 * 110).Mul(money.Int(10000 - fee)).Quo(money.Int(100 * (10000 + fee))))
+		if run.Stress != int64(i+1) || run.Sides != [2]int{0, 2} || run.Final != want || run.Halted {
+			t.Fatal("incorrect conjunction execution", run)
+		}
+	}
+	// The alias and original operation must dispatch the same pinned
+	// strategy without changing the receipt or allowing a second write.
+	original := slices.Clone(args)
+	original[1], original[9] = "qualify-barbell500-holdout", filepath.Join(dir, "original.json")
+	var again bytes.Buffer
+	if err := operator(original, &again); err != nil || !bytes.Equal(again.Bytes(), out.Bytes()) {
+		t.Fatal("qualification alias changed receipt", err)
+	}
+
+	reject()
+}

@@ -80,7 +80,7 @@ func digest763(t *testing.T, root string, now time.Time, flags ...string) mornin
 		t.Fatal(err)
 	}
 	if json.Unmarshal(buf.Bytes(), &d) != nil || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" || d.Unlock != "2500.00" ||
-		len(d.Qualification) != 4 || strings.Contains(buf.String(), root) || strings.Contains(buf.String(), "SPY250221") || strings.Contains(buf.String(), "receipt_sha256") ||
+		len(d.Qualification) != 5 || strings.Contains(buf.String(), root) || strings.Contains(buf.String(), "SPY250221") || strings.Contains(buf.String(), "receipt_sha256") ||
 		strings.Contains(buf.String(), "crypto_tape_sha256") || strings.Contains(buf.String(), `"snapshot":`) {
 		t.Fatal(buf.String())
 	}

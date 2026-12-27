@@ -77,6 +77,18 @@ func validDates(ts []int64, daily bool) bool {
 // Qualify uses the named temporal split only. The label is not an
 // attestation that the supplied observations have never been inspected.
 func Qualify(etf, crypto Tape) (Qualification, error) {
+	return qualify(etf, crypto, qualifyWindow)
+}
+
+// QualifyConjunction fixes the 120d ETF plan, signed-variance and VolCap
+// crypto filters and bounded inverse-volatility allocation for both windows.
+func QualifyConjunction(etf, crypto Tape) (Qualification, error) {
+	return qualify(etf, crypto, qualifyConjunctionWindow)
+}
+
+type windowReplay func(string, bool, panel, panel, int64, int64, []int64) (Window, error)
+
+func qualify(etf, crypto Tape, replayWindow windowReplay) (Qualification, error) {
 	for _, source := range []string{etf.Source, crypto.Source} {
 		if source != "coinbase" && source != "alpaca" && source != "synthetic" {
 			return Qualification{}, errInvalid
@@ -107,11 +119,11 @@ func Qualify(etf, crypto Tape) (Qualification, error) {
 		return Qualification{}, err
 	}
 	var q Qualification
-	q.Windows[0], err = qualifyWindow("RETROSPECTIVE_OVERLAP", false, e, c, overlapStart, strictStart, dates[first:split])
+	q.Windows[0], err = replayWindow("RETROSPECTIVE_OVERLAP", false, e, c, overlapStart, strictStart, dates[first:split])
 	if err != nil {
 		return Qualification{}, err
 	}
-	q.Windows[1], err = qualifyWindow("STRICT_UNSEEN_HOLDOUT", true, e, c, strictStart, last+day, dates[split:])
+	q.Windows[1], err = replayWindow("STRICT_UNSEEN_HOLDOUT", true, e, c, strictStart, last+day, dates[split:])
 	if err != nil {
 		return Qualification{}, err
 	}
@@ -144,6 +156,47 @@ func qualifyWindow(label string, independent bool, e, c panel, from, until int64
 			r.Sides[j], r.Switches[j], r.Fees[j] = b.sides, b.switches, b.fees
 		}
 		if !r.Net.Valid() || r.Final != money.Int(50).Add(left.cash).Add(right.cash) {
+			return Window{}, errInvalid
+		}
+		w.Runs[i] = r
+	}
+	return w, nil
+}
+
+func qualifyConjunctionWindow(label string, independent bool, e, c panel, from, until int64, sessions []int64) (Window, error) {
+	w := Window{Label: label, Independent: independent, Start: time.Unix(from, 0).UTC(), End: time.Unix(until, 0).UTC(),
+		CalendarDays: (until - from) / day, ETFSessions: len(sessions)}
+	lastETF := sessions[len(sessions)-1]
+	for i := range w.Runs {
+		b := newConjunction(e, c, int64(i+1), true)
+		// Reset the target, capital, high and control marks at each
+		// boundary. Keep the original 2021 ETF phase and prior closes.
+		var target string
+		for ts := from; ts < until; ts += day {
+			j, session := e.index[ts]
+			if !session {
+				j = -1
+			} else if ts == lastETF {
+				target = ""
+			} else {
+				target = e.choose(j, target)
+			}
+			if err := b.advance(ts, [2]int{j, c.index[ts]}, target, true, ts == until-day); err != nil {
+				return Window{}, err
+			}
+		}
+		a := b.audit
+		r := QualificationRun{Stress: a.Stress, Final: a.Final, Net: a.Final.Quo(money.Int(500)).Sub(one), MaxDD: a.MaxDD,
+			Hard: a.Hard, Peak: a.Peak, Halted: a.Halted, Flattened: a.Flattened, Dust: a.Dust}
+		// InvVol may trim or add without a switch. Require flat, fully
+		// reconciled cash rather than assuming an even number of sides.
+		for k, sleeve := range b.books {
+			if sleeve.held != "" || !sleeve.units.IsZero() || sleeve.mark != sleeve.cash {
+				return Window{}, errInvalid
+			}
+			r.Sides[k], r.Switches[k], r.Fees[k] = sleeve.sides, sleeve.switches, sleeve.fees
+		}
+		if !r.Net.Valid() || r.Final != money.Int(50).Add(b.books[0].cash).Add(b.books[1].cash) {
 			return Window{}, errInvalid
 		}
 		w.Runs[i] = r

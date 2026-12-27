@@ -141,7 +141,7 @@ func TestClosedLoopDigestCLI(t *testing.T) {
 	var d summary
 	raw := digest()
 	check(t, json.Unmarshal(raw, &d))
-	require(t, d.Unlock == "2500.00" && len(d.Qualification) == 4 && slices.Equal(d.Barbell, forward[:]) &&
+	require(t, d.Unlock == "2500.00" && len(d.Qualification) == 5 && slices.Equal(d.Barbell, forward[:]) &&
 		d.Lifecycle.Status == "NOT_QUALIFIED" && len(d.Lifecycle.Books) == 2 && d.Audit.Status == "NOT_QUALIFIED" &&
 		d.Compare.Status == "NOT_QUALIFIED", "wrong digest", string(raw))
 	for _, pin := range d.Qualification {
