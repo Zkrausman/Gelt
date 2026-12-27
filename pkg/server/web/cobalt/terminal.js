@@ -137,10 +137,14 @@ function manifestBoard(view) {
           /^\d+$/.test(run?.breaker_trips);
       });
   }
+  function validPlateau(row) {
+    return row.plateau === undefined || (view.rows.length === 19 && row.plateau === "26/26" &&
+      row.candidate === "barbell500-120d-volcap-invvol" && row.allocator === "invvol" && row.enforce_breaker);
+  }
   const ready = view?.status === "AVAILABLE" && view.tier3_locked === true &&
     view.route === "ROUTE_SHADOW_ONLY" && view.qualification === "NOT_QUALIFIED" &&
-    view.owner_btc_floor === "0.000207247" && Array.isArray(view.rows) && [7, 9, 11, 15].includes(view.rows.length) &&
-    view.rows.every(row => row?.candidate && profiles.has(row.allocator) && typeof row.enforce_breaker === "boolean" &&
+    view.owner_btc_floor === "0.000207247" && Array.isArray(view.rows) && [7, 9, 11, 15, 19].includes(view.rows.length) &&
+    view.rows.every(row => row?.candidate && validPlateau(row) && profiles.has(row.allocator) && typeof row.enforce_breaker === "boolean" &&
       venues.every(([key]) => validScore(row.venues?.[key])));
   fees.hidden = !ready;
   document.getElementById("leaderboard").classList.toggle("missing", !ready);
@@ -180,6 +184,10 @@ function manifestBoard(view) {
       label.scope = "row";
       add(label, "br");
       add(label, "small", profiles.get(row.allocator) + " base crypto fees");
+      if (row.plateau) {
+        add(label, "br");
+        add(label, "span", "Plateau · 26/26 neighbors", "badge");
+      }
       if (!row.enforce_breaker) add(label, "span", "Audit only", "alert");
       for (const [key, title] of venues) {
         const score = row.venues[key];

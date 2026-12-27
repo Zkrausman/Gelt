@@ -1,6 +1,7 @@
 package server
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -34,11 +35,19 @@ func syntheticBoard(t *testing.T, count int) string {
 		{"macro6_skew252_monthly", "volcap_55_20", "invvol"},
 		{"macro6_120d", "volcap_55_20", "invvol"},
 		{"macro6_120d", "donchian_55_20", "invvol"},
+		{"macro6_120d", "volcap_55_20", "fixed_25bp"},
+		{"macro6_lowvol_60", "volcap_55_20", "fixed_25bp"},
+		{"macro6_monthmin_veto", "volcap_55_20", "fixed"},
+		{"macro6_monthmin_veto", "volcap_55_20", "invvol"},
+		{"macro6_120d", "signedvar_55_20", "invvol"},
+		{"macro6_120d", "signedvar_55_20", "fixed_25bp"},
+		{"macro6_lowvol_60", "signedvar_55_20", "invvol"},
+		{"macro6_lowvol_60", "signedvar_55_20", "fixed_25bp"},
 	}
 	for i, tuple := range tuples[:count] {
 		candidate := fmt.Sprintf("example-%d", i+1)
 		profile := "legacy_etf_5_5_crypto_15_25_bp"
-		if tuple.allocator == "invvol" {
+		if tuple.allocator == "invvol" || tuple.allocator == "fixed_25bp" {
 			profile = "batch23_etf_5_5_crypto_25_25_bp"
 		}
 		venues := map[string]any{}
@@ -124,13 +133,13 @@ func TestCobaltManifestBoard(t *testing.T) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	mustCobalt(t, err)
 	defer func() { _ = root.Close() }()
-	for _, count := range []int{7, 9, 11} {
+	for _, count := range []int{7, 9, 11, 15, 19} {
 		raw := syntheticBoard(t, count)
 		writeBench(t, path, raw)
 		boardState(t, off, 0)
 		view := boardState(t, on, count)
 		for i, row := range view.Rows {
-			if len(row.Venues) != 2 || row.Candidate != fmt.Sprintf("example-%d", i+1) || !row.Enforce {
+			if row.Plateau != "" || len(row.Venues) != 2 || row.Candidate != fmt.Sprintf("example-%d", i+1) || !row.Enforce {
 				t.Fatal("wrong manifest")
 			}
 			for _, venue := range []string{"coinbase", "alpaca"} {
@@ -322,5 +331,102 @@ func TestCobaltManifestBoardBreakerWireError(t *testing.T) {
 	}
 	if trips, ok := manifestCount(0, 0); !ok || trips.String() != "0" {
 		t.Fatal("lost explicit zero breaker count")
+	}
+}
+
+// Build a synthetic 19-row comparison with the published center and tape
+// descriptors plus four synthetic signed-variance rows. No tape is opened.
+func plateauBoard(t *testing.T) string {
+	t.Helper()
+	reference, err := os.ReadFile("../../docs/research/barbell500-unified-trainval-leaderboard.json")
+	mustCobalt(t, err)
+	var ref, board map[string]json.RawMessage
+	mustCobalt(t, json.Unmarshal(reference, &ref))
+	mustCobalt(t, json.Unmarshal([]byte(syntheticBoard(t, 19)), &board))
+	var original, rows []json.RawMessage
+	mustCobalt(t, json.Unmarshal(ref["rows"], &original))
+	mustCobalt(t, json.Unmarshal(board["rows"], &rows))
+	rows = append(original, rows[15:]...)
+	board["rows"], err = json.Marshal(rows)
+	mustCobalt(t, err)
+	board["tapes"] = ref["tapes"]
+	board["evaluator_sha256"] = json.RawMessage(`"3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b"`)
+	source, err := os.ReadFile("../../docs/research/batch31-120d-plateau-and-btc-var.json")
+	mustCobalt(t, err)
+	var meta struct {
+		Passed    int `json:"passed_neighbors"`
+		Neighbors int `json:"neighbors"`
+	}
+	mustCobalt(t, json.Unmarshal(source, &meta))
+	board["plateau"] = fmt.Appendf(nil, `{"candidate":"barbell500-120d-volcap-invvol","verified":true,"neighbors":%d,"passed_neighbors":%d,"source_sha256":"%x"}`,
+		meta.Neighbors, meta.Passed, sha256.Sum256(source))
+	raw, err := json.Marshal(board)
+	mustCobalt(t, err)
+	return string(raw)
+}
+
+func TestCobaltManifestBoardPlateau(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "private.json")
+	t.Setenv(boardSetting, path)
+	h := NewCobaltConsole(CobaltFiles{})
+	valid := plateauBoard(t)
+	writeBench(t, path, valid)
+	view := boardState(t, h, 19)
+	for i, row := range view.Rows {
+		if i == 0 {
+			if row.Candidate != "barbell500-120d-volcap-invvol" || row.Plateau != "26/26" {
+				t.Fatal("missing VolCap center badge")
+			}
+		} else if row.Plateau != "" {
+			t.Fatal("badge on another row")
+		}
+	}
+	for _, pair := range [][2]string{
+		{"3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b", strings.Repeat("0", 64)},
+		{`"evaluator_sha256":"3`, `"evaluator_sha256":"4`},
+		{`"verified":true`, `"verified":false`}, {`"verified":true`, `"verified":true,"Verified":true`},
+		{`"neighbors":26`, `"neighbors":27`}, {`"passed_neighbors":26`, `"passed_neighbors":25`},
+		{`"neighbors":26`, `"neighbors":"26"`}, {`"verified":true,`, ""},
+		{`"source_sha256":"0`, `"source_sha256":"1`}, {`"plateau":`, `"unknown":`},
+		{"barbell500-120d-volcap-invvol", "barbell500-120d-signedvar-invvol"},
+		{`"sessions":921`, `"sessions":920`}, {`"enforce_breaker":true`, `"enforce_breaker":false`},
+		{`"report_sha256":"3`, `"report_sha256":"4`}, {`"net_return_pct":"`, `"net_return_pct":"1`},
+		{"signedvar_55_20", "signedvar_volcap_55_20"}, {"signedvar_55_20", "volcap_55_20"},
+	} {
+		bad := strings.Replace(valid, pair[0], pair[1], 1)
+		if bad == valid {
+			t.Fatalf("missing mutation target %q", pair[0])
+		}
+		writeBench(t, path, bad)
+		boardState(t, h, 0)
+	}
+	var board map[string]json.RawMessage
+	mustCobalt(t, json.Unmarshal([]byte(valid), &board))
+	var rows []json.RawMessage
+	mustCobalt(t, json.Unmarshal(board["rows"], &rows))
+	reject := func(items []json.RawMessage) {
+		t.Helper()
+		var err error
+		board["rows"], err = json.Marshal(items)
+		mustCobalt(t, err)
+		raw, err := json.Marshal(board)
+		mustCobalt(t, err)
+		writeBench(t, path, string(raw))
+		boardState(t, h, 0)
+	}
+	// A genuine center on the old 15-row comparison cannot carry the extension.
+	reject(rows[:15])
+	board["plateau"] = json.RawMessage("null")
+	reject(rows)
+	delete(board, "plateau")
+	for _, n := range []int{16, 17, 18} {
+		reject(rows[:n])
+	}
+	reject(append(rows, rows[0]))
+	for i := 15; i < 19; i++ {
+		original := rows[i]
+		rows[i] = json.RawMessage(strings.Replace(string(original), "batch23_etf_5_5_crypto_25_25_bp", "legacy_etf_5_5_crypto_15_25_bp", 1))
+		reject(rows)
+		rows[i] = original
 	}
 }

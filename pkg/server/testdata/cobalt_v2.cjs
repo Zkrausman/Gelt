@@ -263,11 +263,115 @@ async function captureBarbell(page, paths, requests) {
   assert(requests.filter(url=>url.endsWith("/api/state")).length>=4);
 }
 
+// Append invented scores to the published Train+Val aggregate. Rank one
+// is synthetic so the VolCap badge has to follow the center to rank two.
+function boardFixture(dir) {
+  const board=JSON.parse(fs.readFileSync("docs/research/barbell500-unified-trainval-leaderboard.json"));
+  const file=path.join(dir,"comparison.json");
+  const write=()=>fs.writeFileSync(file,JSON.stringify(board),{mode:0o600});
+  const legacy=JSON.stringify(board);
+  board.evaluator_sha256="3ee96f0e6651c893f9c8c1c553f45b6d678510c2138942804051e3ae12b8bf9b";
+  const grid=fs.readFileSync("docs/research/batch31-120d-plateau-and-btc-var.json");
+  const {neighbors,passed_neighbors}=JSON.parse(grid);
+  board.plateau={candidate:"barbell500-120d-volcap-invvol",verified:true,neighbors,passed_neighbors,
+    source_sha256:createHash("sha256").update(grid).digest("hex")};
+  for(const row of board.rows)for(const score of Object.values(row.venues))score.rank++;
+  for(const [i,[variant,allocator]] of [
+    ["120d","invvol"],["120d","fixed_25bp"],["lowvol_60","invvol"],["lowvol_60","fixed_25bp"]
+  ].entries()){
+    const candidate="synthetic-"+variant+"-signedvar-"+allocator;
+    const rank=i===0?1:16+i;
+    const venues={};
+    for(const venue of board.venue_order){
+      const runs={};
+      for(const [tier,net] of [["1x","0"],["2x",String(i===0?110:20-rank)],["3x","-50/3"]]){
+        runs[tier]={net_return_pct:net,max_dd_pct:"20/3",breaker_trips:0,hard:0,peak:0};
+      }
+      venues[venue]={cost_profile:"batch23_etf_5_5_crypto_25_25_bp",evaluation:"EVALUATED",
+        report_sha256:"a".repeat(64),rank,runs};
+    }
+    board.rows.splice(rank-1,0,{candidate,manifest:candidate+".json",manifest_sha256:"b".repeat(64),
+      crypto_variant:"signedvar_55_20",etf_variant:"macro6_"+variant,allocator,enforce_breaker:true,venues});
+  }
+  write();
+  return {file,legacy,board,write};
+}
+
+async function captureBoard(page,fixture) {
+  const {width,height}=page.viewportSize();
+  const card=page.locator("#leaderboard");
+  const rows=card.locator("tbody tr");
+  const badge=rows.locator(".badge");
+  const fees=card.locator("#board-fees");
+  async function capture(state){
+    for(const colorScheme of ["light","dark"]){
+      await page.emulateMedia({colorScheme});
+      assert(await page.evaluate(s=>matchMedia("(prefers-color-scheme: "+s+")").matches,colorScheme));
+      await page.evaluate(()=>document.fonts.ready);
+      await card.evaluate(el=>window.scrollBy(0,el.getBoundingClientRect().top-12));
+      await page.mouse.move(0,0);
+      const text=await card.innerText();
+      for(const lock of ["NOT_QUALIFIED","Tier 3 locked","ROUTE_SHADOW_ONLY","BTC floor · 0.000207247"])
+        assert(text.includes(lock),text);
+      assert.doesNotMatch(text,/NaN|undefined|Infinity|50\/3|\.json|sha256/);
+      const overflow=await card.evaluate(el=>{
+        const r=el.getBoundingClientRect();
+        if(r.top<0 || r.left<0 || r.right>innerWidth || document.documentElement.scrollWidth>innerWidth)
+          return ["viewport"];
+        return [el,...el.querySelectorAll("*")].filter(n=>n.scrollWidth>n.clientWidth+1)
+          .map(n=>n.tagName+" "+n.className);
+      });
+      assert.deepEqual(overflow,[]);
+      const indicator=card.locator(".badge");
+      assert(await indicator.evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight));
+      const name="board-"+state+"-"+width+"x"+height+"-"+colorScheme+".png";
+      await page.screenshot({path:path.join(process.argv[3],name)});
+    }
+  }
+  await rows.nth(18).waitFor();
+  assert.equal(await rows.count(),19);
+  assert.equal(await rows.filter({hasText:"signedvar"}).count(),4);
+  assert.equal(await badge.count(),1);
+  assert.equal(await badge.textContent(),"Plateau · 26/26 neighbors");
+  assert.equal(await badge.locator("..").evaluate(el=>el.firstChild.textContent),fixture.board.plateau.candidate);
+  assert.equal(await card.locator("input,a,select,textarea,form,[contenteditable],button").count(),3);
+  assert.equal(await fees.locator('[aria-pressed=true]').getAttribute("value"),"2x");
+  await capture("populated");
+  for(const [tier,net] of [["3x","-16.67%"],["1x","0.00%"],["2x","+110.00%"]]){
+    await fees.locator('[value="'+tier+'"]').click();
+    assert.equal(await rows.first().locator("td").nth(1).innerText(),net);
+    assert.equal(await rows.nth(1).locator(".badge").count(),1);
+    assert.equal(await rows.last().locator("strong").first().textContent(),"#19");
+  }
+  const meta=fixture.board.plateau;
+  delete fixture.board.plateau;
+  fixture.write();
+  await page.reload();
+  await rows.nth(18).waitFor();
+  assert.equal(await badge.count(),0);
+  fs.writeFileSync(fixture.file,fixture.legacy);
+  await page.reload();
+  await rows.nth(14).waitFor();
+  assert.equal(await rows.count(),15);
+  assert.equal(await badge.count(),0);
+  fixture.board.plateau=meta;
+  fixture.write();
+  await page.reload();
+  await badge.waitFor();
+  fs.unlinkSync(fixture.file);
+  await card.getByText("UNAVAILABLE",{exact:true}).waitFor({timeout:15000});
+  assert.equal(await rows.count(),0);
+  assert(await fees.isHidden());
+  await capture("unavailable");
+  fixture.write();
+}
+
 async function run() {
   const binary = process.argv[2];
   assert(path.isAbsolute(binary));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cobalt-ops-"));
-  const barbell=process.argv.slice(4).map((src,index)=>{
+  const leaderboard=process.argv[4]==="--leaderboard" ? boardFixture(dir) : null;
+  const barbell=(leaderboard?[]:process.argv.slice(4)).map((src,index)=>{
     const target=path.join(dir,"synthetic-"+index+".json");
     fs.writeFileSync(target,fs.readFileSync(src),{mode:0o600});
     return target;
@@ -285,7 +389,7 @@ async function run() {
   const forward=forwardFixture(dir,yesterday);
   const browser = await chromium.launch({channel:"chrome", chromiumSandbox:true});
   try {
-    for (const loaded of (barbell.length ? [true] : [false,true])) {
+    for (const loaded of (barbell.length || leaderboard ? [true] : [false,true])) {
       const probe = require("node:net").createServer();
       probe.listen(0,"127.0.0.1");
       await once(probe,"listening");
@@ -297,6 +401,7 @@ async function run() {
         "-benchmark",path.join(__dirname,"leaderboard.json")] : [];
       const env={HOME:dir,PATH:dir};
       if(loaded){
+        if(leaderboard)env.GELT_COBALT_LEADERBOARD=leaderboard.file;
         env.GELT_COBALT_ETF_FORWARD=forward.primary;
         env.GELT_COBALT_ETF_LOWVOL=forward.companion;
         env.GELT_COBALT_OPTIONS_DIR=folder;
@@ -339,8 +444,9 @@ async function run() {
           });
           await page.goto(url);
           await page.waitForFunction(()=>!document.querySelector("#status").textContent.includes("Connecting"));
-          if(barbell.length){
-            await captureBarbell(page,barbell,requests);
+          if(barbell.length || leaderboard){
+            if(leaderboard)await captureBoard(page,leaderboard);
+            else await captureBarbell(page,barbell,requests);
             console.log({width,requests,errors});
             assert.deepEqual(errors,[]);
             await page.close();
