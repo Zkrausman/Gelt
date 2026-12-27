@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"gelt/internal/money"
 	"gelt/internal/options"
 )
 
@@ -33,9 +34,26 @@ func (req *optionsRequest) parseComparison(values map[string]string) bool {
 }
 
 func compareOptionsStrategies(args []string, out io.Writer) error {
-	req, err := parseOptionsRequest(args, optionsCompareOp)
+	// This switch belongs only to compare. Keep the shared replay flag
+	// grammar and the default JSON encoding intact.
+	var filtered []string
+	selectVertical := false
+	for _, arg := range args {
+		if arg == "-select-vertical" || arg == "--select-vertical" {
+			if selectVertical {
+				return errOperator
+			}
+			selectVertical = true
+			continue
+		}
+		filtered = append(filtered, arg)
+	}
+	req, err := parseOptionsRequest(filtered, optionsCompareOp)
 	if err != nil {
 		return err
+	}
+	if selectVertical && req.termsFile == "" {
+		return errOperator
 	}
 	var terms options.ContractTerms
 	if req.termsFile != "" {
@@ -48,7 +66,12 @@ func compareOptionsStrategies(args []string, out io.Writer) error {
 	if err != nil {
 		return errSnapshot
 	}
-	report, err := terms.CompareStrategies(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE, req.cooldownSessions)
+	var report options.VerticalComparison
+	if selectVertical {
+		report, err = terms.CompareWithSelector(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE, req.cooldownSessions)
+	} else {
+		report.StrategyComparison, err = terms.CompareStrategies(records, req.spots, req.roots, req.cash, req.fee, req.closeDTE, req.cooldownSessions)
+	}
 	if err != nil {
 		return errSnapshot
 	}
@@ -75,11 +98,15 @@ func priorComparison(root *os.Root, name string) (os.FileInfo, error) {
 		return nil, errSnapshot
 	}
 	data, err := readPrivate(root, name, forwardLimit)
-	var report options.StrategyComparison
+	var report options.VerticalComparison
 	if err != nil || json.Unmarshal(data, &report) != nil || !report.Tier3Locked ||
 		report.Route != "ROUTE_SHADOW_ONLY" || report.Qualification != "NOT_QUALIFIED" ||
 		report.Feed != "indicative" || report.Disclaimer != "Indicative != OPRA" ||
 		report.OptionsLiveUnlockUSD != "2500.00" || len(report.Observations) < 2 || len(report.FeeStress) != 3 {
+		return nil, errSnapshot
+	}
+	if s := report.Selector; s != nil && (report.ContractTermsStatus != "VERIFIED_STANDARD_CONTRACTS" ||
+		s.MaxDragBPS != 150 || s.Cap.Sign() <= 0 || s.Cap.Cmp(money.Int(75)) > 0 || len(s.Selections) != 3) {
 		return nil, errSnapshot
 	}
 	canonical, err := json.Marshal(report)
