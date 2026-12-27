@@ -128,8 +128,22 @@ func dipStep(b *sleeve, i int, d dipPlan, control, last bool) error {
 		want = ""
 	}
 	if b.held != "" && want != b.held {
-		if err := (&spyFund{sleeve: b}).sellGross(i, before.Sub(b.cash)); err != nil {
-			return err
+		gross := before.Sub(b.cash)
+		if control {
+			if err := (&spyFund{sleeve: b}).sellGross(i, gross); err != nil {
+				return err
+			}
+		} else {
+			// A gap can leave less than $10. Liquidate all fractional
+			// shares at the observed open, regardless of entry floors.
+			if i <= b.entered || gross.Sign() <= 0 {
+				return errInvalid
+			}
+			cost := gross.Mul(b.sell)
+			b.cash = before.Sub(cost)
+			b.fees = b.fees.Add(cost)
+			b.units, b.held = money.Decimal{}, ""
+			b.sides++
 		}
 	}
 	if b.held == "" && want != "" {

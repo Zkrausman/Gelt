@@ -179,3 +179,32 @@ func TestDipCalendarAndLocks(t *testing.T) {
 		}
 	}
 }
+
+func TestDipGapExit(t *testing.T) {
+	p, err := parse(synthetic(false), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const i = 300
+	for _, hold := range []int{1, 2, 5} {
+		b := book(p, 1)
+		d := dipPlan{symbol: "GLD", budget: money.MustParse("100.05")}
+		for j := -2; j <= 5; j++ {
+			p.rows["GLD"][i+j] = bar{money.Int(100), money.Int(int64(110 - j))}
+		}
+		if hold == 1 {
+			p.rows["GLD"][i].close = money.Int(120)
+		}
+		p.rows["GLD"][i+hold].open = money.Int(9)
+		for j := 0; j <= hold; j++ {
+			if err := dipStep(b, i+j, d, false, hold == 2 && j == hold); err != nil {
+				t.Errorf("hold %d open %d: %v", hold, j, err)
+				break
+			}
+		}
+		if b.held != "" || b.sides != 2 || !b.units.IsZero() || b.cash != money.MustParse("133.9455") ||
+			b.fees != money.MustParse("0.0545") {
+			t.Errorf("hold %d: held %q, cash %s, costs %s", hold, b.held, b.cash, b.fees)
+		}
+	}
+}
