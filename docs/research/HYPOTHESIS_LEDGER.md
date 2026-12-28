@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–37
+# Hypothesis ledger · Batches 1–38
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -45,6 +45,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [35 · Capped core isolation](batch35-capped-core-ablation-and-plateau.md) | active | The SPY veto explained the 2022 drawdown reduction. All 26 neighbors passed the fixed historical screens. Idle-cash pullbacks deepened 2022 drawdown and reduced combined net in 6/6 comparisons. No selection or qualification. |
 | [36 · Crypto washout rebounds](batch36-orthogonal-crypto-washout.md) | active | Only `btc_5` passed the descriptive `crypto_washout_rebound` screen. Reject `btc_3`, `eth_3` and `eth_5`. Nine trades per venue provide limited evidence. No selection or qualification. |
 | [37 · Crisis protection](batch37-crisis-convexity.md) | active | Only GLD/UUP passed the six-rule `crisis_convexity_hold` screen. Reject GLD, SHY, IEF, UUP and GLD/SHY alone. Retain the split for research only. |
+| [38 · Combined overlays](batch38-combined-overlay.md) | rejected | All 36 paired alternatives reduced drawdown but lost net return and Calmar. Only the $225 GLD/UUP sleeve traded. The $150 BTC washout budget could not fund fees above its gross floor. No selection. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -507,3 +508,13 @@ were 2.1113% and 2.1773%, with no trips. IEF also passed every signed
 correlation test but lost 6.6480% in 2022. The split’s local DSR was
 0.198 in 2022 and 0.952 in Train+Val at N=6. Cumulative DSR is unknown.
 The frozen core remains unchanged. No selection or qualification.
+
+### Batch 38 · Fixed reallocations of the $500 account
+
+The [combined replay](batch38-combined-overlay.md) kept five fixed
+budgets, three cost tiers, ETF-only 2022 and both Train+Val venues.
+The funded defensive split lowered 2× drawdown by 2.3464 percentage
+points on Coinbase and 2.3094 on Alpaca. Its crypto core stayed idle.
+Calmar decreased on both venues and in 2022. Three of the alternatives
+produced the same smaller lead plus cash. No account tripped a breaker.
+Keep capped core frozen. No new signal, qualification or activation.
