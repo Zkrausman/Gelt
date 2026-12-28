@@ -411,6 +411,72 @@ func TestCancelBeforeFlatten(t *testing.T) {
 	}
 }
 
+func TestBreakerCancelTerminalProof(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"expired", "rejected", "partially_filled"} {
+		for _, phase := range []string{"after-delete", "restart"} {
+			t.Run(status+"/"+phase, func(t *testing.T) {
+				dir := t.TempDir()
+				root := journal(t, dir)
+				f, s := sample(t, openTime)
+				f.ETFHeld, f.CryptoHeld = "", "ETH/USD"
+				s.Cash = "475.00"
+				s.Positions = []position{{"ETH/USD", "0.250000000", "0.250000000", "100.000000000"}}
+				buy := *plan(t, f, s).Intents[0].Order
+				if err := replay(t, dir, f, s, placement(t, buy)); err != nil {
+					t.Fatal(err)
+				}
+				s.At, s.Equity = s.At.Add(time.Hour), "425.00"
+				final := report(t, buy, status, "0", "0", "0")
+				if status != "rejected" {
+					final.Body = encoded(t, observation{acknowledgement{buy.ID, buy.Symbol, buy.Side, status}, uuid, "1", "100", "25", status == "partially_filled"})
+					s.Cash = "375.00"
+					s.Positions[0].Qty, s.Positions[0].Available = "1.247500000", "1.247500000"
+				}
+				sell := *plan(t, f, s).Intents[0].Order
+				hold := func(account snapshot, rt script) {
+					t.Helper()
+					if replay(t, dir, f, account, rt) == nil {
+						t.Fatal("unverified exit")
+					}
+					checkClaim(t, dir, true)
+					for _, path := range []string{sell.ID + ".json", "paper.jsonl"} {
+						if _, err := root.Stat(path); !errors.Is(err, os.ErrNotExist) {
+							t.Fatal("premature exit or fill", path, err)
+						}
+					}
+				}
+				cancel := reply{URL: origin + "/v2/orders/" + uuid, Code: 204, Body: json.RawMessage("null")}
+				start := script{report(t, buy, "new", "0", "0", "0"), cancel}
+				if phase == "restart" {
+					pending := report(t, buy, "pending_cancel", "0", "0", "0")
+					hold(s, append(start, pending))
+					hold(s, append(script{pending, cancel, final}, placement(t, sell)...))
+					bad := s
+					bad.Cash = "374.99"
+					hold(bad, script{final})
+					start = nil
+				}
+				if err := replay(t, dir, f, s, append(append(start, final), placement(t, sell)...)); err != nil {
+					t.Fatal(err)
+				}
+				checkClaim(t, dir, false)
+				if raw, err := root.ReadFile(sell.ID + ".json"); err != nil || !bytes.Equal(raw, encoded(t, sell)) {
+					t.Fatal("missing flatten", err)
+				}
+				raw, err := root.ReadFile("paper.jsonl")
+				if status == "rejected" {
+					if !errors.Is(err, os.ErrNotExist) {
+						t.Fatal("zero fill emitted", err)
+					}
+				} else if err != nil || bytes.Count(raw, []byte{'\n'}) != 1 || !bytes.Contains(raw, []byte(buy.ID)) {
+					t.Fatal("missing terminal fill", err)
+				}
+			})
+		}
+	}
+}
+
 func TestCombinedCashAndRecovery(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

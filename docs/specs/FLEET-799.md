@@ -34,7 +34,11 @@ after confirmation. Times are UTC. Free cash allows 2–18 decimal places.
 
 A breaker at or below $425 or a halted receipt requires a terminal lookup
 before any sell. An open buy gets an in-process DELETE by broker UUID
-(status 204, body null) followed by a fresh GET verifying canceled or filled.
+(status 204, body null) followed by a fresh GET. Both this lookup and
+restart recovery require a terminal state and matching balances before
+release. Expired, rejected and explicitly closed partial orders follow
+the same checks as canceled and filled orders. A pending cancellation
+holds the claim and blocks the exit without issuing another DELETE.
 A pending symbol without local claims needs `pending_source` after
 `pending_buys`, containing the original `receipt` and opening snapshot
 `before` to reconstruct the client ID. Unbound symbols hold. All requests

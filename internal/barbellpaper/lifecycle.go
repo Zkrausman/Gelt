@@ -125,28 +125,27 @@ func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, break
 			return errHold
 		}
 		seen[t.Last.Broker] = true
-		// The durable request can precede a crash or a rejected DELETE.
-		// Retry only after a fresh lookup still shows the same open order.
-		if t.CancelRequested && (t.Last.terminal() || t.Last.Status == "pending_cancel") && t.Last.Status != "canceled" && t.Last.Status != "filled" {
-			unresolved = true
-			continue
-		}
+		// A terminal lookup still needs the account proof in settle, even
+		// if the buy expired or closed partially during cancellation.
 		if t.Last.terminal() {
 			continue
 		}
-		if !breaker || t.Order.Side != "buy" {
+		if !breaker || t.Order.Side != "buy" || t.Last.Status == "pending_cancel" {
 			unresolved = true
 			continue
 		}
-		t.CancelRequested = true
-		if err := c.save(root); err != nil {
-			return err
+		// A crash can precede DELETE. Retry only after the fresh lookup.
+		if !t.CancelRequested {
+			t.CancelRequested = true
+			if err := c.save(root); err != nil {
+				return err
+			}
 		}
 		res, err := send(ctx, http.MethodDelete, t.Last.Broker, nil)
 		if err != nil || res.Code != http.StatusNoContent || string(res.Body) != "null" {
 			return errHold
 		}
-		if err = c.observe(ctx, root, send, t); err != nil || t.Last.Status != "canceled" && t.Last.Status != "filled" {
+		if err = c.observe(ctx, root, send, t); err != nil || !t.Last.terminal() {
 			return errHold
 		}
 	}
