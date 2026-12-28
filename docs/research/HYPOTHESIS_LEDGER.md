@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–34
+# Hypothesis ledger · Batches 1–35
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -42,6 +42,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [32 · Signed variance and VolCap](batch32-signedvar-plateau-and-conjunction.md) | rejected | All 26 neighbors of `barbell500_120d_signedvar_invvol` passed. `signedvar_volcap_55_20` kept 24/24 net gains over VolCap and all three DD increases. Partial 2023 tied throughout. No selection. Unhedged 120d family retired on 2026-12-26. |
 | [33 · Conjunction plateau](batch33-conjunction-plateau.md) | rejected | All 26 neighbors of `barbell500_120d_signedvar_volcap_invvol` passed both screens. Worst drawdown was 9.438543%. Only one neighbor beat the center on both venues at 2×. No selection. Unhedged 120d family retired on 2026-12-26. |
 | [34 · ETF drawdown defenses](batch34-voltarget-and-2022-bear-stress.md) | active | `macro6_lowvol_voltarget12` and `macro6_lowvol_spy200_cap225` passed the historical 2022 gate but earned less on both combined venues at 2×. Research references only. No selection. |
+| [35 · Capped core isolation](batch35-capped-core-ablation-and-plateau.md) | active | The SPY veto explained the 2022 drawdown reduction. All 26 neighbors passed the fixed historical screens. Idle-cash pullbacks deepened 2022 drawdown and reduced combined net in 6/6 comparisons. No selection or qualification. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
