@@ -73,6 +73,9 @@ func TestCrisisStrictDates(t *testing.T) {
 	if _, err := crisisSeries([]byte(valid), "GLD", ts); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := crisisSeries([]byte(valid), "GLD", []int64{end - 2*day}); err == nil {
+		t.Fatal("accepted a pre-cutoff bar on the wrong session")
+	}
 	for _, bad := range []string{
 		`{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757548800,"v":"1"}],"symbol":"GLD","venue":"alpaca-etf"}`,
 		`{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757548800,"ts":1757462400,"v":"1"}],"symbol":"GLD","venue":"alpaca-etf"}`,

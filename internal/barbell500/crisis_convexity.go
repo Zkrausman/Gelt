@@ -169,8 +169,9 @@ func crisisSeries(raw []byte, symbol string, sessions []int64) ([]bar, error) {
 	if json.Unmarshal(raw, &payload) != nil || len(payload.Bars) != len(sessions) {
 		return nil, errInvalid
 	}
-	rows := make([]bar, len(sessions))
-	for i, rawBar := range payload.Bars {
+	rows := make([]bar, 0, len(sessions))
+	timestamps := make([]int64, 0, len(sessions))
+	for _, rawBar := range payload.Bars {
 		var r struct {
 			TS            int64 `json:"ts"`
 			O, H, L, C, V string
@@ -178,9 +179,10 @@ func crisisSeries(raw []byte, symbol string, sessions []int64) ([]bar, error) {
 		if decodeObject(rawBar, &r) != nil || !price.MatchString(r.V) {
 			return nil, errInvalid
 		}
-		if i >= len(sessions) || r.TS != sessions[i] || r.TS >= end || r.TS%day != 0 {
+		if r.TS >= end || r.TS%day != 0 {
 			return nil, errCutoff
 		}
+		timestamps = append(timestamps, r.TS)
 		var prices [4]money.Decimal
 		for j, s := range []string{r.O, r.H, r.L, r.C} {
 			v, err := money.Parse(s)
@@ -193,7 +195,10 @@ func crisisSeries(raw []byte, symbol string, sessions []int64) ([]bar, error) {
 		if l.Cmp(o) > 0 || l.Cmp(c) > 0 || h.Cmp(o) < 0 || h.Cmp(c) < 0 {
 			return nil, errInvalid
 		}
-		rows[i] = bar{o, c}
+		rows = append(rows, bar{o, c})
+	}
+	if !slices.Equal(timestamps, sessions) {
+		return nil, errInvalid
 	}
 	return rows, nil
 }
