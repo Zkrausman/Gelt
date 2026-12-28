@@ -23,7 +23,8 @@ import (
 
 const usage = `gelt-btc-paper --prepare ACCOUNT BINARY_SHA256 END_UTC BTC_QTY LIMIT_USD MAX_FEE_USD CAP_USD BASELINE_CASH
 gelt-btc-paper --verify-rollback APPROVAL | --submit-once APPROVAL | --inspect APPROVAL
-gelt-btc-paper --cancel APPROVAL BROKER_ID | --stop`
+gelt-btc-paper --cancel APPROVAL BROKER_ID | --stop
+gelt-btc-paper --audit-paper-drift SHADOW.jsonl PAPER.jsonl [THRESHOLD_BPS]`
 
 func binaryHash() string {
 	f, e := os.Open("/proc/self/exe")
@@ -89,6 +90,9 @@ func entry(args []string) error {
 }
 
 func dispatch(args []string, runWindow func([]string) error) error {
+	if len(args) > 0 && args[0] == driftCommand {
+		return driftReport(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && strings.HasPrefix(args[0], "--window-") {
 		return runWindow(args)
 	}
@@ -175,7 +179,11 @@ func dispatch(args []string, runWindow func([]string) error) error {
 
 func main() {
 	if err := entry(os.Args[1:]); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, failureText(os.Args[1:], err))
+		if len(os.Args) > 1 && os.Args[1] == driftCommand {
+			_, _ = fmt.Fprintln(os.Stderr, "offline drift audit failed")
+		} else {
+			_, _ = fmt.Fprintln(os.Stderr, failureText(os.Args[1:], err))
+		}
 		os.Exit(1)
 	}
 }
