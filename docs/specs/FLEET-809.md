@@ -71,24 +71,36 @@ alignment and the exclusive cutoff 1757548800. The maximum timestamp in
 all three exports was 1757462400. The 1,288-session macro file includes
 251 ETF opens in 2022. Each venue contains 921 daily opens.
 
-| Private root | Manifest SHA-256 | Staged SHA-256 |
+| Private root | Manifest SHA-256 | Batch 11 canonical export SHA-256 |
 |---|---|---|
 | trainval-macro-etf-6-1d | `165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf` | `f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d` |
 | trainval-coinbase-1d-pre20250911 | `ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733` | `02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d` |
 | trainval-alpaca-1d-pre20250911 | `af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07` | `f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684` |
 
 Use umask 077, `work=$(mktemp -d /tmp/gelt-trainval-XXXXXXXX)` and
-single-link 0600 files. Run from the checkout root under the shared
-heavy-test lock. The command checks the private paths together before
-opening files and rejects any bar on or after 2025-09-11.
+single-link 0600 files. From the verified in-memory objects, emit compact
+UTF-8 JSON with keys in order `tier3_locked,route,source,sessions,bars`,
+alphabetically sorted symbols, no whitespace and no trailing LF. Name
+each file `<source>-<sha256>.json`. These are the same objects in
+calendar-first order. The three full-file hashes appear below. Run
+from the checkout root under the shared heavy-test lock.
+
+The operation rejects generic names before opening the directory.
+Files must match the complete ordered set of pinned names and sizes.
+It authenticates all three prefixes through the opening `"bars":` key
+before reading any price data. Each prefix includes the complete UTC
+calendar. The full digest must match before decoding each payload.
+The decoder separately rejects any bar on or after 2025-09-11. Only
+a second fixed set of hashes for the synthetic weekend test is accepted.
 
 ```sh
 export GOMAXPROCS=2 GOFLAGS=-buildvcs=false GOTOOLCHAIN=go1.26.12
 export GOTMPDIR="$HOME/.cache/gotmp" GOPROXY=off GOWORK=off
 go build -p 2 -o "$work/gelt-shadow-fleet" ./cmd/gelt-shadow-fleet
 "$work/gelt-shadow-fleet" -op screen-etf-hysteresis \
-  -etf-tape "$work/macro.json" -coinbase-crypto-tape "$work/coinbase.json" \
-  -alpaca-crypto-tape "$work/alpaca.json" > "$work/report.json"
+  -etf-tape "$work/macro-c2a4cba65ab0550b518ba29826e198e04419bd91fa3ef62da296d7cd28ceb889.json" \
+  -coinbase-crypto-tape "$work/coinbase-4bf955cc65c3ad0cd3c8f3d3f793f33055357cf914f803e8d0eac7d2420954e1.json" \
+  -alpaca-crypto-tape "$work/alpaca-903f12c98274ac1027fcbd6c9f302bf6fff476e11753ef80577f881718dd61ed.json" > "$work/report.json"
 cmp "$work/report.json" docs/research/batch39-etf-hysteresis.json
 ```
 
@@ -107,11 +119,12 @@ can leave a mixed generation, which fails health validation.
 
 The [36-row report](../research/batch39-etf-hysteresis.json) is 100,202
 bytes with LF, SHA-256
-`916463c7e9ee40b715f941818db00e7add3b43e9397aa0521f2099905f07ac4a`.
+`736ca5d28fd59e6b2a709e4ef56cadf64a92eb18976dcb302e1db8def5b8b8d7`.
 The [comparison table](../research/batch39-etf-hysteresis.md) rounds
 only for display. The operation refuses output on any baseline mismatch
 against the frozen bear and combined paths for final equity, max DD,
-latch, breach dates, both books' switches, sides or fees.
+stress tier, latch, breach and liquidation dates, dust, both books'
+switches, sides or fees.
 
 An independent Python Fraction check compared all nine controls with
 the capped InvVol factor in [Batch 35](../research/batch35-capped-core-ablation-and-plateau.json).
@@ -127,3 +140,15 @@ plus all three inputs' cutoff, lock and identity refusals. All 92 fleet
 Python tests and 24 compiled template checks passed. The latter used
 the disposable clock overlay from test_fleet_ops.sh with both service
 commands in scratch directories, without a service manager.
+
+## Independent review correction
+
+Review of `4409ec5f06e1da105744b8e41c30e4faa0ad29bd` identified a
+generic staged filename reaching the decoder before authentication.
+A harmless malformed header reproduced that behavior. The corrected
+CLI rejected the same invocation at path validation with empty stdout.
+Synthetic regression tests covered a bad prefix at the pinned size,
+same-length price changes and rejection of a late liquidation date.
+The new staged files decode to the same three Batch 11 objects. The
+corrected replay matched the original receipt byte for byte after
+replacing only the three input digests. No rule or metric changed.

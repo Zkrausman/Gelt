@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 
@@ -19,21 +21,22 @@ func TestHysteresisCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = root.Close() })
-	paths := []string{"macro.json", "coinbase.json", "alpaca.json"}
-	args := []string{"-op", hysteresisOp, "-etf-tape", dir + "/" + paths[0], "-coinbase-crypto-tape", dir + "/" + paths[1], "-alpaca-crypto-tape", dir + "/" + paths[2]}
 	write := func(path string, data []byte) {
 		t.Helper()
 		if err := root.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for i, path := range paths {
+	paths := []string{"macro", "coinbase", "alpaca"}
+	for i, name := range paths {
 		data, err := os.ReadFile(weekendTape(t, i != 0))
 		if err != nil {
 			t.Fatal(err)
 		}
-		write(path, data)
+		paths[i] = fmt.Sprintf("%s-%x.json", name, sha256.Sum256(data))
+		write(paths[i], data)
 	}
+	args := []string{"-op", hysteresisOp, "-etf-tape", dir + "/" + paths[0], "-coinbase-crypto-tape", dir + "/" + paths[1], "-alpaca-crypto-tape", dir + "/" + paths[2]}
 	var got barbell500.HysteresisReport
 	if err := json.Unmarshal(runOperatorCLI(t, 0, args...), &got); err != nil {
 		t.Fatal(err)
@@ -54,7 +57,7 @@ func TestHysteresisCLI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, bad := range []string{"cutoff", "lock", "pin"} {
+		for _, bad := range []string{"cutoff", "lock", "pin", "price"} {
 			var tape barbell500.Tape
 			if err := json.Unmarshal(raw, &tape); err != nil {
 				t.Fatal(err)
@@ -64,6 +67,10 @@ func TestHysteresisCLI(t *testing.T) {
 				tape.Sessions[len(tape.Sessions)/2] = 1757548800
 			case "lock":
 				tape.Tier3Locked = false
+			case "price":
+				for _, series := range tape.Bars {
+					series[0][0] = "101"
+				}
 			case "pin":
 				tape.Source = []string{"macro", "coinbase", "alpaca"}[i]
 			}

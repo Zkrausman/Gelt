@@ -1,6 +1,7 @@
 package barbell500
 
 import (
+	"os"
 	"slices"
 	"testing"
 
@@ -65,10 +66,22 @@ func TestHysteresisVetoAndLatch(t *testing.T) {
 	e.rows["GLD"][first+2].open = money.Int(55)
 	e.rows["GLD"][first+3].open = money.Int(300)
 	m := overlayMarket{e: e, dates: tape.Sessions[first : first+8], first: first, policy: pathPolicy{defense: &frozen}}
+	control, err := frozen.bear(e, tape.Sessions[:first+8])
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range switchRules {
 		a, err := r.replay(m, 1)
 		if err != nil {
 			t.Fatal(err)
+		}
+		ref := control.Tiers[0].Run
+		if !a.matches(ref) || a.audit.Flattened["GLD"] != "2022-01-05" {
+			t.Fatal("settlement mismatch", a.audit.Flattened)
+		}
+		ref.Flattened = map[string]string{"GLD": "2022-01-06"}
+		if a.matches(ref) {
+			t.Fatal("late exit matched")
 		}
 		b := a.lead[0]
 		want := capUSD.Quo(money.MustParse("1.0005")).Mul(money.MustParse("0.55")).Mul(money.MustParse("0.9995")).Add(money.Int(275))
@@ -106,5 +119,30 @@ func TestHysteresisSessionClock(t *testing.T) {
 	delta := slow.minus(daily)
 	if delta.Net != slow.audit.Final.Sub(daily.audit.Final).Quo(money.Int(5)).String() || delta.Fees == "0" || delta.Calmar == nil {
 		t.Fatal(delta)
+	}
+}
+
+func TestHysteresisAirlock(t *testing.T) {
+	dir := privateStage(t)
+	if err := os.WriteFile(dir+"/macro.json", []byte("invalid synthetic header"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ScreenETFHysteresis(dir+"/macro.json", dir+"/coinbase.json", dir+"/alpaca.json"); err != errStage {
+		t.Fatal("generic leaf reached decoder", err)
+	}
+	var paths [3]string
+	for i, name := range []string{"macro", "coinbase", "alpaca"} {
+		paths[i] = dir + "/" + name + "-" + switchExports[i].full + ".json"
+	}
+	// A name and matching length alone cannot authorize price reads.
+	if err := os.WriteFile(paths[0], make([]byte, switchExports[0].size), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readSwitchInputs(paths); err != errCutoff {
+		t.Fatal("unverified header", err)
+	}
+	paths[2] = dir + "/alpaca.json"
+	if _, _, err := readSwitchInputs(paths); err != errStage {
+		t.Fatal("paths checked too late", err)
 	}
 }
