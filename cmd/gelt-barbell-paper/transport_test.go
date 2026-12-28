@@ -156,11 +156,13 @@ func TestTransportRetryBounds(t *testing.T) {
 			t.Fatal("retried beyond parent deadline")
 		}
 		calls = 0
+		authCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
 		f.authorize = func() (credentials, error) {
-			time.Sleep(13 * time.Second)
+			<-authCtx.Done()
 			return synthetic()
 		}
-		if _, err := f.get(t.Context(), "positions"); err != errFetch || calls != 0 {
+		if _, err := f.get(authCtx, "positions"); err != errFetch || calls != 0 {
 			t.Fatal("sent after deadline during authorization")
 		}
 		f.authorize = synthetic
