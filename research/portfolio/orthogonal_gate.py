@@ -47,8 +47,8 @@ def _series(rows, calendar=None):
         if type(row) is not dict or row.keys() != {"timestamp", "return"}:
             raise ValueError("invalid observation")
         day = _day(row["timestamp"])
-        if days and (day - days[-1]).days != 1:
-            raise ValueError("expected consecutive UTC days")
+        if days and day <= days[-1]:
+            raise ValueError("expected strictly increasing UTC session dates")
         days.append(day)
         values.append(_units(row["return"]))
     if calendar is not None and days != calendar:

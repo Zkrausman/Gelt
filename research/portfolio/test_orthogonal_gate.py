@@ -74,6 +74,21 @@ class OrthogonalGate(unittest.TestCase):
             rows.append({"timestamp": "2025-09-11T00:00:00Z", "return": 0})
         self.assertEqual(cli(json.dumps(packet).encode())[:2], (2, ""))
 
+    def test_shared_trading_sessions_across_weekend(self):
+        packet = request(DIVERSE[:5], LEAD[:5])
+        dates = ["2025-09-04", "2025-09-05", "2025-09-08", "2025-09-09", "2025-09-10"]
+        for rows in (packet["lead"], packet["candidates"]["test"]):
+            for row, day in zip(rows, dates, strict=True):
+                row["timestamp"] = day
+        report = gate.evaluate(packet)
+        self.assertEqual(report["days"], 5)
+        self.assertEqual(report["candidates"]["test"], candidate(DIVERSE[:5], LEAD[:5]))
+        result = subprocess.run([sys.executable, "-IS", gate.__file__], input=json.dumps(packet).encode(),
+                                capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout), report)
+        packet["candidates"]["test"][2]["timestamp"] = "2025-09-07"
+        self.assertEqual(cli(json.dumps(packet).encode())[:2], (2, ""))
+
     def test_frozen_calendar_and_numbers(self):
         for change in ("duplicate", "reverse", "gap", "shift", "short", "extra"):
             packet = request()
@@ -84,7 +99,6 @@ class OrthogonalGate(unittest.TestCase):
                 rows.reverse()
             elif change == "gap":
                 del rows[3]
-                del packet["lead"][3]
             elif change == "shift":
                 rows.insert(0, {"timestamp": "2025-08-21", "return": 0})
                 rows.pop()

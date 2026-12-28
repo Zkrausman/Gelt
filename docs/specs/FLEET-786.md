@@ -46,8 +46,10 @@ invalid input. This complete synthetic request demonstrates the wire format.
 - Supply daily net simple returns in fractional units. A return of `0.01`
   means 1%. Use finite JSON numbers in [−1, 10¹²] with at most 24 decimal
   places after exponent expansion. The library accepts int, float or
-  Decimal, excluding bool. Each series has 1–24,000 consecutive UTC days
-  with identical dates in increasing order. Use `YYYY-MM-DD` or
+  Decimal, excluding bool. Each series has 1–24,000 UTC sessions
+  with identical dates in strictly increasing order. The frozen lead
+  defines the calendar. Weekends and holidays may be absent from all
+  series. The caller must attest that the session list is complete. Use `YYYY-MM-DD` or
   `YYYY-MM-DDT00:00:00Z`. No offsets, intraday times or gap filling.
 - Submit 1–6 series keyed by distinct 1–128 character ASCII IDs containing
   letters, digits, period, underscore or hyphen. The optional registered
@@ -124,7 +126,8 @@ above eight or more than six submitted series yields
 | --- | --- |
 | CLI replay, reversed candidate order, library comparison | Deterministic JSON, no input mutation |
 | Cutoff in lead or candidate, including overwide batch | Exit 2 and no report |
-| Calendar gaps, invalid dates, nonfinite numbers, duplicate keys, undercount | Reject input |
+| Unmatched dates, invalid dates, nonfinite numbers, duplicate keys, undercount | Reject input |
+| Aligned Friday-to-Monday returns | Score five actual sessions without adding weekend returns |
 | Six submitted in width eight, N=200 | Score all six with N=200 |
 | Seven submitted or registered width nine | Reject without partial scores |
 | Ties, single-metric veto, full-only and drawdown-only failures | Recompute ranks and enforce all four comparisons |
@@ -138,8 +141,8 @@ python3 -BS -m unittest research.portfolio.test_orthogonal_gate
 python3 -BS -m unittest discover -s research/portfolio
 ```
 
-The 12 focused tests passed in under two seconds on Python 3.12.14.
-All 18 portfolio tests passed. On the invented 20-day fixture, the actual
+The 13 focused tests passed in under two seconds on Python 3.12.14.
+All 19 portfolio tests passed. On the invented 20-day fixture, the actual
 CLI and library agreed. Raising N from 1 to 8 lowered DSR from 0.998053 to
 0.931185, changing eligibility to `REJECT_DSR` with unchanged correlations.
 No historical performance was evaluated.
