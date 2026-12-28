@@ -19,8 +19,10 @@ requires both private receipts from the same as-of and exact input bytes.
 The forward writer keeps the existing locked 0600 atomic publication,
 history, recovered-episode and breaker checks.
 
-Each account starts with $225 per sleeve and $50 reserved. Use the
-existing LowVol joint warmup, prior completed closes and 1× fees.
+Each account starts with $225 per sleeve and $50 reserved. Use prior
+completed closes and 1× fees. After the initial $500 mark, 121 ETF
+closes suffice for LowVol even while crypto warms up. Otherwise retain
+the joint readiness rule. Crypto always needs its own breakout history.
 Require SPY strictly above its last 200-session mean for QQQ, SMH and
 XLE. Missing history vetoes those winners. GLD and TLT are exempt.
 The signed BTC gate applies to crypto entries and holds. VolCap applies
@@ -72,3 +74,7 @@ refused with exit 1 and empty stdout. An independent crash case demoted
 both books for `HARD_BREAKER`. The boundary fixture pairs a $9.99 blocked
 crypto exit with an ETF switch at the prior $225 budget and compares it
 with a sale at exactly $10 gross before the $0.025 fee.
+
+A pre-roll regression compares the first three daily marks of an early
+GLD round trip with the frozen InvVol replay. A six-frame CLI fixture
+also checks replacement and lifecycle verification while crypto warms up.

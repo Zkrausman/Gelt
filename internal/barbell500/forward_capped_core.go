@@ -65,7 +65,10 @@ func simulateForwardCappedCore(etf ForwardETF, crypto Tape, inverse bool, marks 
 		f.BarsProcessed++
 		if b.audit.Halted {
 			f.State, f.BreakerTrips = "breaker_halted", 1
-		} else if ForwardReady(f.ETFBarsProcessed, f.BarsProcessed, false) {
+		} else if ForwardReady(f.ETFBarsProcessed, f.BarsProcessed, true) {
+			// LowVol also has a 120-session gain horizon. With 121
+			// completed closes it can trade while crypto warms up.
+			// The breakout still enforces its own history minimum.
 			f.State = "active"
 		}
 	}

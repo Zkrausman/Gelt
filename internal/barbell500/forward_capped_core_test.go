@@ -199,3 +199,37 @@ func TestForwardCappedCoreGrossExitThreshold(t *testing.T) {
 		}
 	}
 }
+
+// The frozen replay starts on a Sunday with ETF pre-roll. Monday's
+// LowVol trade must not wait for 55 daily crypto bars.
+func TestForwardCappedCorePreRoll(t *testing.T) {
+	e, c := signedFixture()
+	for _, rows := range c.Bars {
+		for _, row := range rows {
+			row[0], row[1] = "100", "100"
+		}
+	}
+	j := slices.Index(e.Sessions, int64(start+day))
+	e.Bars["GLD"][j-1][1], e.Bars["GLD"][j+1][0] = "110", "105"
+	history, err := defenseReplay(cappedCore, "invvol")(e, c, EnforceBreaker)
+	if err != nil || len(history.Runs) != 3 {
+		t.Fatal(err)
+	}
+	want := history.Runs[0]
+	if want.Sides != [2]int{2, 0} || want.Final.Fixed(2) != "511.01" {
+		t.Fatal(want)
+	}
+	macro := forward120dFixture(t, e)
+	for _, inverse := range []bool{false, true} {
+		entry, err := SimulateForwardCappedCore(macro, prefix120d(c, 2), inverse)
+		if err != nil || entry.ETFHeld != "GLD" || entry.CryptoHeld != "" || entry.State != "active" {
+			t.Fatal(entry, err)
+		}
+		f, marks, episodes, err := SimulateForwardCappedCoreWithEpisodes(macro, prefix120d(c, 3), inverse)
+		if err != nil || f.Equity != want.Final || f.ETFHeld != "" || f.MaxDDPct != want.MaxDD.Mul(money.Int(100)) ||
+			len(marks) != 3 || marks[0] != money.Int(500) || marks[1] != entry.Equity || marks[2] != want.Final ||
+			len(episodes) != 1 || !episodes[0].Recovered || episodes[0].TroughEquity != entry.Equity {
+			t.Fatal(f, marks, episodes, err)
+		}
+	}
+}

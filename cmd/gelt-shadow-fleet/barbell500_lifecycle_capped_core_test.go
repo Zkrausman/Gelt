@@ -91,3 +91,34 @@ func TestBarbellLifecycleCappedCore(t *testing.T) {
 		}
 	}
 }
+
+func TestBarbellLifecycleCappedCorePreRoll(t *testing.T) {
+	input, now, frames := cappedInputs(t)
+	etf := forwardFixture(t, 130)
+	for _, rows := range etf.Bars {
+		for i := range rows {
+			rows[i].Open, rows[i].Close = money.Int(100), money.Int(100)
+		}
+	}
+	etf.Bars["GLD"][127].Close = money.Int(110)
+	etf.Bars["GLD"][129].Open = money.Int(105)
+	input[1] = digestFixture(t, collectorScratch(t), "macro.json", forwardJSON(t, etf))
+	input[3] = digestFixture(t, collectorScratch(t), "short.json", forwardJSON(t, frames[len(frames)-6:]))
+	dir := collectorScratch(t)
+	args := slices.Concat([]string{"-op", barbellForwardOp, "-out", dir, "-json", cappedFlag}, input)
+	for _, flags := range [][]string{args, append(args, "-invvol")} {
+		var buf bytes.Buffer
+		var r barbellReceipt
+		if err := simulateBarbellForward(flags, &buf, now); err != nil || json.Unmarshal(buf.Bytes(), &r) != nil ||
+			r.State != "active" || r.Equity.String() != "511.01" || r.BarsProcessed != 6 {
+			t.Fatal(buf.String(), err)
+		}
+		if err := simulateBarbellForward(flags, io.Discard, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lifecycle := slices.Concat([]string{"-op", barbellLifecycleOp, "-receipts", dir, cappedFlag}, input)
+	if err := evalBarbellLifecycle(lifecycle, io.Discard, now); err != nil {
+		t.Fatal(err)
+	}
+}

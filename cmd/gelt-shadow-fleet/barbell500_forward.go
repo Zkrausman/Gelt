@@ -401,12 +401,12 @@ func (b forwardBook) record(etfRaw, cryptoRaw []byte, now time.Time) (barbellRec
 
 // The two counts and the exclusive end determine both starts. Require
 // UTC explicitly because equal instants can have different offsets.
-func (r barbellReceipt) validHistory(use120d bool) bool {
+func (r barbellReceipt) validHistory(allowETFPreRoll bool) bool {
 	if r.AsOf.Location() != time.UTC || r.AsOf.Unix() <= 0 || r.AsOf != r.AsOf.Truncate(24*time.Hour) ||
 		r.BarsProcessed < 1 || r.BarsProcessed > shadowfleet.CoinbaseLimit ||
 		r.CryptoFirstDate.Location() != time.UTC || !r.CryptoFirstDate.Equal(r.AsOf.AddDate(0, 0, -r.BarsProcessed)) ||
 		r.ETFFirstDate.Location() != time.UTC || r.ETFBarsProcessed < 1 ||
-		(r.State == "warmup") == barbell500.ForwardReady(r.ETFBarsProcessed, r.BarsProcessed, use120d) {
+		(r.State == "warmup") == barbell500.ForwardReady(r.ETFBarsProcessed, r.BarsProcessed, allowETFPreRoll) {
 		return false
 	}
 	dates, err := forwardSessions(r.AsOf)
@@ -433,7 +433,8 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	if err != nil || !bytes.Equal(canonical, data) || r.Schema != barbellForwardSchema ||
 		book.name == "" || r.Mode != book.mode || r.Strategy != book.strategy || !r.Tier3Locked || r.Route != barbell500.Route || r.Status != "NOT_QUALIFIED" ||
 		!snapshotName.MatchString(r.ETFSHA+".json") || !snapshotName.MatchString(r.CryptoSHA+".json") ||
-		!r.validHistory(book.use120d()) || book.selector != "lowvol" && r.DrawdownEpisodes == "" ||
+		!r.validHistory(book.use120d() || book.selector == cappedCoreSelector) ||
+		book.selector != "lowvol" && r.DrawdownEpisodes == "" ||
 		!slices.Contains([]string{"active", "warmup", "breaker_halted"}, r.State) ||
 		r.BreakerTrips < 0 || r.BreakerTrips > 1 || (r.State == "breaker_halted") != (r.BreakerTrips == 1) ||
 		!slices.Contains([]string{"", "BTC/USD", "ETH/USD"}, r.CryptoHeld) ||
