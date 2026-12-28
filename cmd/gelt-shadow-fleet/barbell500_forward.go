@@ -35,6 +35,8 @@ type forwardBook struct {
 	name, strategy, mode, selector string
 }
 
+const cappedCoreSelector = "lowvol-capped-core"
+
 var forwardBooks = [...]forwardBook{
 	{fixedForwardName, "barbell500-volcap-lowvol", "fixed", "lowvol"},
 	{inverseForwardName, "barbell500-volcap-lowvol-invvol", "invvol", "lowvol"},
@@ -48,10 +50,12 @@ var forwardBooks = [...]forwardBook{
 	{"barbell.120d.conjunction.invvol.forward.json", "barbell500-120d-signedvar-volcap-invvol", "invvol", "120d-conjunction"},
 	{"barbell.lowvol.conjunction.forward.json", "barbell500-lowvol-signedvar-volcap-fixed", "fixed", "lowvol-conjunction"},
 	{"barbell.lowvol.conjunction.invvol.forward.json", "barbell500-lowvol-signedvar-volcap-invvol", "invvol", "lowvol-conjunction"},
+	{"barbell.cappedcore.forward.json", "barbell500-lowvol-capped-core-fixed", "fixed", cappedCoreSelector},
+	{"barbell.cappedcore.invvol.forward.json", "barbell500-lowvol-capped-core-invvol", "invvol", cappedCoreSelector},
 }
 
 func barbellStrategyFlag(fs *flag.FlagSet, values map[string]string) {
-	fs.Func("strategy", "lowvol (default), 120d, 120d-signedvar, lowvol-signedvar, 120d-conjunction or lowvol-conjunction", func(v string) error {
+	fs.Func("strategy", "lowvol (default), 120d, 120d-signedvar, lowvol-signedvar, 120d-conjunction, lowvol-conjunction or lowvol-capped-core", func(v string) error {
 		if values["strategy"] != "" || v == "" || selectForwardBook(v, false).name == "" {
 			return errOperator
 		}
@@ -78,6 +82,9 @@ func (b forwardBook) use120d() bool {
 
 func (b forwardBook) replay(etf barbell500.ForwardETF, crypto barbell500.Tape) (barbell500.Forward, []money.Decimal, []barbell500.DrawdownEpisode, error) {
 	inverse := b.mode == "invvol"
+	if b.selector == cappedCoreSelector {
+		return barbell500.SimulateForwardCappedCoreWithEpisodes(etf, crypto, inverse)
+	}
 	if b.selector == "120d-conjunction" || b.selector == "lowvol-conjunction" {
 		return barbell500.SimulateForwardConjunctionWithEpisodes(etf, crypto, b.use120d(), inverse)
 	}
@@ -394,12 +401,12 @@ func (b forwardBook) record(etfRaw, cryptoRaw []byte, now time.Time) (barbellRec
 
 // The two counts and the exclusive end determine both starts. Require
 // UTC explicitly because equal instants can have different offsets.
-func (r barbellReceipt) validHistory(use120d bool) bool {
+func (r barbellReceipt) validHistory(allowETFPreRoll bool) bool {
 	if r.AsOf.Location() != time.UTC || r.AsOf.Unix() <= 0 || r.AsOf != r.AsOf.Truncate(24*time.Hour) ||
 		r.BarsProcessed < 1 || r.BarsProcessed > shadowfleet.CoinbaseLimit ||
 		r.CryptoFirstDate.Location() != time.UTC || !r.CryptoFirstDate.Equal(r.AsOf.AddDate(0, 0, -r.BarsProcessed)) ||
 		r.ETFFirstDate.Location() != time.UTC || r.ETFBarsProcessed < 1 ||
-		(r.State == "warmup") == barbell500.ForwardReady(r.ETFBarsProcessed, r.BarsProcessed, use120d) {
+		(r.State == "warmup") == barbell500.ForwardReady(r.ETFBarsProcessed, r.BarsProcessed, allowETFPreRoll) {
 		return false
 	}
 	dates, err := forwardSessions(r.AsOf)
@@ -426,7 +433,8 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 	if err != nil || !bytes.Equal(canonical, data) || r.Schema != barbellForwardSchema ||
 		book.name == "" || r.Mode != book.mode || r.Strategy != book.strategy || !r.Tier3Locked || r.Route != barbell500.Route || r.Status != "NOT_QUALIFIED" ||
 		!snapshotName.MatchString(r.ETFSHA+".json") || !snapshotName.MatchString(r.CryptoSHA+".json") ||
-		!r.validHistory(book.use120d()) || book.selector != "lowvol" && r.DrawdownEpisodes == "" ||
+		!r.validHistory(book.use120d() || book.selector == cappedCoreSelector) ||
+		book.selector != "lowvol" && r.DrawdownEpisodes == "" ||
 		!slices.Contains([]string{"active", "warmup", "breaker_halted"}, r.State) ||
 		r.BreakerTrips < 0 || r.BreakerTrips > 1 || (r.State == "breaker_halted") != (r.BreakerTrips == 1) ||
 		!slices.Contains([]string{"", "BTC/USD", "ETH/USD"}, r.CryptoHeld) ||
@@ -446,8 +454,14 @@ func readBarbellForward(root *os.Root, name string) (barbellReceipt, []byte, err
 		amounts[i] = d
 	}
 	equity, reserve, etf, crypto, dd := amounts[0], amounts[1], amounts[2], amounts[3], amounts[4]
+	balanced := etf.Add(crypto) == money.Int(450)
+	if book.selector == cappedCoreSelector && book.mode == "invvol" && r.State != "warmup" {
+		// Only a binding ETF ceiling can leave part of the budget idle.
+		balanced = etf.Cmp(money.Int(225)) <= 0 && (balanced ||
+			etf == money.Int(225) && crypto.Cmp(money.Int(225)) < 0)
+	}
 	if reserve != money.Int(50) || equity.Cmp(reserve) < 0 || dd.Sign() < 0 || dd.Cmp(money.Int(100)) > 0 ||
-		etf.Add(crypto) != money.Int(450) || etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 ||
+		!balanced || etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 ||
 		r.Mode == "fixed" && etf != money.Int(225) ||
 		r.State == "warmup" && (equity != money.Int(500) || !dd.IsZero() || r.ETFHeld != "" || r.CryptoHeld != "" || etf != money.Int(225)) {
 		return r, nil, errCollection
