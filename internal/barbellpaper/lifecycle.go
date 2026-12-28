@@ -99,9 +99,12 @@ func (c *cycle) observe(ctx context.Context, root *os.Root, send exchange, t *tr
 	if err != nil || res.Code != http.StatusOK || !canonical(res.Body, &a) || !a.valid(t.Order) {
 		return errHold
 	}
+	qty, _ := decimal(a.Qty)
+	if t.AckFill == "filled" && a.Status != "filled" || t.AckFill == "partially_filled" && qty.IsZero() {
+		return errHold
+	}
 	if prev := t.Last; prev != nil {
 		old, _ := decimal(prev.Qty)
-		qty, _ := decimal(a.Qty)
 		if prev.Broker != a.Broker || qty.Cmp(old) < 0 || prev.terminal() && a != *prev {
 			return errHold
 		}
@@ -122,7 +125,9 @@ func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, break
 			return errHold
 		}
 		seen[t.Last.Broker] = true
-		if t.CancelRequested && t.Last.Status != "canceled" && t.Last.Status != "filled" {
+		// The durable request can precede a crash or a rejected DELETE.
+		// Retry only after a fresh lookup still shows the same open order.
+		if t.CancelRequested && (t.Last.terminal() || t.Last.Status == "pending_cancel") && t.Last.Status != "canceled" && t.Last.Status != "filled" {
 			unresolved = true
 			continue
 		}
@@ -193,7 +198,8 @@ func (c cycle) checkBalances(after snapshot) ([]fill, error) {
 	}
 	for _, p := range after.Positions {
 		qty, _ := decimal(p.Qty)
-		if units[p.Symbol] != qty || p.Available != p.Qty {
+		available, _ := decimal(p.Available)
+		if units[p.Symbol] != qty || available != qty {
 			return nil, errHold
 		}
 		delete(units, p.Symbol)
@@ -237,6 +243,7 @@ func settle(ctx context.Context, root *os.Root, send exchange, trigger, after sn
 		return err
 	}
 	if !c.Confirmed.IsZero() {
+		*breaker = *breaker || c.Flatten
 		if after.At.Before(c.Confirmed) {
 			return errHold
 		}
@@ -244,7 +251,6 @@ func settle(ctx context.Context, root *os.Root, send exchange, trigger, after sn
 			if _, err = c.checkBalances(after); err != nil || len(trigger.PendingBuys) > 0 {
 				return errHold
 			}
-			*breaker = *breaker || c.Flatten
 			return c.release(root)
 		}
 		if err = c.release(root); err != nil {
@@ -289,6 +295,18 @@ func settle(ctx context.Context, root *os.Root, send exchange, trigger, after sn
 		return errHold
 	}
 	c.Confirmed = after.At
+	if c.Flatten {
+		// A confirmed buy cancellation is not a confirmed flatten. Carry
+		// the exit across bars until the reconciled positions are flat.
+		book, err := holdings(after.Positions)
+		if err != nil {
+			return errHold
+		}
+		c.Flatten = false
+		for _, h := range book {
+			c.Flatten = c.Flatten || !h.units.IsZero()
+		}
+	}
 	if err = c.save(root); err != nil {
 		return err
 	}

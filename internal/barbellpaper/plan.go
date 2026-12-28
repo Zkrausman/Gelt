@@ -51,14 +51,20 @@ const OwnerBTCFloor = "0.000207247"
 
 var owner = money.MustParse(OwnerBTCFloor)
 
+// Base-asset fees may leave more precision than a nine-place sell order.
+func positionAmount(text string) (money.Decimal, bool) {
+	_, fraction, _ := strings.Cut(text, ".")
+	return amount(text, max(9, len(fraction)))
+}
+
 func holdings(rows []position) (map[string]holding, error) {
 	book := map[string]holding{}
 	if rows == nil {
 		return nil, errInput
 	}
 	for _, row := range rows {
-		q, ok := amount(row.Qty, 9)
-		a, free := amount(row.Available, 9)
+		q, ok := positionAmount(row.Qty)
+		a, free := positionAmount(row.Available)
 		price, priced := amount(row.Price, 9)
 		_, duplicate := book[row.Symbol]
 		if duplicate || !isCrypto(row.Symbol) && !isETF(row.Symbol) ||

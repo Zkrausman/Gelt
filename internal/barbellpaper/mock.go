@@ -121,22 +121,26 @@ type acknowledgement struct {
 	Status string `json:"status"`
 }
 
-func matches(raw []byte, o Order) bool {
+func shortStatus(raw []byte, o Order) string {
 	var a acknowledgement
 	if !canonical(raw, &a) || a.ID != o.ID || a.Symbol != o.Symbol || a.Side != o.Side {
-		return false
+		return ""
 	}
 	switch a.Status {
 	case "accepted", "new", "pending_new", "pending_cancel", "pending_replace", "partially_filled", "filled", "accepted_for_bidding":
-		return true
+		return a.Status
 	}
-	return false
+	return ""
 }
 
 // Preserve a detailed acknowledgement as a lower bound on later lookups.
 // Even a reported fill still needs a fresh GET and account reconciliation.
 func (c *cycle) acknowledge(root *os.Root, o Order, raw []byte) bool {
-	if matches(raw, o) {
+	if status := shortStatus(raw, o); status != "" {
+		if status == "filled" || status == "partially_filled" {
+			c.Orders[len(c.Orders)-1].AckFill = status
+			return c.save(root) == nil
+		}
 		return true
 	}
 	var a observation
@@ -188,7 +192,7 @@ func (c *cycle) submit(ctx context.Context, send exchange, root *os.Root, o Orde
 	}
 	if res.Code == http.StatusOK {
 		var a observation
-		if !matches(res.Body, o) && (!canonical(res.Body, &a) || !a.valid(o)) {
+		if shortStatus(res.Body, o) == "" && (!canonical(res.Body, &a) || !a.valid(o)) {
 			return "hold"
 		}
 		err = reserve(root, o, raw)
@@ -269,7 +273,7 @@ func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byt
 		}
 	}
 	f.Episodes = nil
-	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker}
+	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker, Flatten: p.Breaker}
 	result := struct {
 		Plan Plan              `json:"plan"`
 		Mock map[string]string `json:"mock_results"`

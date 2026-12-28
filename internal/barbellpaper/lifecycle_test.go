@@ -120,6 +120,38 @@ func TestOrderStates(t *testing.T) {
 	}
 }
 
+func TestNetCryptoPrecision(t *testing.T) {
+	t.Parallel()
+	dir, f, s, o := seed(t)
+	s.Cash = "399.9999999"
+	s.Positions = []position{{o.Symbol, "0.9975000009975", "0.9975000009975", "100.000000000"}}
+	if err := replay(t, dir, f, s, script{report(t, o, "canceled", "1.000000001", "100", "25")}); err != nil {
+		t.Fatal(err)
+	}
+	checkClaim(t, dir, false)
+	if data, err := journal(t, dir).ReadFile("paper.jsonl"); err != nil || !bytes.Contains(data, []byte(o.ID)) {
+		t.Fatal("missing fill", err)
+	}
+}
+
+func TestContradictoryAcknowledgement(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	f, s := sample(t, openTime)
+	f.ETFHeld, f.CryptoHeld = "", "ETH/USD"
+	o := *plan(t, f, s).Intents[0].Order
+	rt := placement(t, o)
+	rt[1].Body = encoded(t, acknowledgement{o.ID, o.Symbol, o.Side, "filled"})
+	if err := replay(t, dir, f, s, rt); err != nil {
+		t.Fatal(err)
+	}
+	s.At = s.At.Add(time.Hour)
+	if replay(t, dir, f, s, script{report(t, o, "canceled", "0", "0", "0")}) == nil {
+		t.Fatal("lost fill acknowledgement")
+	}
+	checkClaim(t, dir, true)
+}
+
 func TestReconcileAndReenter(t *testing.T) {
 	t.Parallel()
 	dir, _, _, o := seed(t)
@@ -186,7 +218,7 @@ func TestTornOrAmbiguous(t *testing.T) {
 
 func TestCancelBeforeFlatten(t *testing.T) {
 	t.Parallel()
-	for _, mode := range []string{"pending", "redirect", "wrong-id", "wrong-host", "torn", "filled", "canceled", "external"} {
+	for _, mode := range []string{"pending", "redirect", "wrong-id", "wrong-host", "torn", "filled", "canceled", "external", "lost-sell"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			f, before := sample(t, openTime)
@@ -233,7 +265,26 @@ func TestCancelBeforeFlatten(t *testing.T) {
 			}
 			sell := *p.Intents[0].Order
 			rt := append(script{report(t, buy, "partially_filled", "0.001", "100000", "25"), cancel, final}, placement(t, sell)...)
+			if mode == "lost-sell" {
+				rt = rt[:3]
+			}
 			err = SimulateWithPost(t.Context(), encoded(t, f), encoded(t, trigger), encoded(t, after), encoded(t, rt), dir, io.Discard)
+			if mode == "lost-sell" {
+				if err == nil {
+					t.Fatal("missing sell lookup")
+				}
+				next, fresh := sample(t, "2025-07-03T15:00:00Z")
+				next.ETFHeld = ""
+				fresh.Positions, fresh.Cash = after.Positions, after.Cash
+				flat, err := reconcile(next, fresh, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = replay(t, dir, next, fresh, placement(t, *flat.Intents[0].Order)); err != nil {
+					t.Fatal("lost breaker before flatten", err)
+				}
+				return
+			}
 			success := mode == "filled" || mode == "canceled" || mode == "external"
 			if (err == nil) != success {
 				t.Fatal(mode, err)
@@ -242,6 +293,13 @@ func TestCancelBeforeFlatten(t *testing.T) {
 			_, stat := os.Stat(filepath.Join(dir, sell.ID+".json"))
 			if success != (stat == nil) {
 				t.Fatal("sell sequence", stat)
+			}
+			if mode == "redirect" {
+				rt[1].Code = 204
+				if err = SimulateWithPost(t.Context(), encoded(t, f), encoded(t, trigger), encoded(t, after), encoded(t, rt), dir, io.Discard); err != nil {
+					t.Fatal("cancel replay", err)
+				}
+				checkClaim(t, dir, false)
 			}
 			if success && mode != "filled" && sell.Qty.String() != "0.000997500" {
 				t.Fatal("owner floor")

@@ -46,14 +46,20 @@ Use explicit zeros for no fill. Terminal states are filled, canceled,
 expired and rejected. A partially_filled lookup needs a trailing boolean
 `closed` set to true or a later terminal result. Unknown states hold.
 Crypto buys deduct fees in received units and sells in USD. ETF fees are
-zero. Reconciliation compares the combined exact cash delta and all total
+zero. Keep all net quantity digits beyond the nine-place order precision.
+Reconciliation compares the combined exact cash delta and all total
 and available positions, including the reserved 0.000207247 BTC.
 
 ## Recovery and evidence
 
 A Linux directory lock serializes replay. The checksummed `cycle.json`
 stores the source decision, opening balances, order identities and latest
-observations. Legacy claims missing that evidence and torn markers hold.
+observations. A short fill acknowledgement rules out contradictory later
+lookups. A failed cancellation retries only after a fresh lookup confirms
+the same open order. The breaker persists across bars until settlement
+confirms no remaining position above the owner floor, even if the process
+stops between cancellation and the first sell lookup.
+Legacy claims missing that evidence and torn markers hold.
 Reconciled positive fills retain their original strategy, UTC bar and
 client ID. Under the lock, synced temporary files replace `paper.jsonl`
 and then the confirmed cycle by atomic rename. Identical replay keys

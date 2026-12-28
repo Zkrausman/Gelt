@@ -17,6 +17,7 @@ const cycleFile = "cycle.json"
 
 type tracked struct {
 	Order           Order        `json:"order"`
+	AckFill         string       `json:"ack_fill,omitempty"`
 	Last            *observation `json:"last,omitempty"`
 	CancelRequested bool         `json:"cancel_requested,omitempty"`
 }
