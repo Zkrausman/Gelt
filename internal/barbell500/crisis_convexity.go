@@ -118,12 +118,14 @@ type crisisHeader struct {
 }
 
 func crisisCalendar(ts []int64) bool {
-	for i, t := range ts {
-		if t <= 0 || t >= end || t%day != 0 || i > 0 && t <= ts[i-1] {
+	var previous int64
+	for _, t := range ts {
+		if t <= previous || t >= end || t%day != 0 {
 			return false
 		}
+		previous = t
 	}
-	return len(ts) > 0 && ts[len(ts)-1] == end-day
+	return previous == end-day
 }
 
 // The producer hashes compact JSON without a trailing newline. Pin the
@@ -158,13 +160,8 @@ func crisisSeries(raw []byte, symbol string, sessions []int64) ([]bar, error) {
 		return nil, errInvalid
 	}
 	canonical, err := json.Marshal(doc)
-	if err != nil || !bytes.Equal(raw, canonical) || doc["symbol"] != symbol {
+	if err != nil || !bytes.Equal(raw, canonical) || doc["symbol"] != symbol || doc["venue"] != "alpaca-etf" || len(doc) != 3 {
 		return nil, errInvalid
-	}
-	for key := range doc {
-		if key != "symbol" && key != "provenance" && key != "bars" {
-			return nil, errInvalid
-		}
 	}
 	var payload struct {
 		Bars []json.RawMessage `json:"bars"`
@@ -175,13 +172,13 @@ func crisisSeries(raw []byte, symbol string, sessions []int64) ([]bar, error) {
 	rows := make([]bar, len(sessions))
 	for i, rawBar := range payload.Bars {
 		var r struct {
-			TS         int64 `json:"ts"`
-			O, H, L, C string
+			TS            int64 `json:"ts"`
+			O, H, L, C, V string
 		}
-		if decodeObject(rawBar, &r) != nil {
+		if decodeObject(rawBar, &r) != nil || !price.MatchString(r.V) {
 			return nil, errInvalid
 		}
-		if r.TS != sessions[i] || r.TS >= end || r.TS%day != 0 {
+		if i >= len(sessions) || r.TS != sessions[i] || r.TS >= end || r.TS%day != 0 {
 			return nil, errCutoff
 		}
 		var prices [4]money.Decimal
@@ -326,10 +323,12 @@ func crisisHold(p panel, dates []int64, rule crisisRule, stress int64) (crisisSe
 	a := audit{high: money.Int(500), Run: Run{Stress: stress}}
 	marks := make([]money.Decimal, len(dates))
 	entered := false
+	var previous int64
 	for i, ts := range dates {
-		if ts >= end || ts%day != 0 || i > 0 && dates[i-1] >= ts {
+		if ts >= end || ts%day != 0 || ts <= previous {
 			return crisisSeriesStats{}, errCutoff
 		}
+		previous = ts
 		if k, ok := p.index[ts]; ok {
 			targets := rule.legs
 			if a.Halted || i == len(dates)-1 {

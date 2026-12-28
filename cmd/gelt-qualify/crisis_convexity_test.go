@@ -38,10 +38,10 @@ func TestCrisisCLI(t *testing.T) {
 	pins := map[string]string{}
 	var bars []map[string]any
 	for _, ts := range e.Sessions {
-		bars = append(bars, map[string]any{"ts": ts, "o": "100", "h": "100", "l": "100", "c": "100"})
+		bars = append(bars, map[string]any{"ts": ts, "o": "100", "h": "100", "l": "100", "c": "100", "v": "1"})
 	}
 	for _, s := range funds {
-		payload := map[string]any{"symbol": s, "bars": bars}
+		payload := map[string]any{"symbol": s, "bars": bars, "venue": "alpaca-etf"}
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			t.Fatal(err)
@@ -84,6 +84,8 @@ func TestCrisisCLI(t *testing.T) {
 	c.Sessions[len(c.Sessions)-1] = 1757548800
 	writeFixture(t, ap, c)
 	runManifest(t, 2, args...)
+	c.Sessions[len(c.Sessions)-1] = 1757462400
+	writeFixture(t, ap, c)
 	writeFixture(t, root+"/"+pins["GLD"]+".json", map[string]any{})
 	runManifest(t, 2, args...)
 }

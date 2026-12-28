@@ -69,15 +69,15 @@ func TestCrisisHaltAndReset(t *testing.T) {
 func TestCrisisStrictDates(t *testing.T) {
 	t.Parallel()
 	ts := []int64{end - day}
-	const valid = `{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757462400}],"symbol":"GLD"}`
+	const valid = `{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757462400,"v":"1"}],"symbol":"GLD","venue":"alpaca-etf"}`
 	if _, err := crisisSeries([]byte(valid), "GLD", ts); err != nil {
 		t.Fatal(err)
 	}
 	for _, bad := range []string{
-		`{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757548800}],"symbol":"GLD"}`,
-		`{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757548800,"ts":1757462400}],"symbol":"GLD"}`,
-		`{"bars":[{"c":"1","h":"1","l":"1","o":"2","ts":1757462400}],"symbol":"GLD"}`,
-		`{"bars":[],"symbol":"GLD"}`,
+		`{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757548800,"v":"1"}],"symbol":"GLD","venue":"alpaca-etf"}`,
+		`{"bars":[{"c":"1","h":"1","l":"1","o":"1","ts":1757548800,"ts":1757462400,"v":"1"}],"symbol":"GLD","venue":"alpaca-etf"}`,
+		`{"bars":[{"c":"1","h":"1","l":"1","o":"2","ts":1757462400,"v":"1"}],"symbol":"GLD","venue":"alpaca-etf"}`,
+		`{"bars":[],"symbol":"GLD","venue":"alpaca-etf"}`,
 	} {
 		if _, err := crisisSeries([]byte(bad), "GLD", ts); err == nil {
 			t.Fatal(bad)
