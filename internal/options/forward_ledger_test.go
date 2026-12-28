@@ -261,3 +261,28 @@ func TestForwardLedgerFundDebitFromSameDayCredit(t *testing.T) {
 		t.Fatal(err, r)
 	}
 }
+
+func TestForwardLedgerSignedEntry(t *testing.T) {
+	series, spots := ledgerSeries(t, "SPY")
+	for _, competing := range []bool{false, true} {
+		first := changeLedgerDay(t, series[0], func(r *chainRecord) {
+			r.Quotes[0].Bid = "1.00"
+			if competing {
+				stamp := r.Quotes[0].Timestamp
+				r.Quotes = append(r.Quotes, chainQuote{"SPY250228C00100000", "1.60", "1.80", stamp},
+					chainQuote{"SPY250228C00105000", "1.00", "1.05", stamp})
+			}
+		})
+		r, err := ReplayForwardLedger([]Snapshot{first, series[1]}, spots, money.Int(500), money.MustParse("0.65"), 2)
+		if err != nil || r.Open != 1 || r.Unresolved != 0 || r.EntryDebit != money.Int(50) ||
+			r.Cash != money.MustParse("448.7") || r.ExitReserve != money.MustParse("1.3") || r.LiveAllocated != "0.00" {
+			t.Fatalf("competing=%t: %v %+v", competing, err, r)
+		}
+		e := r.Sessions[0].Events[0]
+		if e.Action != "OPEN" || e.Long != "SPY250221C00100000" || *e.LongPrice != money.MustParse("1.5") ||
+			*e.ShortPrice != money.Int(1) || e.Realized != money.MustParse("-1.3") || e.Unrealized == nil ||
+			*e.Unrealized != money.Int(-55) || r.EntryDebit.Add(*e.Unrealized) != money.Int(-5) {
+			t.Fatal(e)
+		}
+	}
+}

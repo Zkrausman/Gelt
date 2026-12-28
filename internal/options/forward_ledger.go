@@ -68,7 +68,7 @@ type ForwardEvent struct {
 }
 
 type forwardSpread struct {
-	*portfolioSpread
+	position         PortfolioPosition
 	expiry, deadline time.Time
 	hold             string
 }
@@ -117,19 +117,17 @@ func ReplayForwardLedger(records []Snapshot, spots map[string]money.Decimal, cas
 			quotes[l.OCC] = l
 		}
 		if i == 0 {
-			eligible, deadlines, err := forwardDeadlines(legs, s.At, closeDTE)
+			entries, err := r.forwardEntries(legs, spots, s.At)
 			if err != nil {
 				return ForwardLedger{}, err
 			}
 			for _, root := range roots {
-				tape := Tape{Cash: left, Spot: spots[root], Fee: fee, Contracts: 1, CloseDTE: closeDTE}
-				p := rollingEntry(tape, eligible, root, fourFees, s.At)
-				if p == nil {
+				p := entries[root]
+				if p == nil || p.position.Allocated.Cmp(left) > 0 {
 					r.Skipped = append(r.Skipped, root)
 					continue
 				}
-				long, _ := ParseOCC(p.position.Book.Long) // authenticated above
-				spreads = append(spreads, &forwardSpread{portfolioSpread: p, expiry: long.Expiry, deadline: deadlines[long.Expiry]})
+				spreads = append(spreads, p)
 				left = left.Sub(p.position.Allocated)
 				r.Cash = r.Cash.Sub(p.position.Allocated)
 				r.EntryDebit = r.EntryDebit.Add(p.position.Book.Debit)
@@ -176,32 +174,52 @@ func ReplayForwardLedger(records []Snapshot, spots map[string]money.Decimal, cas
 	return r, nil
 }
 
-// Move the deadline back across weekends and exchange holidays. Exclude
-// entire expiry groups if there is no safe future session to sell on.
-func forwardDeadlines(legs []leg, at time.Time, closeDTE int) ([]leg, map[time.Time]time.Time, error) {
+// Rank adjacent pairs by funded debit, independent of their signed mark.
+// If a root's cheapest pair is unaffordable, no other pair can fit either.
+func (r *ForwardLedger) forwardEntries(legs []leg, spots map[string]money.Decimal, at time.Time) (map[string]*forwardSpread, error) {
 	sessions, err := etfshadow.Sessions(time.Date(2027, 12, 31, 23, 59, 59, 0, time.UTC))
 	if err != nil {
-		return nil, nil, errFixture
+		return nil, errFixture
 	}
-	deadlines := make(map[time.Time]time.Time)
-	eligible := legs[:0]
-	for _, l := range legs {
-		target := l.Expiry.AddDate(0, 0, -closeDTE)
-		if target.After(sessions[len(sessions)-1].Truncate(24 * time.Hour)) {
+	best := make(map[string]*forwardSpread)
+	fees := r.Fee.Mul(money.Int(2))
+	for i := 1; i < len(legs); i++ {
+		long, short := legs[i-1], legs[i]
+		if long.Right == "P" {
+			long, short = short, long
+		}
+		spot, ok := spots[long.Root]
+		if !ok || !entryExpiry(long.Expiry, at) {
 			continue
 		}
-		if _, ok := deadlines[l.Expiry]; !ok {
-			i, _ := slices.BinarySearchFunc(sessions, target.AddDate(0, 0, 1), time.Time.Compare)
-			if i == 0 {
-				continue
-			}
-			deadlines[l.Expiry] = sessions[i-1].Truncate(24 * time.Hour)
+		width, err := long.width(short.Contract, spot)
+		price := long.Ask.Sub(short.Bid)
+		if err != nil || price.Sign() <= 0 || price.Cmp(width) >= 0 {
+			continue
 		}
-		if deadlines[l.Expiry].After(at) {
-			eligible = append(eligible, l)
+		debit := price.Mul(money.Int(100))
+		if prior := best[long.Root]; prior != nil && debit.Cmp(prior.position.Book.Debit) >= 0 {
+			continue
 		}
+		// Roll the close back across non-sessions without extrapolating the calendar.
+		target := long.Expiry.AddDate(0, 0, -r.CloseDTE)
+		next, _ := slices.BinarySearchFunc(sessions, target.AddDate(0, 0, 1), time.Time.Compare)
+		if next == 0 || target.After(sessions[len(sessions)-1].Truncate(24*time.Hour)) {
+			continue
+		}
+		deadline := sessions[next-1].Truncate(24 * time.Hour)
+		if !deadline.After(at) {
+			continue
+		}
+		book := Book{Long: long.OCC, Short: short.OCC, Remaining: 1, Debit: debit, Basis: debit,
+			MaxLoss: debit, Fees: fees, Cash: fees, Realized: money.Int(0).Sub(fees)}
+		if r.markOrClose(&book, long, short, false) != "" {
+			continue
+		}
+		best[long.Root] = &forwardSpread{expiry: long.Expiry, deadline: deadline,
+			position: PortfolioPosition{Root: long.Root, Allocated: debit.Add(fees).Add(fees), Book: book}}
 	}
-	return eligible, deadlines, nil
+	return best, nil
 }
 
 func (r *ForwardLedger) event(p *forwardSpread, quotes map[string]leg, bad map[string]string, at time.Time, entry bool) ForwardEvent {
