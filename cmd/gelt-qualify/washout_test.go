@@ -10,6 +10,7 @@ import (
 )
 
 func TestWashoutCLI(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "gelt-trainval-test00")
 	if err != nil {
 		t.Fatal(err)

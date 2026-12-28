@@ -12,6 +12,7 @@ import (
 )
 
 func TestPlateauCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp, ap := filepath.Join(dir, "etf"), filepath.Join(dir, "cb"), filepath.Join(dir, "ap")
 	e, c := manifestFixture(false), manifestFixture(true)
@@ -67,6 +68,7 @@ func TestPlateauCLI(t *testing.T) {
 }
 
 func TestSignedCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
 	writeFixture(t, ep, manifestFixture(false))
@@ -89,6 +91,7 @@ func TestSignedCLI(t *testing.T) {
 }
 
 func TestSignedPlateauCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp, ap := filepath.Join(dir, "etf"), filepath.Join(dir, "cb"), filepath.Join(dir, "ap")
 	e, c := manifestFixture(false), manifestFixture(true)
@@ -147,6 +150,7 @@ func TestSignedPlateauCLI(t *testing.T) {
 }
 
 func TestConjunctionPlateauCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp, ap := filepath.Join(dir, "etf"), filepath.Join(dir, "cb"), filepath.Join(dir, "ap")
 	e, c := manifestFixture(false), manifestFixture(true)

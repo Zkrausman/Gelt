@@ -123,6 +123,7 @@ func checkManifestYears(t *testing.T, report barbell500.ManifestReport) {
 }
 
 func TestManifestCLIParity(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e, c := manifestFixture(false), manifestFixture(true)
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
@@ -211,6 +212,7 @@ func TestManifestCLIParity(t *testing.T) {
 }
 
 func TestManifestCLIRefusals(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path, out := filepath.Join(dir, "manifest"), filepath.Join(dir, "out")
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
@@ -269,6 +271,7 @@ func TestManifestCLIRefusals(t *testing.T) {
 }
 
 func TestSkew252ManifestCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e, c := manifestFixture(false), manifestFixture(true)
 	for i, ts := range e.Sessions {
@@ -306,6 +309,7 @@ func TestSkew252ManifestCLI(t *testing.T) {
 }
 
 func TestBatch30ManifestCLI(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e, c := manifestFixture(false), manifestFixture(true)
 	// LowVol buys GLD on the first open, then vetoes a still-positive
@@ -337,6 +341,7 @@ func TestBatch30ManifestCLI(t *testing.T) {
 		{"barbell500-volcap-monthmin-invvol", "batch23_etf_5_5_crypto_25_25_bp", "1.1", barbell500.ReplayWithMonthMinInvVol},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			path := filepath.Join("testdata/manifests", tc.name+".json")
 			data := runManifest(t, 0, "-barbell-manifest", path, "-etf-tape", ep, "-crypto-tape", cp)
 			var got barbell500.ManifestReport
