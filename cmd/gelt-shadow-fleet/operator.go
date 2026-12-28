@@ -60,6 +60,9 @@ func operatorWithTransport(args []string, out io.Writer, transport http.RoundTri
 }
 
 func operatorAt(args []string, out io.Writer, transport http.RoundTripper, now time.Time) error {
+	if requestedOptionsOp(args, optionsForwardLedgerOp) {
+		return optionsForwardLedger(args, out)
+	}
 	if requestedOptionsOp(args, hysteresisOp) {
 		return screenETFHysteresis(args, out)
 	}
