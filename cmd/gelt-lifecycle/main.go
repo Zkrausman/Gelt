@@ -22,6 +22,7 @@ func run(args []string) (int, error) {
 
 func execute(args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
+	verify := flags.Bool("verify-multi-sleeve", false, "verify synthetic small500 sleeve isolation and print JSON (standalone)")
 	policy := flags.String("policy", "", "offline policy JSON (capital.small500.json requires synthetic replay)")
 	fleet := flags.String("fleet", "", "shadow fleet export")
 	evidence := flags.String("evidence", "", "optional per-bar evidence JSON array")
@@ -36,25 +37,41 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
-	digestArgs := false
+	digestArgs, verifyArgs := false, false
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
 		if name == "-digest" || name == "--digest" {
 			digestArgs = true
 			flags.SetOutput(io.Discard)
-			break
+		}
+		if name == "-verify-multi-sleeve" || name == "--verify-multi-sleeve" {
+			verifyArgs = true
+			flags.SetOutput(io.Discard)
 		}
 	}
 	if err := flags.Parse(args); err != nil {
-		if digestArgs {
+		if digestArgs || verifyArgs {
 			if errors.Is(err, flag.ErrHelp) {
 				flags.SetOutput(os.Stderr)
 				flags.Usage()
 				return 0, flag.ErrHelp
 			}
+			if verifyArgs {
+				return 0, errors.New("invalid isolation options")
+			}
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if verifyArgs {
+		if !*verify || len(args) != 1 {
+			return 0, errors.New("-verify-multi-sleeve must run alone")
+		}
+		report, err := router.VerifyMultiSleeveSuite()
+		if err != nil {
+			return 0, err
+		}
+		return 0, json.NewEncoder(out).Encode(report)
 	}
 	at, err := time.Parse(time.RFC3339, *asof)
 	if *digest {
