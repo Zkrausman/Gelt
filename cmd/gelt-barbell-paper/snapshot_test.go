@@ -27,7 +27,12 @@ func setupFetch(t *testing.T) (string, []string) {
 	// The shared Go build cache can be group-writable. Use a sticky test parent.
 	t.Setenv("GOTMPDIR", "/tmp")
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Chmod(".", 0700); err != nil {
 		t.Fatal(err)
 	}
 	manifest := `{"origin":"https://paper-api.alpaca.markets","purpose":"fetch-snapshot","route":"ROUTE_SHADOW_ONLY","tier3_locked":true,"OwnerBTCFloor":"0.000207247"}`
@@ -53,10 +58,9 @@ func TestSnapshotCLI(t *testing.T) {
 	if err := runWith(t.Context(), args, &out, rt, clock); err != nil || calls != 3 || out.Len() != 0 {
 		t.Fatal("fetch failed", err, calls)
 	}
-	raw, err := os.ReadFile(dest)
-	info, statErr := os.Stat(dest)
+	raw, info, err := read(dest, ".json")
 	want := `{"at":"2025-07-02T15:00:00Z","equity":"500.00","free_cash":"300.00","positions":[{"symbol":"BTC/USD","qty":"0.001207247","available":"0.001207247","price":"50000.000000000"}],"pending_buys":["GLD"]}`
-	if err != nil || statErr != nil || info.Mode() != 0600 || string(raw) != want {
+	if err != nil || info.Mode() != 0600 || string(raw) != want {
 		t.Fatal("snapshot content or mode")
 	}
 	receipt := fmt.Sprintf(`{"schema":"gelt.barbell.forward.v1","crypto_tape_sha256":"%s","etf_tape_sha256":"%s",
@@ -95,14 +99,16 @@ func TestBeforeTransport(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	must(os.Chmod(dir, 0755))
+	root, err := os.OpenRoot(dir)
+	must(err)
+	must(root.Chmod(".", 0755))
 	blocked()
-	must(os.Chmod(dir, 0700))
+	must(root.Chmod(".", 0700))
 	for _, name := range []string{"paper.env", "OWNER_APPROVED", "manifest.json"} {
 		path, alias := filepath.Join(dir, name), filepath.Join(t.TempDir(), "alias")
-		must(os.Chmod(path, 0644))
+		must(root.Chmod(name, 0644))
 		blocked()
-		must(os.Chmod(path, 0600))
+		must(root.Chmod(name, 0600))
 		must(os.Link(path, alias))
 		blocked()
 		must(os.Remove(alias))
@@ -113,6 +119,7 @@ func TestBeforeTransport(t *testing.T) {
 		must(os.Remove(path))
 		must(os.Rename(alias, path))
 	}
+	must(root.Close())
 	blocked("--dry-run=false", "--dry-run=true")
 	must(os.Symlink("paper.env", filepath.Join(dir, "snapshot.json")))
 	blocked()
@@ -131,7 +138,7 @@ func TestRevocationAndBadData(t *testing.T) {
 		return response(200, acct), nil
 	})
 	err := runWith(t.Context(), args, io.Discard, rt, clock)
-	if b, e := os.ReadFile(old); e != nil || string(b) != "old" || err == nil || calls != 1 {
+	if b, _, e := read(old, ".json"); e != nil || string(b) != "old" || err == nil || calls != 1 {
 		t.Fatal("revocation")
 	}
 	for _, bad := range [][3]string{
@@ -162,7 +169,7 @@ func TestSnapshotExpiryAndEmptyLists(t *testing.T) {
 	if err := runWith(t.Context(), args, io.Discard, rt, clock); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "snapshot.json"))
+	raw, _, err := read(filepath.Join(dir, "snapshot.json"), ".json")
 	if err != nil || !bytes.Contains(raw, []byte(`"free_cash":"500.001","positions":[],"pending_buys":[]`)) {
 		t.Fatal("empty lists or subcent balance")
 	}
