@@ -302,7 +302,21 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	if !canonical(receipt, &f) || !canonical(account, &before) {
 		return errInput
 	}
-	p, err := planWith(f, before, false, c)
+	root, err := os.OpenRoot(journal)
+	if err != nil {
+		return errHold
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := lockDirectory(root)
+	if err != nil {
+		return errHold
+	}
+	defer func() { _ = dir.Close() }()
+	latch, err := loadLatch(root)
+	if err != nil {
+		return errHold
+	}
+	p, err := latch.plan(root, f, before, c)
 	if err != nil {
 		return err
 	}
@@ -317,7 +331,7 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 		if !canonical(post, &after) || !after.At.After(before.At) {
 			return errInput
 		}
-		p, err = planWith(f, after, p.Breaker, c)
+		p, err = latch.plan(root, f, after, c)
 		if err != nil {
 			return err
 		}
@@ -327,18 +341,8 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	if !canonical(replies, &rt) || rt == nil {
 		return errInput
 	}
-	root, err := os.OpenRoot(journal)
-	if err != nil {
-		return errHold
-	}
-	defer func() { _ = root.Close() }()
-	dir, err := lockDirectory(root)
-	if err != nil {
-		return errHold
-	}
-	defer func() { _ = dir.Close() }()
 	prior, err := loadCycle(root)
-	if err != nil {
+	if err != nil || after.At.Before(latch.At) {
 		return errHold
 	}
 	f.Episodes = nil
@@ -400,6 +404,9 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	}
 	if len(rt) != 0 {
 		return errInput
+	}
+	if failure == nil && !readOnly && !latch.At.IsZero() && len(p.Intents) == 0 {
+		return latch.clearIfReconciled(root, after)
 	}
 	return failure
 }

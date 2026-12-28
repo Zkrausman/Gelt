@@ -1,0 +1,42 @@
+---
+ticket: FLEET-807
+issue: 629
+risk: high
+tier: offline
+status: blocked
+---
+
+# Durable off-hours Barbell Paper breaker
+
+## Contract and files
+
+- `internal/barbellpaper/mock.go` locks the journal before planning either account fixture. Both simulator entry points and the optional pricing path share this logic. Stateless dry runs are unchanged.
+- `internal/barbellpaper/journal.go` persists the first validated account touch at or below $425.00 or a `breaker_halted` receipt, including a cycle with no orders. The fixture clock, receipt bar and state, reason and account equity form the canonical trigger. Its SHA-256 covers the compact trigger JSON. A synced 0600 temporary file replaces `breaker-latch.json` by rename followed by directory sync. A malformed, mismatched, noncanonical, wrong-mode or symlinked entry holds the journal.
+- `internal/barbellpaper/lifecycle.go` checks the durable terminal cycle and exact reconciled balances after sleeve release. A confirmation older than the latch cannot clear it. An empty plan, a lookup acknowledgement or an untracked flat snapshot alone cannot release it. After all strategy units and open commitments clear, the simulator revalidates the marker, unlinks it and syncs the directory. The clearing invocation still forbids buys.
+- `internal/barbellpaper/latch_test.go` covers the boundary, reboot, closed sessions, partial exits, cancellation, integrity and recovery. This spec records scope and evidence.
+
+A rebound to $460 with an active target still forces priority market exits.
+The existing NYSE calendar, crypto minimum, $50 reserve, exact fee checks
+and 0.000207247 BTC owner floor apply. A pending buy requires the original
+identity, cancellation if open, terminal verification and settlement before
+flattening. All exchanges use local scripts pinned to
+`https://paper-api.alpaca.markets`. Receipts require `ROUTE_SHADOW_ONLY`,
+`tier3_locked: true` and `NOT_QUALIFIED`. No credentials, historical tapes,
+broker access, spending or activation are involved.
+
+## Evidence
+
+Synthetic July 2025 fixtures exercise the $425.00 close, a $460.00 reopen,
+a 0.000100000 BTC sale above the protected floor, exact $459.95 cash after
+fees and a half-share ETF exit carried through a holiday. The existing
+cents-only contract rejects $425.000001 without latching. $425.01 is valid
+and stays unlatched.
+
+On base `ccead484` with Go 1.26.12, race tests for `./internal/barbellpaper`,
+`./cmd/gelt-barbell-paper` and `./test/archcheck` passed. Scoped and full
+vet, build, new-findings lint (v2.15.0) and govulncheck (v1.10.0) passed.
+
+The unchanged `TestFourPillarBarbellChaosSoak` race run failed only at
+`four_pillar_barbell_soak_test.go:241`. Its 302 and 500 lookup cases require
+an empty directory after a $425.00 breach. Both found only
+`breaker-latch.json`. The offline run took 8.17 s against a 15 s budget.
