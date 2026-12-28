@@ -106,7 +106,6 @@ func TestMultiSleeveRejectsInvalidEvidence(t *testing.T) {
 	hold := SleeveBarStep{BTCUSD: money.Int(90000)}
 	for _, tape := range [][]SleeveBarStep{
 		nil, {{}}, {{BTCUSD: money.Int(-1)}}, {hold, {BTCUSD: hold.BTCUSD, LeadReason: "UNKNOWN"}},
-		{{BTCUSD: money.Int(3999)}}, // Dust cannot produce a terminal exit.
 		{hold, {BTCUSD: hold.BTCUSD, BenchReason: "live_allocated"}},
 	} {
 		r, err := VerifyMultiSleeveIsolation(profile, tape)
@@ -117,6 +116,46 @@ func TestMultiSleeveRejectsInvalidEvidence(t *testing.T) {
 	profile.Halt = money.MustParse("424.999999999")
 	if _, err := VerifyMultiSleeveIsolation(profile, []SleeveBarStep{hold}); err == nil {
 		t.Fatal("accepted changed breaker")
+	}
+}
+
+func TestMultiSleeveSubMinimumBreaker(t *testing.T) {
+	for _, tc := range []struct{ mark, equity string }{
+		{"3999", "69.995"}, {"0.000000001", "50.000000000005"}, {"4000", "70"},
+	} {
+		r, err := VerifyMultiSleeveIsolation(lifecycle.Small500(), []SleeveBarStep{
+			{BTCUSD: money.MustParse(tc.mark)}, {BTCUSD: money.Int(90000)},
+		})
+		if err != nil {
+			t.Fatal(tc.mark, err)
+		}
+		for i, b := range r.Bars {
+			wantDust := 0
+			if i == 0 && tc.mark != "4000" {
+				wantDust = 2
+			}
+			if len(b.AttributionOnly) != wantDust || !b.AccountHalted || b.CashUSD.String() != tc.equity || b.EquityUSD != b.CashUSD ||
+				!b.LeadBTC.IsZero() || !b.BenchBTC.IsZero() || b.InventoryBTC.String() != "0.000207247" ||
+				i == 0 && len(b.Flattened) != 2 || i == 1 && len(b.Flattened) != 0 {
+				t.Fatal(tc.mark, i, b)
+			}
+		}
+	}
+}
+
+func TestMultiSleeveSubMinimumLocalExit(t *testing.T) {
+	r, err := VerifyMultiSleeveIsolation(lifecycle.Small500(), []SleeveBarStep{
+		{BTCUSD: money.Int(180000), LeadReason: "FAST_BREAK"},
+		{BTCUSD: money.Int(3999)}, {BTCUSD: money.Int(3999), BenchReason: "ALPHA_DECAY"},
+		{BTCUSD: money.Int(90000)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Bars[1].BenchBTC.String() != "0.0025" || !slices.Equal(r.Bars[2].AttributionOnly, []string{orthogonalBench}) ||
+		r.Bars[2].AccountHalted || r.Bars[2].InventoryBTC.String() != "0.000207247" ||
+		r.Bars[3].CashUSD.String() != "509.9975" || len(r.Bars[3].Flattened) != 0 {
+		t.Fatal(r)
 	}
 }
 
@@ -144,7 +183,7 @@ func TestMultiSleevePermutations(t *testing.T) {
 	start := time.Now()
 	r, err := VerifyMultiSleeveSuite()
 	t.Logf("%d sequences in %s", r.Sequences, time.Since(start))
-	if err != nil || r.Sequences != 148 || r.Bars != 572 || r.Isolated != 128 || r.BreakerTrips != 36 || r.LiveRefusals != 2 {
+	if err != nil || r.Sequences != 150 || r.Bars != 578 || r.Isolated != 128 || r.BreakerTrips != 38 || r.AttributionOnly != 4 || r.LiveRefusals != 2 {
 		t.Fatal(r, err)
 	}
 }

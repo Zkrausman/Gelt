@@ -21,7 +21,7 @@ func TestMultiSleeveCommand(t *testing.T) {
 	if !bytes.Equal(first.Bytes(), again.Bytes()) || json.Unmarshal(first.Bytes(), &r) != nil ||
 		r.Schema != "gelt.synthetic.isolation.v1" || !r.Tier3Locked || r.OwnerBTCFloor.String() != "0.000207247" ||
 		r.ReserveUSD.String() != "50" || r.HaltUSD.String() != "425" || r.Sequences < 100 || r.Isolated < 100 ||
-		r.BreakerTrips == 0 || r.LiveRefusals != 2 || strings.Contains(first.String(), "live_allocated") {
+		r.BreakerTrips == 0 || r.AttributionOnly != 4 || r.LiveRefusals != 2 || strings.Contains(first.String(), "live_allocated") {
 		t.Fatal(first.String(), again.String())
 	}
 }

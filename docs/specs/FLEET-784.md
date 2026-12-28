@@ -44,9 +44,13 @@ both signs of the five-day fast CUSUM.
   cash, equity, per-sleeve proceeds and fill counts at each close.
   Probe `live_allocated` on both identities and require a Tier 3 refusal.
 - Synthetic fills assume immediate full settlement at the mark with zero
-  fees. A sub-minimum exit that cannot settle fails verification. This
-  evidence covers attribution under those assumptions only. It gives no
-  assurance about broker execution, liquidity or strategy performance.
+  fees. Below the $10 venue minimum, the book halts the sleeve without
+  creating a sell intent. Only for that outstanding flatten with no pending
+  order or hold, the verifier transfers the marked value into synthetic
+  cash through a private attribution adjustment. The JSON counts these
+  separately as `attribution_only_exits`. They are never reported as fills.
+  No venue minimum changes. This proves attribution under the stated
+  assumptions and gives no assurance about broker execution or liquidity.
 
 ## Files and evidence
 
@@ -60,9 +64,12 @@ both signs of the five-day fast CUSUM.
   incompatible arguments and output errors.
 - `docs/specs/FLEET-784.md` records the model and evidence.
 
-On Go 1.26.12 the focused suite ran 148 sequences in 108 ms without race
+On Go 1.26.12 the focused suite ran 150 sequences in 120 ms without race
 instrumentation. These comprised 128 staggered sequences, 16 simultaneous
-pairs and four account shocks. Across 572 post-funding bars it recorded
-128 isolated exits and 36 account trips. Both live probes were refused.
+pairs and six account shocks. Across 578 post-funding bars it recorded
+128 isolated exits and 38 account trips. Both live probes were refused.
+At $3,999 per BTC the two sleeves contributed $9.9975 each. The breaker
+left $69.995 in synthetic cash and exactly the owner floor in BTC. The
+two such shocks accounted for all four attribution-only exits.
 The compiled CLI produced identical JSON twice. A Linux syscall trace
 showed no network calls. Combining the flag with `-route-plan` exited 1.

@@ -29,6 +29,7 @@ type IsolationClose struct {
 	InventoryBTC, CashUSD, EquityUSD money.Decimal
 	AccountHalted                    bool
 	Flattened                        []string
+	AttributionOnly                  []string
 }
 
 type IsolationReceipt struct {
@@ -103,6 +104,34 @@ func isolationAdvance(book *PaperBook, s lifecycle.Snapshot, price, inventory mo
 	return close, nil
 }
 
+// Below the venue minimum PaperBook correctly leaves an exit obligation,
+// with no sell intent. Clear only that attribution in the private simulation
+// at the bar mark. Never synthesize a venue fill or clear a pending order.
+func clearIsolationDust(book *PaperBook, close *PaperClose, price, minimum, floor money.Decimal) ([]string, error) {
+	var cleared []string
+	for _, id := range []string{leadBarbell, orthogonalBench} {
+		p := close.Sleeves[id]
+		value := p.Units.Mul(price)
+		if !p.Flatten || !p.Halt || !p.Weight.IsZero() || p.Pending != nil || p.Reserved != nil ||
+			p.Units.Sign() <= 0 || value.Cmp(minimum) >= 0 {
+			continue
+		}
+		l := ledger{Plan{Locked: true, Floor: floor, Inventory: close.Inventory,
+			Sleeves: map[string]Sleeve{id: {Positions: units{"BTC": p.Units}}}}}
+		if err := l.FlattenSleeveToZero(id); err != nil {
+			return nil, err
+		}
+		close.Inventory = l.Inventory
+		p.Units, p.Flatten = l.Sleeves[id].Positions["BTC"], false
+		p.CashDelta = p.CashDelta.Add(value)
+		close.Sleeves[id], book.sleeves[id] = p, p
+		close.Risk.Cash = close.Risk.Cash.Add(value)
+		book.risk.Cash = close.Risk.Cash
+		cleared = append(cleared, id)
+	}
+	return cleared, nil
+}
+
 // VerifyMultiSleeveIsolation checks the router against an independent
 // cash-and-units ledger. Only a breach or the latched account stop may
 // release a block. Never reweight the survivor or recycle proceeds.
@@ -156,6 +185,10 @@ func VerifyMultiSleeveIsolation(profile lifecycle.CapitalProfile, steps []Sleeve
 		if err != nil {
 			return IsolationReceipt{}, fmt.Errorf("bar %d: %w", i+1, err)
 		}
+		dust, err := clearIsolationDust(&book, &close, step.BTCUSD, profile.Crypto.VenueMin, floor)
+		if err != nil {
+			return IsolationReceipt{}, fmt.Errorf("bar %d: %w", i+1, err)
+		}
 		var flattened []string
 		for _, id := range []string{leadBarbell, orthogonalBench} {
 			prior, p := before.Sleeves[id], close.Sleeves[id]
@@ -186,14 +219,14 @@ func VerifyMultiSleeveIsolation(profile lifecycle.CapitalProfile, steps []Sleeve
 		}
 		risk := close.Risk
 		if risk == nil || risk.Halted != halted || risk.Equity != equity || risk.Cash != cash ||
-			!risk.Reserved.IsZero() || cash.Cmp(reserve) < 0 || len(close.Fills) != len(flattened) ||
+			!risk.Reserved.IsZero() || cash.Cmp(reserve) < 0 || len(close.Fills)+len(dust) != len(flattened) ||
 			close.Inventory["BTC"] != floor.Add(total) || len(close.Sleeves) != 2 {
 			return IsolationReceipt{}, fmt.Errorf("bar %d: isolation accounting mismatch", i+1)
 		}
 		receipt.Bars = append(receipt.Bars, IsolationClose{
 			LeadBTC: close.Sleeves[leadBarbell].Units, BenchBTC: close.Sleeves[orthogonalBench].Units,
 			InventoryBTC: close.Inventory["BTC"], CashUSD: risk.Cash, EquityUSD: risk.Equity,
-			AccountHalted: risk.Halted, Flattened: flattened,
+			AccountHalted: risk.Halted, Flattened: flattened, AttributionOnly: dust,
 		})
 		before = close
 	}
@@ -202,16 +235,17 @@ func VerifyMultiSleeveIsolation(profile lifecycle.CapitalProfile, steps []Sleeve
 
 // IsolationReport summarizes the fixed synthetic suite, not broker activity.
 type IsolationReport struct {
-	Schema        string        `json:"schema"`
-	Tier3Locked   bool          `json:"tier3_locked"`
-	OwnerBTCFloor money.Decimal `json:"owner_btc_floor"`
-	ReserveUSD    money.Decimal `json:"reserve_usd"`
-	HaltUSD       money.Decimal `json:"account_drawdown_halt_usd"`
-	Sequences     int           `json:"sequences"`
-	Bars          int           `json:"completed_bars"`
-	Isolated      int           `json:"isolated_exits"`
-	BreakerTrips  int           `json:"account_breaker_trips"`
-	LiveRefusals  int           `json:"live_refusals"`
+	Schema          string        `json:"schema"`
+	Tier3Locked     bool          `json:"tier3_locked"`
+	OwnerBTCFloor   money.Decimal `json:"owner_btc_floor"`
+	ReserveUSD      money.Decimal `json:"reserve_usd"`
+	HaltUSD         money.Decimal `json:"account_drawdown_halt_usd"`
+	Sequences       int           `json:"sequences"`
+	Bars            int           `json:"completed_bars"`
+	Isolated        int           `json:"isolated_exits"`
+	BreakerTrips    int           `json:"account_breaker_trips"`
+	AttributionOnly int           `json:"attribution_only_exits"`
+	LiveRefusals    int           `json:"live_refusals"`
 }
 
 // VerifyMultiSleeveSuite permutes both trigger identities, their order,
@@ -245,6 +279,7 @@ func VerifyMultiSleeveSuite() (IsolationReport, error) {
 		report.Sequences++
 		report.Bars += len(r.Bars)
 		for _, b := range r.Bars {
+			report.AttributionOnly += len(b.AttributionOnly)
 			if len(b.Flattened) == 1 && b.LeadBTC.IsZero() != b.BenchBTC.IsZero() {
 				report.Isolated++
 			}
@@ -282,7 +317,7 @@ func VerifyMultiSleeveSuite() (IsolationReport, error) {
 			}
 		}
 	}
-	for _, shock := range []SleeveBarStep{at, below} {
+	for _, shock := range []SleeveBarStep{at, below, {BTCUSD: money.Int(3999)}} {
 		for _, reason := range []string{"", "FAST_BREAK"} {
 			shock.LeadReason = reason
 			if err := run(above, shock, hold); err != nil {
