@@ -1,12 +1,14 @@
 """Offline options audit, barbell lifecycle and Cobalt contracts for healthcheck.py."""
+from fractions import Fraction
 import hashlib
 import json
 import os
 import stat
+import re
 
 
 UNITS = {
-    "gelt-barbell-lifecycle.service": "7feb20b59dfdedea09b63ab3a6c83f6a6821bcc255b743cd3dc412cc56509341",
+    "gelt-barbell-lifecycle.service": "b83b0a462589c8366e467acd2ded81479f0c19155edb888ec27d595f5566ec1c",
     "gelt-barbell-lifecycle.timer": "528ee3946ae896f8be46e1d6bfaf34240308fb41eff1db5c4a515c9c5b45f941",
     "gelt-options-snapshot.service": "1d8eff263be5d2093e365453e8a9412c3c1c505d7cff6d551cac77c529455e03",
     "gelt-options-audit.service": "8d420bb02c00e785c6cbba6fbba55a12cbda573f925ea47d47f88096fa5ae5a6",
@@ -77,25 +79,65 @@ def shadow_only(row):
             and row["route"] == "ROUTE_SHADOW_ONLY" and row["qualification"] == "NOT_QUALIFIED")
 
 
+CAPPED_NAMES = ("barbell.cappedcore.forward.json", "barbell.cappedcore.invvol.forward.json")
+CAPPED_REPORT = "barbell.cappedcore.lifecycle.json"
+GENERATION = ("as_of", "etf_tape_sha256", "crypto_tape_sha256")
+HISTORY = ("bars_processed", "etf_bars_processed", "crypto_first_date", "etf_first_date")
+
+
+def capped_receipt(raw, mode, unique, reference):
+    """Bind the verified companion to the v1 inputs. Its ETF clamp can leave idle cash."""
+    doc = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    if (not isinstance(doc, dict) or doc["schema"] != "gelt.barbell.forward.v1"
+            or doc["strategy"] != "barbell500-lowvol-capped-core-" + mode or doc["mode"] != mode
+            or doc["tier3_locked"] is not True or doc["route"] != "ROUTE_SHADOW_ONLY"
+            or doc["status"] != "NOT_QUALIFIED" or doc["reserve_cash"] != "50.00"
+            or not isinstance(doc["drawdown_episodes"], list)
+            or any(doc[key] != reference[key] for key in GENERATION + HISTORY)
+            or not all(re.fullmatch(r"(?:0|[1-9][0-9]{0,2})[.][0-9]{2}", doc[k])
+                       for k in ("etf_cap", "crypto_cap"))):
+        raise ValueError("invalid companion receipt")
+    etf, crypto = Fraction(doc["etf_cap"]), Fraction(doc["crypto_cap"])
+    if (not 150 <= etf <= 225 or not 150 <= crypto <= 300
+            or (mode == "fixed" or doc["state"] == "warmup") and (etf, crypto) != (225, 225)
+            or etf + crypto != 450 and not (etf == 225 and crypto < 225)):
+        raise ValueError("invalid companion caps")
+    return doc
+
+
+def verified_books(raw_report, receipts, now, unique, read):
+    report = json.loads(raw_report.decode("utf-8"), object_pairs_hook=unique)
+    if (not shadow_only(report) or report["schema"] != "gelt.barbell.lifecycle.v1"
+            or report["as_of"] != now.date().isoformat() + "T00:00:00Z"
+            or not isinstance(report["books"], list) or len(report["books"]) != 2):
+        raise ValueError("invalid or stale lifecycle")
+    docs = {}
+    for mode, book, raw in zip(("fixed", "invvol"), report["books"], receipts, strict=True):
+        docs[mode] = read(raw, mode)
+        if (not shadow_only(book) or book["verified"] is not True or book["mode"] != mode
+                or book["action"] != BOOK_ACTIONS[book["state"]] or not isinstance(book["transitions"], list)
+                or book["receipt_sha256"] != hashlib.sha256(raw).hexdigest()
+                or any(docs[mode][key] != report[key] for key in GENERATION)):
+            raise ValueError("unmatched lifecycle book")
+    return docs
+
+
 def lifecycle(root, now, excluded, private_bundle, unique, names, barbell_document):
-    """Bind optional daily metadata to the two scheduled LowVol receipts, even after a pointer refresh."""
+    """Legacy v1-only trees remain valid. Any companion artifact requires all six files."""
     try:
-        rows = private_bundle(root / "barbell-lifecycle", ("barbell.lifecycle.json",), 64 << 10, excluded)
+        folder = root / "barbell-lifecycle"
+        forward = root / "barbell-forward"
+        capped = private_bundle(folder, (CAPPED_REPORT,), 64 << 10, excluded)
+        companion = bool(capped or private_bundle(forward, CAPPED_NAMES, 512 << 10, excluded))
+        reports = ("barbell.lifecycle.json", CAPPED_REPORT) if companion else ("barbell.lifecycle.json",)
+        rows = private_bundle(folder, reports, 64 << 10, excluded)
         if not rows:
-            return {}
-        report = json.loads(rows[0].decode("utf-8"), object_pairs_hook=unique)
-        if (not shadow_only(report) or report["schema"] != "gelt.barbell.lifecycle.v1"
-                or report["as_of"] != now.date().isoformat() + "T00:00:00Z"
-                or not isinstance(report["books"], list) or len(report["books"]) != 2):
-            raise ValueError("invalid or stale lifecycle")
-        receipts = private_bundle(root / "barbell-forward", names, 512 << 10, excluded)
-        for mode, book, raw in zip(("fixed", "invvol"), report["books"], receipts, strict=True):
-            receipt = barbell_document(raw, mode)
-            if (not shadow_only(book) or book["verified"] is not True or book["mode"] != mode
-                    or book["action"] != BOOK_ACTIONS[book["state"]] or not isinstance(book["transitions"], list)
-                    or book["receipt_sha256"] != hashlib.sha256(raw).hexdigest()
-                    or any(receipt[key] != report[key] for key in ("as_of", "etf_tape_sha256", "crypto_tape_sha256"))):
-                raise ValueError("unmatched lifecycle book")
+            return {"barbell_lifecycle": False} if companion else {}
+        receipts = private_bundle(forward, names + CAPPED_NAMES if companion else names, 512 << 10, excluded)
+        docs = verified_books(rows[0], receipts[:2], now, unique, barbell_document)
+        if companion:
+            verified_books(rows[1], receipts[2:], now, unique,
+                           lambda raw, mode: capped_receipt(raw, mode, unique, docs[mode]))
         return {"barbell_lifecycle": True}
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
         return {"barbell_lifecycle": False}
