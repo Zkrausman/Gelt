@@ -55,10 +55,13 @@ func watchedOptions(args []string, out io.Writer, tr http.RoundTripper, now time
 
 func main() {
 	watch := watchRequested(os.Args[1:])
-	if watch || operatorRequested(os.Args[1:]) {
+	journal := journalRequested(os.Args[1:])
+	if journal || watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case journal:
+			err = verifyJournal(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], barbellLifecycleOp):
 			err = evalBarbellLifecycle(os.Args[1:], os.Stdout, time.Now().UTC())
 		case requestedOptionsOp(os.Args[1:], optionsAuditOp):
@@ -77,7 +80,9 @@ func main() {
 			err = operator(os.Args[1:], os.Stdout)
 		}
 		if err != nil {
-			slog.Error("offline operator stopped", "error", err)
+			if !errors.Is(err, errJournalRedirect) {
+				slog.Error("offline operator stopped", "error", err)
+			}
 			os.Exit(1)
 		}
 		return
