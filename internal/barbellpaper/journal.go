@@ -11,6 +11,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"gelt/internal/money"
 )
 
 const cycleFile = "cycle.json"
@@ -68,7 +70,8 @@ func readLocal(root *os.Root, name string) ([]byte, error) {
 	}
 	defer func() { _ = f.Close() }()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxJournal {
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxJournal ||
+		name == latchFile && info.Mode() != 0600 {
 		return nil, errHold
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, info.Size()+1))
@@ -88,7 +91,13 @@ func replace(root *os.Root, name string, data []byte) error {
 		return err
 	}
 	defer func() { _ = root.Remove(tmp) }()
-	_, err = f.Write(data)
+	if name == latchFile {
+		// Do not let a restrictive umask silently produce an unreadable latch.
+		err = f.Chmod(0600)
+	}
+	if err == nil {
+		_, err = f.Write(data)
+	}
 	if err == nil {
 		err = f.Sync()
 	}
@@ -230,4 +239,104 @@ func appendFills(root *os.Root, fills []fill) error {
 		seen[f.Key] = f
 	}
 	return replace(root, name, raw)
+}
+
+const (
+	latchFile   = "breaker-latch.json"
+	latchSchema = "gelt.barbell.paper.breaker-latch.v1"
+)
+
+// The first breach belongs to the journal, independently of order cycles.
+// Use the fixture clock so identical offline inputs produce identical evidence.
+type breakerLatch struct {
+	Schema string    `json:"schema"`
+	At     time.Time `json:"latched_at_utc"`
+	Reason string    `json:"reason"`
+	Equity string    `json:"trigger_equity"`
+	Bar    time.Time `json:"receipt_bar_utc"`
+	State  string    `json:"receipt_state"`
+}
+
+type latchEnvelope struct {
+	Trigger breakerLatch `json:"trigger"`
+	Digest  string       `json:"sha256"`
+}
+
+func (l breakerLatch) encode() ([]byte, error) {
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(latchEnvelope{l, fmt.Sprintf("%x", sha256.Sum256(raw))})
+}
+
+func (l breakerLatch) valid() bool {
+	equity, ok := balance(l.Equity)
+	if !ok || l.Schema != latchSchema || l.At.Location() != time.UTC ||
+		l.Bar.Location() != time.UTC || l.Bar.IsZero() || l.Bar != l.Bar.Truncate(24*time.Hour) || l.At.Before(l.Bar) {
+		return false
+	}
+	switch l.State {
+	case "breaker_halted":
+		return l.Reason == "receipt_halted"
+	case "active", "warmup":
+		return l.Reason == "account_equity" && equity.Cmp(money.Int(425)) <= 0
+	}
+	return false
+}
+
+func loadLatch(root *os.Root) (breakerLatch, error) {
+	// Only absence of the directory entry means unlatched. In particular,
+	// a dangling symlink must never be interpreted as a missing file.
+	info, err := root.Lstat(latchFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return breakerLatch{}, nil
+	}
+	if err != nil || info.Mode() != 0600 {
+		return breakerLatch{}, errHold
+	}
+	raw, err := readLocal(root, latchFile)
+	var record latchEnvelope
+	if err != nil || json.Unmarshal(raw, &record) != nil || !record.Trigger.valid() {
+		return breakerLatch{}, errHold
+	}
+	// Compare the complete encoding, including the recomputed digest.
+	// Even duplicate keys and insignificant whitespace are non-canonical.
+	want, err := record.Trigger.encode()
+	if err != nil || !bytes.Equal(raw, want) {
+		return breakerLatch{}, errHold
+	}
+	return record.Trigger, nil
+}
+
+// Called under lockDirectory for both the initial and post-order fixtures.
+// Persist a valid trigger before a later parse, lookup or settlement can fail.
+func (l *breakerLatch) plan(root *os.Root, f forward, s snapshot, c *collars) (Plan, error) {
+	p, err := planWith(f, s, !l.At.IsZero(), c)
+	if err != nil || !p.Breaker || !l.At.IsZero() {
+		return p, err
+	}
+	reason := "account_equity"
+	if f.State == "breaker_halted" {
+		reason = "receipt_halted"
+	}
+	*l = breakerLatch{latchSchema, s.At, reason, s.Equity, f.AsOf, f.State}
+	raw, err := l.encode()
+	if err != nil || !l.valid() || replace(root, latchFile, raw) != nil {
+		return Plan{}, errHold
+	}
+	return p, nil
+}
+
+func (l breakerLatch) clear(root *os.Root) error {
+	for _, name := range []string{"etf-buy.json", "crypto-buy.json"} {
+		if _, err := root.Lstat(name); !errors.Is(err, os.ErrNotExist) {
+			return errHold
+		}
+	}
+	stored, err := loadLatch(root)
+	if err != nil || stored != l || root.Remove(latchFile) != nil || syncDir(root) != nil {
+		return errHold
+	}
+	return nil
 }
