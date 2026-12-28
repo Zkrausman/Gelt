@@ -1,0 +1,68 @@
+---
+ticket: FLEET-799
+issue: 611
+risk: high
+tier: offline
+status: candidate
+---
+
+# Multi-cycle Barbell Paper fixture replay
+
+## Scope
+
+- `internal/barbellpaper/input.go` and `plan.go` validate receipt envelopes and exact account values.
+- `internal/barbellpaper/mock.go`, `lifecycle.go` and `journal.go` track orders, reconcile fills and release claims.
+- `cmd/gelt-barbell-paper/main.go` accepts a later balance fixture.
+- `internal/barbellpaper/{mock,lifecycle}_test.go` and `cmd/gelt-barbell-paper/main_test.go` exercise state transitions and audit compatibility.
+- `docs/specs/FLEET-799.md` extends the [FLEET-796 contract](FLEET-796.md).
+
+Both invvol strategies require locked shadow-only v1 receipts, NOT_QUALIFIED
+and $50 reserve. Legacy lowvol keeps the $450 split and original readiness.
+`barbell500-lowvol-capped-core-invvol` accepts the 121-close pre-roll and
+$150–225 ETF plus $150–300 crypto with combined caps at most $450. Each
+Paper target still tops out at $225. Session, minimum, cash and BTC guards
+apply to every replan. The CLI defaults to inert dry-run.
+
+## Replay
+
+Use `--dry-run=false --forward book.json --snapshot account.json --mock-replies replies.json --mock-journal DIR`
+with a dedicated local directory shared across bars. Each invocation first
+settles the preceding batch in submission order, then evaluates new intents.
+Supply the latest settled account as `--snapshot`. For a trigger with pending
+orders, provide a later `--post-snapshot settled.json` to represent balances
+after confirmation. Times are UTC. Free cash allows 2–18 decimal places.
+
+A breaker at or below $425 or a halted receipt requires a terminal lookup
+before any sell. An open buy gets an in-process DELETE by broker UUID
+(status 204, body null) followed by a fresh GET verifying canceled or filled.
+A pending symbol without local claims needs `pending_source` after
+`pending_buys`, containing the original `receipt` and opening snapshot
+`before` to reconstruct the client ID. Unbound symbols hold. All requests
+use scripted RoundTrippers pinned to `https://paper-api.alpaca.markets`.
+
+The normalized lookup body carries ordered `client_order_id`, `symbol`,
+`side`, `status`, `id`, `filled_qty`, `filled_avg_price`, `fee_bps` strings.
+Use explicit zeros for no fill. Terminal states are filled, canceled,
+expired and rejected. A partially_filled lookup needs a trailing boolean
+`closed` set to true or a later terminal result. Unknown states hold.
+Crypto buys deduct fees in received units and sells in USD. ETF fees are
+zero. Reconciliation compares the combined exact cash delta and all total
+and available positions, including the reserved 0.000207247 BTC.
+
+## Recovery and evidence
+
+A Linux directory lock serializes replay. The checksummed `cycle.json`
+stores the source decision, opening balances, order identities and latest
+observations. Legacy claims missing that evidence and torn markers hold.
+Reconciled positive fills retain their original strategy, UTC bar and
+client ID. Under the lock, synced temporary files replace `paper.jsonl`
+and then the confirmed cycle by atomic rename. Identical replay keys
+deduplicate and conflicts hold. Only then are sleeve claims unlinked and
+the directory synced. Permanent order markers prevent duplicate submission.
+
+On base `7a70ba1`, Go 1.26.12 focused race tests passed for
+`./internal/barbellpaper ./cmd/gelt-barbell-paper ./test/archcheck`.
+The graph reached 50/51 packages with zero new islands, inversions or M2
+findings. Scoped vet passed. Fixtures exercised cancellation, partials,
+two-sleeve settlement, interruption recovery, sub-cent sale fees and the
+direct `--audit-paper-drift shadow.jsonl paper.jsonl` round trip.

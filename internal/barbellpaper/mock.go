@@ -75,7 +75,8 @@ func (s *script) next(ctx context.Context, method, id string, body []byte) (repl
 	resource, ok := strings.CutPrefix(target, origin+"/v2/")
 	isLookup := method == http.MethodGet && resource == "orders:by_client_order_id?client_order_id="+id
 	isSubmission := method == http.MethodPost && resource == "orders"
-	if !ok || !isLookup && !isSubmission {
+	isCancel := method == http.MethodDelete && brokerID.MatchString(id) && resource == "orders/"+id
+	if !ok || !isLookup && !isSubmission && !isCancel {
 		return reply{}, errHold
 	}
 	return request(ctx, s, method, target, body)
@@ -132,17 +133,32 @@ func matches(raw []byte, o Order) bool {
 	return false
 }
 
-// Persist the original order before the first simulated POST. An existing
-// file (even a torn write) vetoes another POST on ambiguous 404 recovery.
+// Preserve a detailed acknowledgement as a lower bound on later lookups.
+// Even a reported fill still needs a fresh GET and account reconciliation.
+func (c *cycle) acknowledge(root *os.Root, o Order, raw []byte) bool {
+	if matches(raw, o) {
+		return true
+	}
+	var a observation
+	if !canonical(raw, &a) || !a.valid(o) {
+		return false
+	}
+	c.Orders[len(c.Orders)-1].Last = &a
+	return c.save(root) == nil
+}
+
+func sleeveClaim(o Order) string {
+	if isCrypto(o.Symbol) {
+		return "crypto-buy"
+	}
+	return "etf-buy"
+}
+
 func reserve(root *os.Root, o Order, raw []byte) error {
 	// A new bar changes the order ID even while a GTC buy is outstanding.
 	// Claim the sleeve first, across all symbols and bars in this journal.
 	if o.Side == "buy" {
-		name := "etf-buy"
-		if isCrypto(o.Symbol) {
-			name = "crypto-buy"
-		}
-		if err := claim(root, name, raw); err != nil {
+		if err := claim(root, sleeveClaim(o), raw); err != nil {
 			return err
 		}
 	}
@@ -158,15 +174,10 @@ func claim(root *os.Root, id string, raw []byte) error {
 	if _, err := file.Write(raw); err != nil || file.Sync() != nil {
 		return errHold
 	}
-	dir, err := root.Open(".")
-	if err != nil {
-		return errHold
-	}
-	defer func() { _ = dir.Close() }()
-	return dir.Sync()
+	return syncDir(root)
 }
 
-func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
+func (c *cycle) submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	res, err := lookup(ctx, send, o.ID)
 	if err != nil {
 		return "hold"
@@ -175,8 +186,13 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	if err != nil {
 		return "hold"
 	}
-	if res.Code == http.StatusOK && matches(res.Body, o) {
-		if err := reserve(root, o, raw); err == nil || errors.Is(err, os.ErrExist) {
+	if res.Code == http.StatusOK {
+		var a observation
+		if !matches(res.Body, o) && (!canonical(res.Body, &a) || !a.valid(o)) {
+			return "hold"
+		}
+		err = reserve(root, o, raw)
+		if errors.Is(err, os.ErrExist) || err == nil && c.record(root, o) == nil && c.acknowledge(root, o, res.Body) {
 			return "existing"
 		}
 		return "hold"
@@ -188,11 +204,11 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	if res.Code != http.StatusNotFound || !canonical(res.Body, &missing) || missing.Code != 40410000 || missing.Message != "order not found" {
 		return "hold"
 	}
-	if reserve(root, o, raw) != nil {
+	if reserve(root, o, raw) != nil || c.record(root, o) != nil {
 		return "hold"
 	}
 	res, err = send(ctx, http.MethodPost, o.ID, raw)
-	if err != nil || res.Code != http.StatusOK || !matches(res.Body, o) {
+	if err != nil || res.Code != http.StatusOK || !c.acknowledge(root, o, res.Body) {
 		return "hold"
 	}
 	return "submitted"
@@ -201,9 +217,32 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 // Simulate takes the same immutable inputs as Reconcile. Callers cannot
 // inject an edited order or a network transport.
 func Simulate(ctx context.Context, receipt, account, replies []byte, journal string, out io.Writer) error {
-	p, err := Reconcile(receipt, account)
+	return SimulateWithPost(ctx, receipt, account, nil, replies, journal, out)
+}
+
+// SimulateWithPost accepts a later account fixture when the triggering
+// snapshot still shows commitments awaiting cancellation.
+func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byte, journal string, out io.Writer) error {
+	var f forward
+	var before snapshot
+	if !canonical(receipt, &f) || !canonical(account, &before) {
+		return errInput
+	}
+	p, err := reconcile(f, before, false)
 	if err != nil {
 		return err
+	}
+	var after snapshot
+	if post == nil {
+		after = before
+	} else {
+		if !canonical(post, &after) || !after.At.After(before.At) {
+			return errInput
+		}
+		p, err = reconcile(f, after, p.Breaker)
+		if err != nil {
+			return err
+		}
 	}
 	var rt script
 	if !canonical(replies, &rt) || rt == nil {
@@ -214,6 +253,23 @@ func Simulate(ctx context.Context, receipt, account, replies []byte, journal str
 		return errHold
 	}
 	defer func() { _ = root.Close() }()
+	dir, err := lockDirectory(root)
+	if err != nil {
+		return errHold
+	}
+	defer func() { _ = dir.Close() }()
+	breaker := p.Breaker
+	if err := settle(ctx, root, rt.next, before, after, &breaker, post != nil); err != nil {
+		return errHold
+	}
+	if breaker && !p.Breaker {
+		p, err = reconcile(f, after, true)
+		if err != nil {
+			return err
+		}
+	}
+	f.Episodes = nil
+	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker}
 	result := struct {
 		Plan Plan              `json:"plan"`
 		Mock map[string]string `json:"mock_results"`
@@ -223,7 +279,17 @@ func Simulate(ctx context.Context, receipt, account, replies []byte, journal str
 		if i.Order == nil {
 			continue
 		}
-		status := submit(ctx, rt.next, root, *i.Order)
+		if raw, err := readLocal(root, i.Order.ID+".json"); err == nil {
+			var prior Order
+			if !canonical(raw, &prior) || prior.ID != i.Order.ID || prior.Symbol != i.Order.Symbol || prior.Side != i.Order.Side {
+				return errHold
+			}
+			result.Mock[i.Order.ID] = "existing"
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return errHold
+		}
+		status := current.submit(ctx, rt.next, root, *i.Order)
 		if status == "hold" {
 			failure = errHold
 		}

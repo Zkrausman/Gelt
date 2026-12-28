@@ -1,0 +1,313 @@
+package barbellpaper
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+const uuid = "01234567-89ab-cdef-8123-456789abcdef"
+
+func TestCappedCore(t *testing.T) {
+	t.Parallel()
+	f, s := sample(t, openTime)
+	for _, tc := range []struct {
+		strategy, etf, crypto string
+		ok                    bool
+	}{
+		{f.Strategy, "300.00", "150.00", true}, {f.Strategy, "225.00", "150.00", false},
+		{cappedCore, "225.00", "150.00", true}, {cappedCore, "150.00", "300.00", true},
+		{cappedCore, "175.00", "200.00", true}, {cappedCore, "225.01", "150.00", false},
+		{cappedCore, "150.00", "300.01", false}, {cappedCore, "149.99", "225.00", false},
+		{cappedCore, "210.00", "149.99", false}, {cappedCore, "200.00", "250.01", false},
+		{"unknown", "225.00", "225.00", false},
+	} {
+		a := f
+		a.Strategy, a.ETF, a.Crypto = tc.strategy, tc.etf, tc.crypto
+		if _, err := Reconcile(encoded(t, a), encoded(t, s)); (err == nil) != tc.ok {
+			t.Fatal(tc, err)
+		}
+	}
+	dates, err := sessions(f.AsOf)
+	if err != nil || len(dates) < 121 {
+		t.Fatal(err)
+	}
+	f.ETFBars, f.Bars = 121, 1
+	f.ETFFirst, f.CryptoFirst = dates[len(dates)-121].Truncate(24*time.Hour), f.AsOf.AddDate(0, 0, -1)
+	if f.valid() {
+		t.Fatal("v1 pre-roll")
+	}
+	f.Strategy = cappedCore
+	if !f.valid() {
+		t.Fatal("capped core pre-roll")
+	}
+	f.Mode = "fixed"
+	if f.valid() {
+		t.Fatal("fixed mode")
+	}
+}
+
+func query(o Order) string { return origin + "/v2/orders:by_client_order_id?client_order_id=" + o.ID }
+func placement(t *testing.T, o Order) script {
+	t.Helper()
+	miss := absent()
+	miss.URL = query(o)
+	return script{miss, {URL: origin + "/v2/orders", Code: 200, Body: encoded(t, acknowledgement{o.ID, o.Symbol, o.Side, "new"})}}
+}
+
+func report(t *testing.T, o Order, status, qty, price, fee string) reply {
+	t.Helper()
+	a := observation{acknowledgement{o.ID, o.Symbol, o.Side, status}, uuid, qty, price, fee, false}
+	return reply{URL: query(o), Code: 200, Body: encoded(t, a)}
+}
+
+func replay(t *testing.T, dir string, f forward, s snapshot, rt script) error {
+	t.Helper()
+	return Simulate(t.Context(), encoded(t, f), encoded(t, s), encoded(t, rt), dir, io.Discard)
+}
+
+func seed(t *testing.T) (string, forward, snapshot, Order) {
+	t.Helper()
+	f, s := sample(t, openTime)
+	f.ETFHeld, f.CryptoHeld = "", "ETH/USD"
+	o := *plan(t, f, s).Intents[0].Order
+	dir := t.TempDir()
+	if err := replay(t, dir, f, s, placement(t, o)); err != nil {
+		t.Fatal(err)
+	}
+	s.At = s.At.Add(time.Hour)
+	return dir, f, s, o
+}
+
+func checkClaim(t *testing.T, dir string, want bool) {
+	t.Helper()
+	_, err := os.Stat(filepath.Join(dir, "crypto-buy.json"))
+	if want && err != nil || !want && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("claim", want, err)
+	}
+}
+
+func TestOrderStates(t *testing.T) {
+	t.Parallel()
+	for _, status := range []string{"accepted", "new", "pending_new", "pending_cancel", "pending_replace", "accepted_for_bidding", "partially_filled", "mystery", "canceled", "expired", "rejected", "filled", "closed-partial"} {
+		t.Run(status, func(t *testing.T) {
+			dir, f, s, o := seed(t)
+			r := report(t, o, status, "0", "0", "0")
+			settled := status == "canceled" || status == "expired" || status == "rejected"
+			if status == "filled" || status == "partially_filled" || status == "closed-partial" {
+				qty := "1.000000000"
+				s.Cash = "400.00"
+				if status == "filled" {
+					qty, s.Cash = "2.250000000", "275.00"
+				}
+				s.Positions = []position{{o.Symbol, qty, qty, "100.000000000"}}
+				r = report(t, o, status, qty, "100", "0")
+				if status == "closed-partial" {
+					r.Body = encoded(t, observation{acknowledgement{o.ID, o.Symbol, o.Side, "partially_filled"}, uuid, qty, "100", "0", true})
+				}
+				settled = status != "partially_filled"
+			}
+			if err := replay(t, dir, f, s, script{r}); (err == nil) != settled {
+				t.Fatal(status, err)
+			}
+			checkClaim(t, dir, !settled)
+		})
+	}
+}
+
+func TestReconcileAndReenter(t *testing.T) {
+	t.Parallel()
+	dir, _, _, o := seed(t)
+	f, s := sample(t, "2025-07-03T15:00:00Z")
+	f.ETFHeld, f.CryptoHeld = "", "ETH/USD"
+	s.Positions = []position{{o.Symbol, "0.997500000", "0.997500000", "100.000000000"}}
+	s.Cash = "400.00"
+	r := report(t, o, "canceled", "1", "100", "25")
+	for _, bad := range []snapshot{{At: s.At, Cash: "399.99", Equity: s.Equity, Positions: s.Positions}, {At: s.At, Cash: s.Cash, Equity: s.Equity, Positions: []position{}}} {
+		if replay(t, dir, f, bad, script{r}) == nil {
+			t.Fatal("balance mismatch")
+		}
+		checkClaim(t, dir, true)
+	}
+	next := *plan(t, f, s).Intents[0].Order
+	if err := replay(t, dir, f, s, append(script{r}, placement(t, next)...)); err != nil {
+		t.Fatal(err)
+	}
+	root := journal(t, dir)
+	marker, err := root.ReadFile("crypto-buy.json")
+	if err != nil || !bytes.Equal(marker, encoded(t, next)) || next.ID == o.ID {
+		t.Fatal("new claim", err)
+	}
+	data, err := root.ReadFile("paper.jsonl")
+	var line fill
+	if err != nil || json.Unmarshal(data, &line) != nil || line.Key != o.ID || line.Fee != "25" || line.Bar != f.AsOf.AddDate(0, 0, -1) {
+		t.Fatal(err, string(data))
+	}
+	if appendFills(root, []fill{line}) != nil {
+		t.Fatal("fill recovery")
+	}
+	again, err := root.ReadFile("paper.jsonl")
+	if err != nil || !bytes.Equal(data, again) {
+		t.Fatal("duplicate fill")
+	}
+}
+
+func TestTornOrAmbiguous(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"cycle.json", "crypto-buy.json", "order", "missing", "redirect", "wrong-origin"} {
+		dir, f, s, o := seed(t)
+		r := report(t, o, "canceled", "0", "0", "0")
+		switch name {
+		case "missing":
+			r.Body = encoded(t, acknowledgement{o.ID, o.Symbol, o.Side, "canceled"})
+		case "redirect":
+			r.Code = 307
+		case "wrong-origin":
+			r.URL = "https://wrong.invalid/v2/orders"
+		default:
+			if name == "order" {
+				name = o.ID + ".json"
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if replay(t, dir, f, s, script{r}) == nil {
+			t.Fatal(name)
+		}
+		checkClaim(t, dir, true)
+	}
+}
+
+func TestCancelBeforeFlatten(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"pending", "redirect", "wrong-id", "wrong-host", "torn", "filled", "canceled", "external"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			f, before := sample(t, openTime)
+			f.ETFHeld = ""
+			before.Positions = []position{{"BTC/USD", OwnerBTCFloor, OwnerBTCFloor, "100000.000000000"}}
+			buy := *plan(t, f, before).Intents[0].Order
+			trigger := before
+			trigger.At = before.At.Add(time.Hour)
+			trigger.PendingBuys = []string{"BTC/USD"}
+			trigger.Equity = "425.00"
+			if mode == "external" {
+				trigger.PendingSource = &source{f, before}
+				trigger.Equity = "500.00"
+				f.State, f.Trips = "breaker_halted", 1
+			} else if err := replay(t, dir, f, before, placement(t, buy)); err != nil {
+				t.Fatal(err)
+			}
+			after := before
+			after.At = trigger.At.Add(time.Minute)
+			after.Cash = "400.00"
+			qty := "0.001204747"
+			final := report(t, buy, "canceled", "0.001", "100000", "25")
+			cancel := reply{URL: origin + "/v2/orders/" + uuid, Code: 204, Body: json.RawMessage("null")}
+			switch mode {
+			case "pending":
+				final = report(t, buy, "pending_cancel", "0.001", "100000", "25")
+			case "redirect":
+				cancel.Code = 307
+			case "wrong-id":
+				cancel.URL += "1"
+			case "wrong-host":
+				cancel.URL = "https://wrong.invalid/v2/orders/" + uuid
+			case "torn":
+				final.Body = json.RawMessage("{}")
+			case "filled":
+				after.Cash = "275.00"
+				qty = "0.002451622"
+				final = report(t, buy, "filled", "0.00225", "100000", "25")
+			}
+			after.Positions = []position{{"BTC/USD", qty, qty, "100000.000000000"}}
+			p, err := reconcile(f, after, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sell := *p.Intents[0].Order
+			rt := append(script{report(t, buy, "partially_filled", "0.001", "100000", "25"), cancel, final}, placement(t, sell)...)
+			err = SimulateWithPost(t.Context(), encoded(t, f), encoded(t, trigger), encoded(t, after), encoded(t, rt), dir, io.Discard)
+			success := mode == "filled" || mode == "canceled" || mode == "external"
+			if (err == nil) != success {
+				t.Fatal(mode, err)
+			}
+			checkClaim(t, dir, !success)
+			_, stat := os.Stat(filepath.Join(dir, sell.ID+".json"))
+			if success != (stat == nil) {
+				t.Fatal("sell sequence", stat)
+			}
+			if success && mode != "filled" && sell.Qty.String() != "0.000997500" {
+				t.Fatal("owner floor")
+			}
+			if mode == "canceled" {
+				after.At = after.At.Add(time.Minute)
+				after.Equity, after.Cash = "425.00", "499.500625"
+				after.Positions = before.Positions
+				if err := replay(t, dir, f, after, script{report(t, sell, "filled", "0.0009975", "100000", "25")}); err != nil {
+					t.Fatal(err)
+				}
+				data, err := journal(t, dir).ReadFile("paper.jsonl")
+				if err != nil || bytes.Count(data, []byte{'\n'}) != 2 || !bytes.Contains(data, []byte(`"side":"sell"`)) {
+					t.Fatal(string(data), err)
+				}
+			}
+		})
+	}
+}
+
+func TestCombinedCashAndRecovery(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	f, s := sample(t, openTime)
+	f.Strategy = cappedCore
+	f.CryptoHeld = "ETH/USD"
+	p := plan(t, f, s)
+	etf, crypto := *p.Intents[0].Order, *p.Intents[1].Order
+	if err := replay(t, dir, f, s, append(placement(t, etf), placement(t, crypto)...)); err != nil {
+		t.Fatal(err)
+	}
+	s.At = s.At.Add(time.Minute)
+	s.Cash = "50.00"
+	s.Positions = []position{{"GLD", "1.500000000", "1.500000000", "150.000000000"}, {"ETH/USD", "2.250000000", "2.250000000", "100.000000000"}}
+	first := report(t, etf, "filled", "1.5", "150", "0")
+	last := report(t, crypto, "filled", "2.25", "100", "0")
+	pending := report(t, crypto, "new", "0", "0", "0")
+	for _, r := range []*reply{&pending, &last} {
+		r.Body = bytes.Replace(r.Body, []byte(uuid), []byte("12345678-1234-1234-1234-123456789abc"), 1)
+	}
+	if replay(t, dir, f, s, script{first, pending}) == nil {
+		t.Fatal("released one leg early")
+	}
+	checkClaim(t, dir, true)
+	root := journal(t, dir)
+	if _, err := root.Stat("etf-buy.json"); err != nil {
+		t.Fatal(err)
+	}
+	if err := replay(t, dir, f, s, script{first, last}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := root.ReadFile("paper.jsonl")
+	if err != nil || bytes.Count(data, []byte{'\n'}) != 2 || !bytes.Contains(data, []byte(`"fee_bps":"0"`)) || !bytes.Contains(data, []byte(cappedCore)) {
+		t.Fatal(err, string(data))
+	}
+	// Crash after durable confirmation but before the final unlink.
+	if err := claim(root, "etf-buy", encoded(t, etf)); err != nil {
+		t.Fatal(err)
+	}
+	if err := replay(t, dir, f, s, script{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := root.Stat("etf-buy.json"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("stale claim", err)
+	}
+	if again, err := root.ReadFile("paper.jsonl"); err != nil || !bytes.Equal(data, again) {
+		t.Fatal("fill replay")
+	}
+}
