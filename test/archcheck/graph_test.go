@@ -33,6 +33,7 @@ var roots = set{
 	"gelt/cmd/gelt-execsim": true, "gelt/cmd/gelt-lifecycle": true,
 	"gelt/cmd/gelt-qualify": true, "gelt/cmd/gelt-shadow-fleet": true,
 	"gelt/cmd/gelt-btc-paper": true, "gelt/cmd/gelt-openai-costs": true,
+	"gelt/cmd/gelt-barbell-paper": true,
 }
 
 func git(t *testing.T, args ...string) []byte {
@@ -186,6 +187,7 @@ var packageLayers = map[string]int{
 	"gelt/internal/shadowfleet": 3, "gelt/internal/lifecycle": 3, "gelt/internal/router": 3,
 	"gelt/internal/brk150": 3, "gelt/internal/brk150/inventory": 3,
 	"gelt/internal/brk150/sampling": 3, "gelt/pkg/shadow": 3,
+	"gelt/internal/barbellpaper": 3,
 
 	"gelt/pkg/broker": 4, "gelt/pkg/robinhood": 4, "gelt/pkg/notify": 4, "gelt/pkg/health": 4,
 	"gelt/pkg/server": 4, "gelt/pkg/server/auth": 4, "gelt/pkg/ai": 4, "gelt/pkg/agent": 4,
@@ -275,10 +277,14 @@ func TestCommandAdapters(t *testing.T) {
 }
 
 func (g graph) islands() (set, int, error) {
-	if !maps.Equal(g.main, roots) {
+	return g.islandsFrom(roots)
+}
+
+func (g graph) islandsFrom(expected set) (set, int, error) {
+	if !maps.Equal(g.main, expected) {
 		return nil, 0, fmt.Errorf("unexpected or missing command roots: %v", slices.Sorted(maps.Keys(g.main)))
 	}
-	reached := g.reachable(roots)
+	reached := g.reachable(expected)
 	islands := set{}
 	total := 0
 	for p := range g.edges {
@@ -367,7 +373,12 @@ func TestArchitecture(t *testing.T) {
 	for _, edge := range added {
 		t.Errorf("NEW LAYER %s", edge)
 	}
-	oldDebt, oldTotal, err := prior.islands()
+	// Only the historical tree may predate the new Paper command.
+	baseRoots := maps.Clone(roots)
+	if _, present := prior.edges["gelt/cmd/gelt-barbell-paper"]; !present {
+		delete(baseRoots, "gelt/cmd/gelt-barbell-paper")
+	}
+	oldDebt, oldTotal, err := prior.islandsFrom(baseRoots)
 	if err != nil {
 		t.Fatal(err)
 	}

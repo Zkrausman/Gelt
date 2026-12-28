@@ -47,6 +47,21 @@ class Guard(unittest.TestCase):
         if rule:
             self.assertIn(json.dumps(rule), run.stdout)
 
+    def test_barbell_root_only_optional_in_historical_base(self):
+        old = ("gelt-attended", "gelt-books-fixture", "gelt-btc-paper", "gelt-execsim",
+               "gelt-lifecycle", "gelt-openai-costs", "gelt-qualify", "gelt-shadow-fleet")
+        main = 'package main\nimport _ "gelt/internal/demo"\nfunc main() {}\n'
+        new = "cmd/gelt-barbell-paper/main.go"
+        legacy = "cmd/gelt-attended/main.go"
+        self.commit({"go.mod": "module gelt\ngo 1.26.0\n", "testdata/wiring_debt.txt": "",
+                     "internal/demo/demo.go": 'package demo\nimport _ "gelt/pkg/demo"\n',
+                     "pkg/demo/demo.go": "package demo\n",
+                     **{f"cmd/{name}/main.go": main for name in old}})
+        self.verify({new: main})
+        self.verify({new: None}, "wiring-graph-error")
+        self.verify({new: main, legacy: None}, "wiring-graph-error")
+        self.verify({legacy: main}, "wiring-graph-error")
+
     def test_intact_test_relocations(self):
         files = {"case_test.go": "package demo\nfunc TestCase(t *testing.T) {}\n",
                  "test_left.py": "def test_left(): pass\n",

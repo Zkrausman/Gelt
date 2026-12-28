@@ -1,0 +1,224 @@
+package barbellpaper
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var errHold = errors.New("mock Paper order unresolved")
+
+type reply struct {
+	URL        string          `json:"url"`
+	Code       int             `json:"status"`
+	RetryAfter string          `json:"retry_after,omitempty"`
+	Body       json.RawMessage `json:"body"`
+}
+
+type script []reply
+
+func (s *script) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		defer func() { _ = req.Body.Close() }()
+	}
+	if len(*s) == 0 {
+		return nil, errHold
+	}
+	r := (*s)[0]
+	*s = (*s)[1:]
+	header := http.Header{}
+	header.Set("Retry-After", r.RetryAfter)
+	return &http.Response{Request: req, StatusCode: r.Code, Header: header, Body: io.NopCloser(bytes.NewReader(r.Body))}, nil
+}
+
+func request(ctx context.Context, rt http.RoundTripper, method, target string, body []byte) (reply, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body)) // #nosec G704 -- pinned Paper origin and in-process fixtures only.
+	if err != nil || ctx.Err() != nil || req.URL.Scheme != "https" || req.URL.Host != "paper-api.alpaca.markets" ||
+		req.URL.User != nil || req.URL.Fragment != "" || !strings.HasPrefix(target, origin+"/v2/") {
+		return reply{}, errHold
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := rt.RoundTrip(req)
+	if err != nil || res == nil || res.Body == nil {
+		return reply{}, errHold
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 65537))
+	if err != nil || len(raw) > 65536 || ctx.Err() != nil || res.Request != req || req.URL.String() != target ||
+		req.Host != "paper-api.alpaca.markets" || res.StatusCode >= 300 && res.StatusCode < 400 {
+		return reply{}, errHold
+	}
+	return reply{Code: res.StatusCode, RetryAfter: res.Header.Get("Retry-After"), Body: raw}, nil
+}
+
+type exchange func(ctx context.Context, method, id string, body []byte) (reply, error)
+
+// Replay only an explicitly recorded request URL. Bind each recorded reply
+// to this exact operation and order before advancing the local transcript.
+func (s *script) next(ctx context.Context, method, id string, body []byte) (reply, error) {
+	if len(*s) == 0 {
+		return reply{}, errHold
+	}
+	target := (*s)[0].URL
+	resource, ok := strings.CutPrefix(target, origin+"/v2/")
+	isLookup := method == http.MethodGet && resource == "orders:by_client_order_id?client_order_id="+id
+	isSubmission := method == http.MethodPost && resource == "orders"
+	if !ok || !isLookup && !isSubmission {
+		return reply{}, errHold
+	}
+	return request(ctx, s, method, target, body)
+}
+
+// Only retry transient lookup responses. The fixed request deadline covers
+// every attempt. Use stable per-ID jitter so fixture replays are repeatable.
+func lookup(ctx context.Context, send exchange, id string) (reply, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for attempt := 0; attempt < 3; attempt++ {
+		res, err := send(ctx, http.MethodGet, id, nil)
+		if err != nil || attempt == 2 ||
+			(res.Code != 429 && res.Code != 502 && res.Code != 503 && res.Code != 504) {
+			return res, err
+		}
+		jitter := sha256.Sum256([]byte(id))
+		delay := time.Duration(50<<attempt)*time.Millisecond + time.Duration(jitter[attempt]%30)*time.Millisecond
+		if value := res.RetryAfter; value != "" {
+			seconds, parseErr := strconv.ParseUint(value, 10, 32)
+			if parseErr != nil {
+				return reply{}, errHold
+			}
+			delay = max(delay, time.Duration(seconds)*time.Second)
+		}
+		if end, ok := ctx.Deadline(); !ok || time.Until(end) <= delay {
+			return reply{}, errHold
+		}
+		select {
+		case <-ctx.Done():
+			return reply{}, errHold
+		case <-time.After(delay):
+		}
+	}
+	return reply{}, errHold
+}
+
+type acknowledgement struct {
+	ID     string `json:"client_order_id"`
+	Symbol string `json:"symbol"`
+	Side   string `json:"side"`
+	Status string `json:"status"`
+}
+
+func matches(raw []byte, o Order) bool {
+	var a acknowledgement
+	if !canonical(raw, &a) || a.ID != o.ID || a.Symbol != o.Symbol || a.Side != o.Side {
+		return false
+	}
+	switch a.Status {
+	case "accepted", "new", "pending_new", "pending_cancel", "pending_replace", "partially_filled", "filled", "accepted_for_bidding":
+		return true
+	}
+	return false
+}
+
+// Persist the original order before the first simulated POST. An existing
+// file (even a torn write) vetoes another POST on ambiguous 404 recovery.
+func reserve(root *os.Root, id string, raw []byte) error {
+	file, err := root.OpenFile(id+".json", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Write(raw); err != nil || file.Sync() != nil {
+		return errHold
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return errHold
+	}
+	defer func() { _ = dir.Close() }()
+	return dir.Sync()
+}
+
+func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
+	res, err := lookup(ctx, send, o.ID)
+	if err != nil {
+		return "hold"
+	}
+	raw, err := json.Marshal(o)
+	if err != nil {
+		return "hold"
+	}
+	if res.Code == http.StatusOK && matches(res.Body, o) {
+		if err := reserve(root, o.ID, raw); err == nil || errors.Is(err, os.ErrExist) {
+			return "existing"
+		}
+		return "hold"
+	}
+	var missing struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if res.Code != http.StatusNotFound || !canonical(res.Body, &missing) || missing.Code != 40410000 || missing.Message != "order not found" {
+		return "hold"
+	}
+	if reserve(root, o.ID, raw) != nil {
+		return "hold"
+	}
+	res, err = send(ctx, http.MethodPost, o.ID, raw)
+	if err != nil || res.Code != http.StatusOK || !matches(res.Body, o) {
+		return "hold"
+	}
+	return "submitted"
+}
+
+// Simulate takes the same immutable inputs as Reconcile. Callers cannot
+// inject an edited order or a network transport.
+func Simulate(ctx context.Context, receipt, account, replies []byte, journal string, out io.Writer) error {
+	p, err := Reconcile(receipt, account)
+	if err != nil {
+		return err
+	}
+	var rt script
+	if !canonical(replies, &rt) || rt == nil {
+		return errInput
+	}
+	root, err := os.OpenRoot(journal)
+	if err != nil {
+		return errHold
+	}
+	defer func() { _ = root.Close() }()
+	result := struct {
+		Plan Plan              `json:"plan"`
+		Mock map[string]string `json:"mock_results"`
+	}{p, map[string]string{}}
+	var failure error
+	for _, i := range p.Intents {
+		if i.Order == nil {
+			continue
+		}
+		status := submit(ctx, rt.next, root, *i.Order)
+		if status == "hold" {
+			failure = errHold
+		}
+		result.Mock[i.Order.ID] = status
+	}
+	if err := json.NewEncoder(out).Encode(result); err != nil {
+		return err
+	}
+	if len(rt) != 0 {
+		return errInput
+	}
+	return failure
+}

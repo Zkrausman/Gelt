@@ -1,0 +1,222 @@
+package barbellpaper
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"gelt/internal/money"
+)
+
+const origin = "https://paper-api.alpaca.markets"
+
+type Plan struct {
+	Schema    string            `json:"schema"`
+	Origin    string            `json:"origin"`
+	Locked    bool              `json:"tier3_locked"`
+	Bar       time.Time         `json:"bar_utc"`
+	At        time.Time         `json:"at"`
+	Breaker   bool              `json:"breaker"`
+	Remaining money.WireDecimal `json:"unspent_cash"`
+	Intents   []Intent          `json:"intents"`
+}
+
+type Intent struct {
+	Sleeve   string            `json:"sleeve"`
+	Symbol   string            `json:"symbol"`
+	Target   money.WireDecimal `json:"target_usd"`
+	Priority bool              `json:"priority_flatten"`
+	Deferred string            `json:"deferred,omitempty"`
+	Order    *Order            `json:"order,omitempty"`
+}
+
+type Order struct {
+	ID       string             `json:"client_order_id"`
+	Symbol   string             `json:"symbol"`
+	Side     string             `json:"side"`
+	Type     string             `json:"type"`
+	TIF      string             `json:"time_in_force"`
+	Qty      *money.WireDecimal `json:"qty,omitempty"`
+	Notional *money.WireDecimal `json:"notional,omitempty"`
+}
+
+type holding struct {
+	units, available, price money.Decimal
+}
+
+// Keep the offline planner independent of the lifecycle and alert adapters.
+const OwnerBTCFloor = "0.000207247"
+
+var owner = money.MustParse(OwnerBTCFloor)
+
+func holdings(rows []position) (map[string]holding, error) {
+	book := map[string]holding{}
+	if rows == nil {
+		return nil, errInput
+	}
+	for _, row := range rows {
+		q, ok := amount(row.Qty, 9)
+		a, free := amount(row.Available, 9)
+		price, priced := amount(row.Price, 9)
+		_, duplicate := book[row.Symbol]
+		if duplicate || !isCrypto(row.Symbol) && !isETF(row.Symbol) ||
+			!ok || !free || !priced || price.Sign() <= 0 || a.Cmp(q) > 0 {
+			return nil, errInput
+		}
+		if row.Symbol == "BTC/USD" {
+			// Pending debits must also leave the owner's inventory untouched.
+			q = positive(q.Sub(owner))
+			a = positive(a.Sub(owner))
+		}
+		book[row.Symbol] = holding{q, a, price}
+	}
+	return book, nil
+}
+
+func positive(d money.Decimal) money.Decimal {
+	if d.Sign() < 0 {
+		return money.Decimal{}
+	}
+	return d
+}
+
+func smaller(a, b money.Decimal) money.Decimal {
+	if a.Cmp(b) < 0 {
+		return a
+	}
+	return b
+}
+
+// Truncate positive deltas toward zero, including recurring quotients.
+func floor(d money.Decimal, scale int) money.Decimal {
+	rounded, _ := money.Parse(d.Fixed(scale))
+	if rounded.Cmp(d) > 0 {
+		tick, _ := money.Parse("0." + strings.Repeat("0", scale-1) + "1")
+		return rounded.Sub(tick)
+	}
+	return rounded
+}
+
+// All wire values here are bounded, finite and already quantized.
+func wire(d money.Decimal, scale int) money.WireDecimal {
+	w, _ := money.NewWireDecimal(d, scale)
+	return w
+}
+
+func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money.Decimal, open, rotating bool) money.Decimal {
+	crypto := isCrypto(symbol)
+	i := Intent{Sleeve: "etf", Symbol: symbol, Target: wire(target, 2), Priority: target.IsZero()}
+	tif, entry := "day", money.Int(100)
+	if crypto {
+		i.Sleeve, tif, entry = "crypto", "gtc", money.Int(150)
+	}
+	delta := target.Sub(h.units.Mul(h.price))
+	if delta.IsZero() {
+		return cash
+	}
+	o := Order{Symbol: symbol, Type: "market", TIF: tif}
+	switch {
+	case !crypto && !open:
+		i.Deferred = "NYSE_CLOSED"
+	case delta.Sign() < 0:
+		qty := floor(delta.Abs().Quo(h.price), 9)
+		switch {
+		case qty.IsZero():
+			i.Deferred = "PRECISION"
+		case qty.Cmp(h.available) > 0:
+			i.Deferred = "INVENTORY_HELD"
+		case crypto && qty.Mul(h.price).Cmp(money.Int(10)) < 0:
+			i.Deferred = "CRYPTO_MINIMUM"
+		default:
+			value := wire(qty, 9)
+			o.Side, o.Qty = "sell", &value
+		}
+	default:
+		usd := floor(smaller(delta, positive(cash.Sub(money.Int(50)))), 2)
+		switch {
+		case rotating:
+			i.Deferred = "AWAIT_EXIT"
+		case usd.IsZero():
+			i.Deferred = "CASH_OR_PRECISION"
+		case crypto && usd.Cmp(money.Int(10)) < 0:
+			i.Deferred = "CRYPTO_MINIMUM"
+		case h.units.IsZero() && usd.Cmp(entry) < 0:
+			i.Deferred = "ENTRY_FLOOR"
+		default:
+			value := wire(usd, 2)
+			o.Side, o.Notional = "buy", &value
+			cash = cash.Sub(usd)
+		}
+	}
+	if i.Deferred == "" {
+		// Stable across partial fills, price changes, restarts and cash changes.
+		targetHash := sha256.Sum256([]byte(i.Target.String()))
+		key := fmt.Sprintf("%s|%s|%s|%s|%x", p.Bar.Format(time.RFC3339), i.Sleeve, symbol, o.Side, targetHash)
+		o.ID = fmt.Sprintf("bb-%x", sha256.Sum256([]byte(key)))[:43]
+		i.Order = &o
+	}
+	p.Intents = append(p.Intents, i)
+	return cash
+}
+
+// Reconcile never credits expected sale proceeds. A rotation requires a
+// subsequent snapshot showing the old holding cleared before entering.
+func Reconcile(receipt, account []byte) (Plan, error) {
+	var f forward
+	var s snapshot
+	if !canonical(receipt, &f) || !f.valid() || !canonical(account, &s) ||
+		s.At.Location() != time.UTC || s.At.Before(f.AsOf) {
+		return Plan{}, errInput
+	}
+	equity, ok := balance(s.Equity)
+	cash, free := balance(s.Cash)
+	etf, validETF := amount(f.ETF, 2)
+	crypto, validCrypto := amount(f.Crypto, 2)
+	book, err := holdings(s.Positions)
+	if err != nil || !ok || !free || !validETF || !validCrypto || etf.Add(crypto) != money.Int(450) ||
+		etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 {
+		return Plan{}, errInput
+	}
+	p := Plan{Schema: "gelt.barbell.paper.plan.v1", Origin: origin, Locked: true, Bar: f.AsOf, At: s.At,
+		Breaker: equity.Cmp(money.Int(425)) <= 0 || f.State == "breaker_halted", Intents: []Intent{}}
+	if p.Breaker {
+		f.ETFHeld, f.CryptoHeld = "", ""
+	} else if f.State == "warmup" || s.At.Sub(f.AsOf) >= 24*time.Hour {
+		return Plan{}, errInput
+	}
+	open := nyseOpen(s.At)
+	var exits []string
+	rotating := map[bool]bool{}
+	for symbol, h := range book {
+		if !h.units.IsZero() && symbol != f.ETFHeld && symbol != f.CryptoHeld {
+			exits = append(exits, symbol)
+			rotating[isCrypto(symbol)] = true
+		}
+	}
+	slices.Sort(exits)
+	for _, symbol := range exits {
+		cash = p.intent(symbol, money.Decimal{}, book[symbol], cash, open, false)
+	}
+	for _, leg := range []struct {
+		symbol string
+		cap    money.Decimal
+	}{{f.ETFHeld, etf}, {f.CryptoHeld, crypto}} {
+		if leg.symbol != "" {
+			cash = p.intent(leg.symbol, smaller(leg.cap, money.Int(225)), book[leg.symbol], cash, open, rotating[isCrypto(leg.symbol)])
+		}
+	}
+	p.Remaining = wire(cash, 2)
+	return p, nil
+}
+
+// Negative account balances must not suppress emergency exits.
+func balance(text string) (money.Decimal, bool) {
+	unsigned, negative := strings.CutPrefix(text, "-")
+	d, ok := amount(unsigned, 2)
+	if negative {
+		return money.Int(0).Sub(d), ok && d.Sign() > 0
+	}
+	return d, ok
+}
