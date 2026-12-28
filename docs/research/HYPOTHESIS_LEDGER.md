@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–38
+# Hypothesis ledger · Batches 1–40
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -46,6 +46,11 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [36 · Crypto washout rebounds](batch36-orthogonal-crypto-washout.md) | active | Only `btc_5` passed the descriptive `crypto_washout_rebound` screen. Reject `btc_3`, `eth_3` and `eth_5`. Nine trades per venue provide limited evidence. No selection or qualification. |
 | [37 · Crisis protection](batch37-crisis-convexity.md) | active | Only GLD/UUP passed the six-rule `crisis_convexity_hold` screen. Reject GLD, SHY, IEF, UUP and GLD/SHY alone. Retain the split for research only. |
 | [38 · Combined overlays](batch38-combined-overlay.md) | rejected | All 36 paired alternatives reduced drawdown but lost net return and Calmar. Only the $225 GLD/UUP sleeve traded. The $150 BTC washout budget could not fund fees above its gross floor. No selection. |
+| [40 · SHY carry](batch40-shy-carry.md) | rejected | All nine 2022 parking comparisons reduced net and deepened drawdown. The 18 Train+Val gains reflect just one shared veto episode. Keep the frozen control. |
+
+**Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
+permanently retired. No access, scoring, tuning or reuse. This applies
+equally to [Batch 39](https://github.com/Zkrausman/Gelt/issues/631).
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -518,3 +523,12 @@ points on Coinbase and 2.3094 on Alpaca. Its crypto core stayed idle.
 Calmar decreased on both venues and in 2022. Three of the alternatives
 produced the same smaller lead plus cash. No account tripped a breaker.
 Keep capped core frozen. No new signal, qualification or activation.
+
+### Batch 40 · SHY during ETF vetoes
+
+[Four preregistered rules](batch40-shy-carry.md) compared 0% cash with
+adjusted SHY after one, three or five flat decisions. At 2× the three
+rules lost 1.783400, 1.507699 and 1.317486 percentage points in 2022.
+Both Train+Val venues gained 0.087378, 0.055287 and 0.048874 points
+from one October–November 2023 episode. No trips or selection.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
