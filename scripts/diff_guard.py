@@ -263,13 +263,14 @@ def dropped(source):
 # Active Linux commands, including the two explicitly tagged tools. Listing
 # their dependencies never runs a command or imports test-only dependencies.
 ALLOWED_CMDS = (
+    "gelt-barbell-paper",
     "gelt-attended", "gelt-books-fixture", "gelt-btc-paper", "gelt-execsim",
     "gelt-lifecycle", "gelt-openai-costs", "gelt-qualify", "gelt-shadow-fleet",
 )
 DEBT = "testdata/wiring_debt.txt"
 
 
-def wiring_islands(rev):
+def wiring_islands(rev, *, historical=False):
     # PR checkout can be a merge ref. Each graph must resolve its own
     # committed module files, local replacements and source dependencies.
     with tempfile.TemporaryDirectory() as root:
@@ -284,9 +285,12 @@ def wiring_islands(rev):
                 env=dict(os.environ, GOWORK="off", GOFLAGS=""), cwd=root,
                 text=True).splitlines())
 
-        roots = ["./cmd/" + name for name in ALLOWED_CMDS]
+        names = list(ALLOWED_CMDS)
+        if historical and not os.path.lexists(os.path.join(root, "cmd/gelt-barbell-paper")):
+            names.remove("gelt-barbell-paper")
+        roots = ["./cmd/" + name for name in names]
         commands = packages("-f", "{{.Name}} {{.ImportPath}}", *roots)
-        expected = {"main gelt/cmd/" + name for name in ALLOWED_CMDS}
+        expected = {"main gelt/cmd/" + name for name in names}
         if commands != expected:
             raise ValueError(f"wiring-entrypoints: {sorted(commands ^ expected)}")
         return packages("./internal/...", "./pkg/...") - packages("-deps", *roots)
@@ -309,7 +313,7 @@ def wiring(base, head):
     graphs = {}
     for label, rev in (("base", base), ("head", head)):
         try:
-            graphs[label] = wiring_islands(rev)
+            graphs[label] = wiring_islands(rev, historical=label == "base")
         except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
             yield "wiring-graph-error", label, rev, str(error)
             return
