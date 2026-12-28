@@ -18,6 +18,8 @@ CRYPTO = {"BTC/USD", "ETH/USD"}
 STATE = {"paper.env", "manifest.json", "receipt.json", "snapshot.json"}
 EVIDENCE = {"journal", "journal.json", "drift.json"}
 MARKER = "OWNER_APPROVED"
+CAPPED = "barbell500-lowvol-capped-core-invvol"
+FETCH = {"paper.env", "manifest.json", MARKER}
 DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
 
@@ -69,9 +71,13 @@ def names(fd, limit):
     return result
 
 
-def inventory(fd):
-    files = names(fd, 8)
-    check(files - {MARKER} in (STATE, STATE | EVIDENCE), "INVENTORY")
+def inventory(fd, fetch=False):
+    files = names(fd, 9)
+    if fetch:
+        check(MARKER in files, "APPROVAL_REQUIRED")
+        check(files in (FETCH, FETCH | {"snapshot.json"}), "INVENTORY")
+    else:
+        check(files - {MARKER, "quotes.json"} in (STATE, STATE | EVIDENCE), "INVENTORY")
     result = {}
     for name in files:
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -135,12 +141,14 @@ def locked(obj):
 def planner_inputs(receipt, snapshot, now):
     locked(receipt)
     check(receipt["schema"] == "gelt.barbell.forward.v1" and
-          receipt["strategy"] == "barbell500-volcap-lowvol-invvol" and
+          receipt["strategy"] in ("barbell500-volcap-lowvol-invvol", CAPPED) and
           receipt["mode"] == "invvol" and receipt["status"] == "NOT_QUALIFIED")
     check(receipt["state"] == "active" and type(receipt["breaker_trips"]) is int and
           receipt["breaker_trips"] == 0 and amount(receipt["equity"]) > 425 and
           amount(snapshot["equity"]) > 425, "BREAKER")
-    check(amount(receipt["reserve_cash"]) == 50 and amount(snapshot["free_cash"]) >= 50, "RESERVE")
+    check(amount(receipt["reserve_cash"]) == 50
+          and re.fullmatch(r"(?:0|[1-9][0-9]{0,11})\.[0-9]{2,18}", snapshot["free_cash"])
+          and Decimal(snapshot["free_cash"]) >= 50, "RESERVE")
     bar, at = timestamp(receipt["as_of"]), timestamp(snapshot["at"])
     check(bar % 86400 == 0 and bar <= at < bar + 86400 and 0 <= now - at <= 300, "STALE_SNAPSHOT")
     check(set(snapshot) in ({"at", "equity", "free_cash", "positions"},
@@ -170,26 +178,18 @@ def planner_inputs(receipt, snapshot, now):
     first = timestamp(receipt["etf_first_date"])
     check(first % 86400 == 0 and first <= bar - receipt["etf_bars_processed"] * 86400)
     a, b = amount(receipt["etf_cap"]), amount(receipt["crypto_cap"])
-    check(a + b == 450 and min(a, b) >= 150 and amount(receipt["max_dd_pct"], 6) <= 100)
+    check(min(a, b) >= 150 and amount(receipt["max_dd_pct"], 6) <= 100)
+    check(a <= 225 and a + b <= 450 if receipt["strategy"] == CAPPED else a + b == 450)
     episodes = receipt.get("drawdown_episodes", [])
     check(type(episodes) is list and "://" not in json.dumps(episodes))
 
 
-def inspect(fd, files, now, require_approval):
-    # Never open an environment file. The offline package accepts only an empty stub.
-    stub = os.stat("paper.env", dir_fd=fd, follow_symlinks=False)
-    private(stub)
-    check(stub.st_size == 0, "ENV_NOT_EMPTY")
+def inspect(fd, files, now, require_approval, fetch=False):
     manifest = read(fd, "manifest.json", 4096)
     m = decode(manifest)
     locked(m)
     check(m["origin"] == ORIGIN, "PAPER_ONLY")
     check(m.get("OwnerBTCFloor") == FLOOR, "OWNER_FLOOR")
-    receipt, snapshot = read(fd, "receipt.json"), read(fd, "snapshot.json")
-    check(set(m) == {"origin", "OwnerBTCFloor", "route", "tier3_locked",
-                     "receipt_sha256", "snapshot_sha256"} and
-          m["receipt_sha256"] == digest(receipt) and m["snapshot_sha256"] == digest(snapshot))
-    planner_inputs(decode(receipt), decode(snapshot), now)
     check(not require_approval or MARKER in files, "APPROVAL_REQUIRED")
     if MARKER in files:
         marker = decode(read(fd, MARKER, 1024))
@@ -198,6 +198,26 @@ def inspect(fd, files, now, require_approval):
               marker["manifest_sha256"] == digest(manifest), "APPROVAL_REQUIRED")
         start, end = timestamp(marker["approved_at"]), timestamp(marker["expires_at"])
         check(start <= now < end <= start + 86400, "APPROVAL_WINDOW")
+    if fetch:
+        check(set(m) == {"origin", "OwnerBTCFloor", "route", "tier3_locked", "purpose"}
+              and m["purpose"] == "fetch-snapshot")
+        lines = read(fd, "paper.env", 4096).decode("ascii").removesuffix("\n").split("\n")
+        env = unique([line.split("=", 1) for line in lines])
+        check(set(env) == {"APCA_API_BASE_URL", "APCA_API_KEY_ID", "APCA_API_SECRET_KEY"}
+              and env["APCA_API_BASE_URL"] == ORIGIN
+              and all(re.fullmatch(r"[!-~]{1,256}", v) for v in env.values()), "PAPER_ONLY")
+        return digest(manifest)
+    # Offline planning and health checks never open the stub.
+    stub = os.stat("paper.env", dir_fd=fd, follow_symlinks=False)
+    private(stub)
+    check(stub.st_size == 0, "ENV_NOT_EMPTY")
+    receipt, snapshot = read(fd, "receipt.json"), read(fd, "snapshot.json")
+    if "quotes.json" in files:
+        check(m.pop("quotes_sha256") == digest(read(fd, "quotes.json")))
+    check(set(m) == {"origin", "OwnerBTCFloor", "route", "tier3_locked",
+                     "receipt_sha256", "snapshot_sha256"} and
+          m["receipt_sha256"] == digest(receipt) and m["snapshot_sha256"] == digest(snapshot))
+    planner_inputs(decode(receipt), decode(snapshot), now)
     return digest(manifest)
 
 
@@ -206,20 +226,23 @@ def run(argv, audit=None, now=None):
     try:
         check(len(argv) >= 2 and argv[0] == "--state-dir", "ARGUMENTS")
         flags = argv[2:]
+        fetch = not audit and flags == ["--fetch-snapshot"]
         allowed = [] if audit else ["--dry-run=true", "--dry-run=false", "--require-approval"]
+        if fetch:
+            allowed = ["--fetch-snapshot"]
         check(set(flags) <= set(allowed) and len(set(flags)) == len(flags) and
               not {"--dry-run=true", "--dry-run=false"} <= set(flags), "ARGUMENTS")
-        approval = bool(audit or "--dry-run=false" in flags or "--require-approval" in flags)
+        approval = bool(fetch or audit or "--dry-run=false" in flags or "--require-approval" in flags)
         if now is None:
             now = int(datetime.now(timezone.utc).timestamp())
         with root(argv[1]) as fd:
             before = identity(os.fstat(fd))
-            files = inventory(fd)
-            manifest = inspect(fd, files, now, approval)
+            files = inventory(fd, fetch)
+            manifest = inspect(fd, files, now, approval, fetch)
             if audit:
                 audit(fd, now, manifest)
             with root(argv[1]) as current:
-                check(before == identity(os.fstat(current)) and files == inventory(current), "CHANGED")
+                check(before == identity(os.fstat(current)) and files == inventory(current, fetch), "CHANGED")
         return {key: True}
     except Refusal as exc:
         return {key: False, "reason": str(exc)}

@@ -363,6 +363,88 @@ class PaperOps(unittest.TestCase):
             self.mutate(self.fill, key, ["other", "0"])
         self.mutate(self.drift, "fills", [[], [self.fill]*2])
 
+    def test_fetch_preflight(self):
+        self.state = self.base / "fetch"
+        self.state.mkdir(mode=0o700)
+        self.args[1] = str(self.state)
+        flags = ["--fetch-snapshot"]
+        manifest = dict(origin=ORIGIN, tier3_locked=True, route="ROUTE_SHADOW_ONLY",
+                        OwnerBTCFloor="0.000207247", purpose="fetch-snapshot")
+        put(self.state / "manifest.json", manifest)
+        env = f"APCA_API_BASE_URL={ORIGIN}\nAPCA_API_KEY_ID=test\nAPCA_API_SECRET_KEY={SECRET}\n"
+        put(self.state / "paper.env", env.encode())
+        self.assertEqual(self.run_cli(extra=flags, ok=False), "APPROVAL_REQUIRED")
+        put(self.state / "OWNER_APPROVED", dict(self.marker, manifest_sha256=sha(encode(manifest))))
+        self.run_cli(extra=flags)
+        self.run_cli(health=True, ok=False)
+        self.run_cli(extra=flags + ["--dry-run=false"], ok=False)
+        for bad in [env.replace(ORIGIN, ORIGIN+"/"), env.replace(SECRET, ""), env+env,
+                    env.replace("paper-", ""), env+"EXTRA=1", env+"broken"]:
+            put(self.state / "paper.env", bad.encode())
+            self.run_cli(extra=flags, ok=False)
+
+    def test_capped_core_replay_to_healthcheck(self):
+        # Published claims come from the compiled offline replay, with a frozen synthetic clock.
+        binary = self.base / "planner"
+        subprocess.run(["go", "build", "-buildvcs=false", "-p", "2", "-o", binary,
+                        "./cmd/gelt-barbell-paper"], cwd=HERE.parents[1], check=True,
+                       env={**{k: os.environ[k] for k in ("HOME", "PATH", "GOTOOLCHAIN", "GOCACHE", "GOTMPDIR")
+                               if k in os.environ}, "GOPROXY": "off", "GOMAXPROCS": "2"})
+        self.now = preflight.timestamp("2025-07-02T21:00:00Z")
+        self.inputs(self.now)
+        self.receipt.update(strategy=preflight.CAPPED, etf_cap="200.00", etf_held="", crypto_held="ETH/USD")
+        self.snapshot.update(free_cash="500.00")
+        self.marker.update(approved_at=stamp(self.now-60), expires_at=stamp(self.now+60))
+        self.meta.update(heartbeat_utc=stamp(self.now), claims_utc=stamp(self.now), drift_utc=stamp(self.now))
+        quote = dict(symbol="ETH/USD", ts_utc=stamp(self.now), bid="99.90", ask="100", bid_size="10", ask_size="10")
+
+        def publish_book(bid):
+            quote["bid"] = bid
+            book = dict(max_age_ms=1000, quotes=[quote])
+            put(self.state / "quotes.json", book)
+            self.manifest["quotes_sha256"] = sha(encode(book))
+            self.publish()
+
+        def plan(*extra):
+            return subprocess.check_output([binary, "--forward", "receipt.json", "--snapshot", "snapshot.json",
+                                            "--quotes", "quotes.json", *extra], cwd=self.state, env={}, timeout=10)
+
+        publish_book("99.90")
+        order = json.loads(plan())["intents"][0]["order"]
+        self.assertEqual((order["type"], order["qty"], order["limit_price"]), ("limit", "2.250000000", "100.000000000"))
+        key = order["client_order_id"]
+        replay = self.base / "replay"
+        replay.mkdir(mode=0o700)
+        replies = self.base / "replies.json"
+        put(replies, [dict(url=ORIGIN+"/v2/orders:by_client_order_id?client_order_id="+key, status=404,
+                           body=dict(code=40410000, message="order not found")),
+                      dict(url=ORIGIN+"/v2/orders", status=200,
+                           body=dict(client_order_id=key, symbol="ETH/USD", side="buy", status="new"))])
+        self.assertIn(b"submitted", plan("--dry-run=false", "--mock-replies", replies, "--mock-journal", replay))
+        self.claim.unlink()
+        self.sleeve.unlink()
+        sleeve = self.journal / "crypto-buy.json"
+        for path in (self.journal / (key+".json"), sleeve):
+            put(path, (replay / path.name).read_bytes())
+        self.fill.update(symbol="ETH/USD", idempotency_key=key)
+        self.publish()
+        self.assertEqual(preflight.run(self.args, healthcheck.audit, self.now), {"healthy": True})
+        self.snapshot["free_cash"] = "274.99"
+        self.publish()
+        self.bad(reason="RESERVE")
+        self.snapshot["free_cash"] = "500.00"
+        publish_book("99.75")
+        self.assertEqual(json.loads(plan())["intents"][0]["deferred"], "SPREAD_SPIKE_VETO")
+        self.bad(reason="SPREAD_SPIKE_VETO")
+        publish_book("99.90")
+        put(sleeve, b"{")
+        self.publish()
+        self.bad(reason="TORN_CLAIM")
+        put(sleeve, order)
+        self.fill.update(fill_bps="10", abs_fill_bps="10", slippage_bps="11", abs_slippage_bps="11")
+        self.publish()
+        self.bad(reason="SLIPPAGE_DRIFT")
+
     def test_uninstalled_units(self):
         def unit(ext):
             cfg = ConfigParser(interpolation=None)

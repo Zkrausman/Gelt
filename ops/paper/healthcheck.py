@@ -16,12 +16,52 @@ def fresh(fd, name, earliest, now):
     check(earliest <= info.st_mtime_ns // 10**9 <= now, "STALE_EVIDENCE")
 
 
-def claims(fd, earliest, now, expected, sellable_btc):
+def collars(fd, snapshot):
+    if "quotes_sha256" not in decode(read(fd, "manifest.json", 4096)):
+        return {}
+    book = decode(read(fd, "quotes.json"))
+    check(list(book) == ["max_age_ms", "quotes"] and type(book["max_age_ms"]) is int
+          and 0 < book["max_age_ms"] <= 60000 and type(book["quotes"]) is list)
+    quotes = {}
+    for row in book["quotes"]:
+        check(list(row) == ["symbol", "ts_utc", "bid", "ask", "bid_size", "ask_size"])
+        symbol = row["symbol"]
+        check(symbol in ETF | CRYPTO and symbol not in quotes)
+        age = timestamp(snapshot["at"]) - timestamp(row["ts_utc"])
+        check(0 <= age * 1000 <= book["max_age_ms"], "STALE_OR_MISSING_QUOTE")
+        for field in ("bid", "ask", "bid_size", "ask_size"):
+            check(re.fullmatch(r"(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,9})?", row[field])
+                  and Decimal(row[field]) > 0)
+        bid, ask = Decimal(row["bid"]), Decimal(row["ask"])
+        check(bid < ask and (ask - bid) * 20000 <= (ask + bid) * 20, "SPREAD_SPIKE_VETO")
+        quotes[symbol] = {"buy": ask, "sell": bid}
+    check(quotes)
+    return quotes
+
+
+def limit_claim(order, quotes, receipt):
+    symbol, side = order["symbol"], order["side"]
+    check(symbol in quotes and amount(order["limit_price"], 9) == quotes[symbol][side], "TORN_CLAIM")
+    sleeve = "crypto" if symbol in CRYPTO else "etf"
+    held = receipt[sleeve + "_held"]
+    check(held and (side == "sell" or symbol == held), "TORN_CLAIM")
+    target = min(amount(receipt[sleeve + "_cap"]), Decimal("225.00")) if symbol == held else Decimal("0.00")
+    check(side == "sell" or amount(order["qty"], 9) * quotes[symbol][side] <= target, "CAP")
+    identity = "|".join([receipt["as_of"], sleeve, symbol, side, digest(str(target).encode()),
+                         "limit", order["time_in_force"], order["qty"], order["limit_price"]])
+    check(order["client_order_id"] == "bb-" + digest(identity.encode())[:40], "TORN_CLAIM")
+
+
+def claims(fd, earliest, now, expected, snapshot, quotes, receipt):
     before = identity(os.fstat(fd))
     private(os.fstat(fd), True)
     entries = names(fd, 32)
     check(entries, "EMPTY_JOURNAL")
     rows, orders, sleeves = [], {}, {}
+    available = {row["symbol"]: min(amount(row["qty"], 9), amount(row["available"], 9))
+                 for row in snapshot["positions"]}
+    available["BTC/USD"] = available.get("BTC/USD", Decimal(0)) - Decimal(FLOOR)
+    cash = Decimal(snapshot["free_cash"])
     for name in sorted(entries):
         raw = read(fd, name, 2048)
         fresh(fd, name, earliest, now)
@@ -33,15 +73,30 @@ def claims(fd, earliest, now, expected, sellable_btc):
         check(re.fullmatch("bb-[0-9a-f]{40}", key) and name == key + ".json", "TORN_CLAIM")
         crypto = symbol in CRYPTO
         check(symbol in CRYPTO | ETF and side in ("buy", "sell") and
-              order["type"] == "market" and order["time_in_force"] == ("gtc" if crypto else "day"))
-        value = "notional" if side == "buy" else "qty"
-        check(list(order) == ["client_order_id", "symbol", "side", "type", "time_in_force", value]
-              and json.dumps(order, separators=(",", ":")).encode() == raw, "TORN_CLAIM")
-        size = amount(order[value], 2 if side == "buy" else 9)
+              order["time_in_force"] == ("gtc" if crypto else "day"))
+        fields = ["client_order_id", "symbol", "side", "type", "time_in_force"]
+        if order["type"] == "limit":
+            fields += ["qty", "limit_price"]
+            size = amount(order["qty"], 9)
+            limit_claim(order, quotes, receipt)
+            if side == "buy":
+                check(all((s in CRYPTO) != crypto for s in snapshot.get("pending_buys", [])), "PENDING_BUY")
+                cash -= size * quotes[symbol][side]
+                check(cash >= 50, "RESERVE")
+            elif symbol != "BTC/USD":
+                check(available.get(symbol, 0) >= size, "INVENTORY_HELD")
+                available[symbol] -= size
+        else:
+            check(order["type"] == "market" and (not quotes or side == "sell" and
+                  not receipt["crypto_held" if crypto else "etf_held"]))
+            value = "notional" if side == "buy" else "qty"
+            fields.append(value)
+            size = amount(order[value], 2 if side == "buy" else 9)
+        check(list(order) == fields and json.dumps(order, separators=(",", ":")).encode() == raw, "TORN_CLAIM")
         check(size > 0)
         if symbol == "BTC/USD" and side == "sell":
-            sellable_btc -= size
-            check(sellable_btc >= 0, "OWNER_FLOOR")
+            available[symbol] -= size
+            check(available[symbol] >= 0, "OWNER_FLOOR")
         if side == "buy":
             sleeve = "crypto-buy.json" if crypto else "etf-buy.json"
             check(sleeve not in sleeves and sleeve in entries and read(fd, sleeve, 2048) == raw,
@@ -99,13 +154,12 @@ def audit(fd, now, manifest):
           <= heartbeat, "STALE_EVIDENCE")
     fresh(fd, "journal.json", earliest, now)
     # Never credit buys or reuse the same free inventory across sell claims.
-    sellable = Decimal(0)
-    for row in decode(read(fd, "snapshot.json"))["positions"]:
-        if row["symbol"] == "BTC/USD":
-            sellable = min(amount(row["qty"], 9), amount(row["available"], 9)) - Decimal(FLOOR)
+    snapshot = decode(read(fd, "snapshot.json"))
+    quotes = collars(fd, snapshot)
+    receipt = decode(read(fd, "receipt.json"))
     journal = os.open("journal", DIRECTORY, dir_fd=fd)
     try:
-        orders = claims(journal, earliest, now, meta["journal_sha256"], sellable)
+        orders = claims(journal, earliest, now, meta["journal_sha256"], snapshot, quotes, receipt)
     finally:
         os.close(journal)
     raw = read(fd, "drift.json")
