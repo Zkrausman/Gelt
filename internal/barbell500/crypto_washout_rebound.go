@@ -177,57 +177,26 @@ func washoutRanks(v []money.Decimal) []money.Decimal {
 	return ranks
 }
 
-// Daily account returns can have unrelated, very large denominators.
-// Binary splitting avoids repeated GCDs on a growing rational sum.
-// Sums use scales dx, dy, dx², dy² and dx*dy respectively. Both
-// scales cancel exactly in the final correlation.
-type washoutSums struct {
-	dx, dy, x, y, xx, yy, xy *big.Int
-}
-
-func washoutProduct(a, b *big.Int) *big.Int { return new(big.Int).Mul(a, b) }
-
-func combineSum(a, b, da, db *big.Int) *big.Int {
-	return new(big.Int).Add(washoutProduct(a, db), washoutProduct(b, da))
-}
-
-func washoutMoments(x, y []money.Decimal) washoutSums {
-	if len(x) == 1 {
-		a, _ := new(big.Rat).SetString(x[0].String())
-		b, _ := new(big.Rat).SetString(y[0].String())
-		u, v := a.Num(), b.Num()
-		return washoutSums{a.Denom(), b.Denom(), u, v, washoutProduct(u, u), washoutProduct(v, v), washoutProduct(u, v)}
-	}
-	mid := len(x) / 2
-	a, b := washoutMoments(x[:mid], y[:mid]), washoutMoments(x[mid:], y[mid:])
-	return washoutSums{
-		washoutProduct(a.dx, b.dx), washoutProduct(a.dy, b.dy),
-		combineSum(a.x, b.x, a.dx, b.dx), combineSum(a.y, b.y, a.dy, b.dy),
-		combineSum(a.xx, b.xx, washoutProduct(a.dx, a.dx), washoutProduct(b.dx, b.dx)),
-		combineSum(a.yy, b.yy, washoutProduct(a.dy, a.dy), washoutProduct(b.dy, b.dy)),
-		combineSum(a.xy, b.xy, washoutProduct(a.dx, a.dy), washoutProduct(b.dx, b.dy)),
-	}
-}
-
 // Pearson is signed. Compare against 7/20 before taking any roots.
 // Only the displayed magnitude is truncated, to nine decimal places.
 func washoutPearson(x, y []money.Decimal) (*string, bool) {
 	if len(x) < 2 || len(x) != len(y) {
 		return nil, false
 	}
-	s := washoutMoments(x, y)
+	// Reuse the ETF study’s exact, independently scaled integer sums.
+	s := dipTotals(x, y)
 	n := big.NewInt(int64(len(x)))
 	centered := func(sum, a, b *big.Int) *big.Int {
-		return new(big.Int).Sub(washoutProduct(n, sum), washoutProduct(a, b))
+		return new(big.Int).Sub(dipProduct(n, sum), dipProduct(a, b))
 	}
 	cross := centered(s.xy, s.x, s.y)
-	norm := washoutProduct(centered(s.xx, s.x, s.x), centered(s.yy, s.y, s.y))
+	norm := dipProduct(centered(s.xx, s.x, s.x), centered(s.yy, s.y, s.y))
 	if norm.Sign() <= 0 {
 		return nil, false
 	}
-	sq := washoutProduct(cross, cross)
-	pass := cross.Sign() < 0 || washoutProduct(big.NewInt(400), sq).Cmp(washoutProduct(big.NewInt(49), norm)) < 0
-	scaled := washoutProduct(sq, big.NewInt(1_000_000_000_000_000_000))
+	sq := dipProduct(cross, cross)
+	pass := cross.Sign() < 0 || dipProduct(big.NewInt(400), sq).Cmp(dipProduct(big.NewInt(49), norm)) < 0
+	scaled := dipProduct(sq, big.NewInt(1_000_000_000_000_000_000))
 	scaled.Quo(scaled, norm)
 	scaled.Sqrt(scaled)
 	if cross.Sign() < 0 {

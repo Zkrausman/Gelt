@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–35
+# Hypothesis ledger · Batches 1–36
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -51,6 +51,15 @@ labels guide intake and do not change historical receipts. Do not resubmit
 tested variants under new names. Check [the intake registry](../../research/agent_discover/intake_cards.py)
 for machine matching. Its curated history covers 3–20, 22–25 and 26B. The table adds explicit identifiers. Batch 21 awaits release evidence.
 A card passing intake has no implied score.
+
+## Batch 36 · Freeze after Batch 35
+
+Freeze the 120d / LowVol plus VolCap / SignedVar family. No additional
+Train+Val neighborhood sweeps. Keep capped core as a frozen comparator.
+The [washout study](batch36-orthogonal-crypto-washout.md) preregistered
+BTC and ETH at three and five bars. Both ETH horizons and three-day BTC
+failed the positive 2× net requirement. Five-day BTC remains unscored
+against the lead pending warmup scope. No selection or qualification.
 
 ## 2026-12-26 · Unhedged 120d momentum retired
 
