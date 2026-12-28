@@ -812,3 +812,20 @@ func optionNetworkFailure(err error, status int) *optionFailure {
 	}
 	return f
 }
+
+// Viability requires both sidecars. Never enter the replay reader's
+// legacy midnight fallback or infer coverage from OCC syntax.
+func readViabilityCorpus(dir, clocks, termsPath string, cfg options.ViabilityConfig) (options.ViabilityReport, error) {
+	if clocks == "" || termsPath == "" {
+		return options.ViabilityReport{}, errSnapshot
+	}
+	terms, err := (optionsRequest{termsFile: termsPath}).contractTerms()
+	if err != nil {
+		return options.ViabilityReport{}, errSnapshot
+	}
+	records, err := readSortedOptionsSeries(dir, clocks, 1)
+	if err != nil {
+		return options.ViabilityReport{}, errSnapshot
+	}
+	return options.EvaluateSmallAccountViability(terms, records, cfg)
+}
