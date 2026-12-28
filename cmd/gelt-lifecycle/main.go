@@ -23,6 +23,7 @@ func run(args []string) (int, error) {
 func execute(args []string, out io.Writer) (int, error) {
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
 	verify := flags.Bool("verify-multi-sleeve", false, "verify synthetic small500 sleeve isolation and print JSON (standalone)")
+	multi := flags.String("route-multi-sleeve", "", "route a synthetic multi-sleeve JSON file (standalone)")
 	policy := flags.String("policy", "", "offline policy JSON (capital.small500.json requires synthetic replay)")
 	fleet := flags.String("fleet", "", "shadow fleet export")
 	evidence := flags.String("evidence", "", "optional per-bar evidence JSON array")
@@ -37,9 +38,13 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
-	digestArgs, verifyArgs := false, false
+	digestArgs, verifyArgs, multiArgs := false, false, false
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
+		if name == "-route-multi-sleeve" || name == "--route-multi-sleeve" {
+			multiArgs = true
+			flags.SetOutput(io.Discard)
+		}
 		if name == "-digest" || name == "--digest" {
 			digestArgs = true
 			flags.SetOutput(io.Discard)
@@ -50,6 +55,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if multiArgs {
+			return 0, errMultiInput
+		}
 		if digestArgs || verifyArgs {
 			if errors.Is(err, flag.ErrHelp) {
 				flags.SetOutput(os.Stderr)
@@ -62,6 +70,14 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if multiArgs {
+		name, _, inline := strings.Cut(args[0], "=")
+		if (name != "-route-multi-sleeve" && name != "--route-multi-sleeve") ||
+			(inline && len(args) != 1) || (!inline && len(args) != 2) || *multi == "" || strings.HasPrefix(*multi, "-") {
+			return 0, errMultiInput
+		}
+		return 0, routeMultiFile(*multi, out)
 	}
 	if verifyArgs {
 		if !*verify || len(args) != 1 {
