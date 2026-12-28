@@ -301,3 +301,32 @@ func TestLowVolOperatorIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatorQualificationPins(t *testing.T) {
+	pins, err := digestPins(digestManifests)
+	if err != nil || len(pins) != 6 {
+		t.Fatal("expected exactly six pinned manifests", pins, err)
+	}
+	allowed := map[string]string{
+		"barbell500-225-225":                      "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069",
+		"barbell500-120d-signedvar-volcap-invvol": "fde688217b9f845eb59d6daa74b16b901c9f19e7aed6c5654c64b443e460144b",
+		"barbell500-lowvol-capped-core-invvol":    "7076aee92abdbd46189702bc5bbdf8ca880e18d16c7915c3f695f1d5860f5c18",
+	}
+	for _, p := range pins {
+		candidate, err := pinnedQualification(p.SHA)
+		want, ok := allowed[p.Candidate]
+		if !ok {
+			if err == nil || candidate.replay != nil {
+				t.Fatal("benchmark authorized qualification", p)
+			}
+			continue
+		}
+		if err != nil || candidate.replay == nil || candidate.name != p.Candidate || candidate.pin != want || p.SHA != want {
+			t.Fatal("incorrect qualification dispatch", p, err)
+		}
+		delete(allowed, p.Candidate)
+	}
+	if len(allowed) != 0 {
+		t.Fatal("missing approved candidate", allowed)
+	}
+}

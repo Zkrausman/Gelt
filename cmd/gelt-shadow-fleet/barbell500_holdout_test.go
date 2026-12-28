@@ -294,3 +294,92 @@ func TestQualifyConjunctionCLI(t *testing.T) {
 
 	reject()
 }
+
+func TestQualifyCappedCoreCLI(t *testing.T) {
+	const name = "barbell500-lowvol-capped-core-invvol"
+	const pin = "7076aee92abdbd46189702bc5bbdf8ca880e18d16c7915c3f695f1d5860f5c18"
+	manifest, err := os.ReadFile("manifests/candidates/qualification/" + name + ".json")
+	if err != nil || qualificationDigest(manifest) != pin || cappedCorePin != pin || cappedCoreCandidate != name {
+		t.Fatal("capped core pin", err)
+	}
+	e, c := inventedTape(false), inventedTape(true)
+	for _, tape := range []barbell500.Tape{e, c} {
+		for _, rows := range tape.Bars {
+			for i := range rows {
+				rows[i] = []string{"100", "100"}
+			}
+		}
+	}
+	// An equity winner at equality is vetoed. An exempt fund enters
+	// the next morning despite flat SPY, off the 120d rotation clock.
+	i := slices.Index(e.Sessions, time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC).Unix())
+	e.Bars["QQQ"][i-1][1], e.Bars["TLT"][i][1], e.Bars["TLT"][i+2][0] = "110", "111", "120"
+	etf, crypto := forwardJSON(t, e), forwardJSON(t, c)
+	dir := collectorScratch(t)
+	mp := digestFixture(t, dir, "candidate.json", manifest)
+	ep := digestFixture(t, dir, "etf.json", etf)
+	cp := digestFixture(t, dir, "crypto.json", crypto)
+	dst := filepath.Join(dir, "result.json")
+	args := []string{"-op", "qualify-barbell", "-manifest", mp, "-etf-tape", ep, "-crypto-tape", cp, "-out", dst}
+	refuse := func(a []string) {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := operator(a, &buf); err == nil || buf.Len() != 0 {
+			t.Fatal("accepted altered evidence or flags", a)
+		}
+	}
+	for _, flags := range [][]string{
+		{"-op", "daily-digest"}, {"-op", "qualify-barbell"}, {"-strategy", "lowvol-capped-core"},
+		{"-invvol"}, {"-enforce-breaker=false"}, {"-lowvol=false"}, {"-json=false"}, {"-stress", "3"},
+		{"-manifest", mp}, {"-mode", "replay"}, {"-env-file", "unused"}, {"--"},
+	} {
+		refuse(slices.Concat(args, flags))
+	}
+	for _, edit := range [][2]string{
+		{`"spy_sessions": 200`, `"spy_sessions": 199`},
+		{`"cap_usd": "225.00"`, `"cap_usd": "300.00"`},
+		{`"gate_completed_daily_returns": 28`, `"gate_completed_daily_returns": 27`},
+		{`"entry_bps": 25`, `"entry_bps": 15`},
+		{`"equity_floor_usd": "425.00"`, `"equity_floor_usd": "400.00"`},
+		{"NOT_QUALIFIED", "QUALIFIED"}, {"ROUTE_SHADOW_ONLY", "ROUTE_PAPER"},
+		{`"tier3_locked": true`, `"tier3_locked": false`}, {"\n", " \n"},
+	} {
+		bad := bytes.Replace(manifest, []byte(edit[0]), []byte(edit[1]), 1)
+		if bytes.Equal(bad, manifest) {
+			t.Fatal("missing manifest field", edit[0])
+		}
+		digestFixture(t, dir, "candidate.json", bad)
+		refuse(args)
+	}
+	digestFixture(t, dir, "candidate.json", manifest)
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatal("published on refusal", err)
+	}
+	stdout := runOperatorCLI(t, 0, args...)
+	raw, err := os.ReadFile(filepath.Clean(dst))
+	var r qualificationReceipt
+	if err != nil || json.Unmarshal(raw, &r) != nil || r.Schema != "gelt.barbell500.holdout_qualification.v1" ||
+		r.Candidate != name || r.ManifestSHA != pin || r.Source != "synthetic" || !r.Tier3Locked ||
+		r.Route != "ROUTE_SHADOW_ONLY" || r.Status != "NOT_QUALIFIED" || !r.Gates.Passed ||
+		r.MinHoldSessions != 1 || r.ETFSHA != qualificationDigest(etf) || r.CryptoSHA != qualificationDigest(crypto) ||
+		string(stdout) != fmt.Sprintf("{\"sha256\":\"%x\"}\n", sha256.Sum256(raw)) {
+		t.Fatal("unbound receipt or promoted status", r, err)
+	}
+	for k, run := range r.Windows[1].Runs {
+		fee := 5 * int64(k+1)
+		want := money.Int(275).Add(money.Int(225 * 120 * (10000 - fee)).Quo(money.Int(100 * (10000 + fee))))
+		if run.Final != want || run.Sides != [2]int{2, 0} || run.Halted || run.Stress != int64(k+1) {
+			t.Fatal("wrong frozen strategy", run)
+		}
+	}
+	info, err := os.Lstat(dst)
+	if err != nil || info.Mode() != 0600 {
+		t.Fatal("receipt permissions", err)
+	}
+	refuse(args)
+	after, err := os.ReadFile(filepath.Clean(dst))
+	if err != nil || !bytes.Equal(after, raw) {
+		t.Fatal("overwrote receipt", err)
+	}
+	t.Logf("synthetic capped-core receipt SHA-256 %s", qualificationDigest(raw))
+}
