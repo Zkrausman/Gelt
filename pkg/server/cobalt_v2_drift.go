@@ -135,11 +135,20 @@ func consistentDrift(rows []observer.FillDrift, median *big.Rat) bool {
 				return false
 			}
 		}
-		v, ok := new(big.Rat).SetString(row.AbsSlippageBPS.String())
-		if !ok {
+		fill, fillOK := new(big.Rat).SetString(row.FillBPS.String())
+		fee, feeOK := new(big.Rat).SetString(row.FeeBPS.String())
+		slip, slipOK := new(big.Rat).SetString(row.SlippageBPS.String())
+		if !fillOK || !feeOK || !slipOK {
 			return false
 		}
-		values[i] = v
+		// The producer rounds fill, fee and their sum independently to
+		// twelve places. Their displayed sum can differ by one last unit.
+		residual := new(big.Rat).Add(fill, fee)
+		residual.Sub(residual, slip)
+		if residual.Abs(residual).Cmp(big.NewRat(1, 1_000_000_000_000)) > 0 {
+			return false
+		}
+		values[i] = slip.Abs(slip)
 	}
 	slices.SortFunc(values, (*big.Rat).Cmp)
 	mid := len(values) / 2

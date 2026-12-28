@@ -144,6 +144,8 @@ func TestCobaltDriftInvalid(t *testing.T) {
 		replace(raw, "false", "null"), replace(raw, "false", "true"), replace(raw, "false", `false,"tier3_locked":false`),
 		replace(raw, `"matched":1`, `"matched":0`), replace(raw, `"unmatched_shadow":0`, `"unmatched_shadow":-1`),
 		replace(raw, `"fee_bps":"0.000000000000"`, `"fee_bps":"50/3"`),
+		replace(raw, `"fee_bps":"0.000000000000","abs_fee_bps":"0.000000000000"`,
+			`"fee_bps":"11.000000000000","abs_fee_bps":"11.000000000000"`),
 		replace(alert, "recommend_action", "recommended_action"), replace(alert, "DEMOTE_SLIPPAGE_DRIFT", "private-marker"),
 		replace(alert, "SLIPPAGE_DRIFT", "private-marker"), replace(alert, `"BTC/USD":"0.000000000000"`, `"BTC/USD":"50/3"`),
 	} {
@@ -151,6 +153,33 @@ func TestCobaltDriftInvalid(t *testing.T) {
 		if v := driftState(t, h); v.Status != "fail_closed" || !v.FailClosed || v.Median != nil || v.RecommendedAction != "" {
 			t.Fatal(bad, v)
 		}
+	}
+}
+
+func TestCobaltDriftComponentRounding(t *testing.T) {
+	path := filepath.Join(clockFixtureDir(t), "audit.json")
+	// Two 0.6-unit inputs round up separately, while their sum rounds to
+	// one unit. Reverse the pair to exercise the signed negative case.
+	a := []byte(`{"idempotency_key":"synthetic","symbol":"BTC/USD","side":"buy","fill_price":"100","fee_bps":"0","decision_price":"100"}`)
+	b := []byte(`{"idempotency_key":"synthetic","symbol":"BTC/USD","side":"buy","fill_price":"100.000000000000006","fee_bps":"0.0000000000006","decision_price":"100"}`)
+	for range 2 {
+		report, err := observer.CompareShadowVsPaperFills(a, b, money.Int(10))
+		mustCobalt(t, err)
+		raw, err := json.Marshal(report)
+		mustCobalt(t, err)
+		writeBench(t, path, string(raw))
+		v := venueDrift(path)
+		if v.Status != "healthy" || v.Median == nil || v.Median.String() != "0.000000000001" {
+			t.Fatal(v)
+		}
+		// Change both fee fields together. The sum now misses by two units.
+		bad := strings.ReplaceAll(string(raw), `fee_bps":"0.000000000001"`, `fee_bps":"0.000000000002"`)
+		bad = strings.ReplaceAll(bad, `fee_bps":"-0.000000000001"`, `fee_bps":"-0.000000000002"`)
+		writeBench(t, path, bad)
+		if v := venueDrift(path); !v.FailClosed || v.Median != nil {
+			t.Fatal("inconsistent slippage", v)
+		}
+		a, b = b, a
 	}
 }
 
