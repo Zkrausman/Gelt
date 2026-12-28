@@ -14,6 +14,7 @@ import (
 )
 
 func TestQualifyEdges(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {

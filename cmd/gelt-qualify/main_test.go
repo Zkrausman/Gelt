@@ -28,6 +28,7 @@ func TestQualifyMain(t *testing.T) {
 }
 
 func TestDossierCLI(t *testing.T) {
+	t.Parallel()
 	parent := t.TempDir()
 	dir := filepath.Join(parent, "-barbell-manifest")
 	if err := os.Mkdir(dir, 0700); err != nil {
