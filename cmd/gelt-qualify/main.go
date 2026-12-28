@@ -14,6 +14,8 @@ import (
 func main() {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
+		case "-crypto-washout-screen":
+			os.Exit(washoutScreen(os.Args[2:]))
 		case "-capped-core-ablation":
 			os.Exit(cappedCoreAblation(os.Args[2:]))
 		case "-voltarget-stress":
