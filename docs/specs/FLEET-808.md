@@ -48,3 +48,8 @@ OwnerBTCFloor: "0.000207247"
 - All 20 ops tests passed, including a $225 ETH limit buy at $100, an
   insufficient reserve, a wide spread, a torn sleeve and recomputed 11 bps
   drift. No credentials, broker access, real producer run or activation.
+- Review of `2bffa63f4a22d0657fc7bf5a8af9cc204aef3467` found two false
+  healthy results. The correction counts existing sleeve exposure against
+  the buy cap and checks available inventory for collared market exits.
+  Both reproduced before correction. All 21 ops tests then passed, including
+  the planner's $25 remaining ETH budget and rejection of an uncovered sale.

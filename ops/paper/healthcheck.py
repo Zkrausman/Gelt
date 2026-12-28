@@ -1,6 +1,6 @@
 """Check a single supervised rehearsal cycle. Never contact a broker or release a claim."""
 
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import json
 import os
 import re
@@ -39,14 +39,24 @@ def collars(fd, snapshot):
     return quotes
 
 
-def limit_claim(order, quotes, receipt):
+def limit_claim(order, quotes, receipt, snapshot):
     symbol, side = order["symbol"], order["side"]
     check(symbol in quotes and amount(order["limit_price"], 9) == quotes[symbol][side], "TORN_CLAIM")
     sleeve = "crypto" if symbol in CRYPTO else "etf"
     held = receipt[sleeve + "_held"]
     check(held and (side == "sell" or symbol == held), "TORN_CLAIM")
     target = min(amount(receipt[sleeve + "_cap"]), Decimal("225.00")) if symbol == held else Decimal("0.00")
-    check(side == "sell" or amount(order["qty"], 9) * quotes[symbol][side] <= target, "CAP")
+    if side == "buy":
+        with localcontext() as ctx:
+            ctx.prec = 50  # Products of two 12+9 digit values, summed over a sleeve.
+            exposure = amount(order["qty"], 9) * quotes[symbol][side]
+            for row in snapshot["positions"]:
+                if (row["symbol"] in CRYPTO) == (symbol in CRYPTO):
+                    units = amount(row["qty"], 9)
+                    if row["symbol"] == "BTC/USD":
+                        units = max(Decimal(0), units - Decimal(FLOOR))
+                    exposure += units * amount(row["price"], 9)
+            check(exposure <= target, "CAP")
     identity = "|".join([receipt["as_of"], sleeve, symbol, side, digest(str(target).encode()),
                          "limit", order["time_in_force"], order["qty"], order["limit_price"]])
     check(order["client_order_id"] == "bb-" + digest(identity.encode())[:40], "TORN_CLAIM")
@@ -78,14 +88,11 @@ def claims(fd, earliest, now, expected, snapshot, quotes, receipt):
         if order["type"] == "limit":
             fields += ["qty", "limit_price"]
             size = amount(order["qty"], 9)
-            limit_claim(order, quotes, receipt)
+            limit_claim(order, quotes, receipt, snapshot)
             if side == "buy":
                 check(all((s in CRYPTO) != crypto for s in snapshot.get("pending_buys", [])), "PENDING_BUY")
                 cash -= size * quotes[symbol][side]
                 check(cash >= 50, "RESERVE")
-            elif symbol != "BTC/USD":
-                check(available.get(symbol, 0) >= size, "INVENTORY_HELD")
-                available[symbol] -= size
         else:
             check(order["type"] == "market" and (not quotes or side == "sell" and
                   not receipt["crypto_held" if crypto else "etf_held"]))
@@ -94,9 +101,9 @@ def claims(fd, earliest, now, expected, snapshot, quotes, receipt):
             size = amount(order[value], 2 if side == "buy" else 9)
         check(list(order) == fields and json.dumps(order, separators=(",", ":")).encode() == raw, "TORN_CLAIM")
         check(size > 0)
-        if symbol == "BTC/USD" and side == "sell":
+        if side == "sell" and (quotes or symbol == "BTC/USD"):
+            check(available.get(symbol, 0) >= size, "OWNER_FLOOR" if symbol == "BTC/USD" else "INVENTORY_HELD")
             available[symbol] -= size
-            check(available[symbol] >= 0, "OWNER_FLOOR")
         if side == "buy":
             sleeve = "crypto-buy.json" if crypto else "etf-buy.json"
             check(sleeve not in sleeves and sleeve in entries and read(fd, sleeve, 2048) == raw,

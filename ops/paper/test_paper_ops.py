@@ -429,6 +429,12 @@ class PaperOps(unittest.TestCase):
         self.fill.update(symbol="ETH/USD", idempotency_key=key)
         self.publish()
         self.assertEqual(preflight.run(self.args, healthcheck.audit, self.now), {"healthy": True})
+        self.snapshot.update(free_cash="300.00", positions=[dict(
+            symbol="ETH/USD", qty="2.000000000", available="2.000000000", price="100.000000000")])
+        self.publish()
+        self.assertEqual(json.loads(plan())["intents"][0]["order"]["qty"], "0.250000000")
+        self.bad(reason="CAP")
+        self.snapshot["positions"] = []
         self.snapshot["free_cash"] = "274.99"
         self.publish()
         self.bad(reason="RESERVE")
@@ -444,6 +450,20 @@ class PaperOps(unittest.TestCase):
         self.fill.update(fill_bps="10", abs_fill_bps="10", slippage_bps="11", abs_slippage_bps="11")
         self.publish()
         self.bad(reason="SLIPPAGE_DRIFT")
+
+    def test_collared_exit_requires_inventory(self):
+        self.receipt.update(strategy=preflight.CAPPED, crypto_held="")
+        self.snapshot["free_cash"] = "500.00"
+        book = dict(max_age_ms=1000, quotes=[dict(symbol="ETH/USD", ts_utc=stamp(self.now),
+                    bid="99.90", ask="100", bid_size="10", ask_size="10")])
+        put(self.state / "quotes.json", book)
+        self.manifest["quotes_sha256"] = sha(encode(book))
+        self.sleeve.unlink()
+        put(self.claim, dict(client_order_id=KEY, symbol="ETH/USD", side="sell", type="market",
+                             time_in_force="gtc", qty="2.250000000"))
+        self.fill.update(symbol="ETH/USD", side="sell")
+        self.publish()
+        self.bad(reason="INVENTORY_HELD")
 
     def test_uninstalled_units(self):
         def unit(ext):
