@@ -50,10 +50,11 @@ type forward struct {
 }
 
 type snapshot struct {
-	At        time.Time  `json:"at"`
-	Equity    string     `json:"equity"`
-	Cash      string     `json:"free_cash"`
-	Positions []position `json:"positions"`
+	At          time.Time  `json:"at"`
+	Equity      string     `json:"equity"`
+	Cash        string     `json:"free_cash"`
+	Positions   []position `json:"positions"`
+	PendingBuys []string   `json:"pending_buys,omitzero"`
 }
 
 type position struct {

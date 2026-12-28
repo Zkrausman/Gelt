@@ -35,7 +35,7 @@ func sample(t *testing.T, instant string) (forward, snapshot) {
 		Status: "NOT_QUALIFIED", Equity: "500.00", Reserve: "50.00", ETF: "225.00", Crypto: "225.00", MaxDD: "0.000000",
 		ETFHeld: "GLD", CryptoHeld: "BTC/USD", Bars: 90, ETFBars: 60, CryptoFirst: bar.AddDate(0, 0, -90),
 		ETFFirst: dates[len(dates)-60].Truncate(24 * time.Hour), Episodes: []json.RawMessage{}}
-	return f, snapshot{at, "500.00", "500.00", []position{}}
+	return f, snapshot{At: at, Equity: "500.00", Cash: "500.00", Positions: []position{}}
 }
 
 func plan(t *testing.T, f forward, s snapshot) Plan {

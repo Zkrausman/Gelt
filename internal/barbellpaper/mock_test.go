@@ -154,3 +154,35 @@ func TestConcurrentClaim(t *testing.T) {
 		t.Fatal("expected exactly one claim")
 	}
 }
+
+func TestPendingBuyAcrossBars(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for j, at := range []string{openTime, "2025-07-03T13:30:00Z"} {
+		f, s := sample(t, at)
+		f.ETFHeld, f.CryptoHeld = "", "ETH/USD"
+		if j == 1 {
+			s.Cash = "275.00"
+		}
+		o := *plan(t, f, s).Intents[0].Order
+		missing := absent()
+		missing.URL = origin + "/v2/orders:by_client_order_id?client_order_id=" + o.ID
+		rt := script{missing, {URL: origin + "/v2/orders", Code: 200, Body: encoded(t, acknowledgement{o.ID, o.Symbol, "buy", "new"})}}
+		var out bytes.Buffer
+		err := Simulate(t.Context(), encoded(t, f), encoded(t, s), encoded(t, rt), dir, &out)
+		if j == 0 && (err != nil || !bytes.Contains(out.Bytes(), []byte(`"submitted"`))) {
+			t.Fatal(err, out.String())
+		}
+		if j == 1 && (err == nil || bytes.Contains(out.Bytes(), []byte(`"submitted"`))) {
+			t.Fatal("second $225 commitment", out.String())
+		}
+		if j == 1 {
+			s.PendingBuys = []string{"ETH/USD"}
+			f.ETFHeld, f.CryptoHeld = "GLD", "BTC/USD"
+			p := plan(t, f, s)
+			if p.Intents[0].Order == nil || p.Intents[1].Deferred != "PENDING_BUY" {
+				t.Fatal(p)
+			}
+		}
+	}
+}

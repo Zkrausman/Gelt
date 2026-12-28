@@ -134,7 +134,22 @@ func matches(raw []byte, o Order) bool {
 
 // Persist the original order before the first simulated POST. An existing
 // file (even a torn write) vetoes another POST on ambiguous 404 recovery.
-func reserve(root *os.Root, id string, raw []byte) error {
+func reserve(root *os.Root, o Order, raw []byte) error {
+	// A new bar changes the order ID even while a GTC buy is outstanding.
+	// Claim the sleeve first, across all symbols and bars in this journal.
+	if o.Side == "buy" {
+		name := "etf-buy"
+		if isCrypto(o.Symbol) {
+			name = "crypto-buy"
+		}
+		if err := claim(root, name, raw); err != nil {
+			return err
+		}
+	}
+	return claim(root, o.ID, raw)
+}
+
+func claim(root *os.Root, id string, raw []byte) error {
 	file, err := root.OpenFile(id+".json", os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -161,7 +176,7 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 		return "hold"
 	}
 	if res.Code == http.StatusOK && matches(res.Body, o) {
-		if err := reserve(root, o.ID, raw); err == nil || errors.Is(err, os.ErrExist) {
+		if err := reserve(root, o, raw); err == nil || errors.Is(err, os.ErrExist) {
 			return "existing"
 		}
 		return "hold"
@@ -173,7 +188,7 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	if res.Code != http.StatusNotFound || !canonical(res.Body, &missing) || missing.Code != 40410000 || missing.Message != "order not found" {
 		return "hold"
 	}
-	if reserve(root, o.ID, raw) != nil {
+	if reserve(root, o, raw) != nil {
 		return "hold"
 	}
 	res, err = send(ctx, http.MethodPost, o.ID, raw)

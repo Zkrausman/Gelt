@@ -105,7 +105,7 @@ func wire(d money.Decimal, scale int) money.WireDecimal {
 	return w
 }
 
-func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money.Decimal, open, rotating bool) money.Decimal {
+func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money.Decimal, open bool, buyBlock string) money.Decimal {
 	crypto := isCrypto(symbol)
 	i := Intent{Sleeve: "etf", Symbol: symbol, Target: wire(target, 2), Priority: target.IsZero()}
 	tif, entry := "day", money.Int(100)
@@ -136,8 +136,8 @@ func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money
 	default:
 		usd := floor(smaller(delta, positive(cash.Sub(money.Int(50)))), 2)
 		switch {
-		case rotating:
-			i.Deferred = "AWAIT_EXIT"
+		case buyBlock != "":
+			i.Deferred = buyBlock
 		case usd.IsZero():
 			i.Deferred = "CASH_OR_PRECISION"
 		case crypto && usd.Cmp(money.Int(10)) < 0:
@@ -188,23 +188,29 @@ func Reconcile(receipt, account []byte) (Plan, error) {
 	}
 	open := nyseOpen(s.At)
 	var exits []string
-	rotating := map[bool]bool{}
+	buyBlock := map[bool]string{}
 	for symbol, h := range book {
 		if !h.units.IsZero() && symbol != f.ETFHeld && symbol != f.CryptoHeld {
 			exits = append(exits, symbol)
-			rotating[isCrypto(symbol)] = true
+			buyBlock[isCrypto(symbol)] = "AWAIT_EXIT"
 		}
+	}
+	for _, symbol := range s.PendingBuys {
+		if !isETF(symbol) && !isCrypto(symbol) {
+			return Plan{}, errInput
+		}
+		buyBlock[isCrypto(symbol)] = "PENDING_BUY"
 	}
 	slices.Sort(exits)
 	for _, symbol := range exits {
-		cash = p.intent(symbol, money.Decimal{}, book[symbol], cash, open, false)
+		cash = p.intent(symbol, money.Decimal{}, book[symbol], cash, open, "")
 	}
 	for _, leg := range []struct {
 		symbol string
 		cap    money.Decimal
 	}{{f.ETFHeld, etf}, {f.CryptoHeld, crypto}} {
 		if leg.symbol != "" {
-			cash = p.intent(leg.symbol, smaller(leg.cap, money.Int(225)), book[leg.symbol], cash, open, rotating[isCrypto(leg.symbol)])
+			cash = p.intent(leg.symbol, smaller(leg.cap, money.Int(225)), book[leg.symbol], cash, open, buyBlock[isCrypto(leg.symbol)])
 		}
 	}
 	p.Remaining = wire(cash, 2)

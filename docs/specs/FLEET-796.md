@@ -29,6 +29,9 @@ still flatten stale or warmup targets.
 A snapshot supplies complete long positions, cash net of pending commitments
 and available units net of fees and holds. Use cents for USD balances and
 nine fractional places for quantities and marks. An omitted asset is flat.
+After `positions`, include `pending_buys` with the symbols of all open or
+uncertain buys. Omission asserts none. Each listed symbol blocks further
+buys across its sleeve, including a rotation. Sells remain eligible.
 
 ```json
 {"at":"2025-07-02T13:30:00Z","equity":"500.00","free_cash":"275.00","positions":[{"symbol":"GLD","qty":"1.500000000","available":"1.500000000","price":"150.000000000"}]}
@@ -76,6 +79,11 @@ holds the order DTO (market, day or gtc, buy notional or sell qty) and is
 synced with the directory before POST. Observed orders also reserve the ID.
 Even a torn marker blocks a subsequent POST. Ambiguous results, redirects
 and denials return failure. Recovery repeats lookup without automatic release.
+Each journal covers one reconciliation cycle. Before a buy, an exclusive
+`crypto-buy.json` or `etf-buy.json` records the same order and blocks any
+second buy in that sleeve across bars and restarts. The simulator never
+clears these claims. A new cycle requires independent reconciliation of
+the original orders, terminal status, fills, fees and account balances.
 
 `--audit-paper-drift shadow.jsonl paper.jsonl` reads distinct normalized
 FLEET-785 files. Use the client ID as `idempotency_key` alongside symbol,
