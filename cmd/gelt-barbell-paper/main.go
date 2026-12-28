@@ -1,4 +1,4 @@
-// Command gelt-barbell-paper plans locally and can replay scripted HTTP responses.
+// Command gelt-barbell-paper plans offline by default. Only explicit snapshot fetches use Paper.
 package main
 
 import (
@@ -8,9 +8,12 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
+	"time"
 
 	"gelt/internal/barbellpaper"
 	"gelt/internal/money"
@@ -40,6 +43,10 @@ func read(path, ext string) ([]byte, os.FileInfo, error) {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	return runWith(ctx, args, out, nil, time.Now)
+}
+
+func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTripper, now func() time.Time) error {
 	enc := json.NewEncoder(out)
 	if len(args) == 3 && args[0] == "--audit-paper-drift" {
 		shadow, a, err := read(args[1], ".jsonl")
@@ -58,6 +65,32 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	flags := flag.NewFlagSet("gelt-barbell-paper", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	// Parse fetch in isolation. Never evaluate fixture-reading callbacks in this mode.
+	for _, arg := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name != "fetch-snapshot" {
+			continue
+		}
+		fetch := flags.Bool("fetch-snapshot", false, "read an approved Paper snapshot")
+		state := flags.String("state-dir", "", "private producer directory")
+		dest := flags.String("out", "", "snapshot.json in producer directory")
+		dry := flags.Bool("dry-run", true, "plan only")
+		seen := map[string]bool{}
+		for _, value := range args {
+			if strings.HasPrefix(value, "-") {
+				key, _, _ := strings.Cut(strings.TrimLeft(value, "-"), "=")
+				if seen[key] {
+					return errArgs
+				}
+				seen[key] = true
+			}
+		}
+		if flags.Parse(args) != nil || flags.NArg() != 0 || !*fetch || !*dry || *state == "" ||
+			*dest != "snapshot.json" && *dest != *state+"/snapshot.json" {
+			return errArgs
+		}
+		return fetchSnapshot(ctx, *state, rt, now)
+	}
 	var pricing barbellpaper.Pricing
 	local := func(dst *[]byte) func(string) error {
 		return func(path string) error {

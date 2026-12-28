@@ -107,7 +107,7 @@ def probe(args):
 # Pin complete unit bytes, including ordering, command prefixes and resets.
 # Checking individual directives alone misses appended ExecStartPre commands.
 UNITS = {
-    "gelt-shadow-barbell.service": "a41d97da3819e8c7a60d3d72c83967420ac8f1c377c15281cc748ec944b60e89",
+    "gelt-shadow-barbell.service": "947c8e36397a77b439b8efdec59f32773a8d812cb3cff5ac57427ffe69702f16",
     "gelt-shadow-barbell.timer": "92b4acb79d9949fa3ee9d5a51ff4a092a696fd9e094a1d2f012cea55433a5aad",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
     **audit.UNITS,

@@ -1,8 +1,9 @@
 # Supervised Barbell Paper rehearsal
 
 **Preparation only.** These uninstalled user templates can produce an offline
-plan. The current planner has no broker transport. Its non-dry mode replays
-scripted fixtures. No switch here starts an actual soak or authorizes spend.
+plan. The default planner stays offline. Its non-dry mode replays scripted
+fixtures. A separate approved snapshot mode can read Paper over TLS.
+No switch here starts an actual soak or authorizes spend.
 No environment file is sourced. Keep Tier 3 locked.
 
 ## Decision gates
@@ -21,7 +22,36 @@ No environment file is sourced. Keep Tier 3 locked.
    require separate review, offline restart and reconciliation drills, and
    explicit authorization. Until then stop after the synthetic rehearsal.
 
-## Private input contract
+## Separate read-only snapshot gate
+
+This describes a future authorized read. Do not run the producer in tests,
+CI, during rehearsal or under the templates. No broker access is authorized
+by this document. Use a separate private directory with the same absolute
+path, ownership, mode, link and parent safeguards described below.
+
+- Its `manifest.json` has the four policy fields below (origin, lock, route,
+  floor) plus `"purpose":"fetch-snapshot"` in place of the two file hashes.
+  Require a dedicated, current `OWNER_APPROVED` bound to those exact bytes
+  using the packet and window below. Never reuse a planning marker.
+- Its `paper.env` contains exactly three LF-separated assignments. Use
+  `APCA_API_BASE_URL=https://paper-api.alpaca.markets`, `APCA_API_KEY_ID`
+  and `APCA_API_SECRET_KEY`. Values must be 1–256 printable non-space ASCII
+  characters. No shell evaluation, exports, quotes around values, duplicate
+  keys or extra lines. Never put secrets in the command line or logs.
+- The only optional entry is an existing private `snapshot.json`. After
+  separate clearance, the preflight arguments are `--state-dir DIR
+  --fetch-snapshot`. The matching planner arguments are `--fetch-snapshot
+  --state-dir DIR --out snapshot.json`. No fixture flags or false dry-run.
+  Go independently rechecks the gate for each read and before publication.
+- Only account, positions and open orders are read. The three responses
+  are sequential. Confirm account identity and quiescence independently.
+  Cash excludes full open buy commitments, including partially filled buys.
+  An unpriced buy or potentially incomplete page stops publication. Never
+  treat a prior file as new after failure. Preserve the raw BTC inventory.
+  Move only verified snapshot bytes into a separate frozen offline packet,
+  recalculate its hashes and obtain separate approval before a cycle.
+
+## Offline private input contract
 
 Use an absolute, non-symlink path with trusted parents. Keep the state
 directory and its optional journal directory owned by the invoking user at
@@ -32,7 +62,14 @@ and use lowercase hexadecimal. Freeze writes during checks.
 
 - `paper.env` must be empty. Only metadata is inspected. Never stage keys.
 - `receipt.json` is the active locked `gelt.barbell.forward.v1` invvol
-  receipt. `snapshot.json` is the frozen pre-cycle account snapshot from
+  receipt (volcap-lowvol or lowvol-capped-core). For collared claims also
+  supply the opening [FLEET-800](../../docs/specs/FLEET-800.md) `quotes.json`
+  and bind its exact hash as `quotes_sha256` in the manifest. Health accepts
+  whole-second UTC quotes at the standard 20 bps threshold. Stop on stale,
+  missing, crossed or wide quotes. Calibrated floors are outside this audit.
+  Limit claims use nine-place `qty` and `limit_price` at the opposite touch.
+  Require the original deterministic ID and byte-identical buy sleeve copy.
+  `snapshot.json` is the frozen pre-cycle account snapshot from
   [FLEET-796](../../docs/specs/FLEET-796.md) with net free cash, current
   positions and pending buys. Require a snapshot at most 300 seconds old
   and within 24 hours of the UTC decision bar. The planner performs the
@@ -40,7 +77,8 @@ and use lowercase hexadecimal. Freeze writes during checks.
 - `manifest.json` contains only `origin` equal to
   `https://paper-api.alpaca.markets`, `tier3_locked` true, `route`
   equal to `ROUTE_SHADOW_ONLY`, `OwnerBTCFloor` equal to the string
-  `0.000207247`, and `receipt_sha256` and `snapshot_sha256`.
+  `0.000207247`, `receipt_sha256`, `snapshot_sha256` and, only for a collared
+  packet, `quotes_sha256`.
 - `OWNER_APPROVED` contains only `packet` equal to
   `SUPERVISED_PAPER_SOAK_2`, `manifest_sha256`, `approved_at` and
   `expires_at`. Start is inclusive and expiry exclusive, at most 24

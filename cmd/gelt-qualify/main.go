@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if shyRequested(os.Args[1:]) {
+		os.Exit(shyCarryScreen(os.Args[1:]))
+	}
 	if overlayRequested(os.Args[1:]) {
 		os.Exit(combinedOverlay(os.Args[1:]))
 	}

@@ -330,3 +330,12 @@ func TestOperatorQualificationPins(t *testing.T) {
 		t.Fatal("missing approved candidate", allowed)
 	}
 }
+
+func TestHysteresisOperatorIsolation(t *testing.T) {
+	for _, extra := range [][]string{{"-mode", "live-forward"}, {"-env-file", "unused"}, {"-op", "collect-bars"}, {"-invvol"}, {"-min-hold", "3"}, {"-json"}, {"-out", "unused"}, {"--"}} {
+		args := []string{"-op", hysteresisOp, "-etf-tape", "a", "-coinbase-crypto-tape", "b", "-alpaca-crypto-tape", "c"}
+		if err := operator(append(args, extra...), io.Discard); err != errOperator {
+			t.Fatal(extra, err)
+		}
+	}
+}
