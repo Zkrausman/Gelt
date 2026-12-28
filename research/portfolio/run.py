@@ -1,18 +1,122 @@
-"""Run from repository root with the private #337 cache and a new output directory."""
+"""Screen a frozen bench packet on stdin, or replay the separate #528 protocol."""
 import json
 import os
 import subprocess
 import sys
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction as F
 from itertools import combinations
 from pathlib import Path
 
-sys.path.insert(0, "pkg/backtest/benchmark519")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from research.portfolio import orthogonal_gate
+from research.stats.pbo import pbo
+from research.stats.spa import spa
+
+sys.path.insert(0, str(ROOT / "pkg/backtest/benchmark519"))
 import benchmark as b
 
 NAMES = ("A", "B", "C", "Hold", "AB", "ABC", "Vol")
+
+# FLEET-639 factory gates against cash. These are family statistics.
+PBO_LIMIT = 0.50
+SPA_LIMIT = 0.05
+
+
+def _family(packet, names, counts):
+    """Use the complete, aligned family before any individual vetoes."""
+    series = packet["candidates"]
+    # The stats APIs require finite floats or ints. The orthogonality screen
+    # has already checked all dates and exact Decimal returns.
+    columns = [[float(row["return"]) for row in series[name]] for name in names]
+    matrix = list(zip(*columns, strict=True))
+    risk = pbo(matrix)
+    test = spa(matrix, benchmark="cash", n_trades=counts)
+    reasons = []
+    if isinstance(risk, str):
+        reasons.append("PBO_CSCV_" + risk)
+        risk = None
+    elif risk >= PBO_LIMIT:
+        reasons.append("PBO_CSCV")
+    if isinstance(test, str):
+        reasons.append("SPA_" + test)
+        probability = None
+    else:
+        probability = test["spa"]
+        if probability > SPA_LIMIT:
+            reasons.append("SPA_PVALUE")
+    return risk, probability, reasons
+
+
+def evaluate_bench(packet):
+    """Score one frozen pre-cutoff batch, retaining every candidate."""
+    if type(packet) is not dict:
+        raise ValueError("expected bench object")
+    request = packet.copy()
+    trades = request.pop("n_trades", None)
+    screen = orthogonal_gate.evaluate(request)
+    names = sorted(request["candidates"])
+    counts = None
+    if "n_trades" in packet:
+        if (type(trades) is not dict or trades.keys() != request["candidates"].keys()
+                or any(type(n) is not int or n < 0 for n in trades.values())):
+            raise ValueError("expected an executed trade count for each candidate")
+        counts = [trades[name] for name in names]
+
+    if not screen["candidates"]:
+        risk, probability, family_reasons = None, None, [screen["disposition"]]
+    elif screen["batch_width"] != len(names):
+        # Never estimate family risk from a selected subset of registered trials.
+        risk, probability, family_reasons = None, None, ["INCOMPLETE_FAMILY"]
+    else:
+        risk, probability, family_reasons = _family(request, names, counts)
+
+    rows = {}
+    for name in names:
+        score = screen["candidates"].get(name)
+        reasons = []
+        if score is not None:
+            # Use the exact comparisons, not their rounded display values.
+            if not score["drawdown"]["passes"]:
+                reasons.append("CRISIS_DD_CORR")
+            if not score["full"]["passes"]:
+                reasons.append("FULL_CORR")
+            if score["dsr"] is None or score["dsr"] < orthogonal_gate.MIN_DSR:
+                reasons.append("CUMULATIVE_TRIALS_DSR")
+        reasons.extend(family_reasons)
+        rows[name] = dict(
+            crisis_dd_corr=score["drawdown"]["pearson"] if score else None,
+            crisis_dd_spearman=score["drawdown"]["spearman"] if score else None,
+            full_corr=score["full"] if score else None,
+            drawdown_days=score["drawdown_days"] if score else None,
+            cumulative_trials_dsr=score["dsr"] if score else None,
+            pbo_cscv=risk, spa_pvalue=probability,
+            orthogonal_verdict="REJECT" if reasons else "PASS", reject_reasons=reasons)
+    return dict(schema="gelt.research.portfolio.bench.v1", trials=screen["trials"],
+                batch_width=screen["batch_width"], days=screen["days"],
+                start=screen["start"], end=screen["end"],
+                daily_dsr_hurdle=screen.get("daily_dsr_hurdle"),
+                minimum_dsr=orthogonal_gate.MIN_DSR,
+                dsr_assumption="Independent trials and observations, dispersion estimated "
+                               "from submitted Sharpes with a sampling-error floor.",
+                family=dict(candidates=names, spa_benchmark="cash", n_trades=trades,
+                            pbo_exclusive_max=PBO_LIMIT, spa_inclusive_max=SPA_LIMIT),
+                candidates=rows)
+
+
+def bench_cli():
+    try:
+        packet = json.loads(sys.stdin.buffer.read().decode("utf-8"),
+                            object_pairs_hook=orthogonal_gate._unique, parse_float=Decimal)
+        result = json.dumps(evaluate_bench(packet), allow_nan=False,
+                            sort_keys=True, separators=(",", ":"))
+    except (ValueError, InvalidOperation, OverflowError, RecursionError):
+        print("invalid bench input", file=sys.stderr)
+        return 2
+    print(result)
+    return 0
 
 
 def regime(tape, day):
@@ -166,4 +270,8 @@ history and confer no Paper qualification."""]
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--bench"]:
+        sys.exit(bench_cli())
+    if len(sys.argv) != 3 or sys.argv[1].startswith("-"):
+        sys.exit("usage: run.py --bench | CACHE OUT")
     main(*map(Path, sys.argv[1:]))
