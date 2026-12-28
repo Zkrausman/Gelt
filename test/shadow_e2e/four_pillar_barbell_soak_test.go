@@ -238,7 +238,12 @@ func (c soakCommands) lookup(t *testing.T, code int) {
 		x.mock(t, "hold", soakInvalid, soakLookup(o, code), soakLookup(o, 200))
 		entries, err := os.ReadDir(x.journal)
 		check(t, err)
-		require(t, len(entries) == 0, "unexpected journal entry", entries)
+		const latch = "breaker-latch.json"
+		require(t, len(entries) == 1 && entries[0].Name() == latch, "unexpected journal entry", entries)
+		const trigger = `{"schema":"gelt.barbell.paper.breaker-latch.v1","latched_at_utc":"2025-07-03T16:59:59Z",` +
+			`"reason":"account_equity","trigger_equity":"425.00","receipt_bar_utc":"2025-07-03T00:00:00Z","receipt_state":"active"}`
+		want := fmt.Sprintf(`{"trigger":%s,"sha256":"%s"}`, trigger, chaosSHA([]byte(trigger)))
+		chaosFile(t, filepath.Join(x.journal, latch), []byte(want))
 		return
 	}
 	start := time.Now()

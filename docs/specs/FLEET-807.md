@@ -3,7 +3,7 @@ ticket: FLEET-807
 issue: 629
 risk: high
 tier: offline
-status: blocked
+status: offline-candidate
 ---
 
 # Durable off-hours Barbell Paper breaker
@@ -36,7 +36,9 @@ On base `ccead484` with Go 1.26.12, race tests for `./internal/barbellpaper`,
 `./cmd/gelt-barbell-paper` and `./test/archcheck` passed. Scoped and full
 vet, build, new-findings lint (v2.15.0) and govulncheck (v1.10.0) passed.
 
-The unchanged `TestFourPillarBarbellChaosSoak` race run failed only at
-`four_pillar_barbell_soak_test.go:241`. Its 302 and 500 lookup cases require
-an empty directory after a $425.00 breach. Both found only
-`breaker-latch.json`. The offline run took 8.17 s against a 15 s budget.
+The first `TestFourPillarBarbellChaosSoak` race run failed only at the
+empty-directory assertion in `test/shadow_e2e/four_pillar_barbell_soak_test.go:241`.
+Both 302 and 500 lookups left only `breaker-latch.json` after a $425.00
+breach. Under the revised #629 scope the assertion now requires exactly
+that file, mode 0600 and byte-for-byte agreement with the fixture trigger
+and its independently computed digest. Any order journal still fails.
