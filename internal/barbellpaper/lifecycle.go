@@ -331,13 +331,13 @@ func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger
 
 // An empty plan alone is not settlement. Re-read the durable confirmation
 // after claim release, including on restart between confirmation and unlink.
-// A previous cycle from before the breach cannot discharge a newer latch.
+// A confirmation must strictly follow the breach, even across restarts.
 func (l breakerLatch) clearIfReconciled(root *os.Root, after snapshot) error {
 	c, err := loadCycle(root)
 	if err != nil {
 		return errHold
 	}
-	if c.Confirmed.IsZero() || c.Confirmed.Before(l.At) || c.Flatten || after.PendingSource != nil {
+	if c.Confirmed.IsZero() || !c.Confirmed.After(l.At) || c.Flatten || after.PendingSource != nil {
 		return nil
 	}
 	if _, err := c.checkBalances(after); err != nil {

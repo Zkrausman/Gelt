@@ -191,6 +191,64 @@ func TestBreakerLatchOvernight(t *testing.T) {
 	}
 }
 
+func TestBreakerLatchEqualConfirmation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := journal(t, dir)
+	f, breach := overnight(t)
+	opening := breach
+	opening.At = breach.At.Add(-time.Hour)
+	sell := *plan(t, f, opening).Intents[0].Order
+	breakerReplay(t, dir, Pricing{}, f, opening, nil, placement(t, sell))
+	flat := breach
+	flat.Equity, flat.Cash, flat.Positions = "460.00", "460.00", breach.Positions[1:]
+	breakerReplay(t, dir, Pricing{}, f, flat, nil, script{report(t, sell, "filled", "1", "210", "0")})
+	checkLatch(t, root, false)
+
+	// A new $425 breach at the exact confirmation time reports GLD again.
+	// Returning to the earlier $460 balances proves no second sale.
+	if err := replay(t, dir, f, breach, script{}); !errors.Is(err, errHold) {
+		t.Fatal("conflicting close accepted", err)
+	}
+	raw := checkLatch(t, root, true)
+	flat.At = flat.At.Add(time.Second)
+	breakerReplay(t, dir, Pricing{}, f, flat, nil, script{})
+	if !bytes.Equal(raw, checkLatch(t, root, true)) {
+		t.Fatal("equal-time confirmation changed the new latch")
+	}
+
+	next, open := nextOpen(t)
+	forced, err := reconcile(next, open, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exit := *forced.Intents[0].Order
+	breakerReplay(t, dir, Pricing{}, next, open, nil, placement(t, exit))
+	checkLatch(t, root, true)
+	flat.At = open.At.Add(time.Second)
+	breakerReplay(t, dir, Pricing{}, next, flat, nil, script{report(t, exit, "filled", "1", "210", "0")})
+	checkLatch(t, root, false)
+}
+
+func TestBreakerLatchLaterPostInSameInvocation(t *testing.T) {
+	t.Parallel()
+	dir, f, trigger, buy := seed(t)
+	post := trigger
+	trigger.Equity, trigger.PendingBuys = "425.00", []string{buy.Symbol}
+	post.At = trigger.At.Add(time.Second)
+	rt := script{
+		report(t, buy, "new", "0", "0", "0"),
+		{URL: origin + "/v2/orders/" + uuid, Code: 204, Body: json.RawMessage("null")},
+		report(t, buy, "canceled", "0", "0", "0"),
+	}
+	p := breakerReplay(t, dir, Pricing{}, f, trigger, encoded(t, post), rt)
+	if len(p.Intents) != 0 {
+		t.Fatal("reentered during settlement", p)
+	}
+	checkClaim(t, dir, false)
+	checkLatch(t, journal(t, dir), false)
+}
+
 func TestBreakerLatchCryptoRebound(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
