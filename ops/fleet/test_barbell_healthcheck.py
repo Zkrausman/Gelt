@@ -109,7 +109,7 @@ class ForwardPair(unittest.TestCase):
         timer = ConfigParser(interpolation=None)
         timer.read(units / "gelt-shadow-barbell.timer")
         self.assertEqual(dict(timer["Timer"]), dict(oncalendar="*-*-* 00:15:00 UTC",
-                         persistent="false", unit="gelt-shadow-barbell.service"))
+                         persistent="true", unit="gelt-shadow-barbell.service"))
         self.assertEqual(timer["Install"]["WantedBy"], "timers.target")
 
     def test_lifecycle_clock(self):
@@ -129,7 +129,7 @@ class ForwardPair(unittest.TestCase):
         timer = ConfigParser(interpolation=None)
         timer.read(UNITS / "gelt-barbell-lifecycle.timer")
         self.assertEqual(dict(timer["Timer"]), dict(oncalendar="*-*-* 00:25:00 UTC",
-                         persistent="false", unit="gelt-barbell-lifecycle.service"))
+                         persistent="true", unit="gelt-barbell-lifecycle.service"))
         self.assertEqual(dict(timer["Install"]), {"wantedby": "timers.target"})
 
     def test_lifecycle_command_and_private_replacement(self):

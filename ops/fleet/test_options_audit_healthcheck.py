@@ -60,7 +60,7 @@ class AuditHealth(unittest.TestCase):
                          restrictaddressfamilies="AF_UNIX", standardoutput="null"))
         timer = config(TIMER)
         self.assertEqual(dict(timer["Timer"]), dict(oncalendar="Mon..Fri *-*-* 21:15:00 UTC",
-                         persistent="false", unit=SERVICE))
+                         persistent="true", unit=SERVICE))
         self.assertEqual(timer["Install"]["WantedBy"], "timers.target")
         units = self.home / "units"
         shutil.copytree(UNITS, units)

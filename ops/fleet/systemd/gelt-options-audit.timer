@@ -3,7 +3,7 @@ Description=Audit local options captures on weekdays after the snapshot windows
 
 [Timer]
 OnCalendar=Mon..Fri *-*-* 21:15:00 UTC
-Persistent=false
+Persistent=true
 Unit=gelt-options-audit.service
 
 [Install]
