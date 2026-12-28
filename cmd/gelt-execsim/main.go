@@ -1,4 +1,4 @@
-// Command gelt-execsim transforms offline JSONL on stdin. It never opens a socket.
+// Command gelt-execsim transforms offline JSON and JSONL. It never opens a socket.
 package main
 
 import (
@@ -59,10 +59,13 @@ func mode(args []string) (string, error) {
 			return args[1], nil
 		}
 	}
-	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | collar -max-spread-bps N -collar-bps M")
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M")
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) > 0 && args[0] == "--recalibrate-floors" {
+		return runRecalibrate(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "collar" {
 		return runCollar(args[1:], input, out)
 	}
