@@ -339,7 +339,7 @@ func TestBarbellForwardDigest(t *testing.T) {
 	read := func(fixed, inverse string) morningDigest {
 		t.Helper()
 		d, err := readDigest(root, "", now)
-		if err != nil || len(d.Qualification) != 5 || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" ||
+		if err != nil || len(d.Qualification) != 6 || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" ||
 			d.Barbell[0].Status != fixed || d.Barbell[1].Status != inverse {
 			t.Fatalf("unexpected digest %+v %v", d, err)
 		}
@@ -463,5 +463,31 @@ func TestDailyDigestBarbellEpisodes(t *testing.T) {
 				t.Fatal(b, md, err)
 			}
 		}
+	}
+}
+
+func TestDailyDigestCappedCorePins(t *testing.T) {
+	want := map[string]string{
+		"barbell500-225-225":                      "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069",
+		"barbell500-volcap-lowvol":                "0e1af1ad0391172aca2b0b14c32a26afb8a0bde81dd4b69a5d53b1b338cb403f",
+		"barbell500-volcap-lowvol-invvol":         "2d5b913c232e38d5042af0bab3268f76b85b8277ef04c50f569c027407906d7d",
+		"barbell500-volcap-lowvol-spyscale":       "7efd317b7b95d70df4b1e8171c09313b68fc3bc09b81264fc6dac5d437ababd4",
+		"barbell500-120d-signedvar-volcap-invvol": "fde688217b9f845eb59d6daa74b16b901c9f19e7aed6c5654c64b443e460144b",
+		"barbell500-lowvol-capped-core-invvol":    "7076aee92abdbd46189702bc5bbdf8ca880e18d16c7915c3f695f1d5860f5c18",
+	}
+	d, err := readDigest(collectorScratch(t), "", time.Date(2025, 7, 4, 0, 0, 0, 0, time.UTC))
+	if err != nil || len(d.Qualification) != len(want) || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" {
+		t.Fatal(d.Qualification, err)
+	}
+	md := d.markdown()
+	for _, p := range d.Qualification {
+		if p.SHA != want[p.Candidate] || p.Status != "NOT_QUALIFIED" ||
+			!strings.Contains(md, p.Candidate+" · NOT_QUALIFIED · "+p.SHA) {
+			t.Fatal("unverified candidate", p)
+		}
+		delete(want, p.Candidate)
+	}
+	if len(want) != 0 {
+		t.Fatal("missing candidate", want)
 	}
 }

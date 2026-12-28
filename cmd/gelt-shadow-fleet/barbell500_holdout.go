@@ -12,12 +12,15 @@ import (
 	"gelt/internal/barbell500"
 )
 
+const cappedCoreCandidate = "barbell500-lowvol-capped-core-invvol"
+const cappedCorePin = "7076aee92abdbd46189702bc5bbdf8ca880e18d16c7915c3f695f1d5860f5c18"
 const conjunctionCandidate = "barbell500-120d-signedvar-volcap-invvol"
 const conjunctionPin = "fde688217b9f845eb59d6daa74b16b901c9f19e7aed6c5654c64b443e460144b"
 const qualificationPin = "f8dc7ebcc28402ba84a7468745372b15ec39246bcbeff9ec971165ea3b401069"
 
 type qualificationReceipt struct {
 	Schema          string `json:"schema"`
+	Status          string `json:"status,omitempty"`
 	Tier3Locked     bool   `json:"tier3_locked"`
 	Route           string `json:"route"`
 	Candidate       string `json:"candidate"`
@@ -52,18 +55,14 @@ func readQualificationManifest(path string) (qualificationCandidate, error) {
 	if err != nil {
 		return qualificationCandidate{}, errOperator
 	}
-	var candidate qualificationCandidate
-	switch qualificationDigest(raw) {
-	case qualificationPin:
-		candidate = qualificationCandidate{"barbell500-225-225", qualificationPin, barbell500.Qualify}
-	case conjunctionPin:
-		candidate = qualificationCandidate{conjunctionCandidate, conjunctionPin, barbell500.QualifyConjunction}
-	default:
-		return qualificationCandidate{}, errOperator
+	candidate, err := pinnedQualification(qualificationDigest(raw))
+	if err != nil {
+		return qualificationCandidate{}, err
 	}
 	fields, err := decodeChainPage(raw)
 	if err != nil || fields["schema"] != "gelt.barbell500.qualification.v1" || fields["tier3_locked"] != true ||
-		fields["route"] != barbell500.Route || fields["candidate"] != candidate.name || fields["min_hold_sessions"] != json.Number("1") {
+		fields["route"] != barbell500.Route || fields["candidate"] != candidate.name || fields["min_hold_sessions"] != json.Number("1") ||
+		(candidate.pin == cappedCorePin && fields["status"] != "NOT_QUALIFIED") {
 		return qualificationCandidate{}, errOperator
 	}
 	return candidate, nil
@@ -110,6 +109,9 @@ func qualifyBarbell(manifest, etfPath, cryptoPath, path string, w io.Writer) err
 	receipt := qualificationReceipt{Schema: "gelt.barbell500.holdout_qualification.v1", Tier3Locked: true,
 		Route: barbell500.Route, Candidate: candidate.name, Source: c.Source, ManifestSHA: candidate.pin,
 		ETFSHA: esh, CryptoSHA: csh, MinHoldSessions: 1, Qualification: q}
+	if candidate.pin == cappedCorePin {
+		receipt.Status = "NOT_QUALIFIED"
+	}
 	raw, err := json.Marshal(receipt)
 	if err != nil || len(raw) > barbellLimit || publishBarbell(root, path, raw) != nil {
 		return errOperator

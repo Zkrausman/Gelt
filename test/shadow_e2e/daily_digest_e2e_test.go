@@ -154,7 +154,7 @@ func TestDailyDigestCLI(t *testing.T) {
 			}
 		}
 		check(t, json.Unmarshal(data, &d))
-		if d.Crypto.Status != crypto || d.ETF.Status != etf || d.Options.Status != options || len(d.Qualification) != 5 {
+		if d.Crypto.Status != crypto || d.ETF.Status != etf || d.Options.Status != options || len(d.Qualification) != 6 {
 			t.Fatal(string(data))
 		}
 		md := string(run(root, "md", false, extra...))

@@ -36,6 +36,21 @@ func operatorRequested(args []string) bool {
 
 var errOperator = errors.New("invalid offline operator arguments")
 
+// Only qualification manifests select a replay. The digest also inventories
+// benchmark pins, which must never authorize this operation.
+func pinnedQualification(pin string) (qualificationCandidate, error) {
+	switch pin {
+	case qualificationPin:
+		return qualificationCandidate{"barbell500-225-225", pin, barbell500.Qualify}, nil
+	case conjunctionPin:
+		return qualificationCandidate{conjunctionCandidate, pin, barbell500.QualifyConjunction}, nil
+	case cappedCorePin:
+		return qualificationCandidate{cappedCoreCandidate, pin, barbell500.QualifyCappedCore}, nil
+	default:
+		return qualificationCandidate{}, errOperator
+	}
+}
+
 func operator(args []string, out io.Writer) error {
 	return operatorWithTransport(args, out, nil)
 }
