@@ -245,6 +245,15 @@ func TestReplaySellLookupOnly(t *testing.T) {
 				}
 			}
 			before, _ := root.ReadFile(cycleFile)
+			for _, status := range []string{"filled", "partially_filled", "pending_replace", "pending_cancel"} {
+				short := accepted
+				short.Body = encoded(t, acknowledgement{o.ID, o.Symbol, o.Side, status})
+				if err := replay(t, dir, f, s, script{short}); err != nil {
+					t.Error(status, err)
+				}
+			}
+			wrong := o
+			wrong.Symbol = "ETH/USD"
 			for _, tc := range []struct {
 				rt     script
 				want   error
@@ -253,6 +262,9 @@ func TestReplaySellLookupOnly(t *testing.T) {
 				{placement(t, o)[:1], errHold, "hold"},
 				{placement(t, o), errInput, "hold"},
 				{script{accepted}, nil, "existing"},
+				{script{report(t, o, "accepted", "0", "0", "0")}, nil, "existing"},
+				{script{report(t, wrong, "accepted", "0", "0", "0")}, errHold, "hold"},
+				{script{report(t, o, "accepted", "1", "100000", "0")}, errHold, "hold"},
 				{script{report(t, o, "filled", "0.0025", "100000", "0")}, errHold, "hold"},
 			} {
 				var out bytes.Buffer

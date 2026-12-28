@@ -254,8 +254,10 @@ func (c cycle) repeatSells(root *os.Root, f forward, s snapshot, p Plan) bool {
 func lookupSell(ctx context.Context, send exchange, o Order) string {
 	res, err := lookup(ctx, send, o.ID)
 	if err == nil && res.Code == http.StatusOK {
-		switch shortStatus(res.Body, o) {
-		case "accepted", "new", "pending_new", "accepted_for_bidding":
+		// Legacy acknowledgements prove identity only. A detailed terminal
+		// observation needs a later snapshot and the full settlement path.
+		var a observation
+		if shortStatus(res.Body, o) != "" || canonical(res.Body, &a) && a.valid(o) && !a.terminal() {
 			return "existing"
 		}
 	}
