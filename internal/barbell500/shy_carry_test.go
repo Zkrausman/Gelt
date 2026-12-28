@@ -191,3 +191,23 @@ func TestShyPostCostLatch(t *testing.T) {
 		t.Fatal("projected entry cost would cross the breaker", err, a.audit)
 	}
 }
+
+func TestShyCoreGapPreemptsHold(t *testing.T) {
+	t.Parallel()
+	m := shyFixture([]string{"GLD", "GLD", "GLD", ""})
+	m.e.rows["GLD"][1].open = money.Int(60)
+	for _, rule := range shyRules {
+		a := newShyAccount(m, 1)
+		for n := range m.dates {
+			if err := a.advance(m, n, rule.confirm); err != nil {
+				t.Fatal(err)
+			}
+			// The frozen idle comparator applies yesterday's post-cost
+			// latch. Carry accounts must flatten on the gap itself.
+			hold := n == 0 || n == 1 && rule.confirm == 0
+			if (a.books[0].held == "GLD") != hold || a.audit.Halted != (n >= 1) || a.trips != 0 {
+				t.Fatal(rule.id, n, a.books[0].held, a.audit.Final, a.audit.Halted)
+			}
+		}
+	}
+}

@@ -133,9 +133,10 @@ func (a *shyAccount) advance(m overlayMarket, n, confirm int) error {
 	}
 	index := [2]int{j, i}
 	before := a.books.equity(index)
-	// A gap through the breaker while parked must preempt a switch
-	// back to risk. Closed ETF sessions carry the mark until reopening.
-	if a.books[0].held == "SHY" && a.breached(before) {
+	// In every carry arm an opening breach preempts holds and switches,
+	// regardless of the current ticker. Keep the frozen idle comparator's
+	// post-cost latch. Closed ETF sessions still wait for reopening.
+	if confirm > 0 && a.breached(before) {
 		a.audit.Halted = true
 	}
 	var targets [2]string

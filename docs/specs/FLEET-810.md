@@ -39,10 +39,11 @@ and $150 respectively after funding fees. Count a round trip on full
 exit. Attribute resizes at the same per-side rate. Fail on sales below $10.
 
 Latch at equity ≤ $425 or drawdown ≥ 15% including the initial peak.
-While parked, a gap through the limit cancels reentry and liquidates at
-that open. Preview the post-cost book before parking or continuing SHY.
+In all three carry arms, a gap through the limit preempts any hold or
+switch and liquidates at that open, including when a core ETF is held.
+Preview the post-cost book before parking or continuing SHY.
 If it would breach, latch and flatten instead. Closed books exit on
-reopening. Retain the frozen core's post-cost latch elsewhere. Liquidate
+reopening. Keep the idle control's frozen post-cost latch. Liquidate
 at the last open. No restart within a window.
 
 Reset for the 251 ETF opens in 2022 with crypto idle, then for each
@@ -159,7 +160,7 @@ Deltas are paired percentage points. RT counts full SHY exits.
 
 ## Local verification
 
-All seven `TestShy` cases passed in `./internal/barbell500` and
+All eight `TestShy` cases passed in `./internal/barbell500` and
 `./cmd/gelt-qualify`. The parity test compares every post-cost mark,
 drawdown and fees at each tier with the frozen paths. Synthetic cases
 exercise the SPY tie, market closures, switches, the exact $100 floor,
@@ -167,3 +168,8 @@ both sides of the fee ledger, $425 equality, projected fees, no reentry
 and refusal of a correctly hashed SHY payload at and beyond the cutoff.
 The 24 Batch 11 and Batch 23 Python unit tests passed. These checks
 and the historical screen grant no execution or qualification authority.
+
+The review regression on `2a5f1c0f944e83da76a202ab89c1dbcbaa053915`
+reproduced a GLD hold after a 40% opening gap left about $409.93 of
+equity. The carry arms now liquidate at that open. The idle control
+retains frozen timing. No observed account crossed either limit.
