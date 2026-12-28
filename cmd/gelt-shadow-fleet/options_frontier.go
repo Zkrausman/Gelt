@@ -140,13 +140,16 @@ func frontierSummaries(raw string) ([]options.FrontierSummary, error) {
 }
 
 type frontierWidthJSON struct {
-	WidthUSD                 money.WireDecimal `json:"width_usd"`
-	MaxLossUSD               money.WireDecimal `json:"max_loss_usd"`
-	ReservedUSD              money.WireDecimal `json:"reserved_usd"`
-	DragBPSOfMaxLoss         money.WireDecimal `json:"drag_bps_of_max_loss"`
-	MinAccountUSDFor15PctCap money.WireDecimal `json:"min_account_usd_for_15_pct_cap"`
-	Clears150BPSGate         bool              `json:"clears_150_bps_gate"`
-	Fits15PctCap             bool              `json:"fits_15_pct_cap"`
+	LossCeilingUSD           money.WireDecimal  `json:"loss_ceiling_usd"`
+	DragBPSFloor             money.WireDecimal  `json:"drag_bps_floor"`
+	Meets150BPSBound         bool               `json:"meets_150_bps_bound"`
+	WidthUSD                 money.WireDecimal  `json:"width_usd"`
+	MaxLossUSD               *money.WireDecimal `json:"max_loss_usd"`
+	ReservedUSD              money.WireDecimal  `json:"reserved_usd"`
+	DragBPSOfMaxLoss         *money.WireDecimal `json:"drag_bps_of_max_loss"`
+	MinAccountUSDFor15PctCap money.WireDecimal  `json:"min_account_usd_for_15_pct_cap"`
+	Clears150BPSGate         bool               `json:"clears_150_bps_gate"`
+	Fits15PctCap             bool               `json:"fits_15_pct_cap"`
 }
 
 type frontierScenarioJSON struct {
@@ -171,6 +174,7 @@ type frontierComparisonJSON struct {
 }
 
 type frontierReportJSON struct {
+	ThresholdBasis       string                   `json:"threshold_basis"`
 	Tier3Locked          bool                     `json:"tier3_locked"`
 	Route                string                   `json:"route"`
 	Qualification        string                   `json:"qualification"`
@@ -214,7 +218,8 @@ func marshalFrontier(r options.FrontierReport) ([]byte, error) {
 		return wire(rounded.Add(money.Int(1).Quo(unit)), places)
 	}
 	out := frontierReportJSON{
-		Tier3Locked: r.Tier3Locked, Route: r.Route, Qualification: r.Qualification, OptionsLiveUnlockUSD: r.OptionsLiveUnlockUSD,
+		ThresholdBasis: r.ThresholdBasis,
+		Tier3Locked:    r.Tier3Locked, Route: r.Route, Qualification: r.Qualification, OptionsLiveUnlockUSD: r.OptionsLiveUnlockUSD,
 		GateStatus: r.GateStatus, Model: "THEORETICAL_FULL_SPREAD_EACH_SIDE", LossBasis: r.LossBasis,
 		EquityUSD: wire(r.EquityUSD, 2), SleeveUSD: wire(r.SleeveUSD, 4), ObservedStatus: r.ObservedStatus,
 		Comparisons: []frontierComparisonJSON{},
@@ -235,11 +240,17 @@ func marshalFrontier(r options.FrontierReport) ([]byte, error) {
 			row.MinTestedWidthUSD, row.MinTestedEquityUSD = &width, &account
 		}
 		for _, v := range s.Widths {
-			row.Widths = append(row.Widths, frontierWidthJSON{
-				WidthUSD: wire(v.WidthUSD, 2), MaxLossUSD: wire(v.MaxLossUSD, 2), ReservedUSD: wire(v.ReservedUSD, 16),
-				DragBPSOfMaxLoss: wire(v.DragBPSOfMaxLoss, 18), MinAccountUSDFor15PctCap: ceiling(v.MinAccountUSDFor15PctCap, 2),
-				Clears150BPSGate: v.Clears150BPSGate, Fits15PctCap: v.Fits15PctCap,
-			})
+			w := frontierWidthJSON{
+				LossCeilingUSD: wire(v.LossCeilingUSD, 2), DragBPSFloor: wire(v.DragBPSFloor, 18), Meets150BPSBound: v.Meets150BPSBound,
+				WidthUSD: wire(v.WidthUSD, 2), ReservedUSD: wire(v.ReservedUSD, 16),
+				MinAccountUSDFor15PctCap: ceiling(v.MinAccountUSDFor15PctCap, 2),
+				Clears150BPSGate:         v.Clears150BPSGate, Fits15PctCap: v.Fits15PctCap,
+			}
+			if v.MaxLossUSD != nil {
+				loss, ratio := wire(*v.MaxLossUSD, 2), wire(*v.DragBPSOfMaxLoss, 18)
+				w.MaxLossUSD, w.DragBPSOfMaxLoss = &loss, &ratio
+			}
+			row.Widths = append(row.Widths, w)
 		}
 		out.Scenarios = append(out.Scenarios, row)
 	}

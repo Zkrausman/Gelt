@@ -36,7 +36,8 @@ func TestOptionsFrontierCLI(t *testing.T) {
 		s.MinEquityAtGateUSD.String() != "2680.00" || s.MinTestedWidthUSD.String() != "5.00" ||
 		s.MinTestedEquityUSD.String() != "3346.67" || s.OneSpreadBPSOfSleeve.String() != "266.666666666666666667" ||
 		s.RoundTripDragUSD.String() != "6.0000000000000000" || len(s.Widths) != 4 ||
-		!s.Widths[3].Clears150BPSGate || s.Widths[3].Fits15PctCap ||
+		r.ThresholdBasis != "BOUND_ONLY" || !s.Widths[3].Meets150BPSBound || s.Widths[3].DragBPSFloor.String() != "120.000000000000000000" ||
+		s.Widths[3].MaxLossUSD != nil || s.Widths[3].DragBPSOfMaxLoss != nil || s.Widths[3].Clears150BPSGate || s.Widths[3].Fits15PctCap ||
 		r.Scenarios[2].MinTestedWidthUSD != nil || r.Scenarios[2].MinTestedEquityUSD != nil {
 		t.Fatal(s)
 	}
@@ -77,6 +78,8 @@ func TestOptionsFrontierSummaryCLI(t *testing.T) {
 		r.Comparisons[0].Evidence != "SYNTHETIC" || r.Comparisons[0].Root != "SPY" ||
 		r.Comparisons[0].MedianMinusFloorUSD.String() != "0.0150000000000000" ||
 		r.Comparisons[1].MedianMinusFloorUSD.String() != "-0.0150000000000000" ||
+		r.ThresholdBasis != "SYNTHETIC_PREMIUM" || r.Scenarios[0].Widths[0].MaxLossUSD.String() != "25.00" ||
+		r.Scenarios[0].Widths[0].DragBPSOfMaxLoss.String() != "1600.000000000000000000" ||
 		r.Scenarios[0].MinWidthUSD.String() != "10.666666666666666667" ||
 		r.Scenarios[0].MinEquityAtGateUSD.String() != "1777.78" || r.Scenarios[1].Widths[0].MinAccountUSDFor15PctCap.String() != "666.67" {
 		t.Fatal(r, err)

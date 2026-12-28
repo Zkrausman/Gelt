@@ -43,7 +43,7 @@ func TestWidthFrontierFloor(t *testing.T) {
 	p := money.Int(75)
 	cfg.PremiumPct = &p
 	d := mustFrontier(t, cfg).Scenarios[0].Widths[0]
-	if d.MaxLossUSD != p || !d.Fits15PctCap || d.Clears150BPSGate || d.DragBPSOfMaxLoss.String() != "1600/3" {
+	if *d.MaxLossUSD != p || !d.Fits15PctCap || d.Clears150BPSGate || d.DragBPSOfMaxLoss.String() != "1600/3" {
 		t.Fatal(d)
 	}
 }
@@ -71,13 +71,13 @@ func TestWidthFrontierGrid(t *testing.T) {
 		}
 		for j, v := range s.Widths {
 			width := money.Int([]int64{1, 2, 3, 5}[j])
-			if v.WidthUSD != width || v.MaxLossUSD != width.Mul(money.Int(100)) || v.ReservedUSD != v.MaxLossUSD.Add(fees) ||
-				v.DragBPSOfMaxLoss.Mul(v.MaxLossUSD) != s.RoundTripDragUSD.Mul(money.Int(10000)) ||
+			if v.WidthUSD != width || v.LossCeilingUSD != width.Mul(money.Int(100)) || v.ReservedUSD != v.LossCeilingUSD.Add(fees) ||
+				v.DragBPSFloor.Mul(v.LossCeilingUSD) != s.RoundTripDragUSD.Mul(money.Int(10000)) ||
 				v.MinAccountUSDFor15PctCap.Mul(money.MustParse("0.15")) != v.ReservedUSD || v.Fits15PctCap ||
-				v.Clears150BPSGate != (width.Cmp(s.MinWidthUSD) >= 0) {
+				v.Meets150BPSBound != (width.Cmp(s.MinWidthUSD) >= 0) || v.MaxLossUSD != nil || v.DragBPSOfMaxLoss != nil || v.Clears150BPSGate {
 				t.Fatal(i, j, v)
 			}
-			if j > 0 && (v.DragBPSOfMaxLoss.Cmp(s.Widths[j-1].DragBPSOfMaxLoss) >= 0 ||
+			if j > 0 && (v.DragBPSFloor.Cmp(s.Widths[j-1].DragBPSFloor) >= 0 ||
 				v.MinAccountUSDFor15PctCap.Cmp(s.Widths[j-1].MinAccountUSDFor15PctCap) <= 0) {
 				t.Fatal("width monotonicity", s)
 			}
@@ -95,15 +95,17 @@ func TestWidthFrontierGrid(t *testing.T) {
 
 func TestWidthFrontierPairedBoundaries(t *testing.T) {
 	cfg := frontierFixture()
-	// $3 width, $4 spread stress + $0.50 fees = exactly 150 bps.
+	// $5 debit at 60% premium, $4 spread stress + $0.50 fees = 150 bps.
+	p := money.Int(60)
+	cfg.PremiumPct = &p
 	fees := []string{"0.1249999999999999", "0.125", "0.1250000000000001"}
 	equities := []string{"2003.33", "2003.34", "2499.99", "2500.00", "2500.01"}
 	for range 2 {
 		for _, f := range fees {
 			cfg.FeePerContractUSD = money.MustParse(f)
 			a := mustFrontier(t, cfg).Scenarios[0]
-			if a.Widths[2].Clears150BPSGate != (f != "0.1250000000000001") ||
-				a.MinWidthUSD.Cmp(money.Int(3)) != cfg.FeePerContractUSD.Cmp(money.MustParse("0.125")) {
+			if a.Widths[3].Clears150BPSGate != (f != "0.1250000000000001") ||
+				a.MinWidthUSD.Cmp(money.Int(5)) != cfg.FeePerContractUSD.Cmp(money.MustParse("0.125")) {
 				t.Fatal(f, a)
 			}
 		}
@@ -112,7 +114,7 @@ func TestWidthFrontierPairedBoundaries(t *testing.T) {
 			cfg.EquityUSD = money.MustParse(eq)
 			r := mustFrontier(t, cfg)
 			if (r.GateStatus == viabilityLocked) != (cfg.EquityUSD.Cmp(money.Int(2500)) < 0) ||
-				r.Scenarios[0].Widths[2].Fits15PctCap != (eq != "2003.33") || !r.Scenarios[0].Widths[2].Clears150BPSGate {
+				r.Scenarios[0].Widths[3].Fits15PctCap != (eq != "2003.33") || !r.Scenarios[0].Widths[3].Clears150BPSGate {
 				t.Fatal(eq, r.GateStatus)
 			}
 		}
@@ -134,8 +136,8 @@ func TestWidthFrontierPremium(t *testing.T) {
 	}
 	d, c := r.Scenarios[0], r.Scenarios[1]
 	if d.MinWidthUSD != money.Int(16) || c.MinWidthUSD.String() != "16/3" ||
-		d.Widths[0].MaxLossUSD != money.Int(25) || d.Widths[0].ReservedUSD != money.Int(27) || !d.Widths[0].Fits15PctCap ||
-		c.Widths[0].MaxLossUSD != money.Int(75) || c.Widths[0].ReservedUSD != money.Int(102) || c.Widths[0].Fits15PctCap ||
+		*d.Widths[0].MaxLossUSD != money.Int(25) || d.Widths[0].ReservedUSD != money.Int(27) || !d.Widths[0].Fits15PctCap ||
+		*c.Widths[0].MaxLossUSD != money.Int(75) || c.Widths[0].ReservedUSD != money.Int(102) || c.Widths[0].Fits15PctCap ||
 		c.Widths[0].MinAccountUSDFor15PctCap != money.Int(680) {
 		t.Fatal(d, c)
 	}
@@ -201,5 +203,28 @@ func TestWidthFrontierRefusals(t *testing.T) {
 		cfg := frontierFixture()
 		cfg.FeePerContractUSD = d(fee)
 		rejectFrontier(t, cfg)
+	}
+}
+
+func TestWidthFrontierUnknownPremiumCannotClear(t *testing.T) {
+	cfg := frontierFixture()
+	cfg.EquityUSD = money.Int(5000)
+	bound := mustFrontier(t, cfg)
+	p := money.Int(50)
+	cfg.PremiumPct = &p
+	half := mustFrontier(t, cfg)
+	p = money.Int(80)
+	high := mustFrontier(t, cfg)
+	for i := range 2 {
+		b, h := bound.Scenarios[i].Widths[3], half.Scenarios[i].Widths[3]
+		if bound.ThresholdBasis != "BOUND_ONLY" || half.ThresholdBasis != "SYNTHETIC_PREMIUM" ||
+			!b.Meets150BPSBound || b.DragBPSFloor != money.Int(120) || b.MaxLossUSD != nil || b.DragBPSOfMaxLoss != nil ||
+			b.Clears150BPSGate || h.Clears150BPSGate || h.DragBPSOfMaxLoss.String() != "240" ||
+			h.MaxLossUSD.String() != "250" || !b.Fits15PctCap || !h.Fits15PctCap {
+			t.Fatal("unknown premium cannot prove clearance", b, h)
+		}
+	}
+	if !high.Scenarios[0].Widths[3].Clears150BPSGate || high.Scenarios[1].Widths[3].Clears150BPSGate {
+		t.Fatal("80% debit should clear at exactly 150 bps, credit should fail")
 	}
 }

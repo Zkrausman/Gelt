@@ -35,17 +35,17 @@ type FrontierComparison struct {
 }
 
 type FrontierReport struct {
-	Tier3Locked                                bool
-	Route, Qualification, OptionsLiveUnlockUSD string
-	GateStatus, LossBasis, ObservedStatus      string
-	EquityUSD, SleeveUSD                       money.Decimal
-	PremiumPct                                 *money.Decimal
-	Scenarios                                  []FrontierScenario
-	Comparisons                                []FrontierComparison
+	Tier3Locked                                           bool
+	Route, Qualification, OptionsLiveUnlockUSD            string
+	GateStatus, LossBasis, ThresholdBasis, ObservedStatus string
+	EquityUSD, SleeveUSD                                  money.Decimal
+	PremiumPct                                            *money.Decimal
+	Scenarios                                             []FrontierScenario
+	Comparisons                                           []FrontierComparison
 }
 
-// MinWidthUSD and MinEquityAtGateUSD are continuous lower bounds. The
-// first clearing listed width can be larger or absent from the grid.
+// Minima refer to the report's ThresholdBasis. With no premium these
+// describe only the gross-width bound, never an established clearance.
 type FrontierScenario struct {
 	Kind                                   string
 	ComboSpreadUSD                         money.Decimal
@@ -57,10 +57,14 @@ type FrontierScenario struct {
 	Widths                                 []FrontierWidth
 }
 
+// The gross bound is always available. Only an explicit premium can
+// establish a modeled maximum loss, its drag ratio and a passing gate.
 type FrontierWidth struct {
-	WidthUSD, MaxLossUSD, ReservedUSD          money.Decimal
-	DragBPSOfMaxLoss, MinAccountUSDFor15PctCap money.Decimal
-	Clears150BPSGate, Fits15PctCap             bool
+	WidthUSD, ReservedUSD, MinAccountUSDFor15PctCap money.Decimal
+	LossCeilingUSD, DragBPSFloor                    money.Decimal
+	Meets150BPSBound                                bool
+	MaxLossUSD, DragBPSOfMaxLoss                    *money.Decimal
+	Clears150BPSGate, Fits15PctCap                  bool
 }
 
 func frontierTicks(input []money.Decimal) ([]money.Decimal, error) {
@@ -99,7 +103,7 @@ func EvaluateWidthFrontier(cfg FrontierConfig) (FrontierReport, error) {
 	}
 	r := FrontierReport{
 		Tier3Locked: true, Route: "ROUTE_SHADOW_ONLY", Qualification: "NOT_QUALIFIED", OptionsLiveUnlockUSD: "2500.00",
-		GateStatus: viabilityLocked, LossBasis: "GROSS_WIDTH_CEILING", ObservedStatus: "UNAVAILABLE",
+		GateStatus: viabilityLocked, LossBasis: "GROSS_WIDTH_CEILING", ThresholdBasis: "BOUND_ONLY", ObservedStatus: "UNAVAILABLE",
 		EquityUSD: cfg.EquityUSD, SleeveUSD: cfg.EquityUSD.Mul(money.MustParse("0.15")),
 	}
 	if cfg.EquityUSD.Cmp(money.Int(2500)) >= 0 {
@@ -111,6 +115,7 @@ func EvaluateWidthFrontier(cfg FrontierConfig) (FrontierReport, error) {
 			return FrontierReport{}, errFixture
 		}
 		r.LossBasis, r.PremiumPct = "SYNTHETIC_PREMIUM_PCT", &p
+		r.ThresholdBasis = "SYNTHETIC_PREMIUM"
 	}
 	if err := r.compareSummaries(cfg.Summaries, ticks); err != nil {
 		return FrontierReport{}, err
@@ -157,14 +162,20 @@ func (r FrontierReport) scenario(kind string, tick money.Decimal, multiplier int
 	}
 	for _, n := range []int64{1, 2, 3, 5} {
 		width := money.Int(n)
-		loss := width.Mul(lossPerDollar)
+		ceiling := width.Mul(hundred)
 		required := reserve(width)
 		row := FrontierWidth{
-			WidthUSD: width, MaxLossUSD: loss, ReservedUSD: required,
-			DragBPSOfMaxLoss: drag.Mul(bps).Quo(loss), MinAccountUSDFor15PctCap: required.Quo(sleeve),
-			Clears150BPSGate: withinDrag(drag, loss), Fits15PctCap: required.Cmp(r.SleeveUSD) <= 0,
+			WidthUSD: width, ReservedUSD: required, MinAccountUSDFor15PctCap: required.Quo(sleeve),
+			LossCeilingUSD: ceiling, DragBPSFloor: drag.Mul(bps).Quo(ceiling),
+			Meets150BPSBound: withinDrag(drag, ceiling), Fits15PctCap: required.Cmp(r.SleeveUSD) <= 0,
 		}
-		if row.Clears150BPSGate && s.MinTestedWidthUSD == nil {
+		if r.PremiumPct != nil {
+			loss := width.Mul(lossPerDollar)
+			ratio := drag.Mul(bps).Quo(loss)
+			row.MaxLossUSD, row.DragBPSOfMaxLoss = &loss, &ratio
+			row.Clears150BPSGate = withinDrag(drag, loss)
+		}
+		if width.Cmp(minWidth) >= 0 && s.MinTestedWidthUSD == nil {
 			s.MinTestedWidthUSD, s.MinTestedEquityUSD = &row.WidthUSD, &row.MinAccountUSDFor15PctCap
 		}
 		s.Widths = append(s.Widths, row)
