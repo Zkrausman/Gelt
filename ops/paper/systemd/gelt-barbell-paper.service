@@ -1,0 +1,18 @@
+[Unit]
+Description=Barbell Paper supervised offline plan only
+ConditionPathExists=%h/.local/state/gelt-barbell-paper/OWNER_APPROVED
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/state/gelt-barbell-paper
+ExecStartPre=/usr/bin/python3 -BES %h/.local/libexec/gelt-barbell-paper/preflight.py --state-dir %h/.local/state/gelt-barbell-paper --dry-run=true --require-approval
+ExecStart=/usr/bin/env -i %h/.local/libexec/gelt-barbell-paper/gelt-barbell-paper --dry-run=true --forward receipt.json --snapshot snapshot.json
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/gelt-barbell-paper
+StandardOutput=null
+Restart=no

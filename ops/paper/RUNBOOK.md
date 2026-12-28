@@ -1,0 +1,123 @@
+# Supervised Barbell Paper rehearsal
+
+**Preparation only.** These uninstalled user templates can produce an offline
+plan. The current planner has no broker transport. Its non-dry mode replays
+scripted fixtures. No switch here starts an actual soak or authorizes spend.
+No environment file is sourced. Keep Tier 3 locked.
+
+## Decision gates
+
+1. Obtain Zack's recorded clearance of Owner Decision Packet #1. Record the
+   accepted shadow evidence, revision and limits. An open question means Stop.
+2. Obtain separate, explicit Packet #2 approval for the supervised Paper vs
+   Shadow comparison. Record the named operator, exact revision, Paper account
+   identity, approved instruments, UTC window, comparison set, 10 bps limit,
+   cash and breaker thresholds, protected BTC and rollback authority. Verify
+   the approval out of band. A file alone cannot prove who approved it.
+3. Match the exact inputs below to that decision. An authorized operator may
+   supply the private approval marker for that manifest only. Recheck the
+   decision on every change or expiry. Never copy approval to a new cycle.
+4. A broker-connected runner, a state publisher and any host installation
+   require separate review, offline restart and reconciliation drills, and
+   explicit authorization. Until then stop after the synthetic rehearsal.
+
+## Private input contract
+
+Use an absolute, non-symlink path with trusted parents. Keep the state
+directory and its optional journal directory owned by the invoking user at
+0700. All files must be private, single-link, owned regular files at 0600.
+Use a dedicated root and reject unexpected entries. Dates use UTC whole
+seconds like `2025-07-02T13:30:00Z`. Hash exact file bytes with SHA-256
+and use lowercase hexadecimal. Freeze writes during checks.
+
+- `paper.env` must be empty. Only metadata is inspected. Never stage keys.
+- `receipt.json` is the active locked `gelt.barbell.forward.v1` invvol
+  receipt. `snapshot.json` is the frozen pre-cycle account snapshot from
+  [FLEET-796](../../docs/specs/FLEET-796.md) with net free cash, current
+  positions and pending buys. Require a snapshot at most 300 seconds old
+  and within 24 hours of the UTC decision bar. The planner performs the
+  full calendar, field-order and trading-rule validation.
+- `manifest.json` contains only `origin` equal to
+  `https://paper-api.alpaca.markets`, `tier3_locked` true, `route`
+  equal to `ROUTE_SHADOW_ONLY`, `OwnerBTCFloor` equal to the string
+  `0.000207247`, and `receipt_sha256` and `snapshot_sha256`.
+- `OWNER_APPROVED` contains only `packet` equal to
+  `SUPERVISED_PAPER_SOAK_2`, `manifest_sha256`, `approved_at` and
+  `expires_at`. Start is inclusive and expiry exclusive, at most 24
+  hours apart. A malformed or expired marker always fails.
+
+## Dry-run smoke check
+
+From the checkout root, use an isolated synthetic directory and a reviewed
+local planner binary. No credentials, approval or unit activation are
+needed for these checks. The test suite constructs its own temporary roots.
+
+```sh
+python3 -B -m unittest discover -s ops/paper -p 'test_*.py' -v
+python3 -BES ops/paper/preflight.py --state-dir "$fixture" --dry-run=true
+"$planner" --dry-run=true --forward "$fixture/receipt.json" --snapshot "$fixture/snapshot.json"
+```
+
+Expect `{"ready":true}`, the exact Paper origin, a locked plan and no
+broker activity. Preflight with `--dry-run=false` only checks the additional
+approval gate. Neither Python command changes state. Treat any nonzero exit,
+missing output or unexpected plan as Stop.
+
+## Future supervised start and monitoring
+
+After all gates, the operator must confirm no outstanding or uncertain
+orders, reconcile the original account, and check the input hashes and
+marker before starting one authorized cycle under direct observation.
+Use only a separately approved runner. The templates expect reviewed
+artifacts under `%h/.local/libexec/gelt-barbell-paper` and a private state
+root under `%h/.local/state/gelt-barbell-paper`. Both templates require
+the marker. The service rechecks it, denies network access and plans only.
+The timer targets 10:00 New York weekdays with no catch-up. The planner
+decides exchange eligibility. No automatic installation or enablement.
+
+For each frozen cycle the operator needs all three evidence entries.
+
+- `journal/` holds up to 32 FLEET-796 claim files. Preserve each exact
+  compact order under its original `bb-<40 lowercase hex>.json` name.
+  Every buy needs its identical `etf-buy.json` or `crypto-buy.json` copy.
+  Cumulative BTC sell claims must leave 0.000207247 BTC in both total
+  and available pre-cycle inventory without counting new buys.
+- `drift.json` is the latest `--audit-paper-drift` output on paired,
+  normalized 1x fills. Use the original client IDs as idempotency keys,
+  without optional strategy or bar fields. Require one matched fill per
+  order after aggregation. A pending or uncertain order prevents clearance.
+- `journal.json` holds `tier3_locked` true, `breaker_latched` false,
+  `manifest_sha256`, `drift_sha256`, `journal_sha256`, `claims_utc`,
+  `drift_utc`, `heartbeat_utc`. Hash the concatenation of one ASCII row
+  per journal file, sorted by filename, including sleeve copies. Each row
+  is the filename, one space, its SHA-256 and one LF. Require ordered
+  claims, drift and heartbeat times within the last 300 seconds. The
+  journal files, metadata and drift file must also have fresh mtimes.
+  All evidence times must fall inside the approved window.
+
+Run `python3 -BES ops/paper/healthcheck.py --state-dir "$fixture"` on
+each published cycle and before any continuation. Require exit 0 and
+`{"healthy":true}`. The operator must independently verify provenance and
+watch the heartbeat continuously. A new heartbeat alone cannot refresh old
+claims. Stop for any gap, torn claim, stale input, median absolute total
+drift above 10 bps (`SLIPPAGE_DRIFT`), free cash below $50, equity at or
+below $425 or any breaker latch. Never clear a latch on a rebound.
+
+## Kill switch and rollback
+
+1. Block new grants and revoke the approval marker immediately. Stop and
+   disable any separately authorized timer, stop the service and confirm
+   both inactive. Marker removal alone cannot stop a running process.
+2. Preserve the journal, hashes, approvals and error evidence. Stop and
+   expiry leave GTC orders and uncertain holds outstanding. Reconcile each
+   original client ID, orders, terminal states, partial fills, fees, holds
+   and balances with the approved Paper operator. Cancel only identified
+   Paper orders with explicit authority. Never delete a claim to retry.
+3. Under separate flatten authority, target zero strategy exposure only.
+   Preserve 0.000207247 BTC from both total and available inventory, honor
+   fees, $10 crypto minimum and ETF sessions. Escalate dust, closed sessions
+   and unknown balances. Confirm positions and cash independently before
+   releasing holds. Record the incident and require renewed approval.
+4. Never contact a live origin, including POST or DELETE. Never touch
+   owner BTC, route real money, trade live options below $2,500 or treat
+   reaching that amount as permission. All live activity remains locked.
