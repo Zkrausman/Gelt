@@ -99,6 +99,22 @@ func TestVerifyJournalForwardWarmup(t *testing.T) {
 	expectJournalError(t, &buf, cfg, 1, hashMismatch)
 }
 
+func TestVerifyJournalRepeatedSecondLeg(t *testing.T) {
+	cfg := VerifyConfig{Manifest: read(t, manifests+"/ab-50-50.json")}
+	_, raw := syntheticJournal(t, cfg)
+	first, _, _ := bytes.Cut(raw, []byte("\n"))
+	var ev event
+	if err := json.Unmarshal(first, &ev); err != nil {
+		t.Fatal(err)
+	}
+	ev.Bars = append(ev.Bars, ev.Bars[1])
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(ev); err != nil {
+		t.Fatal(err)
+	}
+	expectJournalError(t, &buf, cfg, 1, duplicateBar)
+}
+
 func TestVerifyJournalFailClosed(t *testing.T) {
 	cfg := VerifyConfig{Manifest: read(t, manifests+"/btc-brk150.json")}
 	_, raw := syntheticJournal(t, cfg)

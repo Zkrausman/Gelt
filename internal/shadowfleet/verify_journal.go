@@ -97,13 +97,15 @@ func VerifyJournal(r io.Reader, cfg VerifyConfig) (VerifyReport, error) {
 }
 
 func (ev journalEntry) sequence(b *book) string {
-	for i, bar := range ev.Bars {
+	seen := make(map[string]bool)
+	for _, bar := range ev.Bars {
 		if bar.T.IsZero() || bar.T.Location() != time.UTC || !bar.T.Equal(ev.Bars[0].T) {
 			return nonMonotonic
 		}
-		if (i > 0 && bar.Symbol == ev.Bars[0].Symbol) || (b != nil && bar.T.Equal(b.Last)) {
+		if seen[bar.Symbol] || (b != nil && bar.T.Equal(b.Last)) {
 			return duplicateBar
 		}
+		seen[bar.Symbol] = true
 		if b != nil && !bar.T.Equal(b.next()) {
 			return nonMonotonic
 		}
