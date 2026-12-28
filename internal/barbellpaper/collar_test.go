@@ -378,3 +378,97 @@ func TestEmergencyReplacesOpenRotationLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestRestingBuyUsesOwnSleeveTarget(t *testing.T) {
+	t.Parallel()
+	for _, symbol := range []string{"BTC/USD", "GLD"} {
+		for _, empty := range []string{"own", "sibling"} {
+			t.Run(symbol+"/"+empty, func(t *testing.T) {
+				f, s := sample(t, openTime)
+				// The buying sleeve is flat. The sibling has an exact target
+				// position so clearing only its target produces a sell intent.
+				s.Cash = "275.00"
+				s.Positions = []position{{"GLD", "2.250000000", "2.250000000", "100.000000000"}}
+				if symbol == "GLD" {
+					s.Positions = []position{{"BTC/USD", "0.002457247", "0.002457247", "100000.000000000"}}
+				}
+				dir := t.TempDir()
+				px := prices(t, touch(symbol, "99.9", "100"))
+				buy := *priced(t, px, f, s).Intents[0].Order
+				if buy.Type != "limit" || buy.Side != "buy" || buy.Symbol != symbol {
+					t.Fatal(buy)
+				}
+				if err := px.SimulateWithPost(t.Context(), encoded(t, f), encoded(t, s), nil,
+					encoded(t, placement(t, buy)), dir, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				own := empty == "own"
+				if (symbol == "GLD") == own {
+					f.ETFHeld = ""
+				} else {
+					f.CryptoHeld = ""
+				}
+				trigger, after := s, s
+				trigger.At, after.At = s.At.Add(time.Minute), s.At.Add(2*time.Minute)
+				trigger.PendingBuys = []string{symbol}
+				rt := script{report(t, buy, "new", "0", "0", "0")}
+				if own {
+					rt = append(rt, reply{URL: origin + "/v2/orders/" + uuid, Code: 204, Body: json.RawMessage("null")},
+						report(t, buy, "canceled", "0", "0", "0"))
+				}
+				err := prices(t).SimulateWithPost(t.Context(), encoded(t, f), encoded(t, trigger),
+					encoded(t, after), encoded(t, rt), dir, io.Discard)
+				if own && err != nil || !own && err != errHold {
+					t.Fatal(err)
+				}
+				root, err := os.OpenRoot(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = root.Close() }()
+				c, err := loadCycle(root)
+				if err != nil || len(c.Orders) != 1 || c.Orders[0].CancelRequested != own ||
+					c.Confirmed.IsZero() == own || c.Orders[0].Last == nil || c.Orders[0].Last.terminal() != own {
+					t.Fatal("wrong sleeve cancellation or release", err)
+				}
+			})
+		}
+	}
+}
+
+func TestRestingTrimCannotBlockSiblingExit(t *testing.T) {
+	t.Parallel()
+	f, s := sample(t, openTime)
+	s.Equity, s.Cash = "575.00", "50.00"
+	s.Positions = []position{{"GLD", "2.250000000", "2.250000000", "100.000000000"},
+		{"BTC/USD", "0.003207247", "0.003207247", "100000.000000000"}}
+	dir := t.TempDir()
+	px := prices(t, touch("BTC/USD", "99990", "100000"))
+	trim := *priced(t, px, f, s).Intents[0].Order
+	if trim.Type != "limit" || trim.Side != "sell" || trim.Qty.String() != "0.000750000" {
+		t.Fatal(trim)
+	}
+	if err := px.SimulateWithPost(t.Context(), encoded(t, f), encoded(t, s), nil,
+		encoded(t, placement(t, trim)), dir, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	f.ETFHeld = ""
+	trigger, after := s, s
+	trigger.At, after.At = s.At.Add(time.Minute), s.At.Add(2*time.Minute)
+	trigger.Positions = append([]position(nil), s.Positions...)
+	trigger.Positions[1].Available = "0.002457247"
+	exit := *priced(t, prices(t), f, after).Intents[0].Order
+	if exit.Symbol != "GLD" || exit.Type != "market" || exit.Side != "sell" {
+		t.Fatal(exit)
+	}
+	rt := script{report(t, trim, "new", "0", "0", "0"),
+		{URL: origin + "/v2/orders/" + uuid, Code: 204, Body: json.RawMessage("null")},
+		report(t, trim, "canceled", "0", "0", "0")}
+	rt = append(rt, placement(t, exit)...)
+	var out bytes.Buffer
+	if err := prices(t).SimulateWithPost(t.Context(), encoded(t, f), encoded(t, trigger),
+		encoded(t, after), encoded(t, rt), dir, &out); err != nil ||
+		!bytes.Contains(out.Bytes(), []byte(`"`+exit.ID+`":"submitted"`)) {
+		t.Fatal(err, out.String())
+	}
+}

@@ -122,7 +122,7 @@ func (c *cycle) observe(ctx context.Context, root *os.Root, send exchange, t *tr
 	return c.save(root)
 }
 
-func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, breaker, emptyExit bool) error {
+func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, breaker, emptyExit bool, current forward) error {
 	seen := map[string]bool{}
 	var unresolved bool
 	for j := range c.Orders {
@@ -139,9 +139,17 @@ func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, break
 		if t.Last.terminal() {
 			continue
 		}
-		// A resting collar can indefinitely block the whole batch. Clear
-		// it before an emergency replan, never cancel a market exit.
-		cancel := breaker && t.Order.Side == "buy" || (breaker || emptyExit) && t.Order.LimitPrice != nil
+		// Resting limit sells must clear before a priority market exit.
+		// A buy can be unfilled with no liquidation intent. Outside the
+		// breaker only its own sleeve's empty target revokes that buy.
+		cancel := (breaker || emptyExit) && t.Order.LimitPrice != nil
+		if t.Order.Side == "buy" {
+			empty := current.ETFHeld == ""
+			if isCrypto(t.Order.Symbol) {
+				empty = current.CryptoHeld == ""
+			}
+			cancel = breaker || empty && t.Order.LimitPrice != nil
+		}
 		if !cancel || t.Last.Status == "pending_cancel" {
 			unresolved = true
 			continue
@@ -248,7 +256,7 @@ func restorePending(root *os.Root, s snapshot) (cycle, error) {
 	return c, c.save(root)
 }
 
-func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger, after snapshot, breaker *bool, explicitPost, emptyExit bool) error {
+func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger, after snapshot, breaker *bool, explicitPost, emptyExit bool, current forward) error {
 	var err error
 	if !c.Confirmed.IsZero() {
 		*breaker = *breaker || c.Flatten
@@ -295,7 +303,7 @@ func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger
 		}
 	}
 	*breaker = c.Flatten
-	if err = c.confirm(ctx, root, send, c.Flatten, emptyExit); err != nil {
+	if err = c.confirm(ctx, root, send, c.Flatten, emptyExit, current); err != nil {
 		return err
 	}
 	fills, err := c.checkBalances(after)

@@ -59,11 +59,13 @@ A replacement symbol makes the outgoing sale a routine rotation. Its buy
 waits for the original exit to clear. An empty sleeve or a breaker at or
 below $425 keeps the immediate priority market exit. The emergency collar
 path bypasses spread and depth. Missing prices never fabricate a fill or
-delay liquidation. A resting limit can block settlement of the whole
-batch. On a breaker or empty-sleeve exit, cancel open limits by their
-verified broker IDs, require a terminal lookup, and reconcile fills and
-balances before releasing claims or selling remaining inventory. A pending
-cancel or mismatched account holds the exit. Market exits are never canceled.
+delay liquidation. A breaker cancels open buys and resting limits. Otherwise
+a resting limit buy is canceled only when its own forward target is empty,
+even before any fill. Clear resting limit sells before a priority market
+exit so they cannot block settlement. Use verified broker IDs, require a terminal
+lookup and reconcile fills and balances before releasing claims or selling
+remaining inventory. A pending cancel or mismatched account holds the exit.
+Market exits are never canceled.
 
 Limit DTOs carry `qty` and `limit_price` at nine places without notional.
 The ID binds the existing decision identity plus type, time in force,

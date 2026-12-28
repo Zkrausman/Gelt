@@ -345,7 +345,7 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	breaker := p.Breaker
 	readOnly := post == nil && prior.repeatSells(root, f, before, p)
 	var failure error
-	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil, emptyExit) != nil {
+	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil, emptyExit, f) != nil {
 		failure = errHold
 	}
 	if breaker && !p.Breaker {
