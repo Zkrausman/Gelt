@@ -112,6 +112,10 @@ func ReplayForwardLedger(records []Snapshot, spots map[string]money.Decimal, cas
 		if err != nil {
 			return ForwardLedger{}, err
 		}
+		quotes := make(map[string]leg, len(legs))
+		for _, l := range legs {
+			quotes[l.OCC] = l
+		}
 		if i == 0 {
 			eligible, deadlines, err := forwardDeadlines(legs, s.At, closeDTE)
 			if err != nil {
@@ -135,12 +139,27 @@ func ReplayForwardLedger(records []Snapshot, spots map[string]money.Decimal, cas
 			}
 		}
 		day := ForwardDay{At: s.At, SHA256: strings.TrimSuffix(s.Name, ".json"), Events: []ForwardEvent{}}
-		fmt.Fprintf(hash, "%s=%s\n", s.Name, s.At.Format(time.RFC3339Nano))
-		for _, p := range spreads {
+		if _, err := fmt.Fprintf(hash, "%s=%s\n", s.Name, s.At.Format(time.RFC3339Nano)); err != nil {
+			return ForwardLedger{}, errFixture
+		}
+		// Settle credits before debits so root order cannot strand an
+		// otherwise funded close. Unavailable legs never supply cash.
+		order := slices.Clone(spreads)
+		if i != 0 {
+			priority := func(p *forwardSpread) int {
+				b := p.position.Book
+				if !s.At.Before(p.deadline) && quotes[b.Long].Bid.Cmp(quotes[b.Short].Ask) < 0 {
+					return 1
+				}
+				return 0
+			}
+			slices.SortStableFunc(order, func(a, b *forwardSpread) int { return priority(a) - priority(b) })
+		}
+		for _, p := range order {
 			if p.position.Book.Remaining == 0 || p.hold != "" {
 				continue
 			}
-			event := p.event(legs, bad, s.At, i == 0)
+			event := r.event(p, quotes, bad, s.At, i == 0)
 			day.Events = append(day.Events, event)
 			r.Drag = r.Drag.Add(event.Drag)
 			if event.Action == "CLOSE" && event.DTE == 2 {
@@ -185,25 +204,24 @@ func forwardDeadlines(legs []leg, at time.Time, closeDTE int) ([]leg, map[time.T
 	return eligible, deadlines, nil
 }
 
-func (p *forwardSpread) event(legs []leg, bad map[string]string, at time.Time, entry bool) ForwardEvent {
+func (r *ForwardLedger) event(p *forwardSpread, quotes map[string]leg, bad map[string]string, at time.Time, entry bool) ForwardEvent {
 	b := &p.position.Book
 	e := ForwardEvent{Root: p.position.Root, Long: b.Long, Short: b.Short, Realized: b.Realized,
 		DTE: int(p.expiry.Sub(at.Truncate(24*time.Hour)) / (24 * time.Hour))}
+	long, short := quotes[b.Long], quotes[b.Short]
 	if !entry {
 		if reason := bad[b.Long]; reason != "" {
 			p.hold = "long_" + reason
 		} else if reason := bad[b.Short]; reason != "" {
 			p.hold = "short_" + reason
-		} else if p.observe(legs, at, !at.Before(p.deadline)) != nil {
-			p.hold = "invalid_vertical"
+		} else {
+			p.hold = r.markOrClose(b, long, short, !at.Before(p.deadline))
 		}
 		if p.hold != "" {
 			e.Action, e.Reason = "UNRESOLVED_HOLD", p.hold
 			return e
 		}
 	}
-	frame := p.tape.Frames[len(p.tape.Frames)-1]
-	long, short := frame.Long, *frame.Short
 	unrealized := b.Unrealized
 	e.Realized, e.Unrealized = b.Realized, &unrealized
 	e.LongPrice, e.ShortPrice = &long.Bid, &short.Ask
@@ -219,6 +237,33 @@ func (p *forwardSpread) event(legs []leg, bad map[string]string, at time.Time, e
 	// Half each quoted width times 100 shares. Diagnostic only.
 	e.Drag = long.Ask.Sub(long.Bid).Add(short.Ask.Sub(short.Bid)).Mul(money.Int(50))
 	return e
+}
+
+// A valid long bid can be below the short ask. Unlike a child Replay
+// book funded only for the entry and fees, the cohort can pay that debit
+// from idle cash. Never borrow another pair's exit reserve.
+func (r *ForwardLedger) markOrClose(b *Book, long, short leg, due bool) string {
+	credit := long.Bid.Sub(short.Ask)
+	if credit.Cmp(long.Strike.Sub(short.Strike).Abs()) > 0 {
+		return "invalid_vertical"
+	}
+	mark := credit.Mul(money.Int(100))
+	if !due {
+		b.Unrealized = mark.Sub(b.Debit)
+		b.Equity = b.Cash.Add(mark)
+		return ""
+	}
+	free := r.Cash.Add(mark)
+	if free.Sign() < 0 {
+		return "insufficient_close_cash"
+	}
+	r.Cash = free
+	// The child's entire remaining cash is its two reserved exit fees.
+	b.Realized = b.Realized.Add(mark.Sub(b.Debit)).Sub(b.Cash)
+	b.Fees = b.Fees.Add(b.Cash)
+	b.Remaining = 0
+	b.Cash, b.Basis, b.Equity, b.Unrealized = money.Int(0), money.Int(0), money.Int(0), money.Int(0)
+	return ""
 }
 
 func (r *ForwardLedger) reconcile(spreads []*forwardSpread) bool {

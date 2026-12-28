@@ -65,6 +65,9 @@ or reenter. Use one contract per leg and a 100-share multiplier.
   Realized P&L includes incurred fees. Open unrealized P&L is the
   liquidation value less debit. Cash includes the two exit fees held
   in reserve. Cash plus basis equals initial cash plus realized P&L.
+  A negative natural credit is a signed mark or closing debit. Settle
+  due credits first, then fund debits from free cash. Insufficient free
+  cash leaves an explicit hold without consuming another exit reserve.
 - Crossing drag is 50 times the sum of both quoted widths per filled
   side. Divide cumulative dollars by total entry debit and multiply
   by 10,000 for bps. This diagnostic never sets a fill or reduces P&L

@@ -76,7 +76,9 @@ func TestForwardLedgerNaturalPrices(t *testing.T) {
 	}
 	h := sha256.New()
 	for i, s := range series {
-		fmt.Fprintf(h, "%s=%s\n", s.Name, s.At.Format(time.RFC3339Nano))
+		if _, err := fmt.Fprintf(h, "%s=%s\n", s.Name, s.At.Format(time.RFC3339Nano)); err != nil {
+			t.Fatal(err)
+		}
 		if r.Sessions[i].SHA256 != fmt.Sprintf("%x", sha256.Sum256(s.Data)) || r.Sessions[i].At != s.At {
 			t.Fatal(r.Sessions[i])
 		}
@@ -122,7 +124,7 @@ func TestForwardLedgerUnresolved(t *testing.T) {
 		"short_stale":         func(r *chainRecord) { r.Quotes[1].Timestamp = r.Date + "T15:14:59.999999999Z" },
 		"long_invalid_quote":  func(r *chainRecord) { r.Quotes[0].Bid = "3" },
 		"short_invalid_quote": func(r *chainRecord) { r.Quotes[1].Ask = "0" },
-		"invalid_vertical":    func(r *chainRecord) { r.Quotes[1].Ask = "2.5" },
+		"invalid_vertical":    func(r *chainRecord) { r.Quotes[0].Bid, r.Quotes[0].Ask = "7", "7.5" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			for _, index := range []int{1, 7} {
@@ -221,6 +223,41 @@ func TestForwardLedgerPutAndExactReserve(t *testing.T) {
 	r, err := ReplayForwardLedger(series, spots, money.MustParse("52.62"), fee, 2)
 	if err != nil || r.Realized != money.MustParse("22.38") || r.Cash != money.Int(75) ||
 		r.Sessions[0].Events[0].Long != "QQQ250221P00105000" || r.Sessions[7].Events[0].Short != "QQQ250221P00100000" {
+		t.Fatal(err, r)
+	}
+}
+
+func TestForwardLedgerSignedExit(t *testing.T) {
+	series, spots := ledgerSeries(t, "SPY")
+	for _, i := range []int{1, 7} {
+		series[i] = changeLedgerDay(t, series[i], func(r *chainRecord) {
+			r.Quotes[0].Bid, r.Quotes[0].Ask = "1.00", "1.50"
+		})
+	}
+	fee := money.MustParse("0.65")
+	r, err := ReplayForwardLedger(series, spots, money.Int(500), fee, 2)
+	if err != nil || r.Closed != 1 || r.FlattenedAtDTE2 != 1 || r.Unresolved != 0 ||
+		r.Realized != money.MustParse("-57.6") || r.Cash != money.MustParse("442.4") ||
+		*r.Sessions[1].Events[0].Unrealized != money.Int(-55) || r.Sessions[7].Events[0].Action != "CLOSE" ||
+		*r.Sessions[7].Events[0].LongPrice != money.Int(1) || *r.Sessions[7].Events[0].ShortPrice != money.MustParse("1.05") {
+		t.Fatal(err, r)
+	}
+	r, err = ReplayForwardLedger(series, spots, money.MustParse("57.59"), fee, 2)
+	if err != nil || r.Unresolved != 1 || r.Closed != 0 || r.Equity != nil || r.Cash != money.MustParse("6.29") ||
+		r.Sessions[7].Events[0].Reason != "insufficient_close_cash" || r.ExitReserve != money.MustParse("1.3") {
+		t.Fatal(err, r)
+	}
+}
+
+func TestForwardLedgerFundDebitFromSameDayCredit(t *testing.T) {
+	series, spots := ledgerSeries(t, "IBIT", "SPY")
+	series[7] = changeLedgerDay(t, series[7], func(r *chainRecord) {
+		r.Quotes[0].Bid, r.Quotes[0].Ask = "1", "1.5"
+	})
+	// No idle cash. The SPY credit of $75 funds the IBIT closing debit of $5.
+	r, err := ReplayForwardLedger(series, spots, money.MustParse("105.2"), money.MustParse("0.65"), 2)
+	if err != nil || r.Closed != 2 || r.Unresolved != 0 || r.Cash != money.Int(70) ||
+		r.Realized != money.MustParse("-35.2") || r.Sessions[7].Events[0].Root != "SPY" {
 		t.Fatal(err, r)
 	}
 }

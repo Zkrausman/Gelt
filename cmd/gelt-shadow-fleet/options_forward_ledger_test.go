@@ -37,7 +37,7 @@ func TestOptionsForwardLedgerCLI(t *testing.T) {
 		r.Open != 0 || r.Closed != 1 || r.FlattenedAtDTE2 != 1 || len(r.Sessions) != 9 {
 		t.Fatal(err, string(raw))
 	}
-	data, err := os.ReadFile(path)
+	data, err := readPrivate(watchTestRoot(t, dest), "report.json", forwardLimit)
 	if err != nil || !bytes.Equal(data, raw) {
 		t.Fatal("artifact differs from stdout", err)
 	}
@@ -88,7 +88,7 @@ func TestOptionsForwardLedgerHoldReceipt(t *testing.T) {
 		r.Status != "NOT_QUALIFIED" || r.OptionsLiveUnlockUSD != "2500.00" || r.LiveAllocated != "0.00" {
 		t.Fatal(err, string(raw))
 	}
-	if artifact, err := os.ReadFile(path); err != nil || !bytes.Equal(artifact, raw) {
+	if artifact, err := readPrivate(watchTestRoot(t, dest), "hold.json", forwardLimit); err != nil || !bytes.Equal(artifact, raw) {
 		t.Fatal("missing hold receipt", err)
 	}
 }
