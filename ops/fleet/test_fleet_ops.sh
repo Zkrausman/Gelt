@@ -30,6 +30,7 @@ fixture.write_text(source.replace(call, """
 PYTHON
 GOPROXY=off go build -buildvcs=false -p 2 -overlay "$work/fixture.json" -o "$work/clocked" ./cmd/gelt-shadow-fleet
 export HOME="$work" TMPDIR="$work"
+python3 -BS -m unittest ops.fleet.test_quarantine_options
 tool=ops/fleet/backup_restore.sh
 src=$work/source
 archive=$work/snapshot
@@ -130,6 +131,21 @@ PY
 units="$work/units"
 cp -R ops/fleet/systemd "$units"
 python3 -IS ops/fleet/healthcheck.py --templates "$units"
+# A schedule or persistence change still requires a full-byte pin update.
+for name in gelt-shadow-barbell gelt-options-audit gelt-barbell-lifecycle gelt-shadow-etf gelt-options-snapshot; do
+    timer="$units/$name.timer"
+    if [[ $name == gelt-options-snapshot ]]; then
+        sed -i 's/^Persistent=false$/Persistent=true/' "$timer"
+    else
+        sed -i 's/^Persistent=true$/Persistent=false/' "$timer"
+    fi
+    reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+    cp "ops/fleet/systemd/$name.timer" "$timer"
+done
+touch "$units/unexpected.timer"
+reject python3 -IS ops/fleet/healthcheck.py --templates "$units"
+unlink "$units/unexpected.timer"
+python3 -IS ops/fleet/healthcheck.py --templates "$units"
 reject python3 -IS ops/fleet/healthcheck.py --shadow-root "$work/absent"
 echo '{"schema":"gelt.etf.forward.v1","tier3_locked":true,"route":"ROUTE_SHADOW_ONLY","books":[{"equity":"15000000/68701","spy_equity":"201825/824"}]}' > "$work/etf.forward.json"
 python3 -IS ops/fleet/healthcheck.py --etf-forward "$work/etf.forward.json"
@@ -144,11 +160,18 @@ import sys
 
 root = Path(sys.argv[1])
 assert len(list(root.iterdir())) == 14
-etf = ConfigParser(interpolation=None, strict=True)
-etf.read(root / "gelt-shadow-etf.timer")
-assert dict(etf["Timer"]) == {"oncalendar": "Mon..Fri *-*-* 22:05:00 UTC",
-                              "persistent": "false", "unit": "gelt-shadow-etf.service"}
-assert etf["Install"]["WantedBy"] == "timers.target"
+daily = {
+    "gelt-shadow-barbell": "*-*-* 00:15:00 UTC",
+    "gelt-barbell-lifecycle": "*-*-* 00:25:00 UTC",
+    "gelt-options-audit": "Mon..Fri *-*-* 21:15:00 UTC",
+    "gelt-shadow-etf": "Mon..Fri *-*-* 22:05:00 UTC",
+}
+for name, schedule in daily.items():
+    unit = ConfigParser(interpolation=None, strict=True)
+    unit.read(root / (name + ".timer"))
+    assert dict(unit["Timer"]) == {"oncalendar": schedule, "persistent": "true",
+                                   "unit": name + ".service"}
+    assert dict(unit["Install"]) == {"wantedby": "timers.target"}
 timer = (root / "gelt-options-snapshot.timer").read_text().splitlines()
 assert timer[2:] == ["", "[Timer]", "OnCalendar=Mon..Fri *-*-* 15:00:00 UTC",
                     "OnCalendar=Mon..Fri *-*-* 19:45:00 UTC", "Persistent=false",

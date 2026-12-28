@@ -3,7 +3,7 @@ Description=Run the ETF shadow book after the US weekday close
 
 [Timer]
 OnCalendar=Mon..Fri *-*-* 22:05:00 UTC
-Persistent=false
+Persistent=true
 Unit=gelt-shadow-etf.service
 
 [Install]

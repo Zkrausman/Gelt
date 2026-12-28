@@ -108,13 +108,13 @@ def probe(args):
 # Checking individual directives alone misses appended ExecStartPre commands.
 UNITS = {
     "gelt-shadow-barbell.service": "a41d97da3819e8c7a60d3d72c83967420ac8f1c377c15281cc748ec944b60e89",
-    "gelt-shadow-barbell.timer": "b7d46da2fdd5a3473c95dbb59108e3da65f261975e36af1cced5e8f6ac58f7b5",
+    "gelt-shadow-barbell.timer": "92b4acb79d9949fa3ee9d5a51ff4a092a696fd9e094a1d2f012cea55433a5aad",
     "gelt-options-snapshot.timer": "c00f5748d93f6d3edb60144641f91416e0b6ca37067a5decc3c39e05269057c9",
     **audit.UNITS,
     "gelt-shadow-collect.service": "10ecd0c9e0d31cd7bedba20484d90041f204a1722c226935356c8b2dcd7a9b7d",
     "gelt-shadow-collect.timer": "086a5d4d5d49e91ede8dde17310cf67c176177b6f747cd815205a1bfab7d5baa",
     "gelt-shadow-etf.service": "6a93ffbc8d3ef1a6fd226f6d5470c3c10dcc0dddf3475944fd05e104bfc5e01c",
-    "gelt-shadow-etf.timer": "1a91bd5729ca2d7117cd975bccf86d5f04e4fedfeef969d26bdd38e089ac8326",
+    "gelt-shadow-etf.timer": "c8f8da48af8c9705e3ac34ed05e49c10a93657f7eb0245305e45550bf3ca0261",
     "gelt-shadow-forward.service": "dd83f60ec771781e69a962e5099dffb125895ca6405a68ff650e459ee66782e0",
 }
 
