@@ -65,6 +65,20 @@ func TestDryRunAndFixtureReplay(t *testing.T) {
 	if err := run(t.Context(), args, &b); err == nil {
 		t.Fatal("duplicate accepted")
 	}
+	terminal := fmt.Sprintf(`[{"url":"https://paper-api.alpaca.markets/v2/orders:by_client_order_id?client_order_id=%s","status":200,
+ "body":{"client_order_id":"%s","symbol":"ETH/USD","side":"buy","status":"filled","id":"12345678-1234-1234-1234-123456789abc","filled_qty":"2.25","filled_avg_price":"100","fee_bps":"25"}}]`, id, id)
+	args[len(args)-1] = fixture(t, dir, "terminal.json", terminal)
+	args = append(args, "--post-snapshot", fixture(t, dir, "post.json", `{"at":"2025-07-02T22:00:00Z","equity":"499.44","free_cash":"275.00","positions":[{"symbol":"ETH/USD","qty":"2.244375000","available":"2.244375000","price":"100.000000000"}]}`))
+	if err := run(t.Context(), args, &b); err != nil {
+		t.Fatal(err)
+	}
+	shadow := fmt.Sprintf(`{"idempotency_key":"%s","strategy_id":"barbell500-volcap-lowvol-invvol","symbol":"ETH/USD","bar_utc":"2025-07-02T00:00:00Z","side":"buy","fill_price":"100","fee_bps":"24"}`, id)
+	b.Reset()
+	err = run(t.Context(), []string{"--audit-paper-drift", fixture(t, dir, "comparison.jsonl", shadow), filepath.Join(dir, "paper.jsonl")}, &b)
+	var audit observer.DriftAudit
+	if err != nil || json.Unmarshal(b.Bytes(), &audit) != nil || audit.Matched != 1 || audit.Fills[0].FeeBPS.String() != "1.000000000000" {
+		t.Fatal(err, b.String())
+	}
 }
 
 func TestAudit(t *testing.T) {

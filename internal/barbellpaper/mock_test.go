@@ -88,7 +88,7 @@ func TestReboot(t *testing.T) {
 		}
 		return nil, io.ErrUnexpectedEOF
 	})
-	if submit(t.Context(), fixtureHTTP(rt), root, o) != "hold" || calls != 2 {
+	if new(cycle).submit(t.Context(), fixtureHTTP(rt), root, o) != "hold" || calls != 2 {
 		t.Fatal(calls)
 	}
 	s.Positions = []position{{"BTC/USD", "0.000707247", "0.000707247", "100000.000000000"}}
@@ -98,12 +98,12 @@ func TestReboot(t *testing.T) {
 	}
 	reboot := journal(t, dir)
 	missing := script{absent(), absent()}
-	if submit(t.Context(), fixtureHTTP(&missing), reboot, changed) != "hold" || len(missing) != 1 {
+	if new(cycle).submit(t.Context(), fixtureHTTP(&missing), reboot, changed) != "hold" || len(missing) != 1 {
 		t.Fatal("reposted after lost ack")
 	}
 	for _, status := range []string{"accepted", "pending_new", "partially_filled", "filled"} {
 		replies := script{{Code: 200, Body: encoded(t, acknowledgement{o.ID, o.Symbol, o.Side, status})}, absent()}
-		if submit(t.Context(), fixtureHTTP(&replies), reboot, changed) != "existing" || len(replies) != 1 {
+		if new(cycle).submit(t.Context(), fixtureHTTP(&replies), reboot, changed) != "existing" || len(replies) != 1 {
 			t.Fatal(status)
 		}
 	}
@@ -117,18 +117,18 @@ func TestRefusalAndRetry(t *testing.T) {
 	for _, bad := range []reply{{Code: 403}, {Code: 422}, {Code: 404, Body: json.RawMessage("{}")}, {Code: 503, RetryAfter: "60"},
 		{Code: 200, Body: encoded(t, acknowledgement{o.ID, "TLT", "buy", "new"})}} {
 		replies := script{bad, ack}
-		if submit(t.Context(), fixtureHTTP(&replies), journal(t, t.TempDir()), o) != "hold" || len(replies) != 1 {
+		if new(cycle).submit(t.Context(), fixtureHTTP(&replies), journal(t, t.TempDir()), o) != "hold" || len(replies) != 1 {
 			t.Fatal(bad)
 		}
 	}
 	for _, code := range []int{403, 422, 503, 307} {
 		replies := script{absent(), {Code: code}, ack}
-		if submit(t.Context(), fixtureHTTP(&replies), journal(t, t.TempDir()), o) != "hold" || len(replies) != 1 {
+		if new(cycle).submit(t.Context(), fixtureHTTP(&replies), journal(t, t.TempDir()), o) != "hold" || len(replies) != 1 {
 			t.Fatal(code)
 		}
 	}
 	retries := script{{Code: 429, RetryAfter: "0"}, {Code: 503}, absent(), ack}
-	if submit(t.Context(), fixtureHTTP(&retries), journal(t, t.TempDir()), o) != "submitted" || len(retries) != 0 {
+	if new(cycle).submit(t.Context(), fixtureHTTP(&retries), journal(t, t.TempDir()), o) != "submitted" || len(retries) != 0 {
 		t.Fatal("lookup retry")
 	}
 }
@@ -145,7 +145,7 @@ func TestConcurrentClaim(t *testing.T) {
 	for range 2 {
 		wg.Go(func() {
 			replies := script{absent(), ack}
-			outcomes <- submit(ctx, fixtureHTTP(&replies), root, o)
+			outcomes <- new(cycle).submit(ctx, fixtureHTTP(&replies), root, o)
 		})
 	}
 	wg.Wait()

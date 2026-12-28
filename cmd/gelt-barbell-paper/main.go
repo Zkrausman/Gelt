@@ -61,9 +61,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	dry := flags.Bool("dry-run", true, "plan only")
 	forward := flags.String("forward", "", "invvol receipt")
 	snapshot := flags.String("snapshot", "", "frozen Paper snapshot")
+	post := flags.String("post-snapshot", "", "later mock balances after terminal confirmations")
 	replies := flags.String("mock-replies", "", "ordered HTTP response fixtures")
 	journal := flags.String("mock-journal", "", "existing local simulation journal directory")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || *dry && (*replies != "" || *journal != "") ||
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *dry && (*replies != "" || *journal != "" || *post != "") ||
 		!*dry && (*replies == "" || *journal == "") {
 		return errArgs
 	}
@@ -86,7 +87,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return barbellpaper.Simulate(ctx, receipt, account, data, *journal, out)
+	if *post == "" {
+		return barbellpaper.Simulate(ctx, receipt, account, data, *journal, out)
+	}
+	after, _, err := read(*post, ".json")
+	if err != nil {
+		return err
+	}
+	return barbellpaper.SimulateWithPost(ctx, receipt, account, after, data, *journal, out)
 }
 
 func main() {

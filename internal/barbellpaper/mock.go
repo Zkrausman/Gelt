@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -75,7 +76,8 @@ func (s *script) next(ctx context.Context, method, id string, body []byte) (repl
 	resource, ok := strings.CutPrefix(target, origin+"/v2/")
 	isLookup := method == http.MethodGet && resource == "orders:by_client_order_id?client_order_id="+id
 	isSubmission := method == http.MethodPost && resource == "orders"
-	if !ok || !isLookup && !isSubmission {
+	isCancel := method == http.MethodDelete && brokerID.MatchString(id) && resource == "orders/"+id
+	if !ok || !isLookup && !isSubmission && !isCancel {
 		return reply{}, errHold
 	}
 	return request(ctx, s, method, target, body)
@@ -120,29 +122,48 @@ type acknowledgement struct {
 	Status string `json:"status"`
 }
 
-func matches(raw []byte, o Order) bool {
+func shortStatus(raw []byte, o Order) string {
 	var a acknowledgement
 	if !canonical(raw, &a) || a.ID != o.ID || a.Symbol != o.Symbol || a.Side != o.Side {
-		return false
+		return ""
 	}
 	switch a.Status {
 	case "accepted", "new", "pending_new", "pending_cancel", "pending_replace", "partially_filled", "filled", "accepted_for_bidding":
-		return true
+		return a.Status
 	}
-	return false
+	return ""
 }
 
-// Persist the original order before the first simulated POST. An existing
-// file (even a torn write) vetoes another POST on ambiguous 404 recovery.
+// Preserve a detailed acknowledgement as a lower bound on later lookups.
+// Even a reported fill still needs a fresh GET and account reconciliation.
+func (c *cycle) acknowledge(root *os.Root, o Order, raw []byte) bool {
+	if status := shortStatus(raw, o); status != "" {
+		if status == "filled" || status == "partially_filled" {
+			c.Orders[len(c.Orders)-1].AckFill = status
+			return c.save(root) == nil
+		}
+		return true
+	}
+	var a observation
+	if !canonical(raw, &a) || !a.valid(o) {
+		return false
+	}
+	c.Orders[len(c.Orders)-1].Last = &a
+	return c.save(root) == nil
+}
+
+func sleeveClaim(o Order) string {
+	if isCrypto(o.Symbol) {
+		return "crypto-buy"
+	}
+	return "etf-buy"
+}
+
 func reserve(root *os.Root, o Order, raw []byte) error {
 	// A new bar changes the order ID even while a GTC buy is outstanding.
 	// Claim the sleeve first, across all symbols and bars in this journal.
 	if o.Side == "buy" {
-		name := "etf-buy"
-		if isCrypto(o.Symbol) {
-			name = "crypto-buy"
-		}
-		if err := claim(root, name, raw); err != nil {
+		if err := claim(root, sleeveClaim(o), raw); err != nil {
 			return err
 		}
 	}
@@ -158,15 +179,10 @@ func claim(root *os.Root, id string, raw []byte) error {
 	if _, err := file.Write(raw); err != nil || file.Sync() != nil {
 		return errHold
 	}
-	dir, err := root.Open(".")
-	if err != nil {
-		return errHold
-	}
-	defer func() { _ = dir.Close() }()
-	return dir.Sync()
+	return syncDir(root)
 }
 
-func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
+func (c *cycle) submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	res, err := lookup(ctx, send, o.ID)
 	if err != nil {
 		return "hold"
@@ -175,8 +191,13 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	if err != nil {
 		return "hold"
 	}
-	if res.Code == http.StatusOK && matches(res.Body, o) {
-		if err := reserve(root, o, raw); err == nil || errors.Is(err, os.ErrExist) {
+	if res.Code == http.StatusOK {
+		var a observation
+		if shortStatus(res.Body, o) == "" && (!canonical(res.Body, &a) || !a.valid(o)) {
+			return "hold"
+		}
+		err = reserve(root, o, raw)
+		if errors.Is(err, os.ErrExist) || err == nil && c.record(root, o) == nil && c.acknowledge(root, o, res.Body) {
 			return "existing"
 		}
 		return "hold"
@@ -188,22 +209,90 @@ func submit(ctx context.Context, send exchange, root *os.Root, o Order) string {
 	if res.Code != http.StatusNotFound || !canonical(res.Body, &missing) || missing.Code != 40410000 || missing.Message != "order not found" {
 		return "hold"
 	}
-	if reserve(root, o, raw) != nil {
+	if reserve(root, o, raw) != nil || c.record(root, o) != nil {
 		return "hold"
 	}
 	res, err = send(ctx, http.MethodPost, o.ID, raw)
-	if err != nil || res.Code != http.StatusOK || !matches(res.Body, o) {
+	if err != nil || res.Code != http.StatusOK || !c.acknowledge(root, o, res.Body) {
 		return "hold"
 	}
 	return "submitted"
 }
 
+// A repeat of the original sell snapshot can identify an accepted order,
+// never settle it. Legacy sell markers (even torn ones) only veto POST.
+// Active cycles have already passed loadCycle's full marker validation.
+func (c cycle) repeatSells(root *os.Root, f forward, s snapshot, p Plan) bool {
+	if len(s.PendingBuys) != 0 || s.PendingSource != nil || !c.Confirmed.IsZero() {
+		return false
+	}
+	if len(c.Orders) != 0 && (!reflect.DeepEqual(c.Before, s) || !reflect.DeepEqual(c.Receipt, f)) {
+		return false
+	}
+	n := 0
+	for _, i := range p.Intents {
+		o := i.Order
+		if o == nil {
+			continue
+		}
+		if o.Side != "sell" {
+			return false
+		}
+		if len(c.Orders) == 0 {
+			info, err := root.Lstat(o.ID + ".json")
+			if err != nil || !info.Mode().IsRegular() {
+				return false
+			}
+		} else if n >= len(c.Orders) || !reflect.DeepEqual(c.Orders[n].Order, *o) || c.Orders[n].Last != nil || c.Orders[n].AckFill != "" {
+			return false
+		}
+		n++
+	}
+	return n > 0 && (len(c.Orders) == 0 || n == len(c.Orders))
+}
+
+func lookupSell(ctx context.Context, send exchange, o Order) string {
+	res, err := lookup(ctx, send, o.ID)
+	if err == nil && res.Code == http.StatusOK {
+		// Legacy acknowledgements prove identity only. A detailed terminal
+		// observation needs a later snapshot and the full settlement path.
+		var a observation
+		if shortStatus(res.Body, o) != "" || canonical(res.Body, &a) && a.valid(o) && !a.terminal() {
+			return "existing"
+		}
+	}
+	return "hold"
+}
+
 // Simulate takes the same immutable inputs as Reconcile. Callers cannot
 // inject an edited order or a network transport.
 func Simulate(ctx context.Context, receipt, account, replies []byte, journal string, out io.Writer) error {
-	p, err := Reconcile(receipt, account)
+	return SimulateWithPost(ctx, receipt, account, nil, replies, journal, out)
+}
+
+// SimulateWithPost accepts a later account fixture when the triggering
+// snapshot still shows commitments awaiting cancellation.
+func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byte, journal string, out io.Writer) error {
+	var f forward
+	var before snapshot
+	if !canonical(receipt, &f) || !canonical(account, &before) {
+		return errInput
+	}
+	p, err := reconcile(f, before, false)
 	if err != nil {
 		return err
+	}
+	var after snapshot
+	if post == nil {
+		after = before
+	} else {
+		if !canonical(post, &after) || !after.At.After(before.At) {
+			return errInput
+		}
+		p, err = reconcile(f, after, p.Breaker)
+		if err != nil {
+			return err
+		}
 	}
 	var rt script
 	if !canonical(replies, &rt) || rt == nil {
@@ -214,16 +303,63 @@ func Simulate(ctx context.Context, receipt, account, replies []byte, journal str
 		return errHold
 	}
 	defer func() { _ = root.Close() }()
+	dir, err := lockDirectory(root)
+	if err != nil {
+		return errHold
+	}
+	defer func() { _ = dir.Close() }()
+	prior, err := loadCycle(root)
+	if err != nil {
+		return errHold
+	}
+	f.Episodes = nil
+	breaker := p.Breaker
+	readOnly := post == nil && prior.repeatSells(root, f, before, p)
+	var failure error
+	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil) != nil {
+		failure = errHold
+	}
+	if breaker && !p.Breaker {
+		p, err = reconcile(f, after, true)
+		if err != nil {
+			return err
+		}
+	}
+	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker, Flatten: p.Breaker}
 	result := struct {
 		Plan Plan              `json:"plan"`
 		Mock map[string]string `json:"mock_results"`
 	}{p, map[string]string{}}
-	var failure error
+	blocked := failure != nil
 	for _, i := range p.Intents {
 		if i.Order == nil {
 			continue
 		}
-		status := submit(ctx, rt.next, root, *i.Order)
+		if blocked {
+			// Preserve the mock report and reject unused replies without ever
+			// attempting a new order against an unresolved prior cycle.
+			result.Mock[i.Order.ID] = "hold"
+			continue
+		}
+		if readOnly {
+			status := lookupSell(ctx, rt.next, *i.Order)
+			result.Mock[i.Order.ID] = status
+			if status == "hold" {
+				failure = errHold
+			}
+			continue
+		}
+		if raw, err := readLocal(root, i.Order.ID+".json"); err == nil {
+			var marker Order
+			if !canonical(raw, &marker) || marker.ID != i.Order.ID || marker.Symbol != i.Order.Symbol || marker.Side != i.Order.Side {
+				return errHold
+			}
+			result.Mock[i.Order.ID] = "existing"
+			continue
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return errHold
+		}
+		status := current.submit(ctx, rt.next, root, *i.Order)
 		if status == "hold" {
 			failure = errHold
 		}

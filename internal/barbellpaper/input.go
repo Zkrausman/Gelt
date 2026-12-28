@@ -16,6 +16,7 @@ import (
 
 // Mirror the publisher's bound without pulling alert adapters into the CLI.
 const maxBars = 3650
+const cappedCore = "barbell500-lowvol-capped-core-invvol"
 
 var (
 	errInput = errors.New("invalid barbell receipt or account snapshot")
@@ -50,11 +51,19 @@ type forward struct {
 }
 
 type snapshot struct {
-	At          time.Time  `json:"at"`
-	Equity      string     `json:"equity"`
-	Cash        string     `json:"free_cash"`
-	Positions   []position `json:"positions"`
-	PendingBuys []string   `json:"pending_buys,omitzero"`
+	At            time.Time  `json:"at"`
+	Equity        string     `json:"equity"`
+	Cash          string     `json:"free_cash"`
+	Positions     []position `json:"positions"`
+	PendingBuys   []string   `json:"pending_buys,omitzero"`
+	PendingSource *source    `json:"pending_source,omitempty"`
+}
+
+// For a pending buy reported outside the current journal, reconstruct its
+// original client ID from the decision inputs before attempting a cancel.
+type source struct {
+	Receipt forward  `json:"receipt"`
+	Before  snapshot `json:"before"`
 }
 
 type position struct {
@@ -88,14 +97,14 @@ func (f forward) valid() bool {
 	equity, ok := amount(f.Equity, 2)
 	dd, okDD := amount(f.MaxDD, 6)
 	if !ok || equity.Cmp(money.Int(50)) < 0 || !okDD || dd.Cmp(money.Int(100)) > 0 ||
-		f.Schema != "gelt.barbell.forward.v1" || f.Strategy != "barbell500-volcap-lowvol-invvol" ||
+		f.Schema != "gelt.barbell.forward.v1" || f.Strategy != "barbell500-volcap-lowvol-invvol" && f.Strategy != cappedCore ||
 		f.Mode != "invvol" || !f.Locked || f.Route != barbell500.Route || f.Status != "NOT_QUALIFIED" ||
 		!digest.MatchString(f.ETFSHA) || !digest.MatchString(f.CryptoSHA) || f.Reserve != "50.00" ||
 		f.ETFHeld != "" && !isETF(f.ETFHeld) || f.CryptoHeld != "" && !isCrypto(f.CryptoHeld) ||
 		f.AsOf.Location() != time.UTC || f.AsOf != f.AsOf.Truncate(24*time.Hour) ||
 		f.Bars < 1 || f.Bars > maxBars || f.CryptoFirst != f.AsOf.AddDate(0, 0, -f.Bars) ||
 		f.ETFBars < 1 || !slices.Contains([]string{"warmup", "active", "breaker_halted"}, f.State) ||
-		(f.State == "warmup") == barbell500.ForwardReady(f.ETFBars, f.Bars, false) ||
+		(f.State == "warmup") == barbell500.ForwardReady(f.ETFBars, f.Bars, f.Strategy == cappedCore) ||
 		f.Trips < 0 || f.Trips > 1 || (f.State == "breaker_halted") != (f.Trips == 1) {
 		return false
 	}

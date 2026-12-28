@@ -51,14 +51,20 @@ const OwnerBTCFloor = "0.000207247"
 
 var owner = money.MustParse(OwnerBTCFloor)
 
+// Base-asset fees may leave more precision than a nine-place sell order.
+func positionAmount(text string) (money.Decimal, bool) {
+	_, fraction, _ := strings.Cut(text, ".")
+	return amount(text, max(9, len(fraction)))
+}
+
 func holdings(rows []position) (map[string]holding, error) {
 	book := map[string]holding{}
 	if rows == nil {
 		return nil, errInput
 	}
 	for _, row := range rows {
-		q, ok := amount(row.Qty, 9)
-		a, free := amount(row.Available, 9)
+		q, ok := positionAmount(row.Qty)
+		a, free := positionAmount(row.Available)
 		price, priced := amount(row.Price, 9)
 		_, duplicate := book[row.Symbol]
 		if duplicate || !isCrypto(row.Symbol) && !isETF(row.Symbol) ||
@@ -166,21 +172,30 @@ func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money
 func Reconcile(receipt, account []byte) (Plan, error) {
 	var f forward
 	var s snapshot
-	if !canonical(receipt, &f) || !f.valid() || !canonical(account, &s) ||
+	if !canonical(receipt, &f) || !canonical(account, &s) {
+		return Plan{}, errInput
+	}
+	return reconcile(f, s, false)
+}
+
+func reconcile(f forward, s snapshot, forceBreaker bool) (Plan, error) {
+	if !f.valid() ||
 		s.At.Location() != time.UTC || s.At.Before(f.AsOf) {
 		return Plan{}, errInput
 	}
 	equity, ok := balance(s.Equity)
-	cash, free := balance(s.Cash)
+	cash, free := cashBalance(s.Cash)
 	etf, validETF := amount(f.ETF, 2)
 	crypto, validCrypto := amount(f.Crypto, 2)
 	book, err := holdings(s.Positions)
-	if err != nil || !ok || !free || !validETF || !validCrypto || etf.Add(crypto) != money.Int(450) ||
+	total := etf.Add(crypto).Cmp(money.Int(450))
+	if err != nil || !ok || !free || !validETF || !validCrypto || total > 0 ||
+		f.Strategy != cappedCore && total != 0 || f.Strategy == cappedCore && etf.Cmp(money.Int(225)) > 0 ||
 		etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 {
 		return Plan{}, errInput
 	}
 	p := Plan{Schema: "gelt.barbell.paper.plan.v1", Origin: origin, Locked: true, Bar: f.AsOf, At: s.At,
-		Breaker: equity.Cmp(money.Int(425)) <= 0 || f.State == "breaker_halted", Intents: []Intent{}}
+		Breaker: forceBreaker || equity.Cmp(money.Int(425)) <= 0 || f.State == "breaker_halted", Intents: []Intent{}}
 	if p.Breaker {
 		f.ETFHeld, f.CryptoHeld = "", ""
 	} else if f.State == "warmup" || s.At.Sub(f.AsOf) >= 24*time.Hour {
@@ -214,7 +229,20 @@ func Reconcile(receipt, account []byte) (Plan, error) {
 		}
 	}
 	p.Remaining = wire(cash, 2)
+	if _, fraction, _ := strings.Cut(cash.String(), "."); len(fraction) > 2 {
+		p.Remaining = wire(cash, len(fraction))
+	}
 	return p, nil
+}
+
+// A crypto sale may credit a fractional cent after fees.
+func cashBalance(text string) (money.Decimal, bool) {
+	_, fraction, _ := strings.Cut(text, ".")
+	if len(fraction) <= 2 {
+		return balance(text)
+	}
+	d, err := money.Parse(text)
+	return d, err == nil && len(fraction) <= 18 && d.Abs().Cmp(money.Int(1_000_000_000_000)) < 0 && d.Fixed(len(fraction)) == text
 }
 
 // Negative account balances must not suppress emergency exits.
