@@ -23,7 +23,7 @@ const optionsPortfolioOp = "replay-options-portfolio"
 // operator can consume flags as values. Mixed invocations fail parsing.
 func optionsReplayRequested(args []string) bool {
 	return observedCollectionRequested(args) || requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp) ||
-		requestedOptionsOp(args, optionsPortfolioOp) || requestedOptionsOp(args, optionsCompareOp)
+		requestedOptionsOp(args, optionsPortfolioOp) || requestedOptionsOp(args, optionsCompareOp) || requestedOptionsOp(args, optionsViabilityOp)
 }
 
 func requestedOptionsOp(args []string, op string) bool {
@@ -43,6 +43,9 @@ func requestedOptionsOp(args []string, op string) bool {
 }
 
 func replayOptionsSnapshots(args []string, out io.Writer) error {
+	if requestedOptionsOp(args, optionsViabilityOp) {
+		return evaluateOptionsViability(args, out)
+	}
 	if observedCollectionRequested(args) {
 		return observedCollection(args, out, nil, time.Now)
 	}
