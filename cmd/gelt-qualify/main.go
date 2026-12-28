@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if weeklyRequested(os.Args[1:]) {
+		os.Exit(weeklyCadence(os.Args[1:]))
+	}
 	if shyRequested(os.Args[1:]) {
 		os.Exit(shyCarryScreen(os.Args[1:]))
 	}
