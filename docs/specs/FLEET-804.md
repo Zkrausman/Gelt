@@ -62,3 +62,61 @@ before display. No ranking, optimization, new DSR claim or qualification.
   the operation and verify synthetic outputs and refusals through main.
 - This spec, `docs/research/batch38-combined-overlay.{json,md}` and
   `docs/research/HYPOTHESIS_LEDGER.md` retain the evidence.
+
+## Reproduction and pins
+
+Commit `a678293900b447d76032ba290e7cc60404780658` registered and wired
+the five allocations, protocol and synthetic tests before price access.
+Follow the [Batch 37 input contract](FLEET-797.md#input-contracts) and
+[Batch 36 export procedure](FLEET-789.md#files-and-reproduction).
+Under `~/.local/share/gelt-datalake/` use only the four literal children
+below. Never enumerate the parent. Match the three Batch 11 header pins
+and the crisis envelope before reading bars. Verify provenance, payload
+SHA-256, ownership, file modes, aligned dates and exclusive cutoff
+1757548800. The final timestamp was 1757462400 on all four inputs.
+
+| Root | Nested manifest SHA-256 | Staged bytes or crisis envelope SHA-256 |
+|---|---|---|
+| trainval-macro-etf-6-1d | `165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf` | `f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d` |
+| trainval-coinbase-1d-pre20250911 | `ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733` | `02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d` |
+| trainval-alpaca-1d-pre20250911 | `af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07` | `f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684` |
+| trainval-crisis-etf-4-1d | `14f7339472042f948d27b3d022d2b21a6f30fc00514e28460ab3faee30c7ba9a` | `ff5e112247703558dab4394643e182f6ebdda6b1f374927d62021fc753aa69ad` |
+
+With umask 077, create `work` using `mktemp -d /tmp/gelt-trainval-XXXXXXXX`.
+Use Batch 11 `inputs()` and `research.factory.ledger.encode` as in
+[FLEET-776](FLEET-776.md#reproduction). Keep raw inputs outside Git.
+Run from the checkout root under the shared heavy-test lock.
+
+```sh
+export GOMAXPROCS=2 GOFLAGS=-buildvcs=false GOTOOLCHAIN=go1.26.12
+export GOTMPDIR="$HOME/.cache/gotmp" GOPROXY=off GOWORK=off
+go build -p 2 -o "$work/gelt-qualify" ./cmd/gelt-qualify
+"$work/gelt-qualify" -op replay-combined-overlay \
+  -crisis-etf-tape "$HOME/.local/share/gelt-datalake/trainval-crisis-etf-4-1d" \
+  -etf-tape "$work/macro.json" -coinbase-crypto-tape "$work/coinbase.json" \
+  -alpaca-crypto-tape "$work/alpaca.json" > "$work/report.json"
+cmp "$work/report.json" docs/research/batch38-combined-overlay.json
+```
+
+## Evidence
+
+The [103,784-byte receipt](../research/batch38-combined-overlay.json)
+including LF has SHA-256
+`fdebcf110934aaa2edb89198fb90ef4ba72d13f397ad6fafca9c59c3a8ddeda8`.
+Side and floor vectors follow the five leg columns in registration order.
+The [complete matrix](../research/batch38-combined-overlay.md) shows
+lower net, DD and Calmar for all 36 alternatives versus their controls.
+No breakers fired. Only the $225 defensive allocation funded both legs.
+Its reduced lead never bought crypto. The two $75 legs always deferred,
+as did 14 washout signals per venue per tier. These rows cannot establish
+a diversification benefit for a funded BTC rebound position.
+
+Synthetic tests matched every baseline mark, fee total and maximum DD
+against the existing paths at all tiers, checked joint liquidation and
+fee conservation, and drove the CLI through cutoff and lock refusals.
+An independent Fraction check tied all nine observed controls to Batch
+35 (2022) and Batch 36 (both venues) exactly on equity, DD and fees.
+All 45 net identities, displayed measures and matched differences were
+checked against the exact pairs using 70-digit decimal arithmetic for
+annualization. Scoped vet, lint and 30 synthetic Python tests passed.
+No Holdout, external requests, orders or activation.
