@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -218,6 +219,49 @@ func (c *cycle) submit(ctx context.Context, send exchange, root *os.Root, o Orde
 	return "submitted"
 }
 
+// A repeat of the original sell snapshot can identify an accepted order,
+// never settle it. Legacy sell markers (even torn ones) only veto POST.
+// Active cycles have already passed loadCycle's full marker validation.
+func (c cycle) repeatSells(root *os.Root, f forward, s snapshot, p Plan) bool {
+	if len(s.PendingBuys) != 0 || s.PendingSource != nil || !c.Confirmed.IsZero() {
+		return false
+	}
+	if len(c.Orders) != 0 && (!reflect.DeepEqual(c.Before, s) || !reflect.DeepEqual(c.Receipt, f)) {
+		return false
+	}
+	n := 0
+	for _, i := range p.Intents {
+		o := i.Order
+		if o == nil {
+			continue
+		}
+		if o.Side != "sell" {
+			return false
+		}
+		if len(c.Orders) == 0 {
+			info, err := root.Lstat(o.ID + ".json")
+			if err != nil || !info.Mode().IsRegular() {
+				return false
+			}
+		} else if n >= len(c.Orders) || !reflect.DeepEqual(c.Orders[n].Order, *o) || c.Orders[n].Last != nil || c.Orders[n].AckFill != "" {
+			return false
+		}
+		n++
+	}
+	return n > 0 && (len(c.Orders) == 0 || n == len(c.Orders))
+}
+
+func lookupSell(ctx context.Context, send exchange, o Order) string {
+	res, err := lookup(ctx, send, o.ID)
+	if err == nil && res.Code == http.StatusOK {
+		switch shortStatus(res.Body, o) {
+		case "accepted", "new", "pending_new", "accepted_for_bidding":
+			return "existing"
+		}
+	}
+	return "hold"
+}
+
 // Simulate takes the same immutable inputs as Reconcile. Callers cannot
 // inject an edited order or a network transport.
 func Simulate(ctx context.Context, receipt, account, replies []byte, journal string, out io.Writer) error {
@@ -262,9 +306,16 @@ func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byt
 		return errHold
 	}
 	defer func() { _ = dir.Close() }()
-	breaker := p.Breaker
-	if err := settle(ctx, root, rt.next, before, after, &breaker, post != nil); err != nil {
+	prior, err := loadCycle(root)
+	if err != nil {
 		return errHold
+	}
+	f.Episodes = nil
+	breaker := p.Breaker
+	readOnly := post == nil && prior.repeatSells(root, f, before, p)
+	var failure error
+	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil) != nil {
+		failure = errHold
 	}
 	if breaker && !p.Breaker {
 		p, err = reconcile(f, after, true)
@@ -272,20 +323,33 @@ func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byt
 			return err
 		}
 	}
-	f.Episodes = nil
 	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker, Flatten: p.Breaker}
 	result := struct {
 		Plan Plan              `json:"plan"`
 		Mock map[string]string `json:"mock_results"`
 	}{p, map[string]string{}}
-	var failure error
+	blocked := failure != nil
 	for _, i := range p.Intents {
 		if i.Order == nil {
 			continue
 		}
+		if blocked {
+			// Preserve the mock report and reject unused replies without ever
+			// attempting a new order against an unresolved prior cycle.
+			result.Mock[i.Order.ID] = "hold"
+			continue
+		}
+		if readOnly {
+			status := lookupSell(ctx, rt.next, *i.Order)
+			result.Mock[i.Order.ID] = status
+			if status == "hold" {
+				failure = errHold
+			}
+			continue
+		}
 		if raw, err := readLocal(root, i.Order.ID+".json"); err == nil {
-			var prior Order
-			if !canonical(raw, &prior) || prior.ID != i.Order.ID || prior.Symbol != i.Order.Symbol || prior.Side != i.Order.Side {
+			var marker Order
+			if !canonical(raw, &marker) || marker.ID != i.Order.ID || marker.Symbol != i.Order.Symbol || marker.Side != i.Order.Side {
 				return errHold
 			}
 			result.Mock[i.Order.ID] = "existing"

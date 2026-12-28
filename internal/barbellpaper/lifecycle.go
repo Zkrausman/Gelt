@@ -237,11 +237,8 @@ func restorePending(root *os.Root, s snapshot) (cycle, error) {
 	return c, c.save(root)
 }
 
-func settle(ctx context.Context, root *os.Root, send exchange, trigger, after snapshot, breaker *bool, explicitPost bool) error {
-	c, err := loadCycle(root)
-	if err != nil {
-		return err
-	}
+func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger, after snapshot, breaker *bool, explicitPost bool) error {
+	var err error
 	if !c.Confirmed.IsZero() {
 		*breaker = *breaker || c.Flatten
 		if after.At.Before(c.Confirmed) {

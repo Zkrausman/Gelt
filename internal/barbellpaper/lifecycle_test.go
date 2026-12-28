@@ -216,6 +216,97 @@ func TestTornOrAmbiguous(t *testing.T) {
 	}
 }
 
+func TestReplaySellLookupOnly(t *testing.T) {
+	t.Parallel()
+	f, s := sample(t, openTime)
+	s.Equity = "425.00"
+	s.Positions = []position{{"BTC/USD", "0.002707247", "0.002707247", "100000.000000000"}}
+	o := *plan(t, f, s).Intents[0].Order
+	accepted := reply{URL: query(o), Code: 200, Body: encoded(t, acknowledgement{o.ID, o.Symbol, o.Side, "accepted"})}
+	for _, name := range []string{"active", "legacy", "torn", "empty"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			root := journal(t, dir)
+			path := o.ID + ".json"
+			marker := encoded(t, o)
+			if name == "active" {
+				if err := replay(t, dir, f, s, placement(t, o)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				switch name {
+				case "torn":
+					marker = marker[:len(marker)/2]
+				case "empty":
+					marker = nil
+				}
+				if err := root.WriteFile(path, marker, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before, _ := root.ReadFile(cycleFile)
+			for _, tc := range []struct {
+				rt     script
+				want   error
+				status string
+			}{
+				{placement(t, o)[:1], errHold, "hold"},
+				{placement(t, o), errInput, "hold"},
+				{script{accepted}, nil, "existing"},
+				{script{report(t, o, "filled", "0.0025", "100000", "0")}, errHold, "hold"},
+			} {
+				var out bytes.Buffer
+				err := Simulate(t.Context(), encoded(t, f), encoded(t, s), encoded(t, tc.rt), dir, &out)
+				if !errors.Is(err, tc.want) || !bytes.Contains(out.Bytes(), []byte(`"`+o.ID+`":"`+tc.status+`"`)) {
+					t.Fatal(err, out.String())
+				}
+			}
+			after, _ := root.ReadFile(cycleFile)
+			raw, err := root.ReadFile(path)
+			if err != nil || !bytes.Equal(marker, raw) || !bytes.Equal(before, after) {
+				t.Fatal("replay changed evidence", err)
+			}
+			if _, err = root.Stat("paper.jsonl"); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("replay emitted fill")
+			}
+			if name == "active" {
+				if err := root.WriteFile(path, marker[:len(marker)/2], 0600); err != nil {
+					t.Fatal(err)
+				}
+				if !errors.Is(replay(t, dir, f, s, script{accepted}), errHold) {
+					t.Fatal("accepted a torn active cycle")
+				}
+			}
+		})
+	}
+}
+
+func TestPendingBuyRejectsNextScript(t *testing.T) {
+	t.Parallel()
+	dir, _, _, prior := seed(t)
+	f, s := sample(t, "2025-07-03T15:00:00Z")
+	f.ETFHeld, f.CryptoHeld = "", "ETH/USD"
+	next := *plan(t, f, s).Intents[0].Order
+	root := journal(t, dir)
+	before, err := root.ReadFile(cycleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err = Simulate(t.Context(), encoded(t, f), encoded(t, s), encoded(t, placement(t, next)), dir, &out)
+	if !errors.Is(err, errInput) || !bytes.Contains(out.Bytes(), []byte(`"`+next.ID+`":"hold"`)) {
+		t.Fatal(err, out.String())
+	}
+	after, err := root.ReadFile(cycleFile)
+	claim, readErr := root.ReadFile("crypto-buy.json")
+	if err != nil || readErr != nil || !bytes.Equal(before, after) || !bytes.Equal(claim, encoded(t, prior)) {
+		t.Fatal("prior claim changed")
+	}
+	if _, err = root.Stat(next.ID + ".json"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reserved another buy")
+	}
+}
+
 func TestCancelBeforeFlatten(t *testing.T) {
 	t.Parallel()
 	for _, mode := range []string{"pending", "redirect", "wrong-id", "wrong-host", "torn", "filled", "canceled", "external", "lost-sell"} {

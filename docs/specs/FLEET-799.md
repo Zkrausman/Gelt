@@ -66,9 +66,22 @@ and then the confirmed cycle by atomic rename. Identical replay keys
 deduplicate and conflicts hold. Only then are sleeve claims unlinked and
 the directory synced. Permanent order markers prevent duplicate submission.
 
+An exact repeat of a sell-only opening snapshot may perform a read-only
+lookup. A matching open acknowledgement reports `existing` without
+confirming any fill. A legacy sell marker, even empty or torn, blocks a
+second submission. A torn marker in an active cycle blocks replay entirely.
+An unresolved prior order marks new orders `hold`. A script starting with
+the next bar's ID instead of the outstanding ID fails with unused replies.
+
 On base `7a70ba1`, Go 1.26.12 focused race tests passed for
 `./internal/barbellpaper ./cmd/gelt-barbell-paper ./test/archcheck`.
 The graph reached 50/51 packages with zero new islands, inversions or M2
 findings. Scoped vet passed. Fixtures exercised cancellation, partials,
 two-sleeve settlement, interruption recovery, sub-cent sale fees and the
 direct `--audit-paper-drift shadow.jsonl paper.jsonl` round trip.
+
+On integration base `632d340`, the unchanged FLEET-802
+`TestFourPillarBarbellChaosSoak` passed with and without race detection
+(13.644 s and 9.856 s package times). Scoped regressions verify that a
+repeat lookup leaves journal bytes intact and that a premature next-bar
+script cannot replace the prior claim or create another reservation.
