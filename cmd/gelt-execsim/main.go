@@ -59,10 +59,13 @@ func mode(args []string) (string, error) {
 			return args[1], nil
 		}
 	}
-	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate")
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | collar -max-spread-bps N -collar-bps M")
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) > 0 && args[0] == "collar" {
+		return runCollar(args[1:], input, out)
+	}
 	if len(args) == 1 && args[0] == "calibrate" {
 		report, err := execsim.Calibrate(input)
 		if err != nil {
