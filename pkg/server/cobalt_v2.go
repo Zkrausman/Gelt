@@ -30,6 +30,7 @@ type console struct {
 	benchPath      string
 	boardPath      string
 	auditPath      string
+	driftPath      string
 	fixedPath      string
 	invVolPath     string
 	options        optionsClock
@@ -50,6 +51,7 @@ func NewCobaltConsole(paths CobaltFiles) http.Handler {
 		files: paths, slots: make(chan struct{}, 16),
 		fixedPath:  os.Getenv("GELT_COBALT_BARBELL_FORWARD"),
 		invVolPath: os.Getenv("GELT_COBALT_BARBELL_INVVOL"),
+		driftPath:  os.Getenv("GELT_COBALT_DRIFT_REPORT"),
 		auditPath:  os.Getenv("GELT_COBALT_OPTIONS_AUDIT"),
 		boardPath:  os.Getenv("GELT_COBALT_LEADERBOARD"),
 		benchPath:  os.Getenv("GELT_COBALT_BENCH_SUMMARY"),
@@ -159,6 +161,7 @@ func (c *console) fingerprint() string {
 	_ = json.NewEncoder(h).Encode(benchSummary(c.benchPath))
 	_ = json.NewEncoder(h).Encode(manifestLeaderboard(c.boardPath))
 	_ = json.NewEncoder(h).Encode(optionsAudit(c.auditPath))
+	_ = json.NewEncoder(h).Encode(venueDrift(c.driftPath))
 	forward, summaries := c.forwardSnapshot(time.Now().UTC())
 	_ = json.NewEncoder(h).Encode(forward)
 	_ = json.NewEncoder(h).Encode(summaries)
@@ -197,6 +200,7 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	VenueDrift   venueDriftView     `json:"venue_drift"`
 	Audit        optionsAuditView   `json:"options_audit"`
 	Episodes     forwardSummaries   `json:"forward_episodes"`
 	Leaderboard  manifestBoard      `json:"leaderboard"`
@@ -229,6 +233,7 @@ func (c *console) stateAt(now time.Time) consoleState {
 	s.Bench = benchSummary(c.benchPath)
 	s.Leaderboard = manifestLeaderboard(c.boardPath)
 	s.Audit = optionsAudit(c.auditPath)
+	s.VenueDrift = venueDrift(c.driftPath)
 	s.Forward, s.Episodes = c.forwardSnapshot(now)
 	raw, status := readReport(p.Fleet, leaderboardLimit)
 	if rows := decodeFleet(raw); rows != nil && utf8.Valid(raw) {

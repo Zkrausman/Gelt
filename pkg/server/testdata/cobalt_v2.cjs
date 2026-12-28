@@ -547,4 +547,5 @@ async function run() {
     fs.rmSync(dir,{recursive:true,force:true});
   }
 }
-run().catch(e=>{console.error(e);process.exitCode=1});
+module.exports={benchFixture,forwardFixture,optionsFixture};
+if(require.main===module)run().catch(e=>{console.error(e);process.exitCode=1});

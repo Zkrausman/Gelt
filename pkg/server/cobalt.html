@@ -406,25 +406,72 @@ polyline+polyline{stroke:#ffad78}
  #barbell .metrics{gap:6px 10px;margin:6px 0}
  #barbell small{line-height:1.25}
  #barbell .number{line-height:1.25}
- #barbell .foot{padding-top:6px;gap:4px}
- #options-clock>div{gap:5px 10px}
+ #barbell .foot{padding-top:4px;gap:3px}
+ #options-clock>div{gap:4px 10px}
  #options-clock .source{margin-top:3px}
  #options-clock .policy{padding-top:6px}
  #options-clock .symbols{min-height:23px}
  #options-clock .value{line-height:1.35}
  #bench .heading{gap:5px}
  #bench .scope{gap:2px 7px}
- #bench .groups{gap:5px;margin-top:6px}
+ #bench .groups{gap:4px;margin-top:4px}
  #bench .group{padding-top:4px}
  #bench .results{gap:2px;margin-top:2px}
  #bench .locks .floor{font-family:system-ui,sans-serif}
+}
+#barbell .signals{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.signals>div{min-width:0;border:1px solid #354e6d;border-radius:7px;padding:9px 12px;background:#0a1729;display:grid;grid-template-columns:minmax(40%,1fr) minmax(0,auto);align-items:center;gap:3px 12px}
+.signals strong{color:#c6e0ff;font-size:14px}
+.signals .detail{font:12px/1.5 ui-monospace,monospace;color:#b8cce5;text-align:right}
+.signals .badge{justify-self:end;font-weight:600;letter-spacing:.025em}
+#venue-drift .reading{font:600 15px/1.2 ui-monospace,monospace}
+#venue-drift .detail{display:flex;align-items:baseline;gap:7px;justify-content:flex-end}
+#venue-drift[data-state="healthy"] .reading{color:#76ebc4}
+#venue-drift[data-state="slippage_drift"],#venue-drift[data-state="above_limit"]{border-color:#956b35;background:#251f1d}
+#venue-drift[data-state="fail_closed"]{background:#2d1b29;border-color:#984057}
+.signals .neutral{background:#24384f;color:#c6dcf5}
+@media(max-width:1050px){
+ #barbell .signals{grid-template-columns:1fr;gap:5px;margin-top:6px}
+ .signals>div{padding:5px 8px;gap:2px 5px}
+ .signals .detail{font-size:11px}
+ .signals .badge{font-size:10px;padding:1px 5px}
+}
+@media(max-width:520px){
+ .signals strong{font-size:13px}
+ #barbell .signals small{font-size:11px}
+ #bear-stress{display:flex;justify-content:space-between;flex-wrap:wrap}
+ #bear-stress .detail{font-size:10px}
+ .signals>div{padding:4px 7px;gap:1px 4px}
+ #barbell .signals{margin-top:4px;gap:4px}
+ #barbell .metric:nth-child(4){grid-area:1/2}
+ #barbell .metrics{gap:5px 8px}
+ #barbell .metric:nth-child(2){grid-area:2/1}
+ #barbell .metric{padding-left:6px}
+ #barbell .metric small{font-size:11px}
+ #barbell .foot small{font-size:11px}
+ #bench .locks span{font-family:system-ui,sans-serif;letter-spacing:-.2px;padding:1px 3px}
+ #options-clock .title{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
+ #options-clock .source{margin-top:0;gap:5px}
+ #options-clock .source small{font-size:11px}
+ #options-clock h2{font-size:14px;gap:5px}
+ #options-clock h2:before{display:none}
+ #options-clock .field,#options-clock small,#bench .result b,#bench .scope,#bench .scope strong{line-height:1.3}
+ #options-clock .shadow{font-size:10px;letter-spacing:0;padding:2px 5px}
+ #venue-drift .detail{display:block;font-size:10px}
+ #venue-drift .reading{font-size:13px}
 }
 {{template "forward.css"}}
 </style></head>
 <body>
 <header><strong>Gelt <b>/ Terminal Cobalt</b></strong><span class="badge">Read-only</span><small id="status" role="status">Connecting…</small></header>
 <main>
-<aside id="barbell" aria-label="Barbell shadow portfolio"><div>Unavailable</div></aside>
+<aside id="barbell" aria-label="Barbell shadow portfolio"><div>Unavailable</div>
+<div class="signals">
+<div id="venue-drift" role="group" aria-label="Venue drift" aria-live="polite"></div>
+<div id="bear-stress" role="group" aria-label="2022 bear stress">
+<strong>2022 bear stress · Capped core</strong><span class="badge neutral">0 breaker trips</span>
+<small>SPY &gt; 200d veto</small><span class="detail">NOT_QUALIFIED · ROUTE_SHADOW_ONLY</span>
+</div></div></aside>
 <aside id="options-clock" aria-label="Options Snapshot Clock"><div>Unavailable</div></aside>
 <aside id="bench" aria-label="Qualification &amp; Bench Status"><div>UNAVAILABLE</div></aside>
 <aside id="barbell-forward" aria-labelledby="forward-title">
@@ -569,6 +616,23 @@ function barbell(v,lowVol){
  add(foot,"small","Observed DD · "+(v?.Drawdown?v.Drawdown+"% since "+v.Since:"Unavailable until consecutive closes")+" · UTC");
  const hit=v?.Breaker && v.Breaker!=="unknown";
  add(foot,"span","Hard breaker $425 / −15% · "+(hit?v.Breaker:"unknown"),"badge "+(hit?"hit":"warn"));
+}
+function venueDrift(v){
+ const root=document.getElementById("venue-drift");
+ root.replaceChildren();
+ const valid=typeof v?.median_abs_drift_bps==="string" && /^(0|[1-9]\d*)(\.\d+)?$/.test(v.median_abs_drift_bps);
+ const labels={healthy:"Healthy · ≤10 bps",slippage_drift:"Slippage drift",above_limit:"Above 10 bps",fail_closed:"Fail closed",unavailable:"Unavailable"};
+ const state=v?.fail_closed===true?"fail_closed":v?.fail_closed===false && valid && ["healthy","slippage_drift","above_limit"].includes(v.status)?v.status:"unavailable";
+ root.dataset.state=state;
+ add(root,"strong","Venue drift");
+ add(root,"span",labels[state],"badge "+({healthy:"",fail_closed:"hit",unavailable:"neutral"}[state]??"warn"));
+ const alert=state==="slippage_drift" && v.recommended_action==="DEMOTE_SLIPPAGE_DRIFT";
+ add(root,"small",alert?"Demotion recommended":state==="fail_closed"?"Audit unavailable":"Shadow vs Paper");
+ const reading=add(root,"div",null,"detail");
+ if(state==="fail_closed" || state==="unavailable"){add(reading,"span","Median unavailable");return}
+ add(reading,"span","Median abs. drift ");
+ const value=v.median_abs_drift_bps.replace(/(\.\d*?[1-9])0+$|\.0+$/,"$1");
+ add(reading,"b",value+" bps","reading");
 }
 function optionsClock(v){
  const root=panel("options-clock");
@@ -803,10 +867,10 @@ async function refresh(){
   if(!response.ok)throw Error();
   const s=await response.json();
   if(current!==request)return;
-  barbell(s.barbell500,s.etf_lowvol);optionsClock(s.options);benchStatus(s.bench);forwardBooks(s.barbell_forward,s.forward_episodes);optionsAudit(s.options_audit);manifestBoard(s.leaderboard);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
+  barbell(s.barbell500,s.etf_lowvol);venueDrift(s.venue_drift);optionsClock(s.options);benchStatus(s.bench);forwardBooks(s.barbell_forward,s.forward_episodes);optionsAudit(s.options_audit);manifestBoard(s.leaderboard);lifecycleLoop(s.Lifecycle?.Loop);fleet(s.Fleet);allocation(s.Lifecycle);research(s.Funnel);historyPanel(s.History,s.Correlations);health(s.Observer,s.Alerts,s.Fleet);
   statusNode.textContent=(polling?"Polling":"Snapshot")+" · "+new Date().toISOString().slice(11,19)+" UTC";
  }catch{
-  if(current===request){barbell(null);optionsClock(null);benchStatus(null);forwardBooks(null);optionsAudit(null);manifestBoard(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
+  if(current===request){barbell(null);venueDrift(null);optionsClock(null);benchStatus(null);forwardBooks(null);optionsAudit(null);manifestBoard(null);lifecycleLoop(null);statusNode.textContent="Refresh unavailable · retrying";fallback()}
  }
 }
 function fallback(){
