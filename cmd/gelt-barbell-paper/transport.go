@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -22,8 +23,9 @@ const (
 )
 
 var (
-	errFetch = errors.New("paper snapshot refused")
-	token    = regexp.MustCompile(`^[!-~]{1,256}$`)
+	errFetch     = errors.New("paper snapshot refused")
+	errTransient = errors.New("transient paper read failure")
+	token        = regexp.MustCompile(`^[!-~]{1,256}$`)
 )
 
 type credentials struct{ key, secret string }
@@ -55,7 +57,7 @@ func (f fence) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, errFetch
 	}
 	c, err := f.authorize()
-	if err != nil || !token.MatchString(c.key) || !token.MatchString(c.secret) {
+	if err != nil || r.Context().Err() != nil || !token.MatchString(c.key) || !token.MatchString(c.secret) {
 		return nil, errFetch
 	}
 	req := r.Clone(r.Context())
@@ -64,9 +66,49 @@ func (f fence) RoundTrip(r *http.Request) (*http.Response, error) {
 	req.Header.Set("APCA-API-SECRET-KEY", c.secret)
 	resp, err := f.next.RoundTrip(req)
 	if err != nil {
-		return nil, errFetch
+		return nil, transportFailure(err)
 	}
 	return resp, nil
+}
+
+// Classify only network I/O. Never wrap a possibly sensitive underlying error.
+func transportFailure(err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFetch) {
+		return errFetch
+	}
+	// Some transports still distinguish temporary failures from timeouts.
+	var network interface {
+		Timeout() bool
+		Temporary() bool
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.As(err, &network) && (network.Timeout() || network.Temporary()) {
+		return errTransient
+	}
+	return errFetch
+}
+
+func readResponse(res *http.Response) ([]byte, error) {
+	defer func() { _ = res.Body.Close() }()
+	if res.ContentLength > maxResponse || res.Header.Get("Content-Range") != "" || res.Header.Get("Link") != "" {
+		return nil, errFetch
+	}
+	switch res.StatusCode {
+	case 200, 429, 502, 503, 504:
+	default:
+		return nil, errFetch
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
+	if len(raw) > maxResponse {
+		return nil, errFetch
+	}
+	if err != nil {
+		return nil, transportFailure(err)
+	}
+	if res.StatusCode != 200 {
+		return nil, errTransient
+	}
+	return raw, nil
 }
 
 func (f fence) get(ctx context.Context, resource string) ([]byte, error) {
@@ -79,26 +121,28 @@ func (f fence) get(ctx context.Context, resource string) ([]byte, error) {
 			return nil, errFetch
 		}
 		res, err := client.Do(req) // #nosec G704 -- fixed origin and three exact GET resources checked by fence.
-		if err != nil {
+		var raw []byte
+		var retryAfter string
+		status := 0
+		if err == nil {
+			status, retryAfter = res.StatusCode, res.Header.Get("Retry-After")
+			raw, err = readResponse(res)
+		}
+		if ctx.Err() != nil {
 			return nil, errFetch
 		}
-		raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponse+1))
-		_ = res.Body.Close()
-		if err != nil || res.ContentLength > maxResponse || len(raw) > maxResponse || res.Header.Get("Content-Range") != "" ||
-			res.Header.Get("Link") != "" || ctx.Err() != nil {
-			return nil, errFetch
-		}
-		switch res.StatusCode {
-		case 200:
+		if err == nil {
 			return raw, nil
-		case 429, 502, 503, 504:
-			slog.New(slog.NewJSONHandler(os.Stdout, nil)).Warn("Paper snapshot transient response",
-				"status", res.StatusCode, "attempt", attempt+1)
-		default:
+		}
+		// Only the sanitized sentinel survives Client.Do wrapping as retryable.
+		// An EOF while checking authorization is always a refusal.
+		if !errors.Is(err, errTransient) {
 			return nil, errFetch
 		}
+		slog.New(slog.NewJSONHandler(os.Stdout, nil)).Warn("Paper snapshot transient read failure",
+			"status", status, "attempt", attempt+1)
 		delay := (100 * time.Millisecond << attempt) + rand.N(50*time.Millisecond) // #nosec G404 -- retry jitter only.
-		if value := res.Header.Get("Retry-After"); value != "" {
+		if value := retryAfter; value != "" {
 			if seconds, err := strconv.ParseUint(value, 10, 32); err == nil {
 				delay = max(delay, time.Duration(seconds)*time.Second)
 			} else if at, err := http.ParseTime(value); err == nil {

@@ -53,3 +53,16 @@ OwnerBTCFloor: "0.000207247"
   the buy cap and checks available inventory for collared market exits.
   Both reproduced before correction. All 21 ops tests then passed, including
   the planner's $25 remaining ETH budget and rejection of an uncovered sale.
+
+## PR 633 transport retry correction
+
+On top of `777901b`, `transport.go` classifies transient network failures
+before discarding the underlying error. Transport and HTTP retries share
+three attempts and one 12-second deadline. Each attempt requires fresh
+authorization. Refusals, redirects and invalid responses stop immediately.
+The in-process `transport_test.go` cases passed with a virtual clock for
+EOF, reset, timeout, temporary DNS failure, truncated body recovery,
+mixed exhaustion, revoked approval and deadline enforcement. The verbose
+run emitted only fixed diagnostics, attempt numbers, timestamps and status.
+Go 1.26.12 race tests passed for the command and architecture checks
+under the shared lock. Scoped vet and new-findings lint passed.
