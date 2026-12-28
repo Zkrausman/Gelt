@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if overlayRequested(os.Args[1:]) {
+		os.Exit(combinedOverlay(os.Args[1:]))
+	}
 	if crisisRequested(os.Args[1:]) {
 		os.Exit(crisisScreen(os.Args[1:]))
 	}
