@@ -53,7 +53,7 @@ func TestOptionsViabilityCLI(t *testing.T) {
 	if err := json.Unmarshal(raw, &r); err != nil || r.MaxCollateralUSD != money.Int(75) || len(r.Observations) != 2 ||
 		!r.Observations[0].At.Before(r.Observations[1].At) || r.Observations[0].At.Nanosecond() != 123000000 ||
 		r.Roots["QQQ"].SmallAccountVerdict != "SHADOW_BENCH_ELIGIBLE" ||
-		r.Roots["QQQ"].FeeStress[0].Debit.MedianDragPctMaxProfit.String() != "100/3" ||
+		r.Roots["QQQ"].FeeStress[0].Debit.MedianDragPctMaxProfit.String() != "33.333333333333333333" ||
 		!r.Tier3Locked || r.Route != "ROUTE_SHADOW_ONLY" || r.Qualification != "NOT_QUALIFIED" {
 		t.Fatal(string(raw), err)
 	}
@@ -169,5 +169,24 @@ func TestOptionsViabilityConfinement(t *testing.T) {
 	reject(args)
 	if data, err := os.ReadFile(args[13]); err != nil || string(data) != "private" {
 		t.Fatal("unrelated file changed", err)
+	}
+}
+
+func TestOptionsViabilityWire(t *testing.T) {
+	raw := runOperatorCLI(t, 0, viabilityArgs(t)...)
+	var report struct {
+		Roots map[string]struct {
+			Stress []struct {
+				Debit struct {
+					Drag *money.WireDecimal `json:"median_drag_pct_max_profit"`
+				} `json:"debit"`
+			} `json:"fee_stress"`
+		} `json:"roots"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatal(err)
+	}
+	if drag := report.Roots["QQQ"].Stress[0].Debit.Drag.String(); drag != "33.333333333333333333" {
+		t.Fatal(drag)
 	}
 }

@@ -78,6 +78,12 @@ than 15-minute markets on either side. Wide markets stay in the sample.
   SHADOW_BENCH_ELIGIBLE permits only further offline study. Overlapping
   observations are correlated and do not form a funded portfolio.
 
+All calculations and comparisons use exact money.Decimal values. The
+CLI alone converts to base-10 WireDecimal strings with 2 places for the
+cap, 16 for per-contract fees and 18 for percentages and mean change.
+For example, the exact 100/3 below displays as 33.333333333333333333.
+A verdict uses the unrounded values. Missing metrics stay null.
+
 ## Files and synthetic receipt
 
 `internal/options/viability_eval.go` and `viability_eval_test.go` implement
@@ -101,7 +107,7 @@ close DTE the $75 run gave the following one-pair results.
 The $50 cap excluded credit after fees. The $100 run admitted both.
 QQQ cleared the synthetic debit stress. SPY and IBIT had no samples.
 The default and explicit $75 receipts had identical SHA-256
-`d60a8ab40a329e703c0658231295293f4abaf8593173ad3a1c06b60049a75ed5`.
+`b8def1d52303fff701d77680086d407d62c37c7afbaa3d148a290bf9e8adc402`.
 All six empty-environment CLI invocations, including overwrite and
 mixed-operation refusals, produced zero network syscalls under strace.
 
