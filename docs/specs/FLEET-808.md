@@ -66,3 +66,9 @@ mixed exhaustion, revoked approval and deadline enforcement. The verbose
 run emitted only fixed diagnostics, attempt numbers, timestamps and status.
 Go 1.26.12 race tests passed for the command and architecture checks
 under the shared lock. Scoped vet and new-findings lint passed.
+
+The focused review of `56e9e13c597de99abb365b122d0d0c0be0e0dc12`
+found that a temporary DNS error wrapping its own deadline was refused
+despite remaining request time. The new resolver regression reproduced
+the failure. After distinguishing that network error from the request
+deadline, both locked race packages, scoped vet and lint passed again.

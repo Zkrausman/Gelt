@@ -73,16 +73,18 @@ func (f fence) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // Classify only network I/O. Never wrap a possibly sensitive underlying error.
 func transportFailure(err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFetch) {
+	if errors.Is(err, context.Canceled) || errors.Is(err, errFetch) {
 		return errFetch
 	}
-	// Some transports still distinguish temporary failures from timeouts.
+	// A resolver may wrap its own deadline while the request budget is live.
+	// Distinguish the outer network failure from a bare context deadline.
 	var network interface {
+		error
 		Timeout() bool
 		Temporary() bool
 	}
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
-		errors.As(err, &network) && (network.Timeout() || network.Temporary()) {
+		errors.As(err, &network) && network != context.DeadlineExceeded && (network.Timeout() || network.Temporary()) {
 		return errTransient
 	}
 	return errFetch

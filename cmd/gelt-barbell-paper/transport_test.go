@@ -102,6 +102,7 @@ func TestTransportRecovery(t *testing.T) {
 	for name, cause := range map[string]error{
 		"EOF": io.EOF, "reset": syscall.ECONNRESET, "timeout": syscall.ETIMEDOUT,
 		"temporary": &net.DNSError{IsTemporary: true}, "truncated body": io.ErrUnexpectedEOF,
+		"resolver timeout": &net.DNSError{IsTemporary: true, IsTimeout: true, UnwrapErr: context.DeadlineExceeded},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
