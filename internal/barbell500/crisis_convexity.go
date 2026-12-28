@@ -75,11 +75,55 @@ type crisisAccount struct {
 
 type crisisResult struct {
 	crisisAccount
+	crisisDetails
+}
+
+type crisisDetails struct {
 	Funds       []string               `json:"funds"`
 	DSR         *string                `json:"batch_local_dsr"`
 	Comparisons map[string]crisisMatch `json:"lead_drawdown"`
 	Pass        bool                   `json:"pass_corr_lt_035"`
 }
+
+// Keep the display fields consumable by decimal clients and provide a
+// separate lossless pair for each value. Neither feeds back into scoring.
+func (a crisisAccount) marshal(details *crisisDetails) ([]byte, error) {
+	var row struct {
+		Final money.WireDecimal    `json:"final_equity"`
+		Net   money.WireDecimal    `json:"net_return"`
+		MaxDD money.WireDecimal    `json:"max_dd"`
+		Fees  money.WireDecimal    `json:"fees_usd"`
+		Exact map[string][2]string `json:"exact"`
+		Sides int                  `json:"sides"`
+		Trips int                  `json:"breaker_trips"`
+		*crisisDetails
+	}
+	row.Sides, row.Trips, row.crisisDetails = a.Sides, a.Trips, details
+	row.Exact = make(map[string][2]string, 4)
+	for _, field := range []struct {
+		name    string
+		value   money.Decimal
+		display *money.WireDecimal
+	}{
+		{"final_equity", a.Final, &row.Final}, {"net_return", a.Net, &row.Net},
+		{"max_dd", a.MaxDD, &row.MaxDD}, {"fees_usd", a.Fees, &row.Fees},
+	} {
+		v, err := money.NewWireDecimal(field.value, 18)
+		if err != nil {
+			return nil, err
+		}
+		*field.display = v
+		q, ok := new(big.Rat).SetString(field.value.String())
+		if !ok {
+			return nil, errInvalid
+		}
+		row.Exact[field.name] = [2]string{q.Num().String(), q.Denom().String()}
+	}
+	return json.Marshal(row)
+}
+
+func (a crisisAccount) MarshalJSON() ([]byte, error) { return a.marshal(nil) }
+func (r crisisResult) MarshalJSON() ([]byte, error)  { return r.marshal(&r.crisisDetails) }
 
 type crisisMatch struct {
 	Depth   *string       `json:"depth_pearson"`
@@ -537,7 +581,7 @@ func (r *CrisisReport) score(p panel, dates []int64, name string, stress int64, 
 			return err
 		}
 		moments = append(moments, crisisMoment(path.returns))
-		result := crisisResult{crisisAccount: path.account, Funds: []string{rule.legs[0]}, Pass: true, Comparisons: map[string]crisisMatch{}}
+		result := crisisResult{path.account, crisisDetails{Funds: []string{rule.legs[0]}, Pass: true, Comparisons: map[string]crisisMatch{}}}
 		if rule.legs[1] != "" {
 			result.Funds = append(result.Funds, rule.legs[1])
 		}

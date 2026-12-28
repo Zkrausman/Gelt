@@ -1,6 +1,7 @@
 package barbell500
 
 import (
+	"encoding/json"
 	"slices"
 	"testing"
 
@@ -161,6 +162,33 @@ func TestCrisisBearMatchesFrozenControl(t *testing.T) {
 		got, err := crisisBear(coreStudy{e: p, sessions: e.Sessions}, plan, first, until, int64(k+1))
 		if err != nil || got.account.Final != tier.Final || got.account.MaxDD != tier.MaxDD || got.account.Sides == 0 || got.account.Fees != tier.Fees[0] {
 			t.Fatal(k, got.account, tier, err)
+		}
+	}
+}
+
+func TestCrisisWirePreservesExactAmounts(t *testing.T) {
+	t.Parallel()
+	a := crisisAccount{Final: money.Int(500), Net: money.Int(-1).Quo(money.Int(3)), Fees: money.Int(3).Quo(money.Int(13340))}
+	for _, item := range []any{a, crisisResult{crisisAccount: a}} {
+		data, err := json.Marshal(item)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row struct {
+			Final money.WireDecimal    `json:"final_equity"`
+			Net   money.WireDecimal    `json:"net_return"`
+			DD    money.WireDecimal    `json:"max_dd"`
+			Fees  money.WireDecimal    `json:"fees_usd"`
+			Exact map[string][2]string `json:"exact"`
+		}
+		if err := json.Unmarshal(data, &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.Final.String() != "500.000000000000000000" || row.Net.String() != "-0.333333333333333333" ||
+			row.DD.String() != "0.000000000000000000" || row.Fees.String() != a.Fees.Fixed(18) ||
+			row.Exact["net_return"] != [2]string{"-1", "3"} || row.Exact["fees_usd"] != [2]string{"3", "13340"} ||
+			row.Exact["final_equity"] != [2]string{"500", "1"} || row.Exact["max_dd"] != [2]string{"0", "1"} {
+			t.Fatal(string(data))
 		}
 	}
 }

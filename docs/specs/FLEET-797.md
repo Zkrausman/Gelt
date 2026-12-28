@@ -156,7 +156,11 @@ all-comparisons boolean and descriptive `active` or `rejected` status.
   and `candidates` keyed by rule.
 - Accounts report `final_equity` and `fees_usd` in dollars, `net_return`
   and `max_dd` in fractions, integer `sides` and latched `breaker_trips`
-  (0 or 1). Financial values are JSON decimals or exact rational strings.
+  (0 or 1). Financial fields use 18-place base-10 `WireDecimal` display
+  strings. Each account also has an `exact` object keyed by those
+  four fields. Its values are [numerator, denominator] pairs of
+  reduced integer strings with positive denominator. Use these pairs
+  for exact reconstruction without passing ratios to JavaScript Number.
   Candidates add `funds`, `batch_local_dsr`, `pass_corr_lt_035` across
   leads and `lead_drawdown` keyed like `leads`.
 - Each comparison has `depth_pearson`, `returns` (integer `days`,
@@ -176,9 +180,9 @@ all-comparisons boolean and descriptive `active` or `rejected` status.
 
 ## Evidence
 
-The 22,529-byte [stdout receipt](../research/batch37-crisis-convexity.json)
+The 27,580-byte [stdout receipt](../research/batch37-crisis-convexity.json)
 including its final LF has SHA-256
-`aed89e8ad893e46e9d092dcc42110a1d08e4993a9ae82db0358a4a792704b0d2`.
+`a078ba325fcbbd150f1e90b396a876a2a5362f877d221ccabbd795f2bef82321`.
 The compiled screen emitted no network syscalls under `strace -f -e trace=network`.
 Independent Fraction replay reconciled all 24 candidate accounts and both
 ETF-only controls, including 2022 correlations. All six lead summaries
@@ -187,3 +191,8 @@ The existing Python DSR diagnostic on a 24-place comparison projection
 agreed at nine places for all 24 rows. Only GLD/UUP met the descriptive
 screen. Holdout remained sealed. No routes, trial ledger or frozen
 parameters changed.
+
+The wire-format regression reproduced JavaScript NaN on the recurring
+GLD/UUP net return. After the display correction all 120 amounts parse
+as finite numbers and all 120 exact pairs recover the original values.
+Every other output field remained identical.
