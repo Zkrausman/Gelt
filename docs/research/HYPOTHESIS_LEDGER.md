@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–40
+# Hypothesis ledger · Batches 1–41
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -46,7 +46,9 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [36 · Crypto washout rebounds](batch36-orthogonal-crypto-washout.md) | active | Only `btc_5` passed the descriptive `crypto_washout_rebound` screen. Reject `btc_3`, `eth_3` and `eth_5`. Nine trades per venue provide limited evidence. No selection or qualification. |
 | [37 · Crisis protection](batch37-crisis-convexity.md) | active | Only GLD/UUP passed the six-rule `crisis_convexity_hold` screen. Reject GLD, SHY, IEF, UUP and GLD/SHY alone. Retain the split for research only. |
 | [38 · Combined overlays](batch38-combined-overlay.md) | rejected | All 36 paired alternatives reduced drawdown but lost net return and Calmar. Only the $225 GLD/UUP sleeve traded. The $150 BTC washout budget could not fund fees above its gross floor. No selection. |
+| [39 · ETF hysteresis](batch39-etf-hysteresis.md) | rejected | The five-session hold gained 3.82 and 1.84 points on Train+Val at 2× but lost 6.43 points in 2022. Delaying the only rotation from January 4 to 10 explains the loss. |
 | [40 · SHY carry](batch40-shy-carry.md) | rejected | All nine 2022 parking comparisons reduced net and deepened drawdown. The 18 Train+Val gains reflect just one shared veto episode. Keep the frozen control. |
+| [41 · Weekly ETF cadence](batch41-weekly-cadence.md) | rejected | All 27 comparisons saved fees. Monday and Friday improved Train+Val net at every cost, but every weekly schedule reduced 2022 net and deepened drawdown. Keep daily switching. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
