@@ -1,8 +1,6 @@
 package execsim
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"testing"
 
@@ -29,18 +27,18 @@ func TestCollarMatchedNotional(t *testing.T) {
 		d.Side = tc.side
 		q.Spread = dec("1000") // Never trust a supplied derived field.
 		r, err := EvaluateCollar(q, d, p)
-		if err != nil || r.Action != "MAKER" || r.Reason != "PASSIVE_LIMIT" || r.SpreadBPS.String() != "20.000000" ||
-			r.FillPrice.String() != tc.price || r.FillQty.String() != "2.250000000000000000" || r.UnfilledQty.String() != dec("0").Fixed(18) {
+		if err != nil || r.Action != "MAKER" || r.Reason != "PASSIVE_LIMIT" || r.SpreadBPS != dec("20.000000") ||
+			r.FillPrice != dec(tc.price) || r.FillQty != dec("2.250000000000000000") || r.UnfilledQty.Sign() != 0 {
 			t.Fatal(r, err)
 		}
 		base := r.Tiers[0]
-		if base.FeeUSD.String() != tc.fee || base.MarketFeeUSD.String() != tc.marketFee || base.CashDeltaUSD.String() != tc.cash || base.MarketCashDeltaUSD.String() != tc.marketCash {
+		if base.FeeUSD != dec(tc.fee) || base.MarketFeeUSD != dec(tc.marketFee) || base.CashDeltaUSD != dec(tc.cash) || base.MarketCashDeltaUSD != dec(tc.marketCash) {
 			t.Fatal(tc.side, base)
 		}
 		for i, tier := range r.Tiers {
-			if tier.Stress != i+1 || tier.NetSavedBPS.String() != tc.saved[i] ||
-				tier.FeeUSD.String() != dec(tc.fee).Mul(money.Int(int64(i+1))).Fixed(12) ||
-				tier.MarketFeeUSD.String() != dec(tc.marketFee).Mul(money.Int(int64(i+1))).Fixed(12) {
+			if tier.Stress != i+1 || tier.NetSavedBPS != dec(tc.saved[i]) ||
+				tier.FeeUSD != dec(tc.fee).Mul(money.Int(int64(i+1))) ||
+				tier.MarketFeeUSD != dec(tc.marketFee).Mul(money.Int(int64(i+1))) {
 				t.Fatal(tc.side, tier)
 			}
 		}
@@ -54,11 +52,11 @@ func TestCollarVetoAndEmergency(t *testing.T) {
 		p.MaxSpreadBPS = dec("19.999999999999999999")
 		q.Spread = money.Decimal{}
 		r, err := EvaluateCollar(q, d, p)
-		if err != nil || r.Action != "VETO_WIDE_SPREAD" || r.FillQty.String() != dec("0").Fixed(18) || r.UnfilledQty.String() != d.Qty.Fixed(18) || r.FillPrice.String() != dec("0").Fixed(18) {
+		if err != nil || r.Action != "VETO_WIDE_SPREAD" || r.FillQty.Sign() != 0 || r.UnfilledQty != d.Qty || r.FillPrice.Sign() != 0 {
 			t.Fatal(r, err)
 		}
 		for i, v := range r.Tiers {
-			if v.Stress != i+1 || v.CashDeltaUSD.String() != "0.000000000000" || v.FeeUSD.String() != "0.000000000000" || v.MarketFeeUSD != v.FeeUSD || v.MarketCashDeltaUSD != v.CashDeltaUSD || v.NetSavedBPS.String() != "0.000000" {
+			if v.Stress != i+1 || v.CashDeltaUSD != dec("0.000000000000") || v.FeeUSD != dec("0.000000000000") || v.MarketFeeUSD != v.FeeUSD || v.MarketCashDeltaUSD != v.CashDeltaUSD || v.NetSavedBPS != dec("0.000000") {
 				t.Fatal(v)
 			}
 		}
@@ -75,12 +73,12 @@ func TestCollarVetoAndEmergency(t *testing.T) {
 			want = q.Bid
 		}
 		if err != nil || r.Reason != "EMERGENCY_IMMEDIATE" || r.Action != "TAKER" || r.Time != q.Time.UTC() ||
-			r.FillQty.String() != d.Qty.Fixed(18) || r.FillPrice.String() != want.Fixed(18) || r.MarketPrice != r.FillPrice {
+			r.FillQty != d.Qty || r.FillPrice != want || r.MarketPrice != r.FillPrice {
 			t.Fatal(r, err)
 		}
 		for i, v := range r.Tiers {
 			fee := want.Mul(d.Qty).Mul(money.Int(int64((i + 1) * 25))).Quo(scale)
-			if v.FeeUSD.String() != fee.Fixed(12) || v.MarketFeeUSD != v.FeeUSD || v.NetSavedBPS.String() != "0.000000" || v.MarketCashDeltaUSD != v.CashDeltaUSD {
+			if v.FeeUSD != fee || v.MarketFeeUSD != v.FeeUSD || v.NetSavedBPS != dec("0.000000") || v.MarketCashDeltaUSD != v.CashDeltaUSD {
 				t.Fatal(v)
 			}
 		}
@@ -98,17 +96,17 @@ func TestCollarLimitsAndLiquidity(t *testing.T) {
 		}
 		p.CollarOffsetBPS = money.Decimal{}
 		r, err := EvaluateCollar(q, d, p)
-		if err != nil || r.Action != "MAKER" || r.FillPrice.String() != touch.Fixed(18) || r.FillQty.String() != dec("1.5").Fixed(18) || r.UnfilledQty.String() != dec("0.75").Fixed(18) {
+		if err != nil || r.Action != "MAKER" || r.FillPrice != touch || r.FillQty != dec("1.5") || r.UnfilledQty != dec("0.75") {
 			t.Fatal(r, err)
 		}
 		for _, offset := range []string{"20", "50000"} {
 			p.CollarOffsetBPS = dec(offset)
 			r, err = EvaluateCollar(q, d, p)
-			if err != nil || r.Reason != "MARKETABLE_LIMIT" || r.Action != "TAKER" || r.FillPrice.String() != cross.Fixed(18) || r.FillQty.String() != size.Mul(d.Participation).Fixed(18) {
+			if err != nil || r.Reason != "MARKETABLE_LIMIT" || r.Action != "TAKER" || r.FillPrice != cross || r.FillQty != size.Mul(d.Participation) {
 				t.Fatal(r, err)
 			}
 			for _, v := range r.Tiers {
-				if v.NetSavedBPS.String() != "0.000000" || v.FeeUSD != v.MarketFeeUSD {
+				if v.NetSavedBPS != dec("0.000000") || v.FeeUSD != v.MarketFeeUSD {
 					t.Fatal(v)
 				}
 			}
@@ -129,13 +127,8 @@ func TestCollarRecurringAndNegativeSavings(t *testing.T) {
 	p.MaxSpreadBPS, p.MakerFeeBPS, p.TakerFeeBPS = dec("1000"), dec("1100"), dec("0")
 	p.CollarOffsetBPS = money.Decimal{}
 	r, err := EvaluateCollar(q, d, p)
-	if err != nil || r.SpreadBPS.String() != "952.380952" || r.Tiers[0].NetSavedBPS.String() != "-95.238095" || r.FillQty.String() != "0.333333333333333333" {
+	if err != nil || r.SpreadBPS != money.Int(20000).Quo(money.Int(21)) || r.Tiers[0].NetSavedBPS != money.Int(-2000).Quo(money.Int(21)) || r.FillQty != d.Qty {
 		t.Fatal(r, err)
-	}
-	raw, err := json.Marshal(r)
-	var decoded CollarReport
-	if err != nil || bytes.Contains(raw, []byte("/")) || json.Unmarshal(raw, &decoded) != nil || decoded != r {
-		t.Fatal(string(raw), err)
 	}
 }
 
@@ -146,13 +139,16 @@ func TestCollarInvalid(t *testing.T) {
 		func(q *Quote, d *Decision, p *CollarPolicy) { q.AskSize = invalid },
 		func(q *Quote, d *Decision, p *CollarPolicy) { d.Side = "hold" },
 		func(q *Quote, d *Decision, p *CollarPolicy) { d.Qty = money.Decimal{} },
-		func(q *Quote, d *Decision, p *CollarPolicy) { d.Qty = dec("1e-25") },
 		func(q *Quote, d *Decision, p *CollarPolicy) { d.Participation = dec("2") },
 		func(q *Quote, d *Decision, p *CollarPolicy) { p.MaxSpreadBPS = invalid },
 		func(q *Quote, d *Decision, p *CollarPolicy) { p.CollarOffsetBPS = dec("-1") },
 		func(q *Quote, d *Decision, p *CollarPolicy) { p.MakerFeeBPS = dec("-1") },
 		func(q *Quote, d *Decision, p *CollarPolicy) { p.TakerFeeBPS = dec("-1"); p.EmergencyFlatten = true },
-		func(q *Quote, d *Decision, p *CollarPolicy) { p.MakerFeeBPS = dec("1e200") },
+		func(q *Quote, d *Decision, p *CollarPolicy) {
+			p.MakerFeeBPS = dec("1e308")
+			d.Qty = dec("100")
+			q.BidSize, q.AskSize = d.Qty, d.Qty
+		},
 	} {
 		q, d, p := collarExample()
 		mutate(&q, &d, &p)

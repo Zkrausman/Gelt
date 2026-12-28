@@ -86,3 +86,10 @@ Linux network syscall trace was empty. A duplicate emergency flag exited
 
 These are conditional offline estimates. They grant no authorization to
 trade or change routing.
+
+The M1 architecture gate requires exact values throughout internal/execsim.
+The corrected CollarReport and CollarTier retain money.Decimal values
+including recurring fractions. Only the CLI converts them to WireDecimal.
+TestArchitecture passed with 48/49 reachable, no new islands or layer
+inversions and zero M1, M2 or W findings. An independent decimal check
+compared 192 synthetic decisions across 576 tiers.

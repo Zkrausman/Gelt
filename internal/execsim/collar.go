@@ -21,45 +21,26 @@ type CollarPolicy struct {
 // CollarTier compares equal quantities at one observed quote. Only fee
 // rates are stressed. CashDelta is signed from the book's perspective.
 type CollarTier struct {
-	Stress             int               `json:"stress"`
-	FeeUSD             money.WireDecimal `json:"fee_usd"`
-	MarketFeeUSD       money.WireDecimal `json:"market_fee_usd"`
-	CashDeltaUSD       money.WireDecimal `json:"cash_delta_usd"`
-	MarketCashDeltaUSD money.WireDecimal `json:"market_cash_delta_usd"`
-	NetSavedBPS        money.WireDecimal `json:"net_saved_bps"`
+	Stress                           int
+	FeeUSD, MarketFeeUSD             money.Decimal
+	CashDeltaUSD, MarketCashDeltaUSD money.Decimal
+	NetSavedBPS                      money.Decimal
 }
 
+// CollarReport holds unrounded results. The CLI converts these to display strings.
 type CollarReport struct {
-	Schema      string            `json:"schema"`
-	Strategy    string            `json:"strategy_id"`
-	Symbol      string            `json:"symbol"`
-	Side        string            `json:"side"`
-	Time        time.Time         `json:"ts_utc"`
-	Action      string            `json:"action"`
-	Reason      string            `json:"reason"`
-	SpreadBPS   money.WireDecimal `json:"spread_bps"`
-	MarketPrice money.WireDecimal `json:"market_price"`
-	FillPrice   money.WireDecimal `json:"fill_price"`
-	FillQty     money.WireDecimal `json:"fill_qty"`
-	UnfilledQty money.WireDecimal `json:"unfilled_qty"`
-	Tiers       [3]CollarTier     `json:"tiers"`
+	Strategy, Symbol, Side            string
+	Time                              time.Time
+	Action, Reason                    string
+	SpreadBPS, MarketPrice, FillPrice money.Decimal
+	FillQty, UnfilledQty              money.Decimal
+	Tiers                             [3]CollarTier
 }
 
 var (
 	errCollar      = errors.New("invalid collar decision or policy")
 	errCollarRange = errors.New("collar report outside decimal bounds")
 )
-
-// Keep rounding at the display boundary. Reject a positive price or
-// quantity that would appear as zero, and require wire round trips.
-func collarWire(dst *money.WireDecimal, d money.Decimal, places int) error {
-	w, err := money.NewWireDecimal(d, places)
-	if err != nil || len(w.String()) > 128 || places == 18 && !d.IsZero() && w.String() == (money.Decimal{}).Fixed(places) {
-		return errCollarRange
-	}
-	*dst = w
-	return nil
-}
 
 // EvaluateCollar models a single supplied snapshot, without looking ahead
 // into d.Quotes. Passive fills are conditional estimates, not queue evidence.
@@ -79,7 +60,7 @@ func EvaluateCollar(q Quote, d Decision, p CollarPolicy) (CollarReport, error) {
 	if d.Side == "sell" {
 		touch, cross, size, opposite, sign = q.Ask, q.Bid, q.AskSize, q.BidSize, money.Int(-1)
 	}
-	r := CollarReport{Schema: "gelt.execsim.collar.v1", Strategy: d.Strategy, Symbol: q.Symbol, Side: d.Side, Time: q.Time,
+	r := CollarReport{Strategy: d.Strategy, Symbol: q.Symbol, Side: d.Side, Time: q.Time,
 		Action: "TAKER", Reason: "EMERGENCY_IMMEDIATE"}
 	price, qty, rate := cross, d.Qty, p.TakerFeeBPS
 	if !p.EmergencyFlatten {
@@ -114,12 +95,11 @@ func EvaluateCollar(q Quote, d Decision, p CollarPolicy) (CollarReport, error) {
 			qty = opposite
 		}
 	}
-	if collarWire(&r.SpreadBPS, q.Spread, 6) != nil || collarWire(&r.MarketPrice, cross, 18) != nil ||
-		collarWire(&r.FillPrice, price, 18) != nil || collarWire(&r.FillQty, qty, 18) != nil ||
-		collarWire(&r.UnfilledQty, d.Qty.Sub(qty), 18) != nil {
+	r.SpreadBPS, r.MarketPrice, r.FillPrice = q.Spread, cross, price
+	r.FillQty, r.UnfilledQty = qty, d.Qty.Sub(qty)
+	if !price.Valid() || !qty.Valid() || !r.UnfilledQty.Valid() {
 		return empty, errCollarRange
 	}
-
 	gross, market, benchmark := price.Mul(qty), cross.Mul(qty), q.Mid.Mul(qty)
 	if !gross.Valid() || !market.Valid() || !benchmark.Valid() {
 		return empty, errCollarRange
@@ -136,11 +116,12 @@ func EvaluateCollar(q Quote, d Decision, p CollarPolicy) (CollarReport, error) {
 		if !qty.IsZero() {
 			saved = cash.Sub(marketCash).Mul(scale).Quo(benchmark)
 		}
-		if collarWire(&tier.FeeUSD, fee, 12) != nil || collarWire(&tier.MarketFeeUSD, marketFee, 12) != nil ||
-			collarWire(&tier.CashDeltaUSD, cash, 12) != nil || collarWire(&tier.MarketCashDeltaUSD, marketCash, 12) != nil ||
-			collarWire(&tier.NetSavedBPS, saved, 6) != nil {
+		if !fee.Valid() || !marketFee.Valid() || !cash.Valid() || !marketCash.Valid() || !saved.Valid() {
 			return empty, errCollarRange
 		}
+		tier.FeeUSD, tier.MarketFeeUSD = fee, marketFee
+		tier.CashDeltaUSD, tier.MarketCashDeltaUSD = cash, marketCash
+		tier.NetSavedBPS = saved
 	}
 	return r, nil
 }

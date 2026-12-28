@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"time"
 	"unicode/utf8"
 
 	"gelt/internal/execsim"
@@ -100,7 +101,11 @@ func runCollar(args []string, input io.Reader, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("line %d: %w", n, err)
 		}
-		if err := enc.Encode(report); err != nil {
+		wire, err := collarDisplay(report)
+		if err != nil {
+			return fmt.Errorf("line %d: %w", n, err)
+		}
+		if err := enc.Encode(wire); err != nil {
 			return err
 		}
 	}
@@ -108,4 +113,65 @@ func runCollar(args []string, input io.Reader, out io.Writer) error {
 		return errors.New("empty, oversized or unreadable collar stream")
 	}
 	return nil
+}
+
+type collarTierJSON struct {
+	Stress             int               `json:"stress"`
+	FeeUSD             money.WireDecimal `json:"fee_usd"`
+	MarketFeeUSD       money.WireDecimal `json:"market_fee_usd"`
+	CashDeltaUSD       money.WireDecimal `json:"cash_delta_usd"`
+	MarketCashDeltaUSD money.WireDecimal `json:"market_cash_delta_usd"`
+	NetSavedBPS        money.WireDecimal `json:"net_saved_bps"`
+}
+
+type collarReportJSON struct {
+	Schema      string            `json:"schema"`
+	Strategy    string            `json:"strategy_id"`
+	Symbol      string            `json:"symbol"`
+	Side        string            `json:"side"`
+	Time        time.Time         `json:"ts_utc"`
+	Action      string            `json:"action"`
+	Reason      string            `json:"reason"`
+	SpreadBPS   money.WireDecimal `json:"spread_bps"`
+	MarketPrice money.WireDecimal `json:"market_price"`
+	FillPrice   money.WireDecimal `json:"fill_price"`
+	FillQty     money.WireDecimal `json:"fill_qty"`
+	UnfilledQty money.WireDecimal `json:"unfilled_qty"`
+	Tiers       [3]collarTierJSON `json:"tiers"`
+}
+
+var errCollarRange = errors.New("collar report outside wire bounds")
+
+// Keep rounding at the display boundary. Reject a positive price or
+// quantity that would appear as zero, and require wire round trips.
+func collarWire(dst *money.WireDecimal, d money.Decimal, places int) error {
+	w, err := money.NewWireDecimal(d, places)
+	if err != nil || len(w.String()) > 128 || places == 18 && !d.IsZero() && w.String() == (money.Decimal{}).Fixed(places) {
+		return errCollarRange
+	}
+	*dst = w
+	return nil
+}
+
+func collarDisplay(r execsim.CollarReport) (collarReportJSON, error) {
+	out := collarReportJSON{Schema: "gelt.execsim.collar.v1", Strategy: r.Strategy, Symbol: r.Symbol, Side: r.Side, Time: r.Time, Action: r.Action, Reason: r.Reason}
+	if collarWire(&out.SpreadBPS, r.SpreadBPS, 6) != nil ||
+		collarWire(&out.MarketPrice, r.MarketPrice, 18) != nil ||
+		collarWire(&out.FillPrice, r.FillPrice, 18) != nil ||
+		collarWire(&out.FillQty, r.FillQty, 18) != nil ||
+		collarWire(&out.UnfilledQty, r.UnfilledQty, 18) != nil {
+		return collarReportJSON{}, errCollarRange
+	}
+	for i, t := range r.Tiers {
+		o := &out.Tiers[i]
+		o.Stress = t.Stress
+		if collarWire(&o.FeeUSD, t.FeeUSD, 12) != nil ||
+			collarWire(&o.MarketFeeUSD, t.MarketFeeUSD, 12) != nil ||
+			collarWire(&o.CashDeltaUSD, t.CashDeltaUSD, 12) != nil ||
+			collarWire(&o.MarketCashDeltaUSD, t.MarketCashDeltaUSD, 12) != nil ||
+			collarWire(&o.NetSavedBPS, t.NetSavedBPS, 6) != nil {
+			return collarReportJSON{}, errCollarRange
+		}
+	}
+	return out, nil
 }

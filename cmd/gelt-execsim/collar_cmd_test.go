@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
-
-	"gelt/internal/execsim"
 )
 
 const collarInput = `{"strategy_id":"barbell","symbol":"GLD","side":"sell","qty":"2.25","maker_bps":"5","taker_bps":25,"quotes":[{"ts_utc":"2025-06-02T14:00:00Z","symbol":"GLD","bid":"99.9","ask":100.1,"bid_size":3,"ask_size":4,"source":"fixture"}]}`
@@ -30,7 +28,7 @@ func TestCollarJSONL(t *testing.T) {
 	if out.String() != again.String() || strings.Count(out.String(), "\n") != 3 {
 		t.Fatal(out.String(), again.String())
 	}
-	var rows [3]execsim.CollarReport
+	var rows [3]collarReportJSON
 	dec := json.NewDecoder(&out)
 	for i := range rows {
 		if err := dec.Decode(&rows[i]); err != nil || rows[i].Schema != "gelt.execsim.collar.v1" || rows[i].Symbol != "GLD" || rows[i].Strategy != "barbell" {
@@ -58,6 +56,14 @@ func TestCollarQuotesPipeline(t *testing.T) {
 	diag.Reset()
 	if err := run([]string{"collar", "-max-spread-bps", "20", "-collar-bps", "0"}, strings.NewReader(line), &out, &diag); err != nil || diag.Len() != 0 {
 		t.Fatal(err, diag.String())
+	}
+	var wire collarReportJSON
+	if err := json.Unmarshal(out.Bytes(), &wire); err != nil {
+		t.Fatal(err)
+	}
+	roundtrip, err := json.Marshal(wire)
+	if err != nil || !bytes.Equal(roundtrip, bytes.TrimSpace(out.Bytes())) {
+		t.Fatal("wire round trip", err, out.String())
 	}
 	for _, want := range []string{`"fill_qty":"0.333333333333333333"`, `"fill_price":"99900.000000000000000000"`, `"net_saved_bps":"45.025000"`, `"fee_usd":"0.000000000000"`} {
 		if !strings.Contains(out.String(), want) {
@@ -92,6 +98,8 @@ func TestCollarCLIRejectsAmbiguity(t *testing.T) {
 		strings.Replace(collarInput, `"bid":`, `"bid":1,"bid":`, 1),
 		strings.Replace(collarInput, `"quotes":[`, `"quotes":[{},`, 1),
 		strings.Replace(collarInput, `"qty":"2.25"`, `"qty":"private-marker"`, 1),
+		strings.Replace(collarInput, `"qty":"2.25"`, `"qty":"1e-25"`, 1),
+		strings.Replace(collarInput, `"maker_bps":"5"`, `"maker_bps":"1e200"`, 1),
 		strings.Replace(collarInput, `"ask":100.1`, `"ask":null`, 1)} {
 		reject(args, input)
 	}
