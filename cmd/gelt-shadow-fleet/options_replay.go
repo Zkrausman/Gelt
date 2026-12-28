@@ -22,7 +22,7 @@ const optionsPortfolioOp = "replay-options-portfolio"
 // Reserve the options modes with dedicated parsers before the legacy
 // operator can consume flags as values. Mixed invocations fail parsing.
 func optionsReplayRequested(args []string) bool {
-	return requestedOptionsOp(args, optionsFrontierOp) || observedCollectionRequested(args) ||
+	return requestedOptionsOp(args, optionsReadinessOp) || requestedOptionsOp(args, optionsFrontierOp) || observedCollectionRequested(args) ||
 		requestedOptionsOp(args, optionsReplayOp) || requestedOptionsOp(args, optionsWatchOp) ||
 		requestedOptionsOp(args, optionsPortfolioOp) || requestedOptionsOp(args, optionsCompareOp) || requestedOptionsOp(args, optionsViabilityOp)
 }
@@ -44,6 +44,9 @@ func requestedOptionsOp(args []string, op string) bool {
 }
 
 func replayOptionsSnapshots(args []string, out io.Writer) error {
+	if requestedOptionsOp(args, optionsReadinessOp) {
+		return auditOptionsReadiness(args, out)
+	}
 	if requestedOptionsOp(args, optionsFrontierOp) {
 		return evaluateOptionsFrontier(args, out)
 	}
