@@ -1,0 +1,8 @@
+[Unit]
+Description=Supervised weekday Barbell Paper planning window
+ConditionPathExists=%h/.local/state/gelt-barbell-paper/OWNER_APPROVED
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 10:00:00 America/New_York
+Persistent=false
+Unit=gelt-barbell-paper.service
