@@ -33,13 +33,14 @@ type Intent struct {
 }
 
 type Order struct {
-	ID       string             `json:"client_order_id"`
-	Symbol   string             `json:"symbol"`
-	Side     string             `json:"side"`
-	Type     string             `json:"type"`
-	TIF      string             `json:"time_in_force"`
-	Qty      *money.WireDecimal `json:"qty,omitempty"`
-	Notional *money.WireDecimal `json:"notional,omitempty"`
+	ID         string             `json:"client_order_id"`
+	Symbol     string             `json:"symbol"`
+	Side       string             `json:"side"`
+	Type       string             `json:"type"`
+	TIF        string             `json:"time_in_force"`
+	Qty        *money.WireDecimal `json:"qty,omitempty"`
+	Notional   *money.WireDecimal `json:"notional,omitempty"`
+	LimitPrice *money.WireDecimal `json:"limit_price,omitempty"`
 }
 
 type holding struct {
@@ -111,9 +112,9 @@ func wire(d money.Decimal, scale int) money.WireDecimal {
 	return w
 }
 
-func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money.Decimal, open bool, buyBlock string) money.Decimal {
+func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money.Decimal, open bool, buyBlock string, c *collars, rotation bool) money.Decimal {
 	crypto := isCrypto(symbol)
-	i := Intent{Sleeve: "etf", Symbol: symbol, Target: wire(target, 2), Priority: target.IsZero()}
+	i := Intent{Sleeve: "etf", Symbol: symbol, Target: wire(target, 2), Priority: target.IsZero() && !rotation}
 	tif, entry := "day", money.Int(100)
 	if crypto {
 		i.Sleeve, tif, entry = "crypto", "gtc", money.Int(150)
@@ -153,13 +154,28 @@ func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money
 		default:
 			value := wire(usd, 2)
 			o.Side, o.Notional = "buy", &value
-			cash = cash.Sub(usd)
 		}
 	}
+	if i.Deferred == "" && c != nil {
+		i.Deferred = c.apply(&o, p.At, i.Priority || p.Breaker)
+	}
 	if i.Deferred == "" {
-		// Stable across partial fills, price changes, restarts and cash changes.
+		if o.Side == "buy" {
+			if o.Notional != nil {
+				usd, _ := decimal(o.Notional.String())
+				cash = cash.Sub(usd)
+			} else {
+				qty, _ := decimal(o.Qty.String())
+				price, _ := decimal(o.LimitPrice.String())
+				cash = cash.Sub(qty.Mul(price))
+			}
+		}
+		// Keep legacy IDs byte-stable. Limit claims bind the actual order.
 		targetHash := sha256.Sum256([]byte(i.Target.String()))
 		key := fmt.Sprintf("%s|%s|%s|%s|%x", p.Bar.Format(time.RFC3339), i.Sleeve, symbol, o.Side, targetHash)
+		if o.LimitPrice != nil {
+			key += "|limit|" + o.TIF + "|" + o.Qty.String() + "|" + o.LimitPrice.String()
+		}
 		o.ID = fmt.Sprintf("bb-%x", sha256.Sum256([]byte(key)))[:43]
 		i.Order = &o
 	}
@@ -170,16 +186,32 @@ func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money
 // Reconcile never credits expected sale proceeds. A rotation requires a
 // subsequent snapshot showing the old holding cleared before entering.
 func Reconcile(receipt, account []byte) (Plan, error) {
+	return Pricing{}.Reconcile(receipt, account)
+}
+
+// Reconcile plans against the supplied local pricing fixtures.
+func (pricing Pricing) Reconcile(receipt, account []byte) (Plan, error) {
+	c, err := pricing.parse()
+	if err != nil {
+		return Plan{}, err
+	}
 	var f forward
 	var s snapshot
 	if !canonical(receipt, &f) || !canonical(account, &s) {
 		return Plan{}, errInput
 	}
-	return reconcile(f, s, false)
+	if c == nil {
+		return reconcile(f, s, false)
+	}
+	return planWith(f, s, false, c)
 }
 
 func reconcile(f forward, s snapshot, forceBreaker bool) (Plan, error) {
-	if !f.valid() ||
+	return planWith(f, s, forceBreaker, nil)
+}
+
+func planWith(f forward, s snapshot, forceBreaker bool, c *collars) (Plan, error) {
+	if !c.valid() || s.PendingPricing != nil && (s.PendingSource == nil || !s.PendingPricing.valid()) || !f.valid() ||
 		s.At.Location() != time.UTC || s.At.Before(f.AsOf) {
 		return Plan{}, errInput
 	}
@@ -218,14 +250,18 @@ func reconcile(f forward, s snapshot, forceBreaker bool) (Plan, error) {
 	}
 	slices.Sort(exits)
 	for _, symbol := range exits {
-		cash = p.intent(symbol, money.Decimal{}, book[symbol], cash, open, "")
+		replacement := f.ETFHeld
+		if isCrypto(symbol) {
+			replacement = f.CryptoHeld
+		}
+		cash = p.intent(symbol, money.Decimal{}, book[symbol], cash, open, "", c, c != nil && replacement != "")
 	}
 	for _, leg := range []struct {
 		symbol string
 		cap    money.Decimal
 	}{{f.ETFHeld, etf}, {f.CryptoHeld, crypto}} {
 		if leg.symbol != "" {
-			cash = p.intent(leg.symbol, smaller(leg.cap, money.Int(225)), book[leg.symbol], cash, open, buyBlock[isCrypto(leg.symbol)])
+			cash = p.intent(leg.symbol, smaller(leg.cap, money.Int(225)), book[leg.symbol], cash, open, buyBlock[isCrypto(leg.symbol)], c, false)
 		}
 	}
 	p.Remaining = wire(cash, 2)

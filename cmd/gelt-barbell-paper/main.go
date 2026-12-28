@@ -58,6 +58,22 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	flags := flag.NewFlagSet("gelt-barbell-paper", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	var pricing barbellpaper.Pricing
+	local := func(dst *[]byte) func(string) error {
+		return func(path string) error {
+			if *dst != nil || path == "" {
+				return errArgs
+			}
+			data, _, err := read(path, ".json")
+			if err != nil {
+				return errArgs
+			}
+			*dst = data
+			return nil
+		}
+	}
+	flags.Func("quotes", "local quote book and freshness policy", local(&pricing.Quotes))
+	flags.Func("spread-floors", "FLEET-795 recommendations (requires quotes)", local(&pricing.Floors))
 	dry := flags.Bool("dry-run", true, "plan only")
 	forward := flags.String("forward", "", "invvol receipt")
 	snapshot := flags.String("snapshot", "", "frozen Paper snapshot")
@@ -77,7 +93,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *dry {
-		plan, err := barbellpaper.Reconcile(receipt, account)
+		plan, err := pricing.Reconcile(receipt, account)
 		if err != nil {
 			return err
 		}
@@ -88,13 +104,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if *post == "" {
-		return barbellpaper.Simulate(ctx, receipt, account, data, *journal, out)
+		return pricing.SimulateWithPost(ctx, receipt, account, nil, data, *journal, out)
 	}
 	after, _, err := read(*post, ".json")
 	if err != nil {
 		return err
 	}
-	return barbellpaper.SimulateWithPost(ctx, receipt, account, after, data, *journal, out)
+	return pricing.SimulateWithPost(ctx, receipt, account, after, data, *journal, out)
 }
 
 func main() {

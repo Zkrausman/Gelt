@@ -29,6 +29,7 @@ type cycle struct {
 	Flatten   bool      `json:"flatten,omitempty"`
 	Orders    []tracked `json:"orders"`
 	Confirmed time.Time `json:"confirmed_at,omitzero"`
+	Pricing   *collars  `json:"pricing,omitempty"`
 }
 
 type envelope struct {
@@ -132,7 +133,7 @@ func loadCycle(root *os.Root) (cycle, error) {
 	claims := map[string][]byte{}
 	expected := map[string][]byte{}
 	if len(c.Orders) > 0 {
-		plan, err := reconcile(c.Receipt, c.Before, c.Breaker)
+		plan, err := planWith(c.Receipt, c.Before, c.Breaker, c.Pricing)
 		if err != nil {
 			return cycle{}, errHold
 		}

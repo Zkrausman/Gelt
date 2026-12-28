@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -77,6 +78,12 @@ func (s *script) next(ctx context.Context, method, id string, body []byte) (repl
 	isLookup := method == http.MethodGet && resource == "orders:by_client_order_id?client_order_id="+id
 	isSubmission := method == http.MethodPost && resource == "orders"
 	isCancel := method == http.MethodDelete && brokerID.MatchString(id) && resource == "orders/"+id
+	if isSubmission {
+		var order Order
+		if !canonical(body, &order) || order.ID != id || !order.validShape() {
+			return reply{}, errHold
+		}
+	}
 	if !ok || !isLookup && !isSubmission && !isCancel {
 		return reply{}, errHold
 	}
@@ -239,6 +246,13 @@ func (c cycle) repeatSells(root *os.Root, f forward, s snapshot, p Plan) bool {
 			return false
 		}
 		if len(c.Orders) == 0 {
+			if o.LimitPrice != nil {
+				raw, err := readLocal(root, o.ID+".json")
+				var marker Order
+				if err != nil || !canonical(raw, &marker) || !reflect.DeepEqual(marker, *o) {
+					return false
+				}
+			}
 			info, err := root.Lstat(o.ID + ".json")
 			if err != nil || !info.Mode().IsRegular() {
 				return false
@@ -273,15 +287,29 @@ func Simulate(ctx context.Context, receipt, account, replies []byte, journal str
 // SimulateWithPost accepts a later account fixture when the triggering
 // snapshot still shows commitments awaiting cancellation.
 func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byte, journal string, out io.Writer) error {
+	return Pricing{}.SimulateWithPost(ctx, receipt, account, post, replies, journal, out)
+}
+
+// SimulateWithPost uses new quotes only for new plans. Prior claims always
+// settle against their opening order terms.
+func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, post, replies []byte, journal string, out io.Writer) error {
+	c, err := pricing.parse()
+	if err != nil {
+		return err
+	}
 	var f forward
 	var before snapshot
 	if !canonical(receipt, &f) || !canonical(account, &before) {
 		return errInput
 	}
-	p, err := reconcile(f, before, false)
+	p, err := planWith(f, before, false, c)
 	if err != nil {
 		return err
 	}
+	emptyTarget := func(i Intent) bool {
+		return i.Priority && (i.Sleeve == "crypto" && f.CryptoHeld == "" || i.Sleeve == "etf" && f.ETFHeld == "")
+	}
+	emptyExit := slices.ContainsFunc(p.Intents, emptyTarget)
 	var after snapshot
 	if post == nil {
 		after = before
@@ -289,10 +317,11 @@ func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byt
 		if !canonical(post, &after) || !after.At.After(before.At) {
 			return errInput
 		}
-		p, err = reconcile(f, after, p.Breaker)
+		p, err = planWith(f, after, p.Breaker, c)
 		if err != nil {
 			return err
 		}
+		emptyExit = emptyExit || slices.ContainsFunc(p.Intents, emptyTarget)
 	}
 	var rt script
 	if !canonical(replies, &rt) || rt == nil {
@@ -316,16 +345,16 @@ func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byt
 	breaker := p.Breaker
 	readOnly := post == nil && prior.repeatSells(root, f, before, p)
 	var failure error
-	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil) != nil {
+	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil, emptyExit, f) != nil {
 		failure = errHold
 	}
 	if breaker && !p.Breaker {
-		p, err = reconcile(f, after, true)
+		p, err = planWith(f, after, true, c)
 		if err != nil {
 			return err
 		}
 	}
-	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker, Flatten: p.Breaker}
+	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker, Flatten: p.Breaker, Pricing: c}
 	result := struct {
 		Plan Plan              `json:"plan"`
 		Mock map[string]string `json:"mock_results"`
@@ -351,7 +380,8 @@ func SimulateWithPost(ctx context.Context, receipt, account, post, replies []byt
 		}
 		if raw, err := readLocal(root, i.Order.ID+".json"); err == nil {
 			var marker Order
-			if !canonical(raw, &marker) || marker.ID != i.Order.ID || marker.Symbol != i.Order.Symbol || marker.Side != i.Order.Side {
+			if !canonical(raw, &marker) || marker.ID != i.Order.ID || marker.Symbol != i.Order.Symbol ||
+				marker.Side != i.Order.Side || i.Order.LimitPrice != nil && !reflect.DeepEqual(marker, *i.Order) {
 				return errHold
 			}
 			result.Mock[i.Order.ID] = "existing"

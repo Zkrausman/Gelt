@@ -51,12 +51,13 @@ type forward struct {
 }
 
 type snapshot struct {
-	At            time.Time  `json:"at"`
-	Equity        string     `json:"equity"`
-	Cash          string     `json:"free_cash"`
-	Positions     []position `json:"positions"`
-	PendingBuys   []string   `json:"pending_buys,omitzero"`
-	PendingSource *source    `json:"pending_source,omitempty"`
+	At             time.Time  `json:"at"`
+	Equity         string     `json:"equity"`
+	Cash           string     `json:"free_cash"`
+	Positions      []position `json:"positions"`
+	PendingBuys    []string   `json:"pending_buys,omitzero"`
+	PendingSource  *source    `json:"pending_source,omitempty"`
+	PendingPricing *collars   `json:"pending_pricing,omitempty"`
 }
 
 // For a pending buy reported outside the current journal, reconstruct its

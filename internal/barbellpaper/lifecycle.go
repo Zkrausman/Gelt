@@ -76,7 +76,13 @@ func (a observation) valid(o Order) bool {
 		return false
 	}
 	var full bool
-	if o.Side == "buy" {
+	if o.LimitPrice != nil {
+		limit, _ := decimal(o.LimitPrice.String())
+		if o.Side == "buy" && price.Cmp(limit) > 0 || o.Side == "sell" && price.Cmp(limit) < 0 {
+			return false
+		}
+	}
+	if o.Side == "buy" && o.LimitPrice == nil {
 		limit, _ := decimal(o.Notional.String())
 		remaining := limit.Sub(qty.Mul(price))
 		if remaining.Sign() < 0 {
@@ -105,6 +111,9 @@ func (c *cycle) observe(ctx context.Context, root *os.Root, send exchange, t *tr
 	}
 	if prev := t.Last; prev != nil {
 		old, _ := decimal(prev.Qty)
+		if t.Order.LimitPrice != nil && !incrementWithinLimit(t.Order, *prev, a) {
+			return errHold
+		}
 		if prev.Broker != a.Broker || qty.Cmp(old) < 0 || prev.terminal() && a != *prev {
 			return errHold
 		}
@@ -113,7 +122,7 @@ func (c *cycle) observe(ctx context.Context, root *os.Root, send exchange, t *tr
 	return c.save(root)
 }
 
-func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, breaker bool) error {
+func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, breaker, emptyExit bool, current forward) error {
 	seen := map[string]bool{}
 	var unresolved bool
 	for j := range c.Orders {
@@ -130,7 +139,18 @@ func (c *cycle) confirm(ctx context.Context, root *os.Root, send exchange, break
 		if t.Last.terminal() {
 			continue
 		}
-		if !breaker || t.Order.Side != "buy" || t.Last.Status == "pending_cancel" {
+		// Resting limit sells must clear before a priority market exit.
+		// A buy can be unfilled with no liquidation intent. Outside the
+		// breaker only its own sleeve's empty target revokes that buy.
+		cancel := (breaker || emptyExit) && t.Order.LimitPrice != nil
+		if t.Order.Side == "buy" {
+			empty := current.ETFHeld == ""
+			if isCrypto(t.Order.Symbol) {
+				empty = current.CryptoHeld == ""
+			}
+			cancel = breaker || empty && t.Order.LimitPrice != nil
+		}
+		if !cancel || t.Last.Status == "pending_cancel" {
 			unresolved = true
 			continue
 		}
@@ -213,9 +233,9 @@ func (c cycle) checkBalances(after snapshot) ([]fill, error) {
 
 func restorePending(root *os.Root, s snapshot) (cycle, error) {
 	source := s.PendingSource
-	c := cycle{Receipt: source.Receipt, Before: source.Before}
+	c := cycle{Receipt: source.Receipt, Before: source.Before, Pricing: s.PendingPricing}
 	c.Receipt.Episodes = nil
-	p, err := reconcile(c.Receipt, c.Before, false)
+	p, err := planWith(c.Receipt, c.Before, false, c.Pricing)
 	if err != nil || p.Breaker || len(s.PendingBuys) == 0 || len(c.Before.PendingBuys) != 0 || c.Before.PendingSource != nil || !s.At.After(c.Before.At) {
 		return cycle{}, errHold
 	}
@@ -236,7 +256,7 @@ func restorePending(root *os.Root, s snapshot) (cycle, error) {
 	return c, c.save(root)
 }
 
-func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger, after snapshot, breaker *bool, explicitPost bool) error {
+func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger, after snapshot, breaker *bool, explicitPost, emptyExit bool, current forward) error {
 	var err error
 	if !c.Confirmed.IsZero() {
 		*breaker = *breaker || c.Flatten
@@ -283,7 +303,7 @@ func (c cycle) settle(ctx context.Context, root *os.Root, send exchange, trigger
 		}
 	}
 	*breaker = c.Flatten
-	if err = c.confirm(ctx, root, send, c.Flatten); err != nil {
+	if err = c.confirm(ctx, root, send, c.Flatten, emptyExit, current); err != nil {
 		return err
 	}
 	fills, err := c.checkBalances(after)
