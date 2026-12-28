@@ -58,3 +58,72 @@ powers, null at zero drawdown). Subtract matched controls before display.
 - This spec and `docs/research/batch39-etf-hysteresis.{md,json}` record
   the protocol and results. No fitting, qualification, deployment,
   activation, broker access, credentials, spend or host changes.
+
+## Reproduction and verification
+
+Commit `e89664677db4cb5d75895d9283d8b6e5a97c29c2` froze the rules,
+CLI, templates and tests before data access. Use only these literal
+children of the local Gelt datalake. Never enumerate the parent.
+Follow [Batch 34 staging](FLEET-776.md#reproduction) using Batch 11
+`inputs()` and `research.factory.ledger.encode`. Verify all three headers
+before payload access, then check provenance, SHA-256, locked route,
+alignment and the exclusive cutoff 1757548800. The maximum timestamp in
+all three exports was 1757462400. The 1,288-session macro file includes
+251 ETF opens in 2022. Each venue contains 921 daily opens.
+
+| Private root | Manifest SHA-256 | Staged SHA-256 |
+|---|---|---|
+| trainval-macro-etf-6-1d | `165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf` | `f0bfc56917144df71de247f902582754adae4bb6f1319ea02b47e1e3e782f09d` |
+| trainval-coinbase-1d-pre20250911 | `ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733` | `02ced1772c280b273319d47a7a3b31875b780aa85700ce12ec86cc95d231e01d` |
+| trainval-alpaca-1d-pre20250911 | `af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07` | `f8bc0ae4cc37b01e202524316a8ff89b203bd33b62890f8444506eef70112684` |
+
+Use umask 077, `work=$(mktemp -d /tmp/gelt-trainval-XXXXXXXX)` and
+single-link 0600 files. Run from the checkout root under the shared
+heavy-test lock. The command checks the private paths together before
+opening files and rejects any bar on or after 2025-09-11.
+
+```sh
+export GOMAXPROCS=2 GOFLAGS=-buildvcs=false GOTOOLCHAIN=go1.26.12
+export GOTMPDIR="$HOME/.cache/gotmp" GOPROXY=off GOWORK=off
+go build -p 2 -o "$work/gelt-shadow-fleet" ./cmd/gelt-shadow-fleet
+"$work/gelt-shadow-fleet" -op screen-etf-hysteresis \
+  -etf-tape "$work/macro.json" -coinbase-crypto-tape "$work/coinbase.json" \
+  -alpaca-crypto-tape "$work/alpaca.json" > "$work/report.json"
+cmp "$work/report.json" docs/research/batch39-etf-hysteresis.json
+```
+
+The forward service SHA-256 is
+`947c8e36397a77b439b8efdec59f32773a8d812cb3cff5ac57427ffe69702f16`.
+The lifecycle service SHA-256 is
+`b83b0a462589c8366e467acd2ded81479f0c19155edb888ec27d595f5566ec1c`.
+Only the forward pin changed in the 1,000-line healthcheck. Legacy
+v1-only trees retain their checks. Once any companion artifact exists,
+both lifecycle reports must bind to all four private receipt bytes,
+the same daily inputs and matching history. The Go evaluator verifies
+each strategy by replay. Replacement is atomic per report. A failure
+can leave a mixed generation, which fails health validation.
+
+## Evidence
+
+The [36-row report](../research/batch39-etf-hysteresis.json) is 100,202
+bytes with LF, SHA-256
+`916463c7e9ee40b715f941818db00e7add3b43e9397aa0521f2099905f07ac4a`.
+The [comparison table](../research/batch39-etf-hysteresis.md) rounds
+only for display. The operation refuses output on any baseline mismatch
+against the frozen bear and combined paths for final equity, max DD,
+latch, breach dates, both books' switches, sides or fees.
+
+An independent Python Fraction check compared all nine controls with
+the capped InvVol factor in [Batch 35](../research/batch35-capped-core-ablation-and-plateau.json).
+Final equity, ETF switches, ETF fees, net, max DD and trips agreed
+exactly. All 36 difference vectors matched rational subtraction.
+Recomputing annual growth at 90 decimal digits and flooring to 30 places
+for Train+Val reproduced every Calmar ratio exactly.
+
+The requested Go race suites passed for barbell500, gelt-shadow-fleet
+and archcheck. The synthetic cases cover the fifth ETF session, exact
+score equality, forced exits and delayed settlement after a breach,
+plus all three inputs' cutoff, lock and identity refusals. All 92 fleet
+Python tests and 24 compiled template checks passed. The latter used
+the disposable clock overlay from test_fleet_ops.sh with both service
+commands in scratch directories, without a service manager.

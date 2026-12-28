@@ -14,11 +14,16 @@ func TestHysteresisCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	paths := []string{dir + "/macro.json", dir + "/coinbase.json", dir + "/alpaca.json"}
-	args := []string{"-op", hysteresisOp, "-etf-tape", paths[0], "-coinbase-crypto-tape", paths[1], "-alpaca-crypto-tape", paths[2]}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	paths := []string{"macro.json", "coinbase.json", "alpaca.json"}
+	args := []string{"-op", hysteresisOp, "-etf-tape", dir + "/" + paths[0], "-coinbase-crypto-tape", dir + "/" + paths[1], "-alpaca-crypto-tape", dir + "/" + paths[2]}
 	write := func(path string, data []byte) {
 		t.Helper()
-		if err := os.WriteFile(path, data, 0600); err != nil {
+		if err := root.WriteFile(path, data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,7 +50,7 @@ func TestHysteresisCLI(t *testing.T) {
 		}
 	}
 	for i, path := range paths {
-		raw, err := os.ReadFile(path)
+		raw, err := root.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
