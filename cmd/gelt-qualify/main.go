@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if crisisRequested(os.Args[1:]) {
+		os.Exit(crisisScreen(os.Args[1:]))
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "-crypto-washout-screen":

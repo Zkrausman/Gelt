@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–36
+# Hypothesis ledger · Batches 1–37
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -44,6 +44,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [34 · ETF drawdown defenses](batch34-voltarget-and-2022-bear-stress.md) | active | `macro6_lowvol_voltarget12` and `macro6_lowvol_spy200_cap225` passed the historical 2022 gate but earned less on both combined venues at 2×. Research references only. No selection. |
 | [35 · Capped core isolation](batch35-capped-core-ablation-and-plateau.md) | active | The SPY veto explained the 2022 drawdown reduction. All 26 neighbors passed the fixed historical screens. Idle-cash pullbacks deepened 2022 drawdown and reduced combined net in 6/6 comparisons. No selection or qualification. |
 | [36 · Crypto washout rebounds](batch36-orthogonal-crypto-washout.md) | active | Only `btc_5` passed the descriptive `crypto_washout_rebound` screen. Reject `btc_3`, `eth_3` and `eth_5`. Nine trades per venue provide limited evidence. No selection or qualification. |
+| [37 · Crisis protection](batch37-crisis-convexity.md) | active | Only GLD/UUP passed the six-rule `crisis_convexity_hold` screen. Reject GLD, SHY, IEF, UUP and GLD/SHY alone. Retain the split for research only. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -496,3 +497,13 @@ Alpaca. Combining 35 BTC returns with a 90-session ETF lookback produced
 the six lowest venue returns across the three InvVol windows. All 162
 paths avoided breaker trips. This reuses Train+Val evidence with no
 change to the hypothesis, qualification or routing.
+
+### Batch 37 · Fixed defensive holds
+
+The [six allocations](batch37-crisis-convexity.md) tested protection
+from the first open without a timing signal. At 2× costs GLD/UUP
+returned 2.0460% in 2022 and 22.9419% in Train+Val. Maximum drawdowns
+were 2.1113% and 2.1773%, with no trips. IEF also passed every signed
+correlation test but lost 6.6480% in 2022. The split’s local DSR was
+0.198 in 2022 and 0.952 in Train+Val at N=6. Cumulative DSR is unknown.
+The frozen core remains unchanged. No selection or qualification.
