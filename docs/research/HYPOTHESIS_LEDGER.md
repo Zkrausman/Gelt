@@ -43,6 +43,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [33 · Conjunction plateau](batch33-conjunction-plateau.md) | rejected | All 26 neighbors of `barbell500_120d_signedvar_volcap_invvol` passed both screens. Worst drawdown was 9.438543%. Only one neighbor beat the center on both venues at 2×. No selection. Unhedged 120d family retired on 2026-12-26. |
 | [34 · ETF drawdown defenses](batch34-voltarget-and-2022-bear-stress.md) | active | `macro6_lowvol_voltarget12` and `macro6_lowvol_spy200_cap225` passed the historical 2022 gate but earned less on both combined venues at 2×. Research references only. No selection. |
 | [35 · Capped core isolation](batch35-capped-core-ablation-and-plateau.md) | active | The SPY veto explained the 2022 drawdown reduction. All 26 neighbors passed the fixed historical screens. Idle-cash pullbacks deepened 2022 drawdown and reduced combined net in 6/6 comparisons. No selection or qualification. |
+| [36 · Crypto washout rebounds](batch36-orthogonal-crypto-washout.md) | active | Only `btc_5` passed the descriptive `crypto_washout_rebound` screen. Reject `btc_3`, `eth_3` and `eth_5`. Nine trades per venue provide limited evidence. No selection or qualification. |
 
 **Status key.** Active means current research reference only. Superseded
 means a later study or protocol takes precedence. Rejected means the
@@ -58,8 +59,11 @@ Freeze the 120d / LowVol plus VolCap / SignedVar family. No additional
 Train+Val neighborhood sweeps. Keep capped core as a frozen comparator.
 The [washout study](batch36-orthogonal-crypto-washout.md) preregistered
 BTC and ETH at three and five bars. Both ETH horizons and three-day BTC
-failed the positive 2× net requirement. Five-day BTC remains unscored
-against the lead pending warmup scope. No selection or qualification.
+failed the positive 2× net requirement. Five-day BTC gained 8.3163% on
+Coinbase and 8.3168% on Alpaca at 2×, with no trips at any cost tier.
+Its 2× drawdown-day Pearson correlations were 0.0326 and 0.0298.
+Batch-local DSR estimates were only 0.394 and 0.356. Cumulative DSR
+remains unknown. No selection or qualification.
 
 ## 2026-12-26 · Unhedged 120d momentum retired
 

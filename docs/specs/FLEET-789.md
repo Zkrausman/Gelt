@@ -100,3 +100,43 @@ and `_dsr` from `research/portfolio/orthogonal_gate.py` to these arrays.
 Only this existing statistical approximation uses the scaled projection.
 The screen uses the exact series. A future cumulative calculation needs
 a caller-attested count of all reserved attempts, including this batch.
+
+## Verification and disposition
+
+The original registration above is patch-equivalent to branch commit
+`0318fc02cbdfaea640a1ff3357b9c49e542ff55b` after integration. The
+[research report](../research/batch36-orthogonal-crypto-washout.md)
+and [JSON record](../research/batch36-orthogonal-crypto-washout.json)
+give all six matched comparisons and source pins. The 656 earlier ETF
+sessions initialized indicators only. No trades, marks, scored returns
+or correlation observations precede 2023-03-05. The original 120/200/28
+center uses the same winner, veto, gate and execution path as Batch 35.
+No separate 2022 run or parameter sweep was performed.
+
+The compiled entry point produced SHA-256
+`3fd7fa1dc6206d4a846f4ec1535bbfae7d567ca34986655af4b5d63175dd3940`
+on the three approved exports. Before recording results, compare each
+venue and fee tier to the corresponding Batch 35 `factors[3]` entry.
+Require identical tape hashes, terminal equity, net, maximum drawdown,
+total fees, sides and trips. Check each calendar against the 921 daily
+UTC opens and compound each lead return series from $500. All matched.
+An independent Fraction replay matched all 24 candidate return series
+and account totals. Recomputing both correlation measures at 75-digit
+precision matched all 96 displayed values and gate decisions.
+
+Five-day BTC alone passed the descriptive screen. Reject the other three
+on negative 2× net. Both ETH rules also halted in at least one scenario.
+Nine five-day BTC trades per venue and low batch-local DSR estimates
+provide limited evidence. No selection, qualification or activation.
+
+Synthetic controls cover strict thresholds, ties, unobservable variance,
+missing dates, cutoff refusal, stops, fees, breakers, ticket floors,
+terminal settlement and exact daily frozen-path parity. Repeated compiled
+synthetic runs produced identical output. The invalid cutoff exited 2
+with no stdout. Full normal and race suites passed on the ticket branch
+before the disjoint portfolio integration. On green master `16b95f9`,
+the rebuilt binary matched SHA-256
+`287db44246d7a5e9894f5bd72bd57b5ddd68baa17fcb1dcfae9dc0745c9797b5`.
+Focused normal and race tests, architecture, vet, lint, intake, plateau
+and portfolio tests passed. Reachability stayed at 49/50, with no new
+islands, layer inversions or floating-point findings.
