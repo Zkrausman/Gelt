@@ -120,7 +120,10 @@ class ForwardPair(unittest.TestCase):
         svc = dict(config["Service"])
         command = svc.pop("execstart")
         self.assertIn(" -op eval-barbell-lifecycle -receipts ", command)
-        self.assertNotIn("-strategy", command)
+        v1, companion = command.split("publish barbell.cappedcore.lifecycle.json")
+        self.assertNotIn("-strategy", v1)
+        self.assertIn("publish barbell.lifecycle.json;", v1)
+        self.assertIn("-strategy=lowvol-capped-core", companion)
         self.assertEqual(svc, dict(type="oneshot", workingdirectory="%h/.local/state/gelt-shadow",
                          statedirectory="gelt-shadow/barbell-lifecycle", statedirectorymode="0700",
                          timeoutstartsec="15min", umask="0077", nonewprivileges="yes", protectsystem="strict",
@@ -160,7 +163,7 @@ sys.exit(int(os.path.exists("fail")))
         def run(ok):
             result = subprocess.run(command, cwd=self.root, env={"UNRELATED": "discard"}, capture_output=True)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
-            self.assertEqual(list(folder.iterdir()), [target])
+            self.assertCountEqual(folder.iterdir(), [target, folder / "barbell.cappedcore.lifecycle.json"])
             return result.stdout
 
         self.assertEqual(json.loads(run(True)), [
@@ -235,7 +238,9 @@ else:
         op = ["-op", "simulate-barbell-forward"]
         subprocess.run(command, check=True, **kwargs)
         self.assertEqual(list(map(json.loads, calls.read_text().splitlines())),
-                         [op + common, op + ["-invvol"] + common])
+                         [op + common, op + ["-invvol"] + common,
+                          op + ["-strategy=lowvol-capped-core"] + common,
+                          op + ["-strategy=lowvol-capped-core", "-invvol"] + common])
         checked.unlink()
         calls.unlink()
         (self.root / "fail").touch()
@@ -751,9 +756,12 @@ runpy.run_path("reviewed.py", run_name="__main__")
                 binary.rename(clocked)
                 original.rename(binary)
             self.assertEqual(result.returncode == 0, ok, result.stderr)
-            self.assertEqual(list(life.parent.iterdir()), [life])
+            self.assertCountEqual(life.parent.iterdir(), [life, life.parent / h.audit.CAPPED_REPORT])
             if ok:
                 self.assertEqual(result.stdout, life.read_bytes())
+                capped = json.loads((life.parent / h.audit.CAPPED_REPORT).read_bytes())
+                self.assertEqual([b["receipt_sha256"] for b in capped["books"]],
+                                 [hashlib.sha256((output / n).read_bytes()).hexdigest() for n in h.audit.CAPPED_NAMES])
                 doc = json.loads(result.stdout)
                 self.assertEqual(doc["as_of"], str(tick.date()) + "T00:00:00Z")
                 self.assertEqual([b["receipt_sha256"] for b in doc["books"]],
@@ -787,7 +795,7 @@ runpy.run_path("reviewed.py", run_name="__main__")
             if not ok:
                 self.assertEqual(read_pair() if before else list(output.iterdir()), before)
                 return
-            self.assertEqual(set(output.iterdir()), set(paths))
+            self.assertEqual(set(output.iterdir()), set(paths) | {output / name for name in h.audit.CAPPED_NAMES})
             self.assertEqual(h.barbell_report(root, at)[0], "current")
             for path, mode in zip(paths, ("fixed", "invvol")):
                 doc = h.barbell_document(path.read_bytes(), mode)

@@ -1,5 +1,5 @@
 [Unit]
-Description=Evaluate the default LowVol fixed and InvVol shadow receipts offline
+Description=Evaluate LowVol and capped-core fixed and InvVol shadow receipts offline
 After=gelt-shadow-barbell.service
 
 [Service]
@@ -11,9 +11,10 @@ StateDirectoryMode=0700
 ExecStart=:/usr/bin/env -i /bin/sh -ec 'root="$1"; \
     pin=$(/usr/bin/python3 -IS ./healthcheck.py --barbell-inputs "$root"); \
     /usr/bin/python3 -IS ./healthcheck.py --barbell-published "$root"; \
-    dir="$root/barbell-lifecycle"; name=barbell.lifecycle.json; out="$dir/$name"; \
+    dir="$root/barbell-lifecycle"; \
     uid=$(/usr/bin/id -u); \
     test "$(/usr/bin/stat -c %%u:%%a:%%F "$dir")" = "$uid:700:directory"; \
+    publish() ( name="$1"; shift; out="$dir/$name"; \
     dest="$dir"; \
     if test -e "$out" || test -L "$out"; then \
         test "$(/usr/bin/stat -c %%u:%%a:%%h:%%F "$out")" = "$uid:600:1:regular file"; \
@@ -21,8 +22,10 @@ ExecStart=:/usr/bin/env -i /bin/sh -ec 'root="$1"; \
         cleanup() { /usr/bin/rm -f "$dest/$name"; /usr/bin/rmdir "$dest"; }; trap cleanup EXIT; \
     fi; \
     /usr/bin/env -i ./gelt-shadow-fleet -op eval-barbell-lifecycle -receipts "$root/barbell-forward" \
-        -etf-tape "$root/etf-snapshots/$pin.json" -crypto-tape "$root/tape/bars.json" -out "$dest/$name"; \
-    if test "$dest" != "$dir"; then /usr/bin/mv -T "$dest/$name" "$out"; fi' lifecycle "%h/.local/state/gelt-shadow"
+        -etf-tape "$root/etf-snapshots/$pin.json" -crypto-tape "$root/tape/bars.json" "$@" -out "$dest/$name"; \
+    if test "$dest" != "$dir"; then /usr/bin/mv -T "$dest/$name" "$out"; fi; ); \
+    publish barbell.lifecycle.json; \
+    publish barbell.cappedcore.lifecycle.json -strategy=lowvol-capped-core >/dev/null' lifecycle "%h/.local/state/gelt-shadow"
 TimeoutStartSec=15min
 UMask=0077
 NoNewPrivileges=yes
