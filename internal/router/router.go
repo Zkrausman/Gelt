@@ -41,6 +41,7 @@ type portfolio struct {
 }
 
 type Sleeve struct {
+	CleanBars  int            `json:"healthy_shadow_bars,omitempty"`
 	Options    *OptionPreview `json:"options,omitempty"`
 	Action     string         `json:"action"`
 	Route      string         `json:"route"`
@@ -188,7 +189,24 @@ func SimulateWithHistory(history *lifecycle.ReplayHistory, dir string, policy, f
 	if err != nil {
 		return Plan{}, err
 	}
-	return execute(sim, positions)
+	var gates map[string]lifecycle.CappedCoreGate
+	for _, id := range slices.Sorted(maps.Keys(sim.Latest)) {
+		if !cappedCore(id) {
+			continue
+		}
+		if gates == nil {
+			gates = make(map[string]lifecycle.CappedCoreGate)
+		}
+		gate, err := sim.CappedCoreReentry(id, policy, fleet, evidence)
+		if err != nil {
+			return Plan{}, err
+		}
+		gates[id] = gate
+	}
+	if gates == nil {
+		return execute(sim, positions)
+	}
+	return executeGated(sim, positions, gates)
 }
 
 // Stage changes record decisions, never execution. Keep the last demotion
@@ -215,6 +233,10 @@ func recoveries(committed []lifecycle.Receipt) map[string]recovery {
 }
 
 func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
+	return executeGated(sim, positions, nil)
+}
+
+func executeGated(sim lifecycle.Simulation, positions []byte, gates map[string]lifecycle.CappedCoreGate) (Plan, error) {
 	snap := sim.Snapshot
 	if !snap.Locked {
 		return Plan{}, lifecycle.ErrTier3
@@ -223,6 +245,11 @@ func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 		return Plan{}, errors.New("invalid simulated snapshot")
 	}
 	if snap.Capital != nil {
+		for id := range snap.Stages {
+			if cappedCore(id) {
+				return Plan{}, errors.New("capped core requires a multi-asset inventory")
+			}
+		}
 		return capitalPlan(sim, positions)
 	}
 	l, err := newLedger(positions, sim)
@@ -237,6 +264,16 @@ func execute(sim lifecycle.Simulation, positions []byte) (Plan, error) {
 		}
 		if r.ID != id || r.Mode != snap.Mode || r.Policy != snap.Policy || r.To != snap.Stages[id] || r.Seq <= 0 || r.Key == "" {
 			return Plan{}, errors.New("unbound lifecycle decision")
+		}
+		if cappedCore(id) {
+			gate, ok := gates[id]
+			if !ok {
+				return Plan{}, errors.New("missing capped-core reentry gate")
+			}
+			if err := l.routeCappedCore(r, gate); err != nil {
+				return Plan{}, err
+			}
+			continue
 		}
 		s := l.Sleeves[id]
 		prior, hadDemotion := history[id]
