@@ -9,6 +9,7 @@ import (
 )
 
 func TestHysteresisRules(t *testing.T) {
+	t.Parallel()
 	if switchRules != [4]switchRule{{"baseline_1d", 1, 0}, {"min_hold_5d", 5, 0}, {"score_margin_25pct", 1, 25}, {"min_hold_5d_margin_25pct", 5, 25}} {
 		t.Fatal(switchRules)
 	}
@@ -39,6 +40,7 @@ func TestHysteresisRules(t *testing.T) {
 }
 
 func TestHysteresisVetoAndLatch(t *testing.T) {
+	t.Parallel()
 	tape := synthetic(false)
 	first, _ := slices.BinarySearch(tape.Sessions, int64(bearStart))
 	e, err := parse(tape, false)
@@ -92,6 +94,7 @@ func TestHysteresisVetoAndLatch(t *testing.T) {
 }
 
 func TestHysteresisSessionClock(t *testing.T) {
+	t.Parallel()
 	e := panel{rows: map[string][]bar{}}
 	dates := []int64{bearStart, bearStart + day, bearStart + 4*day, bearStart + 5*day, bearStart + 6*day, bearStart + 7*day, bearStart + 8*day}
 	for _, s := range []string{"GLD", "TLT"} {
@@ -123,6 +126,7 @@ func TestHysteresisSessionClock(t *testing.T) {
 }
 
 func TestHysteresisAirlock(t *testing.T) {
+	t.Parallel()
 	dir := privateStage(t)
 	if err := os.WriteFile(dir+"/macro.json", []byte("invalid synthetic header"), 0600); err != nil {
 		t.Fatal(err)

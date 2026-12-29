@@ -10,6 +10,7 @@ import (
 )
 
 func TestInclusiveBreakersAndPermanentHalt(t *testing.T) {
+	t.Parallel()
 	// The real account starts at 500, so the floor necessarily also trips
 	// peak loss. Assert each episode independently and exercise a peak-only
 	// trip above the floor, with the adjacent exact decimal on each side.
@@ -49,6 +50,7 @@ func TestInclusiveBreakersAndPermanentHalt(t *testing.T) {
 }
 
 func TestEnforcedTerminalAndDust(t *testing.T) {
+	t.Parallel()
 	e, c := synthetic(false), synthetic(true)
 	// Leave only the ETH breakout for the penultimate open.
 	for _, rows := range e.Bars {

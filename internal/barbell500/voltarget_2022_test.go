@@ -12,6 +12,7 @@ import (
 )
 
 func TestVolTargetExactGrossAndFees(t *testing.T) {
+	t.Parallel()
 	for _, tc := range [][2]string{
 		{"0", "225"}, {"0.12", "225"}, {"0.12000000000000000001", "224.99"},
 		{"0.18", "150"}, {"0.26999999999999999999", "100"}, {"0.27", "100"},
@@ -50,6 +51,7 @@ func TestVolTargetExactGrossAndFees(t *testing.T) {
 }
 
 func TestVolTargetCompletedReturnsAndSPY(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 202)
 	for i := range rows {
 		rows[i].close = money.Int(100)
@@ -83,6 +85,7 @@ func TestVolTargetCompletedReturnsAndSPY(t *testing.T) {
 }
 
 func TestVolTargetCoreAndUncappedControl(t *testing.T) {
+	t.Parallel()
 	for _, variant := range []string{lowVolControl, cappedCore} {
 		ctrl := manifestControl{books: invFixture()}
 		for k := range ctrl.marks {
@@ -107,6 +110,7 @@ func TestVolTargetCoreAndUncappedControl(t *testing.T) {
 }
 
 func TestVolTargetBearGateAndTripUnion(t *testing.T) {
+	t.Parallel()
 	var b bearStress
 	for i := range b.Tiers {
 		b.Tiers[i].Sessions = 251
@@ -129,6 +133,7 @@ func TestVolTargetBearGateAndTripUnion(t *testing.T) {
 }
 
 func TestVolTargetBearExecutionAndCashAttribution(t *testing.T) {
+	t.Parallel()
 	etf := synthetic(false)
 	i := slices.Index(etf.Sessions, int64(1641168000))
 	etf.Bars["QQQ"][i-1][1] = "110"
@@ -161,6 +166,7 @@ func TestVolTargetBearExecutionAndCashAttribution(t *testing.T) {
 }
 
 func TestVolTargetIdentity(t *testing.T) {
+	t.Parallel()
 	e, c := Tape{Source: "macro"}, Tape{Source: "coinbase"}
 	if !defenseInputs(e, c, macroDigest, coinbaseDigest, "coinbase") ||
 		defenseInputs(e, c, macroDigest, alpacaDigest, "coinbase") ||
@@ -182,6 +188,7 @@ func privateStage(t *testing.T) string {
 }
 
 func TestVolTargetRejectsPathsBeforeReading(t *testing.T) {
+	t.Parallel()
 	dir := privateStage(t)
 	ep, cb, ap := dir+"/macro.json", dir+"/coinbase.json", dir+"/alpaca.json"
 	// A read of this harmless malformed object would give a decode error.

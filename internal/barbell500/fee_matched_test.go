@@ -8,6 +8,7 @@ import (
 )
 
 func TestFixed25bpSizingAndFees(t *testing.T) {
+	t.Parallel()
 	e, c := yearGapFixture()
 	i := slices.Index(e.Sessions, int64(start+day))
 	// GLD is sold at the next open for daily rotation, five sessions
@@ -50,6 +51,7 @@ func TestFixed25bpSizingAndFees(t *testing.T) {
 }
 
 func TestBatch30ReplayGuards(t *testing.T) {
+	t.Parallel()
 	e, c := yearGapFixture()
 	for _, replay := range []replayFunc{ReplayWith120dVolCapFixed25bp, ReplayWithLowVolFixed25bp, ReplayWithMonthMinFixed, ReplayWithMonthMinInvVol} {
 		if _, err := replay(e, c, Mode(99)); err == nil {

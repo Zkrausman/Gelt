@@ -8,6 +8,7 @@ import (
 )
 
 func TestConjunctionCenter(t *testing.T) {
+	t.Parallel()
 	// A quiet ETH winner enters before BTC forces it out. An otherwise
 	// identical volatile winner is vetoed without buying second-place BTC.
 	for _, jump := range []string{"105", "140"} {
@@ -42,6 +43,7 @@ func TestConjunctionCenter(t *testing.T) {
 }
 
 func TestConjunctionRiskAndDispersion(t *testing.T) {
+	t.Parallel()
 	r := ConjunctionPlateauReport{Center: signedCenter{28, neighborhood{120, 5, 20}}}
 	// Neighbors differ in just one coordinate each. A 3x breach on
 	// Alpaca changes only the second rate. One zero 2x net fails both.

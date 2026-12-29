@@ -88,6 +88,7 @@ type optionsClock struct {
 	Freshness   string   `json:"quote_freshness"`
 }
 type barbellClock struct {
+	etfHeld, cryptoHeld           string
 	receiptSHA, etfSHA, cryptoSHA string
 	first                         time.Time
 	Mode                          string            `json:"mode"`
@@ -148,6 +149,8 @@ type morningDigest struct {
 	Unlock        string            `json:"options_live_unlock_usd"`
 	Qualification []digestPin       `json:"qualification"`
 	Barbell       [2]barbellClock   `json:"barbell_forward"`
+	Companions    *digestCompanions `json:"companions,omitempty"`
+	rootInfo      os.FileInfo
 }
 
 func dailyDigest(args []string, out io.Writer, now time.Time) error {
@@ -171,6 +174,9 @@ func dailyDigest(args []string, out io.Writer, now time.Time) error {
 		return errOperator
 	}
 	report.loadReceipts(values, now.UTC())
+	if err := report.loadCompanions(values["shadow-root"], now.UTC()); err != nil {
+		return errOperator
+	}
 	if values["format"] == "md" {
 		_, err = io.WriteString(out, report.markdown())
 	} else {
@@ -226,6 +232,9 @@ func (d morningDigest) markdown() string {
 			credit = "$" + row.Credit.FinalEquity.String()
 		}
 		fmt.Fprintf(&b, "  - %d× fees · final equity debit $%s / credit %s\n", row.Multiplier, row.Debit.FinalEquity.String(), credit)
+	}
+	if d.Companions != nil {
+		d.Companions.markdown(&b)
 	}
 	if d.Watch != nil {
 		fmt.Fprintf(&b, "- Active watch — %d\n", *d.Watch)
@@ -296,6 +305,9 @@ func readDigest(path, watch string, now time.Time) (morningDigest, error) {
 		return d, err
 	}
 	defer func() { _ = root.Close() }()
+	if d.rootInfo, err = root.Stat("."); err != nil {
+		return d, err
+	}
 	if d.Qualification, err = digestPins(digestManifests); err != nil {
 		return d, err
 	}
@@ -371,6 +383,7 @@ func digestBarbells(root *os.Root, now time.Time) [2]barbellClock {
 			breaker = "TRIPPED"
 		}
 		books[i] = barbellClock{receiptSHA: fmt.Sprintf("%x", sha256.Sum256(raw)), etfSHA: r.ETFSHA, cryptoSHA: r.CryptoSHA, first: r.CryptoFirstDate,
+			etfHeld: r.ETFHeld, cryptoHeld: r.CryptoHeld,
 			Mode: r.Mode, Status: r.Status, AsOf: r.AsOf, State: r.State,
 			Equity: r.Equity, NetUSD: net, NetReturnPct: pct, MaxDDPct: r.MaxDDPct, Breaker: breaker}
 	}

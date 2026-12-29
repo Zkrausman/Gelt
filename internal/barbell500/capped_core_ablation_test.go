@@ -7,6 +7,7 @@ import (
 )
 
 func TestCoreAxesUseCompletedCloses(t *testing.T) {
+	t.Parallel()
 	e := panel{rows: map[string][]bar{}}
 	for _, s := range funds {
 		rows := make([]bar, 252)
@@ -46,6 +47,7 @@ func TestCoreAxesUseCompletedCloses(t *testing.T) {
 }
 
 func TestCoreBlendSharedCash(t *testing.T) {
+	t.Parallel()
 	books := invFixture()
 	b := books[0]
 	rows := make([]bar, 12)
@@ -87,6 +89,7 @@ func TestCoreBlendSharedCash(t *testing.T) {
 }
 
 func TestCoreBlendIdleLimitAndNoReentry(t *testing.T) {
+	t.Parallel()
 	books := invFixture()
 	b := books[0]
 	b.rows["GLD"] = []bar{{one, one}, {one, one}, {one, one}, {one, one}, {one, one}, {one, one}}
@@ -114,6 +117,7 @@ func TestCoreBlendIdleLimitAndNoReentry(t *testing.T) {
 }
 
 func TestCoreStrictTierScreen(t *testing.T) {
+	t.Parallel()
 	var tiers [3]defenseTier
 	tiers[1].Net = one
 	if !coreGates(tiers).Passed {

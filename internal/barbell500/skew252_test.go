@@ -10,6 +10,7 @@ import (
 )
 
 func TestSkew252ExactMoments(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 254)
 	for j := range rows {
 		rows[j].close = money.Int(100)
@@ -49,6 +50,7 @@ func TestSkew252ExactMoments(t *testing.T) {
 }
 
 func TestSkew252LowestAndTies(t *testing.T) {
+	t.Parallel()
 	p := panel{rows: map[string][]bar{}}
 	for _, sym := range funds {
 		rows := make([]bar, 253)
@@ -77,6 +79,7 @@ func TestSkew252LowestAndTies(t *testing.T) {
 }
 
 func TestSkew252MonthBoundaries(t *testing.T) {
+	t.Parallel()
 	e := synthetic(false)
 	calls := map[int]int{}
 	plan := monthlyPlan(panel{}, e.Sessions, start, end-day, func(_ panel, i int) string {
@@ -108,6 +111,7 @@ func skewFixture() (Tape, Tape, int) {
 }
 
 func TestSkew252MonthlyBreaker(t *testing.T) {
+	t.Parallel()
 	e, c, i := skewFixture()
 	for _, run := range []replayFunc{ReplayWithSkew252Fixed, ReplayWithSkew252InvVol} {
 		res, err := run(e, c, EnforceBreaker)

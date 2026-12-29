@@ -36,6 +36,7 @@ func forwardFixture734(t *testing.T, end time.Time, n int) (ForwardETF, Tape) {
 }
 
 func TestBarbellForwardCapital(t *testing.T) {
+	t.Parallel()
 	end := time.Date(2025, 7, 12, 0, 0, 0, 0, time.UTC)
 	for _, inverse := range []bool{false, true} {
 		e, c := forwardFixture734(t, end, 90)
@@ -62,6 +63,7 @@ func TestBarbellForwardCapital(t *testing.T) {
 }
 
 func TestBarbellForwardLatchAcrossClosure(t *testing.T) {
+	t.Parallel()
 	// A Saturday crypto gap latches the combined breaker. A recovered
 	// Sunday open can sell crypto only. Monday finally unwinds the ETF.
 	for _, inverse := range []bool{false, true} {
@@ -79,6 +81,7 @@ func TestBarbellForwardLatchAcrossClosure(t *testing.T) {
 }
 
 func TestBarbellForwardWarmupAndRefusals(t *testing.T) {
+	t.Parallel()
 	end := time.Date(2025, 7, 12, 0, 0, 0, 0, time.UTC)
 	for _, counts := range [][2]int{{1, 1}, {59, 90}, {120, 54}, {60, 55}} {
 		e, c := forwardFixture734(t, end, counts[1])
@@ -117,6 +120,7 @@ func TestBarbellForwardWarmupAndRefusals(t *testing.T) {
 		"unlock": func(e *ForwardETF, _ *Tape) { e.Tier3Locked = false },
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e, c := forwardFixture734(t, end, 90)
 			mutate(&e, &c)
 			if f, err := SimulateForward(e, c, false); err == nil || f != (Forward{}) {
@@ -127,6 +131,7 @@ func TestBarbellForwardWarmupAndRefusals(t *testing.T) {
 }
 
 func TestBarbellForwardBelowMinimum(t *testing.T) {
+	t.Parallel()
 	for _, inverse := range []bool{false, true} {
 		// On Saturday BTC gaps below the sale minimum. It stays below
 		// through Monday, when the ETF can liquidate independently.
@@ -165,6 +170,7 @@ func TestBarbellForwardBelowMinimum(t *testing.T) {
 // A first date is a trading date at UTC midnight, not the New York
 // midnight instant or the frame's exclusive end. Exercise both UTC offsets.
 func TestForwardHistoryAnchors(t *testing.T) {
+	t.Parallel()
 	end := time.Date(2025, 7, 12, 0, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
 		name        string
@@ -178,6 +184,7 @@ func TestForwardHistoryAnchors(t *testing.T) {
 		{"winter start", 90, 125},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			e, c := forwardFixture734(t, end, tc.crypto)
 			for s, rows := range e.Bars {
 				e.Bars[s] = rows[len(rows)-tc.etf:]
@@ -197,6 +204,7 @@ func TestForwardHistoryAnchors(t *testing.T) {
 }
 
 func TestForwardHistoryStopsAtCryptoCutoff(t *testing.T) {
+	t.Parallel()
 	// The crypto tape ends just after the July 3 early close. July 4
 	// and the weekend have no ETF bars. Monday's later snapshot must
 	// neither satisfy a missing warmup close nor move the first date.
@@ -227,6 +235,7 @@ func TestForwardHistoryStopsAtCryptoCutoff(t *testing.T) {
 }
 
 func TestForwardHaltedHistoryContinues(t *testing.T) {
+	t.Parallel()
 	// A trip during Saturday's bucket must not freeze either counter.
 	fridayEnd := time.Date(2025, 7, 12, 0, 0, 0, 0, time.UTC)
 	initial, _ := forwardFixture734(t, fridayEnd, 90)

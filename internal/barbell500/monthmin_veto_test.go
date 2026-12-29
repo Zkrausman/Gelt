@@ -11,6 +11,7 @@ import (
 )
 
 func TestMonthMinBoundary(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 23)
 	for i := range rows {
 		rows[i].close = money.Int(110)
@@ -30,6 +31,7 @@ func TestMonthMinBoundary(t *testing.T) {
 }
 
 func TestMonthMinOnlyVetoesSelectedWinner(t *testing.T) {
+	t.Parallel()
 	etf, _ := yearGapFixture()
 	i := slices.Index(etf.Sessions, int64(start+day))
 	// GLD has a large positive gain but its last completed close ties
@@ -62,6 +64,9 @@ func TestMonthMinOnlyVetoesSelectedWinner(t *testing.T) {
 var batch30Screen = flag.Bool("batch30-screen", false, "count winners on authorized pinned Train+Val only")
 
 func TestMonthMinScreen(t *testing.T) {
+	if !*batch30Screen {
+		t.Parallel()
+	}
 	// A flat panel has no positive winner. Even though every close
 	// ties the trailing minimum there must be no vetoes.
 	flat, _ := yearGapFixture()

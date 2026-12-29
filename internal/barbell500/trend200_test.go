@@ -8,6 +8,7 @@ import (
 )
 
 func TestTrend200WarmupAndExactBoundary(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 202)
 	for j := range rows {
 		rows[j].close = money.Int(100)
@@ -42,6 +43,7 @@ func TestTrend200WarmupAndExactBoundary(t *testing.T) {
 }
 
 func TestTrend200VetoAfterRanking(t *testing.T) {
+	t.Parallel()
 	e := synthetic(false)
 	i := slices.Index(e.Sessions, int64(start+day))
 	// Tied GLD wins alphabetically but fails its own SMA. QQQ passes.
@@ -75,6 +77,7 @@ func trend200Fixture() (Tape, Tape, int) {
 }
 
 func TestTrend200OpenSequence(t *testing.T) {
+	t.Parallel()
 	e, _, i := trend200Fixture()
 	p, err := parse(e, false)
 	if err != nil {
@@ -91,6 +94,7 @@ func TestTrend200OpenSequence(t *testing.T) {
 }
 
 func TestTrend200PeakOnlyLatch(t *testing.T) {
+	t.Parallel()
 	e, c, i := trend200Fixture()
 	gld := e.Bars["GLD"]
 	// Mark up from 100 to 150, then fall to 100. Equity is still near
@@ -111,6 +115,7 @@ func TestTrend200PeakOnlyLatch(t *testing.T) {
 }
 
 func TestTrend200Refusals(t *testing.T) {
+	t.Parallel()
 	e, c := synthetic(false), synthetic(true)
 	for _, replay := range []replayFunc{ReplayWithTrend200Fixed, ReplayWithTrend200InvVol} {
 		if _, err := replay(e, c, Mode(2)); err == nil {

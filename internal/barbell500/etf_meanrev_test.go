@@ -37,6 +37,9 @@ with b.prior.directory(b.prior.BASE / b.MACRO) as root:
 `
 
 func TestBatch34PinnedETF(t *testing.T) {
+	if os.Getenv("GELT_BATCH34_TRAINVAL") != "1" {
+		t.Parallel()
+	}
 	raw, err := os.ReadFile("../../docs/research/batch34-orthogonal-meanrev-and-options.json")
 	var evidence struct {
 		ETF json.RawMessage `json:"etf"`
@@ -82,6 +85,7 @@ func TestBatch34PinnedETF(t *testing.T) {
 }
 
 func TestDipPearson(t *testing.T) {
+	t.Parallel()
 	x := []money.Decimal{money.Int(1), money.Int(2), money.Int(3)}
 	y := []money.Decimal{money.Int(3), money.Int(2), money.Int(1)}
 	if r, err := dipPearson(x, y); err != nil || r == nil || *r != "-1.000000000" {
@@ -93,6 +97,7 @@ func TestDipPearson(t *testing.T) {
 }
 
 func TestDipEntryTimingAndSizing(t *testing.T) {
+	t.Parallel()
 	p, err := parse(synthetic(false), false)
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +138,7 @@ func TestDipEntryTimingAndSizing(t *testing.T) {
 }
 
 func TestDipOpenExitAndFloor(t *testing.T) {
+	t.Parallel()
 	p, err := parse(synthetic(false), false)
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +173,7 @@ func TestDipOpenExitAndFloor(t *testing.T) {
 }
 
 func TestDipCalendarAndLocks(t *testing.T) {
+	t.Parallel()
 	tape := synthetic(false)
 	for _, mutate := range []func(*Tape){
 		func(v *Tape) { v.Route = "other" }, func(v *Tape) { v.Tier3Locked = false },
@@ -181,6 +188,7 @@ func TestDipCalendarAndLocks(t *testing.T) {
 }
 
 func TestDipGapExit(t *testing.T) {
+	t.Parallel()
 	p, err := parse(synthetic(false), false)
 	if err != nil {
 		t.Fatal(err)

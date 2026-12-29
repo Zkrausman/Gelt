@@ -61,6 +61,7 @@ func batch19Oracle(t *testing.T) []batch19Case {
 }
 
 func TestBatch19Oracle(t *testing.T) {
+	t.Parallel()
 	for _, r := range batch19Oracle(t) {
 		if r.Cap == 225 && (r.Scaled.Hard != 0 || r.Scaled.Peak != 0 || r.Scaled.Quarter != r.Scaled.Refused) {
 			t.Fatal("unexpected scaled 225 behavior", r.Window, r.Stress)
@@ -69,6 +70,7 @@ func TestBatch19Oracle(t *testing.T) {
 }
 
 func TestSPYNearestRanks(t *testing.T) {
+	t.Parallel()
 	prior := make([]money.Decimal, spyHistory)
 	for i := range prior {
 		prior[i] = money.Int(int64(i + 1))
@@ -90,6 +92,7 @@ func TestSPYNearestRanks(t *testing.T) {
 }
 
 func TestSPYCompletedWindows(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 280)
 	for i := range rows {
 		rows[i].close = money.Int(100)
@@ -116,6 +119,7 @@ func TestSPYCompletedWindows(t *testing.T) {
 }
 
 func TestSPYFundResizes(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 7)
 	for i := range rows {
 		rows[i].open = money.Int(100)
@@ -152,6 +156,7 @@ func TestSPYFundResizes(t *testing.T) {
 }
 
 func TestSPYFundTrimBandAndDust(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		gross string
 		sides int
@@ -173,6 +178,7 @@ func TestSPYFundTrimBandAndDust(t *testing.T) {
 }
 
 func TestSPYFlatReferenceAndSafety(t *testing.T) {
+	t.Parallel()
 	etf, crypto := synthetic(false), synthetic(true)
 	// The shared fixture includes an intentional SPY spike for exclusion tests.
 	for _, row := range etf.Bars["SPY"] {

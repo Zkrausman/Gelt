@@ -30,6 +30,7 @@ func qualificationFixture(spot bool) Tape {
 }
 
 func TestQualificationFreshBooksAndPhase(t *testing.T) {
+	t.Parallel()
 	e, c := qualificationFixture(false), qualificationFixture(true)
 	i := slices.Index(e.Sessions, strictStart)
 	j := slices.Index(c.Sessions, strictStart)
@@ -78,6 +79,7 @@ func TestQualificationFreshBooksAndPhase(t *testing.T) {
 }
 
 func TestQualificationGates(t *testing.T) {
+	t.Parallel()
 	var runs [3]QualificationRun
 	if strictGates(runs).Passed {
 		t.Fatal("zero return")
@@ -127,6 +129,7 @@ func removeSessions(p *Tape, lo, hi int) {
 }
 
 func TestQualificationMinimumCoverage(t *testing.T) {
+	t.Parallel()
 	e, c := qualificationFixture(false), qualificationFixture(true)
 	trimFixture(&e, 0, slices.Index(e.Sessions, strictStart)+100)
 	trimFixture(&c, 0, slices.Index(c.Sessions, strictStart)+150)
@@ -139,6 +142,7 @@ func TestQualificationMinimumCoverage(t *testing.T) {
 }
 
 func TestQualificationValidation(t *testing.T) {
+	t.Parallel()
 	for name, change := range map[string]func(e, c *Tape){
 		"ETF source":    func(e, c *Tape) { e.Source = "unknown" },
 		"crypto source": func(e, c *Tape) { c.Source = "unknown" },
@@ -167,6 +171,7 @@ func TestQualificationValidation(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			e, c := qualificationFixture(false), qualificationFixture(true)
 			change(&e, &c)
 			if _, err := Qualify(e, c); err == nil {
@@ -177,6 +182,7 @@ func TestQualificationValidation(t *testing.T) {
 }
 
 func TestQualificationConjunctionWindows(t *testing.T) {
+	t.Parallel()
 	e, c := qualificationFixture(false), qualificationFixture(true)
 	i := slices.Index(e.Sessions, strictStart)
 	j := slices.Index(c.Sessions, strictStart)
@@ -227,6 +233,7 @@ func TestQualificationConjunctionWindows(t *testing.T) {
 }
 
 func TestQualificationConjunctionTerminal(t *testing.T) {
+	t.Parallel()
 	e, c := qualificationFixture(false), qualificationFixture(true)
 	j := slices.Index(c.Sessions, decemberFirst)
 	c.Bars["BTC/USD"][j-2][1], c.Bars["BTC/USD"][j-1][1] = "101", "102"
@@ -243,6 +250,7 @@ func TestQualificationConjunctionTerminal(t *testing.T) {
 }
 
 func TestQualificationConjunctionSizesFromControl(t *testing.T) {
+	t.Parallel()
 	e, c := qualificationFixture(false), qualificationFixture(true)
 	// A profitable crypto round trip in the completed risk window moves
 	// the ETF cap to $300. The next rotation must use transferred cash.
