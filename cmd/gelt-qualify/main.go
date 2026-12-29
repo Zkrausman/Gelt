@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if sizingRequested(os.Args[1:]) {
+		os.Exit(cryptoSizing(os.Args[1:]))
+	}
 	if vetoCrisisRequested(os.Args[1:]) {
 		os.Exit(vetoCrisisScreen(os.Args[1:]))
 	}
