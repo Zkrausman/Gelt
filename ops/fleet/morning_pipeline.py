@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 
@@ -30,6 +31,25 @@ require = stage.require
 STAGES = ("shadow_export", "packet_export", "readiness", "er20", "packet2")
 JSON = Path("morning.json")
 MD = Path("morning.md")
+# Required review policy. The gate independently checks the actual frozen receipts.
+LOCKS = dict(tier3_locked=True, owner_btc_floor=packet.FLOOR, etf_cap="225.00",
+             crypto_cap="225.00", reserve_cash="50.00", breaker_usd="425.00", drift_bps=10)
+
+
+def revision(value):
+    if value is None:
+        # Anchor the fallback to this source tree, never the caller's evidence directory.
+        root = Path(__file__).resolve().parents[2]
+        require((root/".git").exists(), "missing_checkout")
+        try:
+            result = subprocess.run(["/usr/bin/git", "rev-parse", "--verify", "HEAD"],
+                                    cwd=root, env={}, stdin=subprocess.DEVNULL,
+                                    capture_output=True, timeout=5, check=True)
+        except subprocess.SubprocessError:
+            raise stage.Hold("missing_revision") from None
+        value = result.stdout.decode("ascii").removesuffix("\n")
+    require(re.fullmatch("[0-9a-f]{40}", value) and value != "0"*40, "invalid_revision")
+    return value
 
 
 def encoded(doc):
@@ -63,6 +83,7 @@ def markdown(report):
 
 def initial():
     return dict(schema="gelt.morning.pipeline.v1", verdict="HOLD", failed_stage="inputs",
+                git_rev=None, locks=LOCKS.copy(),
                 as_of_utc=None, er20_mode=None, signoff="UNSIGNED", activation=False,
                 tier3_locked=True, route="ROUTE_SHADOW_ONLY", status="NOT_QUALIFIED",
                 stages={k: dict(verdict="HOLD", sha256=None) for k in STAGES})
@@ -269,6 +290,7 @@ def arguments(argv):
     for key in ("shadow-root", "packet2-dir", "as-of-utc", "manifest-sha256", "out-dir"):
         parser.add_argument("--"+key, required=True, action=er20.Once)
     parser.add_argument("--er20-dir", action=er20.Once)
+    parser.add_argument("--git-rev", action=er20.Once)
     parser.add_argument("--mode", choices=er20.MODES, action=er20.Once)
     args = parser.parse_args(argv)
     require(args.out_dir, "missing_output")
@@ -288,6 +310,7 @@ def main(argv=None):
     report = initial()
     try:
         args = arguments(argv)
+        report["git_rev"] = revision(args.git_rev)
         report["failed_stage"] = "publication"
         with ExitStack() as stack:
             out = bundle.Output(stack, args.out_dir)

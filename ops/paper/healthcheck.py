@@ -7,7 +7,13 @@ import re
 import statistics
 import sys
 
-from preflight import (CRYPTO, ETF, FLOOR, amount, check, cli, decode, digest, identity,
+if __name__ == "__main__" and sys.argv[1:2] == ["--stage2-summary"]:
+    sys.dont_write_bytecode = True
+    if sys.flags.isolated:
+        # Support the same -IS invocation as the other offline readers.
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from preflight import (CRYPTO, ETF, FLOOR, Refusal, amount, check, cli, decode, digest, identity,
                        names, position_amount, position_arithmetic, private, read,
                        sleeve_cash, timestamp, DIRECTORY)
 
@@ -214,5 +220,75 @@ def audit(fd, now, manifest):
     drift(decode(raw), orders)
 
 
+def summary(verifier, argv):
+    """Recheck the actual synthetic generation before reporting the healthy control."""
+    morning = verifier.morning
+    parser = morning.Parser(allow_abbrev=False, add_help=False)
+    for key in ("git-rev", "morning-sha256", "soak-sha256", "manifest-sha256", "out"):
+        parser.add_argument("--"+key, required=True, action=morning.er20.Once)
+    args = parser.parse_args(argv)
+    revision = verifier.digest(args.git_rev, 40)
+    for value in (args.morning_sha256, args.soak_sha256, args.manifest_sha256):
+        verifier.digest(value)
+    path = verifier.path(args.out)
+    check(path.name == "healthcheck.json")
+    root = path.parent
+    evidence = verifier.Evidence()
+    evidence.directory(root)
+
+    def pinned(key, expected):
+        raw = evidence.read(root/verifier.SOURCES[key])
+        check(digest(raw) == expected)
+        doc = decode(raw)
+        check(doc["git_rev"] == revision and doc["tier3_locked"] is True and doc["activation"] is False)
+        verifier.exact(doc["locks"], verifier.LOCKS)
+        return doc
+
+    doc = pinned("morning", args.morning_sha256)
+    soak = pinned("soak", args.soak_sha256)
+    verifier.packet.fields(soak, "git_rev locks synthetic tier3_locked OwnerBTCFloor activation adverse healthy")
+    check(soak["synthetic"] is True and soak["OwnerBTCFloor"] == FLOOR)
+    ready, decision = verifier.morning_bundle(evidence, root/"morning", doc)
+    verifier.packet.readiness(ready, verifier.packet.utc(doc["as_of_utc"]))
+    for key in ("adverse", "healthy"):
+        check(soak[key]["git_rev"] == revision)
+        verifier.track(evidence, root, soak[key], doc, decision, key == "adverse")
+    last = soak["healthy"]["sessions"][-1]
+    check(last["health"] == "HEALTHY" and last["projection"]["manifest_sha256"] == args.manifest_sha256)
+    raw = morning.encoded(dict(healthy=True, git_rev=revision, tier3_locked=True, activation=False,
+        locks=soak["locks"], morning_sha256=args.morning_sha256, soak_sha256=args.soak_sha256,
+        manifest_sha256=args.manifest_sha256))
+    with verifier.private.root(str(root)) as fd:
+        evidence.inventory()
+        check(os.path.samestat(evidence.seen[root], os.fstat(fd)))
+        handle = os.open(path.name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+        try:
+            with os.fdopen(handle, "wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(handle)
+            os.fsync(fd)
+            # Our exclusive creation changed just the root directory's timestamp.
+            evidence.seen[root] = os.fstat(fd)
+            check(evidence.read(path) == raw)
+            evidence.inventory()
+        except verifier.ERRORS + (Refusal,):
+            verifier.stage.discard(fd, path.name)
+            raise
+    return raw
+
+
+def summary_cli(argv):
+    import stage2_gate as verifier
+    try:
+        sys.stdout.buffer.write(summary(verifier, argv))
+        return 0
+    except verifier.ERRORS + (Refusal,):
+        print("Synthetic Stage 2 summary refused", file=sys.stderr)
+        return 1
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--stage2-summary"]:
+        sys.exit(summary_cli(sys.argv[2:]))
     sys.exit(cli(audit))

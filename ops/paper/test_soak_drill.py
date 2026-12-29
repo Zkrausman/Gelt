@@ -10,7 +10,20 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import soak_drill as drill
+from ops.paper import soak_drill as drill
+
+
+def build_binaries(base):
+    bins = drill.directory(base/"bin")
+    keys = ("HOME", "PATH", "GOTOOLCHAIN", "GOCACHE", "GOTMPDIR", "GOPATH")
+    env = {k: os.environ[k] for k in keys if k in os.environ}
+    env.update(GOWORK="off", GOPROXY="off", GOMAXPROCS="2", GOFLAGS="-buildvcs=false")
+    subprocess.run(["go", "build", "-p", "2", "-o", bins,
+                    "./cmd/gelt-barbell-paper", "./cmd/gelt-execsim"],
+                   cwd=drill.HERE.parents[1], env=env, check=True)
+    for path in bins.iterdir():
+        path.chmod(0o700)
+    return bins
 
 
 class Soak(unittest.TestCase):
@@ -19,18 +32,10 @@ class Soak(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir="/tmp")
         cls.addClassCleanup(tmp.cleanup)
         cls.base = Path(tmp.name)
-        cls.bins = drill.directory(cls.base/"bin")
-        keys = ("HOME", "PATH", "GOTOOLCHAIN", "GOCACHE", "GOTMPDIR", "GOPATH")
-        env = {k: os.environ[k] for k in keys if k in os.environ}
-        env.update(GOWORK="off", GOPROXY="off", GOMAXPROCS="2", GOFLAGS="-buildvcs=false")
-        subprocess.run(["go", "build", "-p", "2", "-o", cls.bins,
-                        "./cmd/gelt-barbell-paper", "./cmd/gelt-execsim"],
-                       cwd=drill.HERE.parents[1], env=env, check=True)
-        for path in cls.bins.iterdir():
-            path.chmod(0o700)
+        cls.bins = build_binaries(cls.base)
 
-    def cli(self, bins, code):
-        proc = subprocess.run([sys.executable, "-IS", drill.__file__, "--bin-dir", bins],
+    def cli(self, bins, code, *args):
+        proc = subprocess.run([sys.executable, "-IS", drill.__file__, "--bin-dir", bins, *args],
                               env={}, cwd=self.base, capture_output=True, timeout=30)
         self.assertEqual(proc.returncode, code, proc.stderr)
         if code:
@@ -44,10 +49,14 @@ class Soak(unittest.TestCase):
         raw = self.cli(self.bins, 0)
         self.assertEqual(raw, self.cli(self.bins, 0))
         report = json.loads(raw)
+        self.assertEqual(report["git_rev"], drill.morning.revision(None))
+        self.assertEqual(report["locks"], drill.verifier.LOCKS)
+        self.assertIs(report["locks"]["tier3_locked"], True)
         self.assertIs(report["tier3_locked"], True)
         self.assertEqual(report["OwnerBTCFloor"], "0.000207247")
         for name, count, verdict in (("adverse", 4, "HOLD"), ("healthy", 5, "PASS")):
             run = report[name]
+            self.assertEqual(run["git_rev"], report["git_rev"])
             self.assertEqual(run["unique_orders"], count)
             self.assertEqual(run["duplicates"], 0)
             self.assertEqual(run["accounting_drift_usd"], "0.00")
@@ -72,6 +81,14 @@ class Soak(unittest.TestCase):
         for row in report["healthy"]["sessions"]:
             self.assertIs(row["breaker"], False)
             self.assertEqual(row["health"], "HEALTHY")
+
+    def test_invalid_revision_and_output(self):
+        for rev in ("", "0"*40, "a"*39, "G"*40):
+            self.cli(self.bins, 1, "--git-rev", rev)
+        self.cli(self.bins, 1, "--git-rev", "1"*40, "--git-rev", "2"*40)
+        for path in (self.bins/"inside", self.base/".hidden", self.base/"xHOLDOUTx"):
+            self.cli(self.bins, 1, "--out-dir", path)
+            self.assertFalse(path.exists())
 
     def test_missing_binary_permissions_and_links(self):
         for name in ("gelt-execsim", "gelt-barbell-paper"):

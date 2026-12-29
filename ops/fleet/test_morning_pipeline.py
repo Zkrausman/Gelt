@@ -89,6 +89,12 @@ class Morning(unittest.TestCase):
         self.assertEqual((tree(self.shadow), tree(self.inputs)), before)
         self.assertEqual(report["as_of_utc"], STAMP)
         self.assertIsNone(report["failed_stage"])
+        self.assertEqual(report["git_rev"], subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=Path(morning.__file__).parents[2], text=True).strip())
+        self.assertEqual(report["locks"], dict(tier3_locked=True, owner_btc_floor="0.000207247",
+                         etf_cap="225.00", crypto_cap="225.00", reserve_cash="50.00",
+                         breaker_usd="425.00", drift_bps=10))
+        self.assertIs(report["locks"]["tier3_locked"], True)
         self.assertEqual(report["stages"]["er20"], {"verdict": "NOT_RUN", "sha256": None})
         for key, name in (("shadow_export", "shadow/bundle_manifest.json"),
                           ("packet_export", "packet2/packet2-manifest.json"),
@@ -106,6 +112,19 @@ class Morning(unittest.TestCase):
                 self.assertEqual(path.lstat().st_mode, stat.S_IFREG | 0o600)
                 self.assertEqual(path.lstat().st_nlink, 1)
                 self.assertEqual(path.read_bytes(), (self.dest/path.relative_to(first)).read_bytes())
+
+    def test_revision_override_and_refusals(self):
+        supplied = "1a"*20
+        self.assertEqual(self.cli("--git-rev", supplied, passed=True)["git_rev"], supplied)
+        for value in ("", "0"*40, "a"*39, "B"*40, "g"*40, supplied+"\n"):
+            report = self.cli("--git-rev", value, published=False)
+            self.assertIsNone(report["git_rev"])
+            self.assertFalse(self.dest.exists())
+        self.cli("--git-rev", supplied, "--git-rev", supplied, published=False)
+        with patch("subprocess.run", side_effect=subprocess.TimeoutExpired("git", 5)), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(morning.main(self.args()), 1)
+            self.assertIsNone(json.loads(out.getvalue())["git_rev"])
 
     def test_same_date_independently_passing_bundles_do_not_join(self):
         a = self.cli(passed=True)
@@ -243,7 +262,7 @@ class Morning(unittest.TestCase):
             self.assertEqual(json.loads(out.getvalue())["failed_stage"], "integrity")
 
     def test_no_probes_and_no_torn_pass_on_rename_error(self):
-        args = self.args(*self.forward("fixed"))
+        args = self.args(*self.forward("fixed"), "--git-rev", "a"*40)
         with patch("socket.socket", side_effect=AssertionError), patch("subprocess.run", side_effect=AssertionError), \
                 patch.object(Path, "home", side_effect=AssertionError), redirect_stdout(io.StringIO()), \
                 patch.object(morning.stage.health, "probe", side_effect=AssertionError):

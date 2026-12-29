@@ -1,10 +1,10 @@
-"""Synthetic contract fixtures only. No real account, service, or execution binary."""
+"""Exercise real offline producers on synthetic inputs. No account or service access."""
 from contextlib import redirect_stdout, redirect_stderr
-from decimal import Decimal as D
 import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import sys
@@ -14,130 +14,139 @@ from unittest.mock import patch
 
 from ops.paper import stage2_gate as gate
 from ops.paper import soak_drill as drill
-from ops.fleet import test_stage2_readiness as fixture
-from ops.fleet.test_export_evidence_bundle import reports, tree, STAMP
+from ops.paper.test_soak_drill import build_binaries
+from ops.fleet.test_export_evidence_bundle import reports, tree, digest
 
-REV = "abcdef1234"*4
 LOCKS = dict(tier3_locked=True, owner_btc_floor="0.000207247", etf_cap="225.00",
              crypto_cap="225.00", reserve_cash="50.00", breaker_usd="425.00", drift_bps=10)
-COMMON = dict(git_rev=REV, locks=LOCKS, activation=False, tier3_locked=True)
-sha = fixture.sha
 
 
-def synthetic_kpi(adverse):
-    n = 4 if adverse else 5
-
-    def stats(count):
-        bps = "10.000000000000" if count else None
-        return dict(matched_fills=count, median_drift_bps=bps, p95_drift_bps=bps,
-                    max_drift_bps=bps, fee_delta_bps="0.000000000000")
-
-    return dict(stats(n), verdict="FAIL" if adverse else "PASS", min_fills=n,
-                by_sleeve=dict(crypto=stats(0), etf=stats(n)), by_side=dict(buy=stats(3), sell=stats(n-3)),
-                unmatched_shadow=0, unmatched_paper=0, partial_fills=int(adverse), rejected=0,
-                tier3_locked=True, btc_floor_held=True, **({"reason": "partial_or_rejected"} if adverse else {}))
+def command(script, *args, cwd, success=True):
+    result = subprocess.run([sys.executable, "-IS", script, *args], env={}, cwd=cwd,
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+    if result.returncode != int(not success) or (success and result.stderr):
+        raise AssertionError((script, result.returncode, result.stderr))
+    return result.stdout
 
 
-def synthetic_sessions(folder, adverse):
-    before, rows, bars = D(0), [], []
-    amounts = ("1", "1.25", "1.5", "1.5", "0") if adverse else ("1", "1.5", "1", "1.5", "1")
-    for i, day in enumerate(drill.DAYS):
-        after = D(amounts[i])
-        stop, closed, crash = adverse and i >= 3, adverse and i == 3, adverse and i == 1
-        at = day+("T21:00:00Z" if closed else "T13:30:00Z")
-        mark = D(100 if closed else 150)
-        receipt = drill.forward(day, 225 if crash or stop else after*150)
-        intent = drill.order_for(receipt, before, stop, closed)
-        ledger = drill.ledger(before, i != 0)
-        seed = drill.ledger(before, False)
-        if before == 1:
-            seed["positions"][0]["qty"] = "1.0"
-        seed_hash = sha(drill.encode(seed))
-        manifest = dict(origin=drill.gate.ORIGIN, OwnerBTCFloor=drill.FLOOR,
-                        route="ROUTE_SHADOW_ONLY", tier3_locked=True, receipt_sha256=sha(drill.encode(receipt)),
-                        snapshot_sha256=sha(drill.encode(drill.snapshot(at, before, mark))),
-                        sleeve_budget_sha256=seed_hash)
-        evidence = drill.directory(folder/day)
-        for name, doc in (("manifest.json", manifest), ("receipt.json", receipt), ("publisher.json", ledger),
-                          (drill.BUDGET, seed), ("snapshot.json", drill.snapshot(at, before, mark))):
-            fixture.write(evidence/name, drill.encode(doc))
-        projection = dict(current=drill.balances(before, mark), seed_sha256=seed_hash,
-                          publisher_sha256=sha(drill.encode(ledger)), manifest_sha256=sha(drill.encode(manifest)))
-        close = drill.balances(after, mark)
-        rows.append(dict(at=at, units=str(after), equity=close["virtual_equity"], breaker=stop,
-                         crash_replayed=crash, intent=intent, accounting_drift_usd="0.00", projection=projection,
-                         preflight="BREAKER" if closed else "READY", health="BREAKER" if stop else "HEALTHY"))
-        etf = dict(status="PARTIAL" if crash else "FILLED", side="buy" if after > before else "sell",
-                   mid_usd=mark, price_usd=150, filled_qty=abs(after-before), fee_usd=0,
-                   drift_bps=0, strategy_units=after)
-        if closed:
-            etf.update(status="DEFERRED", reason="NYSE_CLOSED", price_usd=0)
-        crypto = dict(status="HOLD", mid_usd=100000, price_usd=0, filled_qty=0, fee_usd=0, drift_bps=0,
-                      strategy_units=0)
-        bars.append(dict(ts_utc=at, etf=etf, crypto=crypto, cash_usd=D(close["virtual_cash"]),
-                         equity_usd=D(close["virtual_equity"]), inventory_btc=D(drill.FLOOR), halted=stop))
-        before = after
-    tiers = [dict(spread_multiplier=i, fills=4 if adverse else 5, partial=int(adverse), deferred=int(adverse),
-                  breaker_trips=int(adverse), median_drift_bps=0, p95_drift_bps=0, max_drift_bps=0,
-                  within_10bps_kpi=True, spread_drag_usd=0, fees_usd=0, total_drag_usd=0, bars=bars)
-             for i in (1, 2, 3)]
-    return rows, dict(schema="gelt.execsim.barbell_drag.v1", tier3_locked=True,
-                      owner_btc_floor=D(drill.FLOOR), tiers=tiers)
+def summary_args(root, revision):
+    return ["--stage2-summary", "--git-rev", revision,
+            "--morning-sha256", digest(root/"morning/morning.json"), "--soak-sha256", digest(root/"soak.json"),
+            "--manifest-sha256", digest(root/"sessions/healthy/2025-07-02/manifest.json"),
+            "--out", root/"healthcheck.json"]
 
 
 class Gate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        cls.addClassCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        cls.original = base/"generation"
+        cls.revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        cls.health = drill.HERE/"healthcheck.py"
+        # The drill invokes the actual morning CLI on its original healthy packet before cleanup.
+        cls.soak_raw = command(drill.__file__, "--bin-dir", build_binaries(base), "--git-rev", cls.revision,
+                               "--out-dir", cls.original, cwd=base)
+        cls.health_raw = command(cls.health, *summary_args(cls.original, cls.revision), cwd=base)
+
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir="/tmp")
-        self.addCleanup(temp.cleanup)
-        self.base = Path(temp.name)
-        self.root = drill.directory(self.base/"evidence")
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = shutil.copytree(self.original, self.base/"evidence")
         self.serial = 0
-        self.prepare()
-
-    def prepare(self):
-        shadow = drill.directory(self.base/"source")
-        fixture.make_daily(shadow)
-        # Both modes use the exact Stage 2 caps in this synthetic population.
-        with patch.object(fixture, "receipt", lambda inverse: dict(self.receipt(inverse),
-                          etf_cap="225.00", crypto_cap="225.00")):
-            fixture.make_books(shadow)
-        fixture.make_options(shadow)
-        sessions = drill.directory(self.root/"sessions")
-        tracks = {}
-        for name in ("adverse", "healthy"):
-            adverse = name == "adverse"
-            folder = drill.directory(self.root/"adverse" if adverse else self.base/"healthy")
-            rows, drag = synthetic_sessions(drill.directory(sessions/name), adverse)
-            kpi = synthetic_kpi(adverse)
-            summary = folder/"rehearsal-summary.json"
-            reports.write(summary, dict(fixture.synthetic_summary(), planner="external_dry_run"))
-            ready = fixture.brief.evaluate(shadow, summary, fixture.NOW)
-            reports.write(folder/"readiness.json", gate.morning.encoded(ready))
-            reports.write(folder/"paper-soak-kpi.json", kpi)
-            reports.write(folder/"barbell-drag.json", drag)
-            hashes = {p.name: sha(p.read_bytes()) for p in folder.iterdir()}
-            manifest = dict(schema="gelt.paper.packet2.inputs.v1", synthetic=True, tier3_locked=True,
-                            as_of_utc=STAMP, route="ROUTE_SHADOW_ONLY", OwnerBTCFloor=drill.FLOOR,
-                            breaker_usd="425.00", sha256=hashes)
-            pin = reports.write(folder/gate.packet.MANIFEST, manifest)
-            result = gate.packet.evaluate(folder, pin)
-            self.assertEqual(result["verdict"], "HOLD" if adverse else "PASS")
-            tracks[name] = dict(git_rev=REV, sessions=rows, unique_orders=kpi["min_fills"],
-                                duplicates=0, accounting_drift_usd="0.00", soak=kpi, packet2=result)
-        dest = self.root/"morning"
-        with redirect_stdout(io.StringIO()):
-            self.assertEqual(gate.morning.main(["--shadow-root", str(shadow), "--packet2-dir", str(folder),
-                             "--as-of-utc", STAMP, "--manifest-sha256", pin, "--out-dir", str(dest)]), 0)
-        self.original = (dest/"morning.json").read_bytes()
         self.paths = {k: self.root/v for k, v in gate.SOURCES.items()}
-        # Future contract stand-ins live only in this disposable unit-test directory.
-        self.docs = dict(morning=dict(json.loads(self.original), **COMMON),
-                         soak=dict(COMMON, synthetic=True, OwnerBTCFloor=drill.FLOOR, **tracks),
-                         healthcheck=dict(COMMON, healthy=True, manifest_sha256=
-                             tracks["healthy"]["sessions"][-1]["projection"]["manifest_sha256"]))
-        self.bind()
+        self.docs = {k: json.loads(path.read_bytes()) for k, path in self.paths.items()}
+        self.pins = {k: digest(path) for k, path in self.paths.items()}
 
-    receipt = staticmethod(fixture.receipt)
+    def verify_cli(self, root, success=True):
+        args = ["--evidence-dir", root, "--out-dir", self.base/("review-"+root.name)]
+        for key, name in gate.SOURCES.items():
+            args.extend(["--"+key+"-sha256", digest(root/name)])
+        raw = command(gate.__file__, *args, cwd=self.base, success=success)
+        result = json.loads(raw)
+        self.assertEqual(result["verdict"], "READY_FOR_OWNER_REVIEW" if success else "HOLD")
+        self.assertIs(result["activation"], False)
+        self.assertEqual(result["signoff"], "UNSIGNED")
+        if success:
+            self.assertEqual(len(result["gates"]), 12)
+            self.assertEqual(set(result["gates"].values()), {"PASS"})
+            self.assertEqual(result["git_rev"], self.revision)
+            self.assertEqual(result["locks"], LOCKS)
+            self.assertIs(result["locks"]["tier3_locked"], True)
+        return result
+
+    def test_original_producers_and_missing_session(self):
+        self.assertEqual(self.paths["soak"].read_bytes(), self.soak_raw)
+        self.assertEqual(self.paths["healthcheck"].read_bytes(), self.health_raw)
+        for key, doc in self.docs.items():
+            self.assertEqual(self.paths[key].read_bytes(), gate.morning.encoded(doc))
+            self.assertEqual(doc["git_rev"], self.revision)
+            self.assertIs(doc["locks"]["tier3_locked"], True)
+            self.assertEqual(doc["locks"], LOCKS)
+        for name in gate.stage.health.BARBELL_NAMES + gate.stage.audit.CAPPED_NAMES:
+            receipt = json.loads((self.original/"morning/shadow/barbell-forward"/name).read_bytes())
+            self.assertEqual((receipt["etf_cap"], receipt["crypto_cap"], receipt["reserve_cash"]),
+                             ("225.00", "225.00", "50.00"))
+        for key, expected in (("adverse", "HOLD"), ("healthy", "PASS")):
+            track = self.docs["soak"][key]
+            self.assertEqual(track["git_rev"], self.revision)
+            self.assertEqual(track["packet2"]["verdict"], expected)
+            for day in drill.DAYS:
+                folder = self.original/"sessions"/key/day
+                self.assertEqual({p.name for p in folder.iterdir()},
+                    {"manifest.json", "receipt.json", "snapshot.json", "publisher.json", "sleeve-budget.json"})
+        self.assertTrue(self.docs["soak"]["adverse"]["sessions"][1]["crash_replayed"])
+        self.assertEqual(self.docs["soak"]["adverse"]["sessions"][-1]["health"], "BREAKER")
+        self.verify_cli(self.original)
+        (self.root/"sessions/adverse/2025-06-27/publisher.json").unlink()
+        self.assertEqual(self.verify_cli(self.root, False)["gates"]["adverse"], "FAIL")
+
+    def test_real_morning_generations_cannot_exchange_health(self):
+        other = shutil.copytree(self.original, self.base/"other",
+                                ignore=shutil.ignore_patterns("morning", "healthcheck.json"))
+        packet = self.docs["soak"]["healthy"]["packet2"]
+        morning = self.original/"morning"
+        raw = command(gate.morning.__file__, "--shadow-root", morning/"shadow",
+                      "--packet2-dir", morning/"packet2", "--git-rev", self.revision,
+                      "--manifest-sha256", packet["sha256"][gate.packet.MANIFEST],
+                      "--as-of-utc", packet["as_of_utc"], "--out-dir", other/"morning", cwd=self.base)
+        self.assertNotEqual(raw, self.paths["morning"].read_bytes())
+        health = command(self.health, *summary_args(other, self.revision), cwd=self.base)
+        self.verify_cli(other)
+        self.paths["healthcheck"].write_bytes(health)
+        self.assertEqual(self.verify_cli(self.root, False)["gates"]["healthcheck"], "FAIL")
+
+    def test_summary_binds_files_and_refuses_overwrite(self):
+        args = summary_args(self.root, self.revision)
+        target = self.paths["healthcheck"]
+        command(self.health, *args, cwd=self.base, success=False)
+        self.assertEqual(target.read_bytes(), self.health_raw)
+        target.unlink()
+        for flag in ("--git-rev", "--morning-sha256", "--soak-sha256", "--manifest-sha256"):
+            changed = args.copy()
+            changed[args.index(flag)+1] = "a"*(40 if flag == "--git-rev" else 64)
+            command(self.health, *changed, cwd=self.base, success=False)
+            self.assertFalse(target.exists())
+        target.symlink_to(self.paths["soak"])
+        command(self.health, *args, cwd=self.base, success=False)
+        self.assertTrue(target.is_symlink())
+        target.unlink()
+        self.root.chmod(0o750)
+        command(self.health, *args, cwd=self.base, success=False)
+        self.root.chmod(0o700)
+        alias = self.base/"alias"
+        alias.symlink_to(self.root)
+        command(self.health, *args[:-1], alias/target.name, cwd=self.base, success=False)
+        self.assertFalse(target.exists())
+        self.docs["soak"]["healthy"]["git_rev"] = "b"*40
+        self.paths["soak"].write_bytes(gate.morning.encoded(self.docs["soak"]))
+        command(self.health, *summary_args(self.root, self.revision), cwd=self.base, success=False)
+        self.assertFalse(target.exists())
+        target.write_bytes(self.health_raw)
+        target.chmod(0o600)
+        self.assertEqual(self.verify_cli(self.root, False)["gates"]["revision"], "FAIL")
 
     def bind(self, join=True):
         self.pins = {}
@@ -188,7 +197,7 @@ class Gate(unittest.TestCase):
         self.assertFalse(list(self.base.rglob("OWNER_APPROVED")))
 
     def test_current_unextended_producers_hold(self):
-        self.docs["morning"] = json.loads(self.original)
+        del self.docs["morning"]["git_rev"], self.docs["morning"]["locks"]
         self.docs["healthcheck"] = {"healthy": True}
         soak = self.docs["soak"]
         for track in (soak["adverse"], soak["healthy"]):
@@ -233,6 +242,7 @@ class Gate(unittest.TestCase):
         self.invoke("healthcheck")
 
     def test_mixed_passing_packet_and_resealed_adverse_corruption(self):
+        shutil.copytree(self.root/"morning/packet2", self.base/"healthy")
         # A valid alternate healthy Packet #2 with a different rehearsal byte stream.
         for track, folder, name in (("healthy", self.base/"healthy", "rehearsal-summary.json"),
                                     ("adverse", self.root/"adverse", "barbell-drag.json")):
