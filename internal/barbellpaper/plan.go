@@ -21,6 +21,7 @@ type Plan struct {
 	Breaker   bool              `json:"breaker"`
 	Remaining money.WireDecimal `json:"unspent_cash"`
 	Intents   []Intent          `json:"intents"`
+	Sleeve    *SleeveBalances   `json:"sleeve_budget,omitempty"`
 }
 
 type Intent struct {
@@ -159,6 +160,15 @@ func (p *Plan) intent(symbol string, target money.Decimal, h holding, cash money
 	if i.Deferred == "" && c != nil {
 		i.Deferred = c.apply(&o, p.At, i.Priority || p.Breaker)
 	}
+	if i.Deferred == "" && p.Sleeve != nil && o.Side == "buy" && h.units.IsZero() && o.LimitPrice != nil {
+		// A nine-place quantity rounded down at the ask can turn a
+		// threshold-sized notional into a below-floor limit order.
+		qty, _ := decimal(o.Qty.String())
+		price, _ := decimal(o.LimitPrice.String())
+		if qty.Mul(price).Cmp(entry) < 0 {
+			i.Deferred = "ENTRY_FLOOR"
+		}
+	}
 	if i.Deferred == "" {
 		if o.Side == "buy" {
 			if o.Notional != nil {
@@ -196,21 +206,35 @@ func (pricing Pricing) Reconcile(receipt, account []byte) (Plan, error) {
 		return Plan{}, err
 	}
 	var f forward
-	var s snapshot
-	if !canonical(receipt, &f) || !canonical(account, &s) {
+	var a accountFixture
+	if !canonical(receipt, &f) || !canonical(account, &a) {
 		return Plan{}, errInput
 	}
-	if c == nil {
-		return reconcile(f, s, false)
+	if c == nil && a.Budget == nil {
+		return reconcile(f, a.snapshot, false)
 	}
-	return planWith(f, s, false, c)
+	return planAccount(f, a.snapshot, false, c, a.Budget)
 }
 
 func reconcile(f forward, s snapshot, forceBreaker bool) (Plan, error) {
-	return planWith(f, s, forceBreaker, nil)
+	return planAccount(f, s, forceBreaker, nil, nil)
 }
 
 func planWith(f forward, s snapshot, forceBreaker bool, c *collars) (Plan, error) {
+	// Stored cycles include only private opening metadata. Public receipts
+	// go through planAccount directly and cannot supply this evidence.
+	var budget *SleeveBudget
+	if len(f.Episodes) != 0 {
+		var ledger openingLedger
+		if len(f.Episodes) != 1 || !canonical(f.Episodes[0], &ledger) {
+			return Plan{}, errInput
+		}
+		budget = &ledger.Budget
+	}
+	return planAccount(f, s, forceBreaker, c, budget)
+}
+
+func planAccount(f forward, s snapshot, forceBreaker bool, c *collars, budget *SleeveBudget) (Plan, error) {
 	if !c.valid() || s.PendingPricing != nil && (s.PendingSource == nil || !s.PendingPricing.valid()) || !f.valid() ||
 		s.At.Location() != time.UTC || s.At.Before(f.AsOf) {
 		return Plan{}, errInput
@@ -226,7 +250,21 @@ func planWith(f forward, s snapshot, forceBreaker bool, c *collars) (Plan, error
 		etf.Cmp(money.Int(150)) < 0 || crypto.Cmp(money.Int(150)) < 0 {
 		return Plan{}, errInput
 	}
-	p := Plan{Schema: "gelt.barbell.paper.plan.v1", Origin: origin, Locked: true, Bar: f.AsOf, At: s.At,
+	var sleeve *SleeveBalances
+	var unallocated money.Decimal
+	if budget != nil {
+		sleeve, err = budget.balances(s, book)
+		if err != nil {
+			return Plan{}, err
+		}
+		equity, _ = money.Parse(sleeve.VirtualEquity)
+		virtual, _ := money.Parse(sleeve.VirtualCash)
+		// intent reserves $50 once. Apply the account ceiling to the
+		// spendable remainder, retaining any excess virtual cash in the report.
+		cash = smaller(virtual, positive(cash).Add(money.Int(50)))
+		unallocated = virtual.Sub(cash)
+	}
+	p := Plan{Sleeve: sleeve, Schema: "gelt.barbell.paper.plan.v1", Origin: origin, Locked: true, Bar: f.AsOf, At: s.At,
 		Breaker: forceBreaker || equity.Cmp(money.Int(425)) <= 0 || f.State == "breaker_halted", Intents: []Intent{}}
 	if p.Breaker {
 		f.ETFHeld, f.CryptoHeld = "", ""
@@ -264,6 +302,7 @@ func planWith(f forward, s snapshot, forceBreaker bool, c *collars) (Plan, error
 			cash = p.intent(leg.symbol, smaller(leg.cap, money.Int(225)), book[leg.symbol], cash, open, buyBlock[isCrypto(leg.symbol)], c, false)
 		}
 	}
+	cash = cash.Add(unallocated)
 	p.Remaining = wire(cash, 2)
 	if _, fraction, _ := strings.Cut(cash.String(), "."); len(fraction) > 2 {
 		p.Remaining = wire(cash, len(fraction))
