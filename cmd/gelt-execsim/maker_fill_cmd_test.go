@@ -128,7 +128,7 @@ func TestMakerFillStrictFixture(t *testing.T) {
 		{`"0.75"`, `"3/4"`},
 		{`"0.75"`, `"75e-2"`},
 		{`"0.75"`, `"0.1234567"`},
-		{`"0.25"`, `"0.76"`},
+		{`"0.25"`, `"1.01"`},
 		{`"spread_bps":"4",`, ""},
 		{`"spread_bps":"4",`, `"spread_bps":"4","spread_bps":"4",`},
 		{`"30"`, `"30","account":"forbidden"`},
@@ -209,3 +209,22 @@ func TestMakerFillWriteFailure(t *testing.T) {
 type makerBrokenWriter struct{}
 
 func (makerBrokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func TestMakerFillPartialWithoutCompleteFill(t *testing.T) {
+	// Half the quantity can always fill by timeout even when the queue
+	// never supplies enough to complete a resting order.
+	data := strings.Replace(makerSample, `"fill_probability":"0.75","timeout_fill_ratio":"0.25"`,
+		`"fill_probability":"0","timeout_fill_ratio":"0.5"`, 1)
+	path := filepath.Join(makerTempDir(t), "partial.json")
+	writeMakerSample(t, path, data)
+	var report makerReport
+	if err := json.Unmarshal([]byte(makerOutput(t, path)), &report); err != nil {
+		t.Fatal(err)
+	}
+	btc := report.Regimes[0].Rows[3]
+	// Rest misses at 33. Timeout pays half the passive 14 and half the crossed 29.
+	if btc.MakerFee.String() != "15" || btc.Rest.BPS.String() != "33.0000000000000" ||
+		btc.Timeout.BPS.String() != "21.5000000000000" || btc.Timeout.USD.String() != "0.48375000000000000" || btc.Beats {
+		t.Fatal(btc)
+	}
+}

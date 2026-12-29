@@ -122,10 +122,6 @@ func TestMakerFillSpreadCaptureAndFractionalPrecision(t *testing.T) {
 	}
 	s.Spread = dec("0.000001")
 	s.FillProbability = dec("0.000001")
-	rows, err = CompareMakerFill(s)
-	if err == nil || rows != nil {
-		t.Fatal("timeout fill exceeded full-rest probability")
-	}
 	s.TimeoutRatio = s.FillProbability
 	rows, err = CompareMakerFill(s)
 	if err != nil || rows[0].MakerRest.BPS != dec("5.000000499999") ||
@@ -142,6 +138,7 @@ func TestMakerFillRejectsInvalidDomains(t *testing.T) {
 		func(s *MakerScenario) { s.TimeoutChase = dec("1e308") },
 		func(s *MakerScenario) { s.FillProbability = dec("1.000001") },
 		func(s *MakerScenario) { s.TimeoutRatio = dec("-1") },
+		func(s *MakerScenario) { s.TimeoutRatio = dec("1.000001") },
 		func(s *MakerScenario) { s.FillProbability = unit.Quo(dec("3")) },
 		func(s *MakerScenario) { s.TimeoutRatio = dec("0.0000001") },
 	} {

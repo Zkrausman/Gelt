@@ -36,8 +36,10 @@ devices. All keys are required exactly once, in any order. Unknown keys,
 nulls, extra JSON values and fee changes fail without a report. Rates and
 fractions use decimal strings with at most six significant fractional
 places. Use 0–10000 bps for spreads and loss assumptions, and 0–1 for
-probabilities and fill ratios. The timeout fraction cannot exceed the
-full-rest fill probability for the same modeled queue.
+probabilities and fill ratios. These two inputs are independent.
+For example, half the quantity can always fill by timeout even if the
+order never fills completely. With the flat BTC assumptions at 1x, setting
+p = 0 and q = 0.5 gives 33 bps for rest and 21.5 bps for timeout.
 
 Each regime runs the same inputs for ETF, BTC and ETH at 1x, 2x and 3x,
 giving 36 comparisons. BTC and ETH are alternatives within one $225
@@ -106,7 +108,13 @@ retained in both formats.
   or incomplete fixtures and output errors.
 - `docs/specs/FLEET-854.md` records the fixture, formulas and sample row.
 
-All nine focused tests passed under the race detector. The Linux run of
+All ten focused tests passed under the race detector after the correction.
+The initial Linux run of
 `go test -race -p 2 -count=1 ./internal/execsim ./cmd/gelt-execsim ./test/archcheck`
 passed with Go 1.26.12. The PR records final source identities, repository
 gates and independent review.
+
+The independent review of `5c0123d` identified a rejected partial-fill
+case. `TestMakerFillPartialWithoutCompleteFill` reproduced the error
+with the reviewed model. The correction validates p and q separately
+within [0, 1] and checks both expected costs and the $0.48375 timeout cost.

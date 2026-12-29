@@ -58,8 +58,8 @@ func (s MakerScenario) valid() bool {
 			return false
 		}
 	}
-	return makerInput(s.FillProbability, unit) && makerInput(s.TimeoutRatio, unit) &&
-		s.TimeoutRatio.Cmp(s.FillProbability) <= 0
+	// Partial quantity can be available even when a full fill is impossible.
+	return makerInput(s.FillProbability, unit) && makerInput(s.TimeoutRatio, unit)
 }
 
 func makerCost(bps money.Decimal) MakerCost {
