@@ -167,14 +167,16 @@ def rank_bounds(stats, group):
     return runs
 
 
-def pooled_median(runs, n, bound):
+def pooled_quantiles(runs, n, bound):
+    ordered = sorted((run[bound], run[2]) for run in runs)
     def ranked(k):
-        for value, size in sorted((run[bound], run[2]) for run in runs):
+        for value, size in ordered:
             if k < size:
                 return value
             k -= size
         raise stage.Hold("soak_partition")
-    return Fraction(ranked((n-1)//2)+ranked(n//2), 2)
+    # SoakStats uses zero-based n-1-n/20 with integer division for p95.
+    return Fraction(ranked((n-1)//2)+ranked(n//2), 2), ranked(n-1-n//20)
 
 
 def soak(doc):
@@ -184,6 +186,7 @@ def soak(doc):
             "soak_not_proven")
     n, fees, median, high = soak_stats(doc)
     require(0 < count(doc["min_fills"]) <= n and median <= 10, "soak_kpi")
+    p95 = Fraction(doc["p95_drift_bps"])
     require(all(count(doc[k]) == 0 for k in ("unmatched_paper", "unmatched_shadow", "partial_fills", "rejected")),
             "incomplete_orders")
     for key, groups in (("by_sleeve", "etf crypto"), ("by_side", "buy sell")):
@@ -202,11 +205,12 @@ def soak(doc):
             first, second = doc[key].values()
             runs = rank_bounds(a, first) + rank_bounds(b, second)
             # At most 1.5 last places in 2*median-max, plus half a place
-            # in the reported overall median. The KPI itself remains exact.
-            lower, upper = (pooled_median(runs, n, i) for i in (0, 1))
+            # in the reported overall quantile. The KPI itself remains exact.
+            (lower, low95), (upper, high95) = (pooled_quantiles(runs, n, i) for i in (0, 1))
             tolerance = Fraction(2 if n > 2 else 1, 10**12)
             require(lower - tolerance <= median <= upper + tolerance
                     and lower <= 10 + Fraction(15, 10**13), "soak_median")
+            require(low95 - tolerance <= p95 <= high95 + tolerance, "soak_p95")
     return dict(fills=n, median_bps=doc["median_drift_bps"])
 
 

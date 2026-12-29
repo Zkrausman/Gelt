@@ -73,9 +73,9 @@ python3 -IS ops/paper/decision_packet2.py --evidence-dir frozen \
   unmatched rows. Even unmatched shadow intents need human review here
   because this summary omits individual cancellation evidence. The producer
   checks unrounded drift. The packet checks its verdict and 12-place display.
-  The reported median must fit the pooled rank bounds implied by both sleeve
-  and side summaries, allowing for display rounding. This detects contradictions
-  without reconstructing missing fills or certifying the source observations.
+  The median and p95 (zero-based rank `n-1-n//20`) must fit the pooled rank
+  bounds from both sleeve and side summaries, allowing for display rounding.
+  These checks cannot recover missing fills or certify source observations.
 - `barbell-drag.json` follows the published [#680 contract](https://github.com/Zkrausman/Gelt/blob/33f4588f8d34ab73f4ab60a531775b65235fbc56/internal/execsim/barbell_drag.go).
   All 1×, 2× and 3× tiers must have fills, a true KPI and an exact median
   at most 10 bps. Compare common timestamps, midpoints and implied quote
@@ -124,7 +124,7 @@ Drag medians at 1×, 2×, 3× · 1 / 2 / 3 bps
 
 ## Files and verification
 
-`ops/paper/decision_packet2.py` implements the CLI. The eight cases in
+`ops/paper/decision_packet2.py` implements the CLI. The nine cases in
 `ops/paper/test_decision_packet2.py` passed on disposable fixtures, including
 byte-identical repeats and rehashed safety failures. This specification
 is `docs/specs/FLEET-835.md`. An isolated CLI run under Linux strace recorded
