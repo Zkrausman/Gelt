@@ -105,11 +105,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 }
 
 func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTripper, now func() time.Time) error {
-	// Intercept mixed invocations before fetch, fixture or journal access.
-	for _, arg := range args {
-		if arg == "-verify-recovery-matrix" || arg == "--verify-recovery-matrix" {
-			return verifyRecoveryMatrix(ctx, args, out)
-		}
+	// Dispatch only in command position. A later token may name a mock journal.
+	if len(args) > 0 && (args[0] == "-verify-recovery-matrix" || args[0] == "--verify-recovery-matrix") {
+		return verifyRecoveryMatrix(ctx, args, out)
 	}
 	enc := json.NewEncoder(out)
 	if len(args) > 0 && (args[0] == "-reconcile-fills" || args[0] == "--reconcile-fills") {

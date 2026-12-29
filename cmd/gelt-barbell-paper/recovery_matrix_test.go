@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -76,8 +77,32 @@ func TestRecoveryMatrixFilename(t *testing.T) {
 	fixture(t, dir, name, paperForward(t))
 	fixture(t, dir, "account.json", largeSnapshot)
 	fixture(t, dir, "budget.json", openBudget)
-	if err := run(t.Context(), []string{"--forward", name, "--snapshot", "account.json", "--sleeve-budget", "budget.json"}, io.Discard); err != nil {
+	args := []string{"--forward", name, "--snapshot", "account.json", "--sleeve-budget", "budget.json"}
+	var out bytes.Buffer
+	var plan barbellpaper.Plan
+	if err := run(t.Context(), args, &out); err != nil || json.Unmarshal(out.Bytes(), &plan) != nil || len(plan.Intents) != 1 || plan.Intents[0].Order == nil {
 		t.Fatal(err)
+	}
+	// Forward files require a JSON extension. A journal directory can
+	// legitimately have the exact spelling of the new mode.
+	const mode = "-verify-recovery-matrix"
+	fixture(t, dir, mode, paperForward(t))
+	if _, _, err := read(mode, ".json"); err != errArgs {
+		t.Fatal("accepted extensionless forward file", err)
+	}
+	if err := os.Remove(mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(mode, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := plan.Intents[0].Order.ID
+	lookup := fmt.Sprintf(`[{"url":"%s/v2/orders:by_client_order_id?client_order_id=%s","status":200,"body":{"client_order_id":"%s","symbol":"ETH/USD","side":"buy","status":"accepted"}}]`, plan.Origin, id, id)
+	fixture(t, dir, "lookup.json", lookup)
+	out.Reset()
+	args = append(args, "--dry-run=false", "--mock-replies", "lookup.json", "--mock-journal", mode)
+	if err := run(t.Context(), args, &out); err != nil || !strings.Contains(out.String(), `"existing"`) {
+		t.Fatal("legacy mock journal value was intercepted", err, out.String())
 	}
 }
 
