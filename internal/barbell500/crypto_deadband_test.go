@@ -165,3 +165,36 @@ func TestCryptoDeadbandScreen(t *testing.T) {
 		}
 	}
 }
+
+func TestCryptoDeadbandWeekendLiquidationParity(t *testing.T) {
+	t.Parallel()
+	e, c := conjunctionFixture()
+	// The gate exits ETH on Saturday at a loss that trips the breaker.
+	// GLD cannot flatten until Monday. Both controls execute the same
+	// trades on the same dates, including the post-latch liquidation.
+	for i := 56; i <= 60; i++ {
+		c.Bars["BTC/USD"][i][1] = "102"
+	}
+	c.Bars["ETH/USD"][58][0] = "100"
+	c.Bars["ETH/USD"][62][0] = "50"
+	friday := slices.Index(e.Sessions, int64(start+61*day))
+	e.Bars["GLD"][friday-1][1] = "110"
+	ep, cp, err := skewPanels(e, c, EnforceBreaker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := planDefense(ep, e.Sessions, cappedCore)
+	base, err := plan.combined(ep, cp, "invvol")
+	if err != nil || base.Tiers[0].Flattened["GLD"] != "2023-05-08" {
+		t.Fatal("fixture did not force Monday exit", err, base.Tiers[0].Flattened)
+	}
+	r, err := turnoverScreen([3]Tape{e, c, c}, nil)
+	if err != nil || len(r.Rows) != 24 {
+		t.Fatal("matching breaker path refused", err)
+	}
+	for _, row := range r.Rows {
+		if row.Metrics.Trips != 1 || row.Metrics.Switches != 2 || row.Delta.Net != "0" {
+			t.Fatal("missed latch or reentry", row)
+		}
+	}
+}

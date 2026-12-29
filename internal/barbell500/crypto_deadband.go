@@ -3,6 +3,7 @@ package barbell500
 import (
 	"errors"
 	"slices"
+	"time"
 
 	"gelt/internal/money"
 )
@@ -83,6 +84,8 @@ func (r turnoverRule) deferTrade(age int64, old, next *sleeve, target string) bo
 		return false
 	}
 	switch r {
+	case turnoverControl:
+		return false
 	case holdFive:
 		return age < 5*day
 	case holdTen:
@@ -131,7 +134,8 @@ func (a *turnoverAccount) spotOpen(m overlayMarket, i int, r turnoverRule) error
 	breach := func(v money.Decimal) bool {
 		return v.Cmp(money.Int(425)) <= 0 || v.Cmp(a.audit.high.Mul(money.MustParse("0.85"))) <= 0
 	}
-	a.audit.Halted = a.audit.Halted || breach(before)
+	latched := a.audit.Halted
+	a.audit.Halted = latched || breach(before)
 	terminal := i == len(m.dates)-1
 	if !terminal && !a.audit.Halted {
 		var targets [2]string
@@ -161,8 +165,19 @@ func (a *turnoverAccount) spotOpen(m overlayMarket, i int, r turnoverRule) error
 		}
 	}
 	if terminal || a.audit.Halted {
+		held := [2]string{a.lead[0].held, old.held}
 		if err := a.lead.execute(index, [2]string{}, a.limits, false); err != nil {
 			return err
+		}
+		// The frozen control's Flattened map records exits after a
+		// prior latch, e.g. an ETF reopening after a weekend breach.
+		for k, b := range a.lead {
+			if latched && held[k] != "" && b.held == "" {
+				if a.audit.Flattened == nil {
+					a.audit.Flattened = make(map[string]string)
+				}
+				a.audit.Flattened[held[k]] = time.Unix(ts, 0).UTC().Format(time.DateOnly)
+			}
 		}
 	}
 	left, right := a.lead[0], a.lead[1]
