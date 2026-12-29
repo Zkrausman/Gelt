@@ -37,8 +37,12 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 	if r.ID != id || id == "" || r.Mode != "replay" || p.Schema != "lifecycle.policy.v2" {
 		return CappedCoreGate{}, errors.New("unbound capped-core replay")
 	}
+	var before Receipt
 	for _, prior := range sim.Committed {
 		if prior.ID == id {
+			if prior.Seq < r.Seq {
+				before = prior
+			}
 			if err := s.observe(prior, p); err != nil {
 				return CappedCoreGate{}, err
 			}
@@ -66,7 +70,14 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 		if e.Target == r.To {
 			e.Target = ""
 		}
-		observation, err := decide(state, e, r, sim.Snapshot.Generated, f.Expected, p)
+		// Check an earned recovery from the same stage as its original
+		// observation. Advancing from shadow again would apply next bar's
+		// burn-in requirements to a completed cooldown.
+		basis := r
+		if s.Eligible && s.ExitKey != "" {
+			basis = before
+		}
+		observation, err := decide(state, e, basis, sim.Snapshot.Generated, f.Expected, p)
 		if err != nil {
 			return CappedCoreGate{}, err
 		}
@@ -80,7 +91,9 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 		if !healthy {
 			s.Healthy = 0
 		}
-		s.Eligible = false
+		// A clean retry preserves earned recovery without issuing a new
+		// initial qualification or incrementing the committed streak.
+		s.Eligible = s.Eligible && s.ExitKey != "" && healthy
 		return s.CappedCoreGate, nil
 	}
 	return CappedCoreGate{}, errors.New("missing capped-core observation")

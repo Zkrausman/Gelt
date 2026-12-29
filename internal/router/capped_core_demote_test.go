@@ -148,6 +148,11 @@ func TestCappedCoreCooldownCompletion(t *testing.T) {
 			x.Slip = "16"
 		}
 		f, e, at, _ := cappedInputs(t, cappedLead, day, x)
+		if day == 3 {
+			// Burn-in is a separate next-stage gate. This completed bar
+			// supplies no new forward days on either observation.
+			e = bytes.ReplaceAll(e, []byte(`"shadow_forward_days":14`), []byte(`"shadow_forward_days":0`))
+		}
 		pos := bytes.ReplaceAll(oracleBook(t, 2, 2), []byte(`"a"`), []byte(`"`+cappedLead+`"`))
 		path := dir
 		if day == 0 {
@@ -162,11 +167,11 @@ func TestCappedCoreCooldownCompletion(t *testing.T) {
 		if n, err := lifecycle.Run(dir, p, f, e, at); err != nil || n != 2 {
 			t.Fatal(day, n, err)
 		}
-		if day == 2 {
+		if day >= 2 {
 			retry, err := Simulate(dir, p, f, e, at, pos)
 			got := retry.Sleeves[cappedLead]
-			if err != nil || got.Action != "COOLDOWN" || got.CleanBars != 1 {
-				t.Fatal("retry advanced cooldown", got, err)
+			if err != nil || got.Action != s.Action || got.CleanBars != s.CleanBars || got.ReceiptKey != s.ReceiptKey {
+				t.Fatal("retry changed recovery", day, s, got, err)
 			}
 		}
 	}

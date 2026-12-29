@@ -82,3 +82,13 @@ parallelism 2. The following checks passed on the implementation based on
 
 These are synthetic replay checks only. The three-second budget applies
 to the compiled sequence, not the containing package or its build.
+
+### Review correction
+
+Replaying the just-committed Nth bar on `066ddbe` returned COOLDOWN
+despite two clean observations and the same receipt key. The regression
+failed on day three before the fix. A retry now rechecks an earned recovery
+from its original stage and preserves it only on a healthy observation.
+The regression compares action, count and key after both the first and
+last clean bars. Focused race tests passed across lifecycle, router and
+the compiled sequence (295.590717 ms). Scoped vet and lint passed.
