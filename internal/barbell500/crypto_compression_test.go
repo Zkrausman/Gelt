@@ -1,7 +1,9 @@
 package barbell500
 
 import (
+	"encoding/json"
 	"errors"
+	"math/big"
 	"slices"
 	"testing"
 
@@ -179,12 +181,16 @@ func TestCompressionControlAndScreen(t *testing.T) {
 			continue
 		}
 		r := want.Runs[tier]
-		if r.Sides != [2]int{2, 2} || x.RoundTrips != 1 || x.Trips != 0 || x.Fees != r.Fees[1].String() ||
-			x.ETFFees != r.Fees[0].String() || x.Net != r.Final.Sub(money.Int(500)).Quo(money.Int(5)).String() ||
-			x.DD != r.MaxDD.Mul(money.Int(100)).String() || x.Pearson == nil || *x.Pearson != "1.000000000" ||
+		if r.Sides != [2]int{2, 2} || x.RoundTrips != 1 || x.Trips != 0 || x.Pearson == nil || *x.Pearson != "1.000000000" ||
 			x.DSR == nil || x.Calmar == nil {
 			t.Fatal("control mismatch", k, x, r)
 		}
+		calmar, _ := overlayCalmar(r.Final, r.MaxDD, 921)
+		checkCompressionWire(t, x, map[string]money.Decimal{
+			"crypto_fees_usd": r.Fees[1], "etf_fees_usd": r.Fees[0],
+			"net_pct":    r.Final.Quo(money.Int(500)).Sub(one).Mul(money.Int(100)),
+			"max_dd_pct": r.MaxDD.Mul(money.Int(100)), "calmar": calmar,
+		})
 	}
 }
 
@@ -220,4 +226,34 @@ func TestCompressionLocalDSR(t *testing.T) {
 	if got[0] == nil || *got[0] != "0.146371601" || got[3] != nil {
 		t.Fatal("N must include the unscorable fourth rule", got)
 	}
+}
+
+func checkCompressionWire(t *testing.T, x compressionRow, want map[string]money.Decimal) {
+	t.Helper()
+	raw, err := json.Marshal(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(x.Exact) != len(want) {
+		t.Fatal("missing metrics")
+	}
+	for key, d := range want {
+		var field money.WireDecimal
+		q, ok := new(big.Rat).SetString(d.String())
+		if !ok || json.Unmarshal(fields[key], &field) != nil || field.String() != q.FloatString(12) ||
+			x.Exact[key] != [2]string{q.Num().String(), q.Denom().String()} {
+			t.Fatal("decimal or exact value mismatch", key, field, x.Exact[key])
+		}
+	}
+}
+
+func TestCompressionWire(t *testing.T) {
+	t.Parallel()
+	x := compressionRow{Days: 921}
+	third := one.Quo(money.Int(3))
+	if err := x.display(Run{Final: money.Int(500), Fees: [2]money.Decimal{one, third}}); err != nil || x.Calmar != nil {
+		t.Fatal("zero drawdown", err)
+	}
+	checkCompressionWire(t, x, map[string]money.Decimal{"crypto_fees_usd": third, "etf_fees_usd": one, "net_pct": {}, "max_dd_pct": {}})
 }

@@ -92,8 +92,8 @@ cmp "$work/report.json" docs/research/batch42-crypto-compression.json
 ```
 
 The [24-row receipt](../research/batch42-crypto-compression.json)
-is 51,821 bytes including LF, SHA-256
-`37b8782741ff9a04bb794821b8bd7e68f30decd432b44f98c4569644c40bd0a3`.
+is 56,224 bytes including LF, SHA-256
+`ddae4c085742f4583a74b9954133cad0c38527e13e6b2c0c63ad30218bf87fbf`.
 All six controls matched the fixed replay. A separate Python Fraction
 calculation rebuilt the four rules from the authenticated exports and
 matched both fees, round trips, net, maximum drawdown and zero trips in
@@ -109,3 +109,17 @@ breaker preemption. Synthetic cases exercise behavior only. The two
 research guide suites passed 30 tests. Datalake, intake and stats passed
 61, 37 and 24 tests. The offline paper2agent suite passed 103 tests
 using cached Python 3.12.14 and existing packages in private scratch.
+
+## Independent review correction
+
+The review of `ea987ac41a5531a7b97f38ea9be474a08035f6eb` found that
+JavaScript `Number` returned `NaN` for the first crypto fee. The original
+51,821-byte receipt reproduced byte for byte before the correction.
+Fees, net, drawdown and Calmar now use 12-place `money.WireDecimal`
+strings with separate numerator and denominator strings under `exact`.
+Calmar remains null at zero drawdown. The rebuilt CLI reproduced all
+120 exact values from the reviewed receipt. All 120 decimal fields
+parsed as finite numbers, and all other fields matched. No signal,
+trade or statistical calculation changed.
+After the correction, nine focused compression tests and TestArchitecture
+passed under the race detector. Scoped vet passed.

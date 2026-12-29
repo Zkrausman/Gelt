@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"math/big"
 	"slices"
 	"strconv"
 
@@ -44,21 +45,22 @@ type CompressionReport struct {
 }
 
 type compressionRow struct {
-	Venue          string          `json:"venue"`
-	Stress         int64           `json:"stress"`
-	ID             compressionRule `json:"id"`
-	Days           int             `json:"observations"`
-	RoundTrips     int             `json:"crypto_round_trips"`
-	Fees           string          `json:"crypto_fees_usd"`
-	ETFFees        string          `json:"etf_fees_usd"`
-	Net            string          `json:"net_pct"`
-	DD             string          `json:"max_dd_pct"`
-	Calmar         *string         `json:"calmar"`
-	Trips          int             `json:"breaker_trips"`
-	Pearson        *string         `json:"dd_pearson_vs_control"`
-	UnderwaterDays int             `json:"control_drawdown_days"`
-	Underwater     *string         `json:"dd_pearson_on_control_drawdown_days"`
-	DSR            *string         `json:"batch_local_dsr"`
+	Venue          string               `json:"venue"`
+	Stress         int64                `json:"stress"`
+	ID             compressionRule      `json:"id"`
+	Days           int                  `json:"observations"`
+	RoundTrips     int                  `json:"crypto_round_trips"`
+	Fees           money.WireDecimal    `json:"crypto_fees_usd"`
+	ETFFees        money.WireDecimal    `json:"etf_fees_usd"`
+	Net            money.WireDecimal    `json:"net_pct"`
+	DD             money.WireDecimal    `json:"max_dd_pct"`
+	Calmar         *money.WireDecimal   `json:"calmar"`
+	Exact          map[string][2]string `json:"exact"`
+	Trips          int                  `json:"breaker_trips"`
+	Pearson        *string              `json:"dd_pearson_vs_control"`
+	UnderwaterDays int                  `json:"control_drawdown_days"`
+	Underwater     *string              `json:"dd_pearson_on_control_drawdown_days"`
+	DSR            *string              `json:"batch_local_dsr"`
 }
 
 // Both samples end at the signal close. Population variance of n simple
@@ -264,6 +266,40 @@ func compressionDSR(ms [4]*crisisMoments, days int) [4]*string {
 	return out
 }
 
+// Keep base-10 fields usable by JSON consumers. Separate integer pairs
+// preserve exact replay values, including recurring quotients.
+func (x *compressionRow) display(run Run) error {
+	type metric struct {
+		key   string
+		value money.Decimal
+		dst   *money.WireDecimal
+	}
+	values := []metric{
+		{"crypto_fees_usd", run.Fees[1], &x.Fees},
+		{"etf_fees_usd", run.Fees[0], &x.ETFFees},
+		{"net_pct", run.Final.Quo(money.Int(500)).Sub(one).Mul(money.Int(100)), &x.Net},
+		{"max_dd_pct", run.MaxDD.Mul(money.Int(100)), &x.DD},
+	}
+	if v, ok := overlayCalmar(run.Final, run.MaxDD, int64(x.Days)); ok {
+		x.Calmar = new(money.WireDecimal)
+		values = append(values, metric{"calmar", v, x.Calmar})
+	}
+	x.Exact = make(map[string][2]string, len(values))
+	for _, m := range values {
+		w, err := money.NewWireDecimal(m.value, 12)
+		if err != nil {
+			return err
+		}
+		q, ok := new(big.Rat).SetString(m.value.String())
+		if !ok {
+			return errInvalid
+		}
+		*m.dst = w
+		x.Exact[m.key] = [2]string{q.Num().String(), q.Denom().String()}
+	}
+	return nil
+}
+
 func (report *CompressionReport) compare(e, c panel, p pathPolicy, venue string, stress int64) error {
 	var depths, underwater []money.Decimal
 	var days []int
@@ -281,11 +317,9 @@ func (report *CompressionReport) compare(e, c panel, p pathPolicy, venue string,
 		}
 		x := &rows[k]
 		*x = compressionRow{Venue: venue, Stress: stress, ID: r, Days: len(marks), RoundTrips: run.Sides[1] / 2,
-			Fees: run.Fees[1].String(), ETFFees: run.Fees[0].String(), Trips: s.account.Trips,
-			Net: s.account.Net.Mul(money.Int(100)).String(), DD: run.MaxDD.Mul(money.Int(100)).String(), UnderwaterDays: len(days)}
-		if v, ok := overlayCalmar(run.Final, run.MaxDD, int64(len(marks))); ok {
-			text := v.String()
-			x.Calmar = &text
+			Trips: s.account.Trips, UnderwaterDays: len(days)}
+		if err := x.display(run); err != nil {
+			return err
 		}
 		x.Pearson, _ = washoutPearson(depths, s.depth)
 		x.Underwater, _ = washoutPearson(underwater, selectDays(s.depth, days))
