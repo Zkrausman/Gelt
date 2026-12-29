@@ -17,9 +17,8 @@ python3 -IS ops/fleet/stage2_readiness.py --shadow-root fixture/shadow \
   --out-json brief/morning.json --out-md brief/morning.md
 ```
 
-JSON goes to stdout. Each optional file is synced and replaced atomically
-in a separate operation. Unsafe destinations exit 1. Check the exit code
-before consuming previously published files.
+JSON goes to stdout. Each file is synced and replaced atomically on its own.
+Missing roots produce HOLD reports. Unsafe destinations exit 1.
 
 ## Evidence and verdict
 
@@ -41,13 +40,10 @@ before consuming previously published files.
   v1 summary must match all three synthetic scenarios, including the
   breaker latch and missing-budget refusal. It cannot override another gate.
 
-Exit 0 means READINESS_PASS for this evidence only. Missing required,
-unsafe, changing, stale or inconsistent evidence yields READINESS_HOLD
-and exit 1 with gate reasons. The health summaries reuse file validators
-from healthcheck.py and options_audit_health.py. They exclude host, unit,
-disk and process probes. Decimal calculations use precision 50. The
-existing validators preserve exact ratios. No account or order access,
-qualification, deployment or trading authority follows from a pass.
+Only READINESS_PASS exits 0. Missing, unsafe, changing, stale or inconsistent
+evidence yields READINESS_HOLD with reasons and exit 1. File checks reuse
+healthcheck.py and options_audit_health.py without host probes. Decimal
+precision is 50 with exact ratio validators. PASS grants no trading authority.
 
 ## Sample synthetic Markdown
 

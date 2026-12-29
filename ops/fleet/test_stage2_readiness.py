@@ -277,8 +277,11 @@ class Readiness(unittest.TestCase):
         for name in (".env", "paper.env", "SEALED-HOLDOUT-test", "gelt-datalake", "../shadow"):
             with patch.object(brief.health, "publication_directory", side_effect=AssertionError):
                 self.assertEqual(brief.evaluate(self.root/name, now=NOW)["verdict"], "READINESS_HOLD")
-        result = subprocess.run([sys.executable, "-IS", brief.__file__, "--shadow-root", self.base/"missing"],
-                                env={}, capture_output=True, timeout=10)
+        j, m = self.base/"missing.json", self.base/"missing.md"
+        result = subprocess.run([sys.executable, "-IS", brief.__file__, "--shadow-root", self.base/"missing",
+                                 "--out-json", j, "--out-md", m], env={}, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(json.loads(result.stdout)["verdict"], "READINESS_HOLD")
+        self.assertEqual(j.read_bytes(), result.stdout)
+        self.assertIn(b"private_root.missing_or_invalid", m.read_bytes())
         self.assertEqual(result.stderr, b"")

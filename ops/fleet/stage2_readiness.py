@@ -419,11 +419,14 @@ def markdown(report):
     return ("\n".join(rows)+"\n").encode()
 
 
-def publish(files, root, summary):
+def publish(files, root, summary, *, allow_missing_root):
     pending = []
     if files:
-        with health.publication_directory(safe(root)) as fd:
-            private(os.fstat(fd), True)
+        try:
+            with health.publication_directory(safe(root)) as fd:
+                private(os.fstat(fd), True)
+        except FileNotFoundError:
+            require(allow_missing_root, "publication_changed")
     with ExitStack() as stack:
         for path, data in files:
             path = safe(path)
@@ -473,7 +476,7 @@ def main(argv=None, *, now=None):
     raw = canonical(result)+b"\n"
     try:
         publish([(path, data) for path, data in ((args.out_json, raw), (args.out_md, markdown(result)))
-                 if path], root, summary)
+                 if path], root, summary, allow_missing_root=not result["checks"]["private_root"])
     except ERRORS:
         print("READINESS_HOLD unsafe_or_unwritable_output", file=sys.stderr)
         return 1
