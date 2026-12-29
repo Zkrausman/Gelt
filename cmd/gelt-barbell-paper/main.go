@@ -102,6 +102,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTripper, now func() time.Time) error {
 	enc := json.NewEncoder(out)
+	for _, arg := range args {
+		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if name == "reconcile-fills" {
+			return reconcileFills(ctx, args, out)
+		}
+	}
 	if len(args) == 3 && args[0] == "--audit-paper-drift" {
 		shadow, a, err := read(args[1], ".jsonl")
 		if err != nil {

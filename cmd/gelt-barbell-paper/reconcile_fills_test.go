@@ -1,0 +1,84 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"gelt/internal/barbellpaper"
+	"gelt/internal/observer"
+)
+
+func TestReconcileFillsCLI(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	btc := `{"symbol":"BTC/USD","qty":"0.000207247","available":"0.000207247","price":"100000.000000000"}`
+	args := []string{"--forward", fixture(t, dir, "forward.json", paperForward(t)),
+		"--snapshot", fixture(t, dir, "opening.json", `{"at":"2025-07-02T21:00:00Z","equity":"100000.00","free_cash":"99980.00","positions":[`+btc+`]}`),
+		"--sleeve-budget", fixture(t, dir, "sleeve-budget.json", `{"realized_pnl_usd":"0.00","fees_paid_usd":"0.00","positions":[]}`)}
+	var out bytes.Buffer
+	var p barbellpaper.Plan
+	if err := run(t.Context(), args, &out); err != nil || json.Unmarshal(out.Bytes(), &p) != nil {
+		t.Fatal(err)
+	}
+	id := p.Intents[0].Order.ID
+	url := "https://paper-api.alpaca.markets/v2/orders:by_client_order_id?client_order_id=" + id
+	mock := fmt.Sprintf(`[{"url":"%s","status":404,"body":{"code":40410000,"message":"order not found"}},
+	{"url":"https://paper-api.alpaca.markets/v2/orders","status":200,"body":{"client_order_id":"%s","symbol":"ETH/USD","side":"buy","status":"new"}}]`, url, id)
+	if err := run(t.Context(), append(args, "--dry-run=false", "--mock-journal", dir, "--mock-replies", fixture(t, dir, "start.json", mock)), io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, dir, "post.json", `{"at":"2025-07-02T22:00:00Z","equity":"99999.44","free_cash":"99755.00","positions":[`+btc+`,{"symbol":"ETH/USD","qty":"2.244375000","available":"2.244375000","price":"100.000000000"}]}`)
+	path := fixture(t, dir, "terminal.json", fmt.Sprintf(`[{"url":"%s","status":200,"body":{"client_order_id":"%s","symbol":"ETH/USD","side":"buy","status":"filled","id":"12345678-1234-1234-1234-123456789abc","filled_qty":"2.25","filled_avg_price":"100","fee_bps":"25"}}]`, url, id))
+	call := func(args ...string) error {
+		out.Reset()
+		return runWith(t.Context(), args, &out, roundTrip(func(*http.Request) (*http.Response, error) { panic("transport") }), func() time.Time { panic("clock") })
+	}
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{{"-reconcile-fills", link}, {"--fetch-snapshot", "-reconcile-fills", dir}, {"-reconcile-fills", dir, "--dry-run=false"}, {"-reconcile-fills"}} {
+		if call(bad...) == nil || out.Len() != 0 {
+			t.Fatal(bad)
+		}
+	}
+	if os.Rename(path, path+".real") != nil || os.Symlink("terminal.json.real", path) != nil ||
+		call("-reconcile-fills", dir) == nil || os.Rename(path+".real", path) != nil {
+		t.Fatal("symlink")
+	}
+	if err := call("-reconcile-fills", dir); err != nil {
+		t.Fatal(err)
+	}
+	first := out.String()
+	var result barbellpaper.Publication
+	if json.Unmarshal(out.Bytes(), &result) != nil || result.VirtualEquity != "499.4375" ||
+		call("--reconcile-fills", dir) != nil || out.String() != first {
+		t.Fatal(first, out.String())
+	}
+	paper, _, err := read(filepath.Join(dir, "paper.jsonl"), ".jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	safety, _, err := read(filepath.Join(dir, "evidence.json"), ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := observer.EvaluateSoakKPI(paper, paper, safety, 1)
+	if err != nil || v.Verdict != "PASS" {
+		t.Fatal(v, err)
+	}
+	args[3] = filepath.Join(dir, "post.json")
+	out.Reset()
+	if err := run(t.Context(), args, &out); err != nil || json.Unmarshal(out.Bytes(), &p) != nil || *p.Sleeve != *result.SleeveBalances {
+		t.Fatal("published ledger cannot feed next plan", err)
+	}
+}
