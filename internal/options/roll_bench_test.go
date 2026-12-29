@@ -225,6 +225,36 @@ func TestRollBenchRefusesBrokenEvidence(t *testing.T) {
 	reject(bytes.Replace(raw, []byte(`"adjusted":false`), []byte(`"adjusted":true`), 1))
 }
 
+func TestRollBenchSessionHours(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		first, second, expiry string
+		ok                    bool
+	}{
+		{"2025-02-07T00:00:00Z", "2025-02-10T00:00:00Z", "250221", false},
+		{"2025-02-07T14:29:59Z", "2025-02-10T20:00:00Z", "250221", false},
+		{"2025-02-07T14:30:00Z", "2025-02-10T21:00:00Z", "250221", true},
+		{"2025-02-07T14:30:00Z", "2025-02-10T21:00:00.000000001Z", "250221", false},
+		{"2025-07-02T13:30:00Z", "2025-07-03T17:00:00Z", "250718", true},
+		{"2025-07-02T13:30:00Z", "2025-07-03T17:00:01Z", "250718", false},
+	} {
+		f := benchFixture(t, "SPY")
+		f.Observations = f.Observations[:2]
+		for i, at := range []string{tc.first, tc.second} {
+			o := &f.Observations[i]
+			o.At = at
+			for j := range o.Quotes {
+				q := &o.Quotes[j]
+				q.Timestamp, q.Symbol = at, "SPY"+tc.expiry+q.Symbol[9:]
+			}
+		}
+		benchTerms(t, &f)
+		if r, err := ReplayRollBench(benchJSON(t, f)); (err == nil) != tc.ok || (r.Schema != "") != tc.ok {
+			t.Fatal(tc, err)
+		}
+	}
+}
+
 func TestRollBenchDebitExitAndReserves(t *testing.T) {
 	t.Parallel()
 	f := benchFixture(t, "IBIT", "SPY")

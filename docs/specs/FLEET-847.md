@@ -44,7 +44,8 @@ Duplicate, unknown and missing fields are refused.
 
 Supply `observations` in chronological order, one per consecutive NYSE
 session, 2–256 total. Each `at` is an explicit canonical UTC RFC3339Nano
-clock. Each `quotes` array contains at least two unique compact OCC rows
+clock within 09:30–16:00 New York time, inclusive, ending at 13:00 on
+pinned early closes. Each `quotes` array contains at least two unique compact OCC rows
 sorted by symbol. One synthetic observation follows.
 
 ```json

@@ -116,10 +116,14 @@ func ReplayRollBench(raw []byte) (RollBenchReport, error) {
 	if err != nil {
 		return RollBenchReport{}, errFixture
 	}
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		return RollBenchReport{}, errFixture
+	}
 	records := make([]Snapshot, len(f.Observations))
 	for i, o := range f.Observations {
 		at, err := time.Parse(time.RFC3339Nano, o.At)
-		if err != nil || at.UTC().Format(time.RFC3339Nano) != o.At {
+		if err != nil || at.UTC().Format(time.RFC3339Nano) != o.At || !benchHours(at.In(ny)) {
 			return RollBenchReport{}, errFixture
 		}
 		data, err := json.Marshal(chainRecord{Date: at.Format(time.DateOnly), Feed: "indicative", Quotes: o.Quotes})
@@ -182,6 +186,19 @@ func ReplayRollBench(raw []byte) (RollBenchReport, error) {
 		c.Compliance = survivalRatio(c.Closed, c.Due)
 	}
 	return r, nil
+}
+
+// ConsecutiveSnapshotSessions checks dates. Check New York wall time
+// separately, including every short session in NYSE-2025-2027-v1.
+func benchHours(local time.Time) bool {
+	closeHour := 16
+	switch local.Format(time.DateOnly) {
+	case "2025-07-03", "2025-11-28", "2025-12-24", "2026-11-27", "2026-12-24", "2027-11-26":
+		closeHour = 13
+	}
+	y, m, d := local.Date()
+	return !local.Before(time.Date(y, m, d, 9, 30, 0, 0, local.Location())) &&
+		!local.After(time.Date(y, m, d, closeHour, 0, 0, 0, local.Location()))
 }
 
 type benchPair struct {
