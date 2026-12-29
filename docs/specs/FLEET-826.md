@@ -104,3 +104,47 @@ args=(-crypto-sizing-screen -etf-tape "$work"/macro-*.json
 - `internal/barbell500/crypto_sizing_screen.go` and its test implement the fixed comparison.
 - `cmd/gelt-qualify/main.go`, `crypto_sizing_screen.go` and its test wire and validate the offline CLI.
 - This spec, `docs/research/batch44-crypto-sizing.{json,md}` and `docs/research/HYPOTHESIS_LEDGER.md` carry the evidence.
+
+## Evidence
+
+Commit `e45b114cff1cbdaecef835c2c9cfc6dba4ff003e` froze the protocol.
+Commit `b335834463bf6436ea34953540d78f8b1c544f3f` froze the implementation
+and synthetic checks. All eight focused tests passed before staging.
+The three manifest pins, ten symbol payloads, canonical exports and
+calendar-first exports matched the Batch 11 and Batch 39 contracts.
+The macro calendar had 1,288 sessions and each venue had 921.
+The final timestamp was 1757462400 on every input.
+
+Two successful invocations per format produced identical bytes.
+An earlier JSON invocation exited 143 after producing output and is
+excluded from the successful replay count.
+
+| Artifact | SHA-256 |
+|---|---|
+| [JSON](../research/batch44-crypto-sizing.json) | `641fa0cfb1b1bfc682e26b7adeb9c9032cb8b165a215db004121d017df887c77` |
+| [Markdown](../research/batch44-crypto-sizing.md) | `2a6ebd24e0e1cf46771892c36a38fcf39a1d70a21945a895bcb65f3bd7b49040` |
+
+A separate Python Fraction replay of the four frozen rules on the same
+staged inputs matched all 24 terminal accounts, trade and refusal counts,
+fee totals, maximum drawdowns, exact pairs and 216 decimal displays.
+The six controls matched the Batch 42 receipt for net return, drawdown
+and both sleeves' costs. No breaker tripped.
+
+### What changed at 2× costs
+
+| Venue | Control net | RV net | Net change (pp) | Max DD in all arms | Crypto fees change |
+|---|---:|---:|---:|---:|---:|
+| Coinbase | 96.732926% | 97.089994% | +0.357068 | 7.574854% | +$0.008972 |
+| Alpaca | 104.536592% | 103.168189% | −1.368403 | 7.574959% | −$0.034382 |
+
+At every cost, Coinbase recorded six high-volatility continuation days
+and Alpaca five. Each sizing account made one trim. One additional
+Coinbase trim fell below the sale minimum. The buy minimum blocked both
+Coinbase restorations and the one Alpaca restoration. No ETH entry was
+vetoed, so the gate matched the control and the joint rule matched RV
+sizing exactly. The sample cannot establish the effect of a binding veto.
+
+Maximum drawdown tied the control in all 18 comparisons. None improved
+both outcomes. Reject the alternatives for this screen and keep the
+frozen reference unchanged. The venues share ETF inputs, and the three
+fee tiers repeat the same opportunities.
