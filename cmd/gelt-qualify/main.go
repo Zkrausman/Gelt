@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if compressionRequested(os.Args[1:]) {
+		os.Exit(cryptoCompression(os.Args[1:]))
+	}
 	if weeklyRequested(os.Args[1:]) {
 		os.Exit(weeklyCadence(os.Args[1:]))
 	}
