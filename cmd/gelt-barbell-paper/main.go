@@ -69,6 +69,33 @@ func withBudget(raw, budget []byte, post bool) ([]byte, error) {
 	return append(joined, '}'), nil
 }
 
+// Let flag consume option values before counting occurrences. A filename
+// can itself look like a flag, including a leading dash and an equals sign.
+type singleOption struct {
+	flag.Value
+	seen bool
+}
+
+func (o *singleOption) Set(value string) error {
+	if o.seen {
+		return errArgs
+	}
+	o.seen = true
+	return o.Value.Set(value)
+}
+
+func (o *singleOption) IsBoolFlag() bool {
+	b, ok := o.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+
+func parseOnce(flags *flag.FlagSet, args []string) error {
+	flags.VisitAll(func(f *flag.Flag) {
+		f.Value = &singleOption{Value: f.Value}
+	})
+	return flags.Parse(args)
+}
+
 func run(ctx context.Context, args []string, out io.Writer) error {
 	return runWith(ctx, args, out, nil, time.Now)
 }
@@ -92,16 +119,6 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 	}
 	flags := flag.NewFlagSet("gelt-barbell-paper", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	seen := map[string]bool{}
-	for _, arg := range args {
-		if strings.HasPrefix(arg, "-") {
-			key, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
-			if seen[key] {
-				return errArgs
-			}
-			seen[key] = true
-		}
-	}
 	// Parse fetch in isolation. Never evaluate fixture-reading callbacks in this mode.
 	for _, arg := range args {
 		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
@@ -112,7 +129,7 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 		state := flags.String("state-dir", "", "private producer directory")
 		dest := flags.String("out", "", "snapshot.json in producer directory")
 		dry := flags.Bool("dry-run", true, "plan only")
-		if flags.Parse(args) != nil || flags.NArg() != 0 || !*fetch || !*dry || *state == "" ||
+		if parseOnce(flags, args) != nil || flags.NArg() != 0 || !*fetch || !*dry || *state == "" ||
 			*dest != "snapshot.json" && *dest != *state+"/snapshot.json" {
 			return errArgs
 		}
@@ -142,7 +159,7 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 	post := flags.String("post-snapshot", "", "later mock balances after terminal confirmations")
 	replies := flags.String("mock-replies", "", "ordered HTTP response fixtures")
 	journal := flags.String("mock-journal", "", "existing local simulation journal directory")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || *dry && (*replies != "" || *journal != "" || *post != "") ||
+	if parseOnce(flags, args) != nil || flags.NArg() != 0 || *dry && (*replies != "" || *journal != "" || *post != "") ||
 		!*dry && (*replies == "" || *journal == "") {
 		return errArgs
 	}

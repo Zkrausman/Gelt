@@ -82,3 +82,10 @@ benchmark deadline interrupted `TestBarbellInvVolCLI`. Both complete
 packages passed separately with the same race instrumentation, assertions
 and deadlines. `./test/shadow_e2e` took 107.110 s and
 `./internal/barbell500` took 347.660 s.
+
+The blind review of `91187b7c` found a filename regression. The new
+test reproduced it with `--forward -snapshot=forward.json`. Counting
+parsed flags now preserves such filenames while rejecting repeated
+options. After the fix the three focused Go packages, CLI race tests,
+focused vet, 27 ops tests, build and new-issue lint passed. The compiled
+race rehearsal took 237.77 ms excluding compilation.

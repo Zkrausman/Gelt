@@ -213,3 +213,23 @@ func TestSleeveBudgetCLI(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestSleeveFlagLikeFilename(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	fixture(t, dir, "-snapshot=forward.json", paperForward(t))
+	fixture(t, dir, "snapshot.json", largeSnapshot)
+	fixture(t, dir, "-dry-run=ledger.json", openBudget)
+	args := []string{"--forward", "-snapshot=forward.json", "--snapshot", "snapshot.json",
+		"--dry-run=true", "--sleeve-budget", "-dry-run=ledger.json"}
+	var out bytes.Buffer
+	if err := run(t.Context(), args, &out); err != nil || !strings.Contains(out.String(), `"virtual_cash":"500.00"`) {
+		t.Fatal("flag-like filenames must be consumed as values", err, out.String())
+	}
+	for _, duplicate := range []string{"-snapshot=snapshot.json", "--dry-run", "-sleeve-budget=-dry-run=ledger.json"} {
+		out.Reset()
+		if err := run(t.Context(), append(args, duplicate), &out); err != errArgs || out.Len() != 0 {
+			t.Fatal("accepted duplicate option", duplicate, err)
+		}
+	}
+}
