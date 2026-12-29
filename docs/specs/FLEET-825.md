@@ -114,3 +114,22 @@ router, lifecycle, shadow E2E and archcheck, with zero new wiring islands.
 The compiled sequence took 282.695177 ms excluding build. Scoped vet and
 repository new-findings lint passed after restricting fixture reads to the
 temporary directory and rerunning the router race suite.
+
+### Unhealthy recovery retries
+
+A suppressed unhealthy observation without a breach revokes the original
+bar's recovery credit. The checkpoint stores the latest such reset per
+sleeve separately from the exit, bound to the strategy, receipt sequence
+and key. A subsequent clean retry cannot restore that bar's credit.
+Reconstruction retains the original exit identity for residual holdings.
+
+The stale-feed regression commits one healthy bar after the 11 bps retry
+exit, recommits it stale twice, then retries it clean. Cold and cached
+previews must show zero credit, one clean bar and finally PAPER_ELIGIBLE
+after two fresh bars. A flat sleeve stays flat throughout.
+
+The new regression retained one erroneous credit against `9933516` and
+passed with the reset fix. Both checkpoint regressions passed under race
+after integrating `880aa117`. The router, lifecycle, shadow E2E and
+archcheck race suites passed, with no new islands and a 321.799089 ms
+compiled sequence excluding build. Scoped vet and lint passed.

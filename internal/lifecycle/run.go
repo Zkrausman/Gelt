@@ -20,7 +20,8 @@ import (
 
 type Snapshot struct {
 	// Private replay evidence. Only the verified checkpoint supplies it.
-	coreExits map[string]coreRetryExit
+	coreExits  map[string]coreRetryExit
+	coreResets map[string]coreRetryReset
 
 	Capital     *CapitalProfile    `json:"capital_profile,omitempty"`
 	Schema      string             `json:"schema"`
@@ -137,7 +138,7 @@ func (h history) extend(data []byte, mode string, p policy) (history, error) {
 
 func (h *history) evaluate(f export, rows map[string]evidence, p policy, now time.Time, pin *checkpoint) (Snapshot, error) {
 	snap := Snapshot{Capital: p.Capital, Schema: "gelt.lifecycle.snapshot.v1", Generated: now, Mode: f.Source.Mode, Policy: p.Schema, Locked: true, Stages: map[string]string{}}
-	if err := pin.validateCoreExits(h.rows, snap.Mode, p); err != nil {
+	if err := pin.validateCoreRetries(h.rows, snap.Mode, p); err != nil {
 		return snap, err
 	}
 	for _, s := range f.Fleet {
@@ -197,7 +198,7 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		// A different destination creates a different key. Suppress same-bar
 		// ladder climbing as well, but never suppress a new safety demotion.
 		if same && !r.safetyChange(prior) {
-			if err := pin.recordCoreExit(prior, r, p); err != nil {
+			if err := pin.recordCoreRetry(prior, r, p); err != nil {
 				return snap, err
 			}
 			if prior.Metrics["decay_prefix"] == "" && r.Metrics["decay_prefix"] != "" {
@@ -242,6 +243,7 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		return snap, errors.New("missing previously journaled strategy")
 	}
 	snap.coreExits = pin.CoreExits
+	snap.coreResets = pin.CoreResets
 	snap.Recent = append([]Receipt{}, h.rows[max(0, len(h.rows)-20):]...)
 	var err error
 	snap.Allocations, snap.Cash, err = allocate(p, h.latest)
@@ -281,6 +283,7 @@ type checkpoint struct {
 	Hash           string
 	CooldownResets map[string]string
 	CoreExits      map[string]coreRetryExit   `json:",omitempty"`
+	CoreResets     map[string]coreRetryReset  `json:",omitempty"`
 	PaperAgeResets map[string]string          `json:",omitempty"`
 	PendingDecay   map[string]decayEnrollment `json:",omitempty"`
 	Enrolled       map[string]time.Time
@@ -376,6 +379,7 @@ func (c *ReplayHistory) Run(dir string, policyJSON, fleetJSON, extra []byte, at 
 	before.Gaps = maps.Clone(pin.Gaps)
 	before.CooldownResets = maps.Clone(pin.CooldownResets)
 	before.CoreExits = maps.Clone(pin.CoreExits)
+	before.CoreResets = maps.Clone(pin.CoreResets)
 	before.PaperAgeResets = maps.Clone(pin.PaperAgeResets)
 	before.PendingDecay = maps.Clone(pin.PendingDecay)
 	count := len(h.rows)

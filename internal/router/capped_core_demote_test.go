@@ -275,3 +275,69 @@ func TestCappedCoreCommittedRetryExitSurvivesRestart(t *testing.T) {
 		t.Fatal("accepted unbound retry exit", plan, err)
 	}
 }
+
+// A stale correction to a credited bar invalidates the streak without
+// creating a second exit. The generic policy stays in paper_allocated.
+func TestCappedCoreStaleRecoveryRetrySurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	p := bytes.Replace(cappedPolicy(t), []byte(`"max_slippage_drift_bps": "10"`), []byte(`"max_slippage_drift_bps": "15"`), 1)
+	flat := bytes.ReplaceAll(oracleBook(t, 2, 2), []byte(`"a"`), []byte(`"`+cappedLead+`"`))
+	var cache lifecycle.ReplayHistory
+	bar := func(day int, slip, health string) ([]byte, []byte, time.Time, []byte) {
+		return cappedInputs(t, cappedLead, day, shock{Days: 5 + day, Return: "0", Slip: slip, Health: health})
+	}
+	commit := func(day int, slip, health string, want int) {
+		t.Helper()
+		f, e, at, _ := bar(day, slip, health)
+		if n, err := cache.Run(dir, p, f, e, at); err != nil || n != want {
+			t.Fatal("commit", day, slip, health, n, err)
+		}
+	}
+	preview := func(history *lifecycle.ReplayHistory, day int, health string, residual bool) Sleeve {
+		t.Helper()
+		f, e, at, pos := bar(day, "5", health)
+		if !residual {
+			pos = flat
+		}
+		plan, err := SimulateWithHistory(history, dir, p, f, e, at, pos)
+		s := plan.Sleeves[cappedLead]
+		if err != nil || !plan.Locked || plan.Floor.String() != "0.000207247" ||
+			plan.Inventory["BTC"].Sub(plan.Sleeves["b"].Positions["BTC"]) != plan.Floor ||
+			!s.Halt || s.Route != ShadowOnly || !s.Weight.IsZero() || s.ReceiptKey == "" {
+			t.Fatal(day, health, plan, err)
+		}
+		return s
+	}
+	commit(0, "5", "current", 2)
+	commit(0, "16", "current", 0)
+	exit := preview(nil, 0, "current", true)
+	commit(1, "5", "current", 2)
+	first := preview(&cache, 1, "current", false)
+	if first.Action != "COOLDOWN" || first.CleanBars != 1 || exit.Action != "FLATTEN_TO_ZERO" || exit.Reason != "SLIPPAGE_DRIFT" {
+		t.Fatal(exit, first)
+	}
+	if stale := preview(&cache, 1, "stale", false); stale.Action != "COOLDOWN" || stale.CleanBars != 0 ||
+		preview(nil, 2, "current", false).Action != "PAPER_ELIGIBLE" {
+		t.Fatal("preview changed committed credit", stale)
+	}
+	commit(1, "5", "stale", 0)
+	commit(1, "5", "stale", 0)
+	commit(1, "5", "current", 0)
+	for i, want := range []string{"COOLDOWN", "COOLDOWN", "PAPER_ELIGIBLE"} {
+		day := i + 1
+		for _, history := range []*lifecycle.ReplayHistory{nil, &cache} {
+			s := preview(history, day, "current", false)
+			if s.Action != want || s.CleanBars != i || len(s.Flattened) != 0 || i == 0 && s.ReceiptKey != first.ReceiptKey {
+				t.Fatal("stale bar credited or false exit", day, s)
+			}
+			funded := preview(history, day, "current", true)
+			if funded.Action != "FLATTEN_TO_ZERO" || funded.ReceiptKey != exit.ReceiptKey ||
+				funded.Reason != exit.Reason || funded.Flattened["BTC"].String() != "0.000000001" {
+				t.Fatal("reset replaced prior exit", day, funded)
+			}
+		}
+		if i > 0 {
+			commit(day, "5", "current", 2)
+		}
+	}
+}

@@ -25,10 +25,25 @@ type coreRetryExit struct {
 	Key, Reason string
 }
 
-func (pin *checkpoint) validateCoreExits(rows []Receipt, mode string, p Policy) error {
+// A non-breach invalidation revokes credit without replacing the last
+// exit. Only the latest reset matters when counting consecutive bars.
+type coreRetryReset struct {
+	Seq int
+	Key string
+}
+
+func (pin *checkpoint) validateCoreRetries(rows []Receipt, mode string, p Policy) error {
+	bound := func(id string, seq int, key string) bool {
+		return mode == "replay" && p.Schema == "lifecycle.policy.v2" && IsCappedCore(id) &&
+			seq > 0 && seq <= len(rows) && rows[seq-1].Key == key && rows[seq-1].ID == id
+	}
+	for id, reset := range pin.CoreResets {
+		if !bound(id, reset.Seq, reset.Key) {
+			return errors.New("unbound capped-core retry reset")
+		}
+	}
 	for id, exit := range pin.CoreExits {
-		if mode != "replay" || p.Schema != "lifecycle.policy.v2" || !IsCappedCore(id) ||
-			exit.Seq < 1 || exit.Seq > len(rows) || rows[exit.Seq-1].Key != exit.Key || rows[exit.Seq-1].ID != id {
+		if !bound(id, exit.Seq, exit.Key) {
 			return errors.New("unbound capped-core retry exit")
 		}
 		switch exit.Reason {
@@ -40,14 +55,26 @@ func (pin *checkpoint) validateCoreExits(rows []Receipt, mode string, p Policy) 
 	return nil
 }
 
-func (pin *checkpoint) recordCoreExit(prior, retry Receipt, p Policy) error {
+func (pin *checkpoint) recordCoreRetry(prior, retry Receipt, p Policy) error {
 	if retry.Mode != "replay" || p.Schema != "lifecycle.policy.v2" || !IsCappedCore(retry.ID) ||
 		pin.CoreExits[retry.ID].Key == prior.Key {
 		return nil
 	}
-	reason, _, err := coreHealth(retry, p)
-	if err != nil || reason == "" {
+	// The next stage's burn-in test cannot revoke a completed cooldown.
+	// Still check current drift, detectors, freshness and watches.
+	if prior.Reason == "COOLDOWN_COMPLETE" && retry.Reason == "SHADOW_BURN_IN" {
+		retry.Reason = prior.Reason
+	}
+	reason, healthy, err := coreHealth(retry, p)
+	if err != nil || healthy {
 		return err
+	}
+	if reason == "" {
+		if pin.CoreResets == nil {
+			pin.CoreResets = make(map[string]coreRetryReset)
+		}
+		pin.CoreResets[retry.ID] = coreRetryReset{Seq: prior.Seq, Key: prior.Key}
+		return nil
 	}
 	if pin.CoreExits == nil {
 		pin.CoreExits = make(map[string]coreRetryExit)
@@ -85,6 +112,7 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 		return CappedCoreGate{}, errors.New("unbound capped-core replay")
 	}
 	exit := sim.Snapshot.coreExits[id]
+	reset := sim.Snapshot.coreResets[id]
 	var before Receipt
 	for _, prior := range sim.Committed {
 		if prior.ID == id {
@@ -98,6 +126,9 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 			}
 			if err := s.observe(prior, p); err != nil {
 				return CappedCoreGate{}, err
+			}
+			if prior.Key == reset.Key {
+				s.Healthy, s.Eligible = 0, false
 			}
 		}
 	}
