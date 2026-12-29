@@ -201,6 +201,16 @@ class Export(unittest.TestCase):
         fixtures.write(self.fleet, raw.replace(b'"Cash":"9"', b'"Cash":9.0'))
         self.shadow(success=False)
 
+    def test_nested_access_credentials_refused_before_copy(self):
+        original = self.fleet.read_bytes()
+        for name in ("AWS_SECRET_ACCESS_KEY", "AWS_ACCESS_KEY_ID", "secretAccessKey", "access-key-id"):
+            with self.subTest(name=name):
+                data = json.loads(original)
+                data["Source"][name] = "dummy"
+                fixtures.write(self.fleet, fixtures.encoded(data))
+                self.shadow(success=False)
+                self.assertFalse(self.dst.exists())
+
     def test_invalid_clock_and_stale_ledger(self):
         raw = self.clock.read_bytes()
         for bad in (b"../oops.json=2025-07-02T19:45:01Z\n", raw+raw, raw[:-3]):

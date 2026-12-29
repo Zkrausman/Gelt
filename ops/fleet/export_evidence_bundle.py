@@ -40,7 +40,8 @@ def check_keys(value):
     if isinstance(value, dict):
         for key, child in value.items():
             name = re.sub("[^a-z0-9]", "", key.lower())
-            require(not name.endswith(("apikey", "apikeyid", "secret", "secretkey", "password",
+            require(not name.endswith(("apikey", "apikeyid", "accesskey", "accesskeyid",
+                                       "secret", "secretkey", "password",
                                        "credential", "credentials", "token", "privatekey",
                                        "authorization")), "credential_field")
             check_keys(child)
