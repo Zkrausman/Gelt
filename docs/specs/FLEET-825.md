@@ -7,6 +7,7 @@ files:
   - internal/router/router.go
   - internal/router/capped_core_demote.go
   - internal/router/capped_core_demote_test.go
+  - internal/lifecycle/run.go
   - internal/lifecycle/reentry_hysteresis.go
   - internal/lifecycle/reentry_hysteresis_test.go
   - test/shadow_e2e/capped_core_demote_reentry_test.go
@@ -92,3 +93,24 @@ from its original stage and preserves it only on a healthy observation.
 The regression compares action, count and key after both the first and
 last clean bars. Focused race tests passed across lifecycle, router and
 the compiled sequence (295.590717 ms). Scoped vet and lint passed.
+
+### Committed retry breaches
+
+A repeated observation can exceed the capped-core limit while the
+generic policy still accepts it. The existing replay checkpoint now
+retains the latest suppressed breach per capped-core sleeve, bound to
+the original receipt sequence, key and strategy. Reconstruction applies
+the exit at that receipt before counting subsequent healthy bars. The
+receipt journal stays immutable. A preview cannot update the checkpoint.
+
+The restart regression revises a healthy bar to 16 bps realized minus
+5 bps modeled under a generic 15 bps limit and two-bar cooldown. It checks
+duplicate commits, clean retries, cold and cached reconstruction, residual
+inventory, both recovery bars and rejection of a mismatched checkpoint key.
+
+The regression failed against the implementation from `3d1d3bd` with
+an unchanged checkpoint. It passed with the fix. Race suites passed for
+router, lifecycle, shadow E2E and archcheck, with zero new wiring islands.
+The compiled sequence took 282.695177 ms excluding build. Scoped vet and
+repository new-findings lint passed after restricting fixture reads to the
+temporary directory and rerunning the router race suite.

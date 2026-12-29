@@ -176,3 +176,102 @@ func TestCappedCoreCooldownCompletion(t *testing.T) {
 		}
 	}
 }
+
+// Under a 15 bps generic policy a revised 11 bps observation has the
+// original receipt key. Only the checkpoint changes on the second commit.
+func TestCappedCoreCommittedRetryExitSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	p := bytes.Replace(cappedPolicy(t), []byte(`"max_slippage_drift_bps": "10"`), []byte(`"max_slippage_drift_bps": "15"`), 1)
+	flat := bytes.ReplaceAll(oracleBook(t, 2, 2), []byte(`"a"`), []byte(`"`+cappedLead+`"`))
+	var cache lifecycle.ReplayHistory
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	read := func(name string) []byte {
+		t.Helper()
+		raw, err := root.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	input := func(day int, slip string) ([]byte, []byte, time.Time, []byte) {
+		return cappedInputs(t, cappedLead, day, shock{Days: 5 + day, Return: "0", Slip: slip})
+	}
+	commit := func(day int, slip string, want int) {
+		t.Helper()
+		f, e, at, _ := input(day, slip)
+		if n, err := cache.Run(dir, p, f, e, at); err != nil || n != want {
+			t.Fatal("commit", day, slip, n, err)
+		}
+	}
+	preview := func(history *lifecycle.ReplayHistory, day int, slip string, residual bool) Sleeve {
+		t.Helper()
+		f, e, at, pos := input(day, slip)
+		if !residual {
+			pos = flat
+		}
+		plan, err := SimulateWithHistory(history, dir, p, f, e, at, pos)
+		s, b := plan.Sleeves[cappedLead], plan.Sleeves["b"]
+		if err != nil || !plan.Locked || plan.Floor.String() != "0.000207247" ||
+			b.Positions["BTC"].String() != "0.000000002" || plan.Inventory["BTC"].Sub(b.Positions["BTC"]) != plan.Floor ||
+			!s.Halt || s.Route != ShadowOnly || !s.Weight.IsZero() || s.ReceiptKey == "" {
+			t.Fatal(day, slip, residual, plan, err)
+		}
+		return s
+	}
+	commit(0, "5", 2)
+	journal, original := read("receipts.jsonl"), read("binding.json")
+	// 16 realized minus 5 modeled. Prime the cache before the checkpoint
+	// changes and verify that speculative observation alone is read-only.
+	exit := preview(&cache, 0, "16", true)
+	if exit.Action != "FLATTEN_TO_ZERO" || exit.Reason != "SLIPPAGE_DRIFT" ||
+		!bytes.Equal(original, read("binding.json")) || preview(nil, 1, "5", false).Action != "PAPER_ELIGIBLE" {
+		t.Fatal("speculative breach", exit)
+	}
+	commit(0, "16", 0)
+	pin := read("binding.json")
+	commit(0, "16", 0)
+	commit(0, "5", 0)
+	if bytes.Equal(original, pin) || !bytes.Equal(pin, read("binding.json")) || !bytes.Equal(journal, read("receipts.jsonl")) {
+		t.Fatal("retry did not persist exactly once")
+	}
+
+	for day, want := range []string{"FLATTEN_TO_ZERO", "COOLDOWN", "PAPER_ELIGIBLE"} {
+		// nil forces reconstruction without any process-local history.
+		for _, history := range []*lifecycle.ReplayHistory{nil, &cache} {
+			s := preview(history, day, "5", false)
+			if s.Action != want || s.CleanBars != day {
+				t.Fatal("wrong recovery after retry", day, s)
+			}
+			funded := preview(history, day, "5", true)
+			if funded.Action != "FLATTEN_TO_ZERO" || funded.ReceiptKey != exit.ReceiptKey ||
+				funded.Reason != exit.Reason || funded.Flattened["BTC"].String() != "0.000000001" || len(funded.Positions) != 0 {
+				t.Fatal("lost outstanding exit", day, funded)
+			}
+		}
+		if day > 0 {
+			commit(day, "5", 2)
+			if retry := preview(nil, day, "5", false); retry.Action != want || retry.CleanBars != day {
+				t.Fatal("restart changed committed recovery", day, retry)
+			}
+		}
+	}
+
+	// Rebinding a checkpointed exit to another key must fail closed even
+	// when the unchanged receipt prefix is already in the replay cache.
+	raw := read("binding.json")
+	bad := bytes.Replace(raw, []byte(exit.ReceiptKey), []byte("wrong-key"), 1)
+	if bytes.Equal(raw, bad) {
+		t.Fatal("exit identity missing from checkpoint")
+	}
+	if err := root.WriteFile("binding.json", bad, 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, e, at, pos := input(3, "5")
+	if plan, err := SimulateWithHistory(&cache, dir, p, f, e, at, pos); err == nil || plan.Sleeves != nil {
+		t.Fatal("accepted unbound retry exit", plan, err)
+	}
+}

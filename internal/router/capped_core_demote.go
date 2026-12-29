@@ -7,11 +7,7 @@ import (
 )
 
 func cappedCore(id string) bool {
-	switch id {
-	case "lowvol-capped-core", "barbell500-lowvol-capped-core-fixed", cappedLead:
-		return true
-	}
-	return false
+	return lifecycle.IsCappedCore(id)
 }
 
 // A capped-core replay owns an ETF and crypto together. The single-leg

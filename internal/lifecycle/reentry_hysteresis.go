@@ -9,6 +9,53 @@ import (
 	"gelt/internal/money"
 )
 
+// IsCappedCore keeps the router and checkpoint on the same exact IDs.
+func IsCappedCore(id string) bool {
+	switch id {
+	case "lowvol-capped-core", "barbell500-lowvol-capped-core-fixed", "barbell500-lowvol-capped-core-invvol":
+		return true
+	}
+	return false
+}
+
+// Keep the most recent suppressed trip for each sleeve. Its receipt is
+// immutable. Later clean observations cannot establish that the exit filled.
+type coreRetryExit struct {
+	Seq         int
+	Key, Reason string
+}
+
+func (pin *checkpoint) validateCoreExits(rows []Receipt, mode string, p Policy) error {
+	for id, exit := range pin.CoreExits {
+		if mode != "replay" || p.Schema != "lifecycle.policy.v2" || !IsCappedCore(id) ||
+			exit.Seq < 1 || exit.Seq > len(rows) || rows[exit.Seq-1].Key != exit.Key || rows[exit.Seq-1].ID != id {
+			return errors.New("unbound capped-core retry exit")
+		}
+		switch exit.Reason {
+		case "CUSUM", "FAST_BREAK", "DRAWDOWN_BREACH", "SLIPPAGE_DRIFT", "HARD_BREAKER", "HALTED":
+		default:
+			return errors.New("invalid capped-core retry reason")
+		}
+	}
+	return nil
+}
+
+func (pin *checkpoint) recordCoreExit(prior, retry Receipt, p Policy) error {
+	if retry.Mode != "replay" || p.Schema != "lifecycle.policy.v2" || !IsCappedCore(retry.ID) ||
+		pin.CoreExits[retry.ID].Key == prior.Key {
+		return nil
+	}
+	reason, _, err := coreHealth(retry, p)
+	if err != nil || reason == "" {
+		return err
+	}
+	if pin.CoreExits == nil {
+		pin.CoreExits = make(map[string]coreRetryExit)
+	}
+	pin.CoreExits[retry.ID] = coreRetryExit{Seq: prior.Seq, Key: prior.Key, Reason: reason}
+	return nil
+}
+
 // CappedCoreGate is an offline projection of a verified replay. The last
 // exit survives recovery because a receipt alone cannot prove settlement.
 type CappedCoreGate struct {
@@ -37,11 +84,17 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 	if r.ID != id || id == "" || r.Mode != "replay" || p.Schema != "lifecycle.policy.v2" {
 		return CappedCoreGate{}, errors.New("unbound capped-core replay")
 	}
+	exit := sim.Snapshot.coreExits[id]
 	var before Receipt
 	for _, prior := range sim.Committed {
 		if prior.ID == id {
 			if prior.Seq < r.Seq {
 				before = prior
+			}
+			// Apply the checkpoint to this local copy only, at the original
+			// position in the streak, including when replaying a cached prefix.
+			if prior.Key == exit.Key {
+				prior.Reason = exit.Reason
 			}
 			if err := s.observe(prior, p); err != nil {
 				return CappedCoreGate{}, err
@@ -85,7 +138,7 @@ func (sim Simulation) CappedCoreReentry(id string, policyJSON, fleet, extra []by
 		if err != nil {
 			return CappedCoreGate{}, err
 		}
-		if reason != "" {
+		if reason != "" && !s.Trip {
 			s.Trip, s.ExitKey, s.ExitReason = true, r.Key, reason
 		}
 		if !healthy {
@@ -144,7 +197,7 @@ func coreHealth(r Receipt, p Policy) (string, bool, error) {
 	switch r.Reason {
 	case "ALPHA_DECAY", "CUSUM":
 		return "CUSUM", false, nil
-	case "FAST_BREAK", "DRAWDOWN_BREACH", "SLIPPAGE_DRIFT", "HARD_BREAKER":
+	case "FAST_BREAK", "DRAWDOWN_BREACH", "SLIPPAGE_DRIFT", "HARD_BREAKER", "HALTED":
 		return r.Reason, false, nil
 	}
 	if r.To == demoted && r.From != demoted {
