@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,14 +21,63 @@ import (
 	"gelt/internal/money"
 )
 
+var manifestSlots = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)))
+var manifestDir string
+
+// The first caller's t.TempDir would disappear while parallel tests still
+// need the binary. Keep it until all tests in this process have finished.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if manifestDir != "" {
+		if err := os.RemoveAll(manifestDir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+// Build lazily so TestQualifyMain helper processes never rebuild the CLI.
+// Exclude inherited GOFLAGS (including -race) and disable module downloads.
+var manifestBinary = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "gelt-qualify-*")
+	if err != nil {
+		return "", err
+	}
+	manifestDir = dir
+	bin := filepath.Join(dir, "gelt-qualify")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, "go", "build",
+		"-p", "2", "-buildvcs=false", "-mod=readonly", "-o", bin, ".") // #nosec G204 -- local toolchain and fixed package.
+	build.Env = []string{"GOENV=off", "GOPROXY=off", "GONOPROXY=none", "GOWORK=off", "GOTOOLCHAIN=local", "GOMAXPROCS=2"}
+	for _, key := range []string{"PATH", "HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "GOTMPDIR"} {
+		if value := os.Getenv(key); value != "" {
+			build.Env = append(build.Env, key+"="+value)
+		}
+	}
+	if out, err := build.CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build gelt-qualify: %w (context: %v): %s", err, ctx.Err(), out)
+	}
+	return bin, nil
+})
+
+func TestManifestDispatchMissingValue(t *testing.T) {
+	if code := barbellManifest([]string{"-barbell-manifest"}); code != 2 {
+		t.Fatalf("missing manifest value: got exit %d, want 2", code)
+	}
+}
+
 func runManifest(t *testing.T, code int, args ...string) []byte {
 	t.Helper()
-	exe, err := os.Executable()
+	exe, err := manifestBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), exe, append([]string{"-test.run=^TestQualifyMain$", "--"}, args...)...) // #nosec G204 -- current test binary with synthetic fixture paths.
-	cmd.Env = []string{"GELT_TEST_QUALIFY_MAIN=1", "GOMAXPROCS=2"}
+	manifestSlots <- struct{}{}
+	defer func() { <-manifestSlots }()
+	cmd := exec.CommandContext(t.Context(), exe, args...) // #nosec G204 -- locally built CLI with synthetic fixture paths.
+	cmd.Env = []string{"GOMAXPROCS=1"}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
