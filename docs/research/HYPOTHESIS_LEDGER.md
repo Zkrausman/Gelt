@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–45
+# Hypothesis ledger · Batches 1–45 and 47
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -53,6 +53,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [43 · Veto crisis overlay](batch43-veto-crisis-overlay.md) | rejected | `veto_uup_only` and `veto_gld_uup_mom60` raised 2022 net in 6/6 cases. All nine bear comparisons deepened drawdown. `veto_gld_only` gained 0.080262 points on each Train+Val venue at 2× across only five shared veto opens. None of 27 comparisons cleared the correlation gate. Keep cash. |
 | [44 · Crypto sizing and ETH relative strength](batch44-crypto-sizing.md) | rejected | Against `control_fixed_225`, `crypto_rv20_half_scale` and `crypto_vol_and_ratio_joint` gained 0.357067946015 points on Coinbase and lost 1.368402874643 points on Alpaca at 2×. `crypto_eth_btc_ratio_gate` vetoed no entries. Maximum drawdown tied in all 18 comparisons. No trips or selection. |
 | [45 · Kaufman ER(20) ETF entry veto](batch45-efficiency-veto.md) | active | `er20_020` improved net and maximum DD in all nine matched cases. `er20_025` and `er20_030` lost net at all three 2022 costs. All 27 comparisons reduced ETF fees and DD. Zero trips. Descriptive only, no selection. |
+| [47 · ETF entry efficiency sensitivity](batch47-er20-plateau.md) | rejected | None of four neighbors repeated the center’s 9/9 gains in both net and maximum DD. Joint improvements versus capped core were 3/9 for `er15_020`, 2/9 for `er25_020`, 8/9 for `er20_015` and 6/9 for `er20_022`. No broad plateau established. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
@@ -549,4 +550,16 @@ on Coinbase and Alpaca. Maximum DD fell by 0.077603, 0.343590 and
 per venue on the same Train+Val ETF history. The 0.30 veto also lost
 net on both venues at 1×. Both venues agreed on all nine net and DD
 directions. No independent replication, cumulative DSR or qualification.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 47 · Sensitivity around ER(20) ≥ 0.20
+
+The [four neighbors](batch47-er20-plateau.md) saved ETF fees in all
+36 comparisons. Both lookback changes lost net in every Train+Val
+case. The 0.15 threshold lowered maximum drawdown in all nine cases
+but at 1× net fell 0.240866 points on Alpaca while rising 0.089702
+on Coinbase. The 0.22 threshold raised net on both venues but lost
+1.329838, 1.193576 and 1.057450 points in 2022 at 1×, 2× and 3×.
+Venue directions agreed in 11/12 neighbor pairs for net and 11/12
+for drawdown. No trips across 54 accounts. Keep Batch 45 descriptive.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
