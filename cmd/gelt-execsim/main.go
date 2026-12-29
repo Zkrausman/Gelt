@@ -59,10 +59,13 @@ func mode(args []string) (string, error) {
 			return args[1], nil
 		}
 	}
-	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M | " + soakUsage + " | " + dragUsage + " | " + parityUsage)
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M | " + soakUsage + " | " + dragUsage + " | " + parityUsage + " | " + paperParityUsage)
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) > 0 && args[0] == "-barbell-paper-parity" {
+		return runPaperParity(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "-shadow-parity-audit" {
 		return runShadowParity(args[1:], out)
 	}
