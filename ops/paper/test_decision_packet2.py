@@ -218,6 +218,22 @@ class Packet(unittest.TestCase):
         self.bind()
         self.assertEqual(self.invoke()["gates"]["drag"]["verdict"], "HOLD")
 
+    def test_pooled_median_must_fit_both_partitions(self):
+        s = self.docs["soak"]
+        def group(n, median, high):
+            return dict(matched_fills=n, median_drift_bps=f"{median}.000000000000",
+                        p95_drift_bps=f"{high}.000000000000", max_drift_bps=f"{high}.000000000000",
+                        fee_delta_bps="0.000000000000")
+        s.update(group(3, 10, 100), by_sleeve=dict(crypto=group(1, 0, 0), etf=group(2, 55, 100)),
+                 by_side=dict(buy=group(1, 0, 0), sell=group(2, 55, 100)))
+        self.bind()
+        self.invoke("PASS")  # 0, 10, 100
+        for key, name in (("by_sleeve", "etf"), ("by_side", "sell")):
+            s[key][name] = group(2, 100, 100)
+            self.bind()
+            self.assertEqual(self.invoke()["gates"]["soak"]["reason"], "soak_median")
+            s[key][name] = group(2, 55, 100)
+
     def test_cli_replay_overrides_false_pass(self):
         # A $0.10 fee on each $100 execution is exactly the inclusive threshold.
         self.docs["drag"] = drag(0)

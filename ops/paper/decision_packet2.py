@@ -145,6 +145,38 @@ def soak_stats(group):
     return n, fees, median, high
 
 
+def rank_bounds(stats, group):
+    """Lower and upper drift by rank, compressed so counts never size an allocation."""
+    n, _, m, high = stats
+    p95 = Fraction(group["p95_drift_bps"])
+    if n == 1:
+        return [(m, m, 1)]
+    if n == 2:
+        low = max(0, 2*m-high)
+        return [(low, low, 1), (high, high, 1)]
+    side, tail = (n-1)//2, n//20
+    runs = [(0, m, side)]
+    if n % 2:
+        runs.append((m, m, 1))
+    else:
+        # The two central values sum to 2*m and the upper one cannot exceed p95.
+        runs.extend([(max(0, 2*m-p95), m, 1), (m, min(2*m, p95), 1)])
+    runs.extend([(m, p95, side-tail-1), (p95, p95, 1)])
+    if tail:
+        runs.extend([(p95, high, tail-1), (high, high, 1)])
+    return runs
+
+
+def pooled_median(runs, n, bound):
+    def ranked(k):
+        for value, size in sorted((run[bound], run[2]) for run in runs):
+            if k < size:
+                return value
+            k -= size
+        raise stage.Hold("soak_partition")
+    return Fraction(ranked((n-1)//2)+ranked(n//2), 2)
+
+
 def soak(doc):
     fields(doc, STATS + " verdict min_fills by_sleeve by_side unmatched_shadow unmatched_paper "
            "partial_fills rejected tier3_locked btc_floor_held")
@@ -167,8 +199,14 @@ def soak(doc):
                     {k: doc[k] for k in STATS.split()}, "soak_partition")
         else:
             require(min(a[2], b[2]) <= median <= max(a[2], b[2]), "soak_median")
-            if n == 2:
-                require(abs(a[2]+b[2]-2*median) <= Fraction(2, 10**12), "soak_median")
+            first, second = doc[key].values()
+            runs = rank_bounds(a, first) + rank_bounds(b, second)
+            # At most 1.5 last places in 2*median-max, plus half a place
+            # in the reported overall median. The KPI itself remains exact.
+            lower, upper = (pooled_median(runs, n, i) for i in (0, 1))
+            tolerance = Fraction(2 if n > 2 else 1, 10**12)
+            require(lower - tolerance <= median <= upper + tolerance
+                    and lower <= 10 + Fraction(15, 10**13), "soak_median")
     return dict(fills=n, median_bps=doc["median_drift_bps"])
 
 
