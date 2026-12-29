@@ -182,3 +182,25 @@ func ptrGatePrice(text string) *money.Decimal {
 	value := money.MustParse(text)
 	return &value
 }
+
+func TestShadowGateIndependentVeto(t *testing.T) {
+	terms, days, spots := calibrationSeries(t, "IBIT", "SPY")
+	days[0] = changeLedgerDay(t, days[0], func(c *chainRecord) { c.Quotes[0].Bid = "0.50" })
+	f := gateReplay(t, terms, days, spots, 2)
+	tier := &f.s.Tiers[0]
+	if tier.SkippedWide != 1 || tier.Closed != 1 || gateCheck(t, f.wire(t), "HOLD").Natural == nil {
+		t.Fatal("expected one wide IBIT and one natural SPY close")
+	}
+	veto, spy := &tier.Rolls[0], &tier.Rolls[1]
+	veto.EntryAsk = spy.EntryAsk
+	if gateCheck(t, f.wire(t), "HOLD").Natural != nil {
+		t.Error("accepted veto with entry legs")
+	}
+	veto.EntryAsk = nil
+	spy.State, spy.HeldAt, spy.Reason, spy.GapSessions = "UNRESOLVED_HOLD", spy.ClosedAt, "long_missing", 1
+	spy.ClosedAt, spy.CloseDTE, spy.ExitBid, spy.ExitAsk = nil, nil, nil, nil
+	tier.Closed, tier.Flattened, tier.Open, tier.Unresolved, tier.GapSessions = 0, 0, 1, 1, 1
+	if gateCheck(t, f.wire(t), "HOLD").Natural != nil {
+		t.Fatal("IBIT veto hid contradictory SPY quote evidence")
+	}
+}

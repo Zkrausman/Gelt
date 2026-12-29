@@ -402,26 +402,26 @@ func (r *ShadowGateReport) diagnostics(l ForwardLedger, s StressReport, c Liquid
 				return false
 			}
 			seen[p.Root] = true
-			switch p.State {
-			case "SKIPPED_BUDGET":
-				count.budget++
-				continue
-			case "SKIPPED_WIDE":
-				count.wide++
+			if p.State == "SKIPPED_WIDE" || p.State == "SKIPPED_BUDGET" {
+				if p != (StressRoll{Root: p.Root, Long: p.Long, Short: p.Short, State: p.State, Reason: p.Reason}) {
+					return false
+				}
+				if p.State == "SKIPPED_WIDE" {
+					if p.Reason == "" {
+						return false
+					}
+					count.wide++
+				} else {
+					if p.Reason != "" || i == 0 {
+						return false
+					}
+					count.budget++
+				}
 				continue
 			}
 			x, ok := g.inspect(p, &count)
-			if !ok || i == 0 && (*p.EntryAsk != *base.EntryAsk || *p.EntryBid != *base.EntryBid) {
+			if !ok || i == 0 && !naturalAgreement(*base, p, t.SkippedWide > 0) {
 				return false
-			}
-			// Without entry vetoes the natural tier runs the same funded
-			// book. Contradictory holds or exit legs cannot prove a miss.
-			if i == 0 && t.SkippedWide == 0 && t.SkippedBudget == 0 {
-				if p.State != base.State || p.Reason != base.Reason ||
-					p.HeldAt != nil && (base.HeldAt == nil || *p.HeldAt != *base.HeldAt) ||
-					p.State == "CLOSED" && (*p.ExitBid != *base.ExitBid || *p.ExitAsk != *base.ExitAsk) {
-					return false
-				}
 			}
 			r.record(p.Root, "stress_"+t.Multiplier.String(), x)
 		}
@@ -495,4 +495,23 @@ func (r *ShadowGateReport) cell(g gateTape, i int, c LiquidityCell) bool {
 	}
 	r.Calibration = append(r.Calibration, GateCell{filter, x})
 	return true
+}
+
+// A veto elsewhere can change free cash at the deadline, never the quotes
+// for a retained pair. Compare every funded natural roll with its own ledger.
+func naturalAgreement(a, b StressRoll, veto bool) bool {
+	if *a.EntryAsk != *b.EntryAsk || *a.EntryBid != *b.EntryBid {
+		return false
+	}
+	if a.State != b.State {
+		if b.State == "CLOSED" {
+			a, b = b, a
+		}
+		return veto && a.State == "CLOSED" && b.Reason == "insufficient_close_cash" &&
+			b.HeldAt != nil && b.HeldAt.Equal(*a.ClosedAt)
+	}
+	if a.State == "CLOSED" {
+		return *a.ExitBid == *b.ExitBid && *a.ExitAsk == *b.ExitAsk
+	}
+	return a.Reason == b.Reason && (a.HeldAt == nil || a.HeldAt.Equal(*b.HeldAt))
 }
