@@ -206,6 +206,16 @@ func TestVerifyJournalSetCLI(t *testing.T) {
 		!bytes.Equal(raw, runJournalCLI(t, 0, base...)) || bytes.Contains(raw, []byte(root)) {
 		t.Fatalf("bad summary %s", raw)
 	}
+	// Exercise main's operator dispatch without either reserved flag.
+	// Other operators share -shadow-root, so the op must select this path.
+	defaultRaw := runJournalCLI(t, 0, args...)
+	var defaults shadowfleet.JournalSummary
+	want := got
+	want.MaxBytes = shadowfleet.DefaultJournalMaxBytes
+	if json.Unmarshal(defaultRaw, &defaults) != nil || defaults != want ||
+		!bytes.Equal(defaultRaw, runJournalCLI(t, 0, "-op", "verify-journal", "--shadow-root="+root)) {
+		t.Fatalf("default quota dispatch: %s", defaultRaw)
+	}
 	for i, rel := range shadowfleet.JournalPaths() {
 		r := got.Receipts[i]
 		after, err := os.ReadFile(filepath.Join(root, rel)) // #nosec G304 -- synthetic publications
