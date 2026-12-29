@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–48
+# Hypothesis ledger · Batches 1–49
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -55,7 +55,8 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [45 · Kaufman ER(20) ETF entry veto](batch45-efficiency-veto.md) | active | `er20_020` improved net and maximum DD in all nine matched cases. `er20_025` and `er20_030` lost net at all three 2022 costs. All 27 comparisons reduced ETF fees and DD. Zero trips. Descriptive only, no selection. |
 | [46 · ETF drawdown scaling](batch46-dd-scale.md) | rejected | All 18 Train+Val alternatives saved ETF fees but lost net and Calmar and deepened drawdown. In 2022 the 4% and 6% cuts lost net at every cost. The 8% cut never triggered and tied control. |
 | [47 · ETF entry efficiency sensitivity](batch47-er20-plateau.md) | rejected | None of four neighbors repeated the center’s 9/9 gains in both net and maximum DD. Joint improvements versus capped core were 3/9 for `er15_020`, 2/9 for `er25_020`, 8/9 for `er20_015` and 6/9 for `er20_022`. No broad plateau established. |
-| [48 · ETF rank buffers and consensus](batch48-rank-buffer.md) | rejected | All 27 comparisons saved ETF fees but lost net and Calmar and deepened drawdown. Top-2 and Top-3 tied each other exactly in 2022. Consensus kept one bear rotation. No breaker trips. |
+| [48 · ETF rank buffers and consensus](batch48-rank-buffer.md) | rejected | Both buffers cut ETF rotations in 9/9 cases and consensus in 6/9. All 27 saved ETF fees but lost net and Calmar and deepened drawdown. Top-2 and Top-3 tied in 2022. Consensus kept one bear rotation. Zero breaker trips. |
+| [49 · Crypto minimum hold and deadband](batch49-crypto-deadband.md) | rejected | Five days tied control 6/6. Ten days and the 25% deadband each removed one resize and improved net 6/6 but increased spot fees 6/6. Zero trips. No 2022 crypto coverage. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
@@ -587,4 +588,18 @@ and DD directions. In 2022 both buffers skipped the January 4 switch
 from SMH to XLE and lost 10.386898 points versus control at 2×.
 Consensus waited until January 19 and lost 8.447633 points at 2×.
 Keep daily switching. Shared histories provide descriptive evidence only.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 49 · Crypto minimum hold and rebalance deadband
+
+[Six matched comparisons per rule](batch49-crypto-deadband.md) cover
+Coinbase and Alpaca at 1×, 2× and 3×. All had 16 switches through cash,
+no direct coin rotations and zero trips. The five-day hold never bound.
+The ten-day hold deferred three resizes per replay and gained 2.693886
+to 2.806302 net points. The 25% band deferred one and gained 1.206869
+to 1.278192 points. Both removed one executed resize, raised Calmar and
+reduced maximum DD in three cases while tying DD in three. Both paid
+more spot fees every time. Reject the fee-saving hypothesis. The net
+gains reflect changed exposure and cannot establish crisis resilience.
+The 2022 reference has no crypto history. No selection or qualification.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
