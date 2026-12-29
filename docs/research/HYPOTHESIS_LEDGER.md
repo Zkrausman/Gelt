@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–42
+# Hypothesis ledger · Batches 1–43
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -50,6 +50,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [40 · SHY carry](batch40-shy-carry.md) | rejected | All nine 2022 parking comparisons reduced net and deepened drawdown. The 18 Train+Val gains reflect just one shared veto episode. Keep the frozen control. |
 | [41 · Weekly ETF cadence](batch41-weekly-cadence.md) | rejected | All 27 comparisons saved fees. Monday and Friday improved Train+Val net at every cost, but every weekly schedule reduced 2022 net and deepened drawdown. Keep daily switching. |
 | [42 · Crypto compression](batch42-crypto-compression.md) | rejected | Only `vol_squeeze_breakout` saved fees against fixed `control_volcap`. It, `trend200_breakout` and `dual_confirm_2bar` all earned less and deepened drawdown across both venues and all costs. No trips or qualification. |
+| [43 · Veto crisis overlay](batch43-veto-crisis-overlay.md) | rejected | UUP and 60-session momentum raised 2022 net at all costs, but every alternative deepened drawdown. GLD's small Train+Val gains cover only five shared veto opens. None of 27 comparisons cleared the correlation gate. Keep cash. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
