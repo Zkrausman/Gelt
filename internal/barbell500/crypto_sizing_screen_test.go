@@ -109,6 +109,51 @@ func TestSizingResizeAndBreaker(t *testing.T) {
 	}
 }
 
+// Match the frozen Batch 42 audit at a new high. A $50 crypto trim
+// and a $250 ETF liquidation both cost $0.125 at the base rates.
+func TestSizingPostFeePeakParity(t *testing.T) {
+	for _, trim := range []bool{false, true} {
+		e := panel{rows: map[string][]bar{"GLD": compressionBars(4)}}
+		c := panel{spot: true, rows: map[string][]bar{"BTC/USD": compressionBars(4)}}
+		books := invPair(e, c, 1)
+		left, right := books[0], books[1]
+		right.held = "BTC/USD"
+		a := audit{high: money.Int(500)}
+		targets := [2]string{"", "BTC/USD"}
+		if trim {
+			right.units, right.cash = money.Int(2), money.Int(125)
+		} else {
+			left.held, left.units, left.cash = "GLD", money.MustParse("2.5"), money.Int(0)
+			right.units, right.cash = money.Int(3), money.Int(0)
+		}
+		index := [2]int{1, 1}
+		if books.equity(index) != money.Int(600) {
+			t.Fatal("opening mark")
+		}
+		var err error
+		if trim {
+			var row sizingRow
+			err = row.crossing(books, &a, start+day, index, targets, true)
+		} else {
+			err = compressionOpen(books, &a, start+day, index, targets)
+		}
+		if err != nil || a.high != money.MustParse("599.875") || a.Final != a.high {
+			t.Fatal(trim, err, a.high)
+		}
+		// $509.95 is above the threshold. Exactly 85% of the recorded
+		// peak is $509.89375, which must preempt and liquidate.
+		for k, opening := range []string{"509.95", "509.89375"} {
+			i := k + 2
+			cash := left.mark.Add(right.cash).Add(money.Int(50))
+			c.rows[right.held][i].open = money.MustParse(opening).Sub(cash).Quo(right.units)
+			err := compressionOpen(books, &a, start+int64(i)*day, [2]int{-1, i}, targets)
+			if err != nil || a.Halted != (k == 1) || (right.held == "") != a.Halted {
+				t.Fatal(trim, opening, err, a.Halted)
+			}
+		}
+	}
+}
+
 func TestSizingTradeMinima(t *testing.T) {
 	c := panel{spot: true, rows: map[string][]bar{"ETH/USD": compressionBars(3)}}
 	for _, gross := range []string{"159.999999999999999999", "160"} {

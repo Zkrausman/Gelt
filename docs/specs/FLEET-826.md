@@ -148,3 +148,13 @@ Maximum drawdown tied the control in all 18 comparisons. None improved
 both outcomes. Reject the alternatives for this screen and keep the
 frozen reference unchanged. The venues share ETF inputs, and the three
 fee tiers repeat the same opportunities.
+
+### Drawdown accounting check
+
+As in [Batch 42](FLEET-815.md), the running peak starts at $500 and
+uses completed post-fee account marks. Both the opening value and
+projected post-cost value are checked against the prior peak. A synthetic
+$600 open with $0.125 in fees sets a $599.875 peak in both the original
+book and the sizing replay. The next $509.95 open remains above the
+inclusive breaker threshold of $509.89375. The parity test checks both
+opens without changing any strategy code.
