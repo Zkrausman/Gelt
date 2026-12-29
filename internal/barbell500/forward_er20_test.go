@@ -188,3 +188,48 @@ func TestForwardER20RefusesInvalidEvidence(t *testing.T) {
 		}
 	}
 }
+
+// Start on the first ETF session instead of the preceding Sunday. A
+// complete pre-roll makes that first open eligible even with no crypto past.
+func TestForwardER20FirstOpen(t *testing.T) {
+	t.Parallel()
+	e, c := signedFixture()
+	j := slices.Index(e.Sessions, int64(start+day))
+	for i := 0; i <= 120; i++ {
+		e.Bars["GLD"][j-121+i][1] = money.Int(int64(100 + i)).String()
+	}
+	e.Bars["GLD"][j][0], e.Bars["GLD"][j+1][0] = "220", "242"
+	c.Sessions = c.Sessions[1:4]
+	for symbol, rows := range c.Bars {
+		c.Bars[symbol] = rows[1:4]
+	}
+	ep, err := parse(e, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, err := parseRows(c, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.volCap = true
+	plan := planDefense(ep, e.Sessions, cappedCore)
+	m := overlayMarket{e: ep, c: cp, first: -1, dates: c.Sessions, policy: pathPolicy{defense: &plan, window: 20, gate: btcSignedGate(cp.rows["BTC/USD"])}}
+	want, err := efficiencyRules[1].replay(m, 1)
+	if err != nil || want.lead[0].sides != 2 || want.audit.Final.Cmp(money.Int(520)) <= 0 {
+		t.Fatal(want.audit, err)
+	}
+	macro := forward120dFixture(t, e)
+	for _, inverse := range []bool{false, true} {
+		f, marks, episodes, err := SimulateForwardER20WithEpisodes(macro, c, inverse)
+		if err != nil || f.Equity != want.audit.Final || f.MaxDDPct != want.audit.MaxDD.Mul(money.Int(100)) ||
+			len(marks) != 3 || marks[0].Add(marks[1]).Add(marks[2]) != want.equitySum {
+			t.Fatal("missed first open", f, marks, want.audit, err)
+		}
+		first, err := SimulateForwardER20(macro, prefix120d(c, 1), inverse)
+		if err != nil || first.ETFHeld != "GLD" || first.Equity != marks[0] || len(episodes) != 1 || !episodes[0].Recovered ||
+			episodes[0].PeakEquity != money.Int(500) || episodes[0].TroughEquity != first.Equity ||
+			episodes[0].PeakDate != episodes[0].TroughDate || episodes[0].PeakToTroughSessions != 0 || episodes[0].DurationSessions != 1 {
+			t.Fatal(first, episodes, err)
+		}
+	}
+}

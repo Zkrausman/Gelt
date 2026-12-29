@@ -37,6 +37,10 @@ func SimulateForwardER20WithEpisodes(etf ForwardETF, crypto Tape, inverse bool) 
 		ETFFirstDate:     dates[0].UTC().Truncate(24 * time.Hour),
 		ETFBarsProcessed: sort.Search(len(dates), func(i int) bool { return dates[i].Unix() >= days[0] }),
 	}
+	// Batch 45 can enter on the first open with full ETF pre-roll.
+	if f.ETFBarsProcessed >= 121 {
+		f.State = "active"
+	}
 	marks := make([]money.Decimal, len(days))
 	for i, ts := range days {
 		j, session := e.index[ts]
@@ -57,7 +61,7 @@ func SimulateForwardER20WithEpisodes(etf ForwardETF, crypto Tape, inverse bool) 
 			f.State = "active"
 		}
 	}
-	episodes, err := ComputeDrawdownEpisodes(days, marks)
+	episodes, err := er20Episodes(days, marks)
 	if err != nil {
 		return Forward{}, nil, nil, err
 	}
@@ -120,4 +124,22 @@ func (b *conjunctionAccount) advanceER20(ts int64, index [2]int, active bool) er
 	}
 	a.Halted = a.Halted || a.hard || a.peak
 	return nil
+}
+
+// Opening fees can draw down the initial cash before the first daily mark.
+// Give the opening balance a separate slot for the shared episode scan,
+// then anchor it to the same session without adding an observation.
+func er20Episodes(days []int64, marks []money.Decimal) ([]DrawdownEpisode, error) {
+	initial := money.Int(500)
+	if marks[0] == initial {
+		return ComputeDrawdownEpisodes(days, marks)
+	}
+	episodes, err := ComputeDrawdownEpisodes(append([]int64{days[0] - day}, days...), append([]money.Decimal{initial}, marks...))
+	if err != nil || len(episodes) == 0 {
+		return nil, errInvalid
+	}
+	episodes[0].PeakDate = time.Unix(days[0], 0).UTC().Format(time.DateOnly)
+	episodes[0].PeakToTroughSessions--
+	episodes[0].DurationSessions--
+	return episodes, nil
 }

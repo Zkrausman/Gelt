@@ -214,8 +214,13 @@ func (r barbellReceipt) episodes() ([]forwardEpisode, error) {
 	for i, row := range rows {
 		peak, err := time.Parse(time.DateOnly, row.PeakDate)
 		h, l, dd := row.PeakEquity.Decimal(), row.TroughEquity.Decimal(), row.DrawdownPct.Decimal()
+		// Only ER20 can pay an entry fee at the very first open.
+		firstEntry := i == 0 && row.PeakToTroughSessions == 0 && peak.Equal(r.CryptoFirstDate) &&
+			r.OwnerBTCFloor == router.OwnerBTCFloor && r.ETFBarsProcessed >= 122 &&
+			h == money.Int(500) && l == money.Int(275).Add(money.Int(225).Quo(money.MustParse("1.0005")))
 		if err != nil || peak.Before(earliest) || !peak.Before(r.AsOf) ||
-			row.PeakToTroughSessions < 1 || row.DurationSessions < row.PeakToTroughSessions || row.DurationSessions >= r.BarsProcessed ||
+			row.PeakToTroughSessions < 1 && !firstEntry ||
+			row.DurationSessions < row.PeakToTroughSessions || row.DurationSessions >= r.BarsProcessed ||
 			peak.AddDate(0, 0, row.PeakToTroughSessions).Format(time.DateOnly) != row.TroughDate ||
 			h.Cmp(high) < 0 || l.Cmp(money.Int(50)) < 0 || l.Cmp(h) >= 0 || h.Sub(l).Quo(h) != dd {
 			return nil, errCollection

@@ -50,7 +50,10 @@ UTC first dates, completed bar counts and exclusive crypto end. It reports
 state, holdings, breaker trips, two-place equity, reserve and sleeve caps,
 six-place maximum drawdown percent and lossless drawdown episodes. Only
 ER20 requires the two string fields `owner_btc_floor` and `hard_stop_usd`
-shown above. The existing replacement checks guard history and latched trips.
+shown above. With 121 prior ETF closes, even the first open is eligible.
+Its entry fee can put the first trough on the opening date, zero elapsed
+sessions from the $500 peak. This exception requires the exact initial ETF
+fee and adds no bars. Replacement checks guard history and latched trips.
 
 The digest reads the same private `barbell-forward` directory as capped core,
 falling back to direct exports only when that directory is absent. If either
@@ -69,6 +72,9 @@ does not replay tapes.
   with the historical executor and the sum, final equity, drawdown and latch
   with Batch 45 replay. Prefixes test the equality boundary, a near miss,
   immediate defense, re-entry, weekends and current-close independence.
+  A Monday-start regression with GLD opens of 220 and 242 reproduces a
+  missed entry before the pre-roll correction. The expected terminal
+  equity is exactly 696685/1334 dollars, compared with $500 before the fix.
 - `cmd/gelt-shadow-fleet/barbell500_forward.go` and
   `barbell500_forward_er20_test.go` add selection, publication and validation.
   Synthetic SHA-256 fixtures captured on `a87e3a6` pin all four existing

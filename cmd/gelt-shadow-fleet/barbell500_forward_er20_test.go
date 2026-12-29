@@ -158,3 +158,26 @@ func TestER20ForwardWarmup(t *testing.T) {
 		t.Fatal(string(raw), err)
 	}
 }
+
+func TestER20FirstOpenReceipt(t *testing.T) {
+	e := forwardFixture(t, 122)
+	first := e.Bars["GLD"][121].At.UTC().Truncate(24 * time.Hour)
+	now := first.Add(25 * time.Hour)
+	dir := collectorScratch(t)
+	args := []string{"-etf-tape", digestFixture(t, dir, "macro.json", forwardJSON(t, e)),
+		"-crypto-tape", digestFixture(t, dir, "frames.json", forwardJSON(t, []shadowfleet.CoinbaseFrame{daily734(first.Add(24 * time.Hour))}))}
+	raw := publishER20(t, dir, args, now, true)
+	var r barbellReceipt
+	if err := json.Unmarshal(raw, &r); err != nil || r.ETFHeld != "GLD" || r.Equity.String() != "499.89" || r.BarsProcessed != 1 {
+		t.Fatal(string(raw), err)
+	}
+	rows, err := r.episodes()
+	if err != nil || len(rows) != 1 || rows[0].PeakDate != first.Format(time.DateOnly) || rows[0].DurationSessions != 0 ||
+		rows[0].PeakToTroughSessions != 0 || rows[0].Recovered {
+		t.Fatal(rows, err)
+	}
+	r.OwnerBTCFloor = ""
+	if _, err := r.episodes(); err == nil {
+		t.Fatal("accepted same-session legacy episode")
+	}
+}
