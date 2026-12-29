@@ -298,8 +298,8 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 		return err
 	}
 	var f forward
-	var before snapshot
-	if !canonical(receipt, &f) || !canonical(account, &before) {
+	var initial accountFixture
+	if !canonical(receipt, &f) || !canonical(account, &initial) {
 		return errInput
 	}
 	root, err := os.OpenRoot(journal)
@@ -316,7 +316,9 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	if err != nil {
 		return errHold
 	}
-	p, err := latch.plan(root, f, before, c)
+	before := initial.snapshot
+	f.Episodes = nil
+	p, err := initial.plan(root, &latch, f, c)
 	if err != nil {
 		return err
 	}
@@ -324,19 +326,20 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 		return i.Priority && (i.Sleeve == "crypto" && f.CryptoHeld == "" || i.Sleeve == "etf" && f.ETFHeld == "")
 	}
 	emptyExit := slices.ContainsFunc(p.Intents, emptyTarget)
-	var after snapshot
-	if post == nil {
-		after = before
-	} else {
-		if !canonical(post, &after) || !after.At.After(before.At) {
+	last := initial
+	if post != nil {
+		var later accountFixture
+		if !canonical(post, &later) || !later.At.After(before.At) || (initial.Budget == nil) != (later.Budget == nil) {
 			return errInput
 		}
-		p, err = latch.plan(root, f, after, c)
+		last = later
+		p, err = later.plan(root, &latch, f, c)
 		if err != nil {
 			return err
 		}
 		emptyExit = emptyExit || slices.ContainsFunc(p.Intents, emptyTarget)
 	}
+	after := last.snapshot
 	var rt script
 	if !canonical(replies, &rt) || rt == nil {
 		return errInput
@@ -345,20 +348,26 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	if err != nil || after.At.Before(latch.At) {
 		return errHold
 	}
-	f.Episodes = nil
+	if initial.Budget != nil && before.PendingSource != nil || !last.matchesOpening(prior, p.Sleeve) {
+		return errHold
+	}
+	opening, err := last.journalReceipt(f)
+	if err != nil {
+		return err
+	}
 	breaker := p.Breaker
-	readOnly := post == nil && prior.repeatSells(root, f, before, p)
+	readOnly := post == nil && prior.repeatSells(root, opening, before, p)
 	var failure error
 	if !readOnly && prior.settle(ctx, root, rt.next, before, after, &breaker, post != nil, emptyExit, f) != nil {
 		failure = errHold
 	}
 	if breaker && !p.Breaker {
-		p, err = planWith(f, after, true, c)
+		p, err = planAccount(f, after, true, c, last.Budget)
 		if err != nil {
 			return err
 		}
 	}
-	current := cycle{Receipt: f, Before: after, Breaker: p.Breaker, Flatten: p.Breaker, Pricing: c}
+	current := cycle{Receipt: opening, Before: after, Breaker: p.Breaker, Flatten: p.Breaker, Pricing: c}
 	result := struct {
 		Plan Plan              `json:"plan"`
 		Mock map[string]string `json:"mock_results"`
