@@ -132,3 +132,59 @@ func TestOptionsForwardLedgerRefusals(t *testing.T) {
 		t.Fatal("unexpected output", err)
 	}
 }
+
+func TestOptionsForwardLedgerStatePaths(t *testing.T) {
+	home := privateReplayDir(t)
+	base := home + "/.local/state/gelt-shadow/"
+	dir, audit := base+"options-snapshots", base+"options-audit"
+	for _, path := range []string{dir, audit} {
+		if err := os.MkdirAll(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, bad := range []string{".ssh", ".git", "key.env", "x/../y", ".local/state/gelt-shadow/x",
+		"SEALED-HOLDOUT-test", "gelt-datalake", "x/.secret", "HEAD"} {
+		if forwardLedgerPath(base + bad) {
+			t.Fatal("accepted", bad)
+		}
+	}
+	for _, bad := range []string{"/.ssh", "/../other", "/.git", "/.local/share", "/gelt-datalake"} {
+		if forwardLedgerPath(home + bad + "/.local/state/gelt-shadow/options-snapshots") {
+			t.Fatal("accepted unsafe ancestor", bad)
+		}
+	}
+	path := audit + "/options.ledger.json"
+	clock := audit + "/observed-at.txt"
+	args := append(forwardLedgerArgs(dir, path), "-observed-at-file", clock)
+	a := writeReplayDay(t, dir, 15, "15:00:00")
+	b := writeReplayDay(t, dir, 14, "15:00:00")
+	rows := filepath.Base(a) + "=2025-02-06T15:00:01Z\n" + filepath.Base(b) + "=2025-02-07T15:00:01Z\n"
+	if err := os.WriteFile(clock, []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := optionsForwardLedger(args, &out); err != nil || out.Len() == 0 {
+		t.Fatal("failed scheduled layout", err)
+	}
+	if err := os.Link(path, audit+"/alias"); err != nil {
+		t.Fatal(err)
+	}
+	if err := optionsForwardLedger(args, &bytes.Buffer{}); err == nil {
+		t.Fatal("replaced multi-link ledger")
+	}
+	if err := os.Remove(audit + "/alias"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir, dir+"-real"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dir+"-real", dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := optionsForwardLedger(args, &bytes.Buffer{}); err == nil {
+		t.Fatal("followed state symlink")
+	}
+	if data, err := readPrivate(watchTestRoot(t, audit), "options.ledger.json", forwardLimit); err != nil || !bytes.Equal(data, out.Bytes()) {
+		t.Fatal("prior ledger changed", err)
+	}
+}

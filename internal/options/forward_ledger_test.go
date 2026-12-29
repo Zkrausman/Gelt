@@ -286,3 +286,39 @@ func TestForwardLedgerSignedEntry(t *testing.T) {
 		}
 	}
 }
+
+func TestForwardLedgerLatestSession(t *testing.T) {
+	days, spots := ledgerSeries(t, "SPY")
+	var twice []Snapshot
+	for _, day := range days {
+		early := changeLedgerDay(t, day, func(r *chainRecord) {
+			r.Quotes[0].Ask = "2.25"
+		})
+		early.At = day.At.Add(-time.Nanosecond)
+		twice = append(twice, early, day)
+	}
+	replay := func(series []Snapshot) ([]byte, error) {
+		r, err := ReplayForwardLedger(series, spots, money.Int(500), money.MustParse("0.655"), 2)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(r)
+	}
+	want, err := replay(days)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := replay(twice)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatal("latest observations must determine all events and digests", err)
+	}
+	for _, bad := range [][]Snapshot{twice[:2], {twice[1], twice[0], days[1]}, {days[0], days[0], days[1]}} {
+		if _, err := replay(bad); err == nil {
+			t.Fatal("accepted ambiguous or incomplete series")
+		}
+	}
+	twice[0].Name = "wrong.json"
+	if _, err := replay(twice); err == nil {
+		t.Fatal("ignored invalid earlier capture")
+	}
+}
