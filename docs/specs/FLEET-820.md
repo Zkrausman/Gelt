@@ -1,7 +1,8 @@
 ---
 ticket: FLEET-820
 issue: 650
-base: e06ad4f84b3af96b3a95569b11fbb66d12d17a0d
+base: fee3d44e126f2425ee4e87f400f67f9fceed3413
+preregistration_base: e06ad4f84b3af96b3a95569b11fbb66d12d17a0d
 scope: Offline ETF parking on vetoed equity winners
 batch_width: 4
 status: NOT_QUALIFIED
@@ -88,6 +89,32 @@ args=(-veto-crisis-overlay-screen
 "$work/gelt-qualify" "${args[@]}" > "$work/screen.json"
 "$work/gelt-qualify" "${args[@]}" -markdown > "$work/screen.md"
 ```
+
+## Evidence
+
+Commit `a93ae3ba0be28fb7c9682aea2fe68298dae69992` registered and wired
+all four rules before price access. Replay used `8283619` after integrating
+master with no changes to the registered files. All four manifest and tape
+pins matched Batch 40. The final timestamp was 1757462400 on each input.
+Two independent invocations per format produced byte-identical files.
+
+| Output | SHA-256 |
+|---|---|
+| [JSON](../research/batch43-veto-crisis-overlay.json) | `93232b2a7612d5e647c1dc3cc1cb90f4001415971b4ff991f3c68388b044e8cc` |
+| [Markdown](../research/batch43-veto-crisis-overlay.md) | `1d6302a9c78a93600a9394ff6fbe7616a579f78c0875985e9a6cf13cd979afe5` |
+
+An independent rational check reconciled fees, deltas and decimal displays
+for all 36 accounts. Cash net, drawdown and fees matched Batch 40 in 2022
+and Batch 42 on both Train+Val venues at all costs. No breaker tripped.
+The last open is liquidation only, leaving 195 actionable 2022 vetoes.
+
+At 2× fees in 2022, UUP gained 3.733 points of net return over cash
+and deepened maximum drawdown by 3.188 points. Momentum gained 1.428
+points and deepened drawdown by 1.252. GLD lost 5.037 points. Across
+the five shared Train+Val veto opens, momentum always chose UUP. Both
+lost 0.363 points at 2× on each venue, while GLD gained 0.080 points.
+The lowest drawdown correlation was 0.443799109. Reject all three
+alternatives and keep the cash control. Cumulative DSR remains unknown.
 
 ## Files
 
