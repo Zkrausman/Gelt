@@ -59,7 +59,7 @@ func TestER20LegacyBytes(t *testing.T) {
 			"barbell.cappedcore.forward.json":        "7bbd5db0bb5914469772f296496da5b1279e8ef7bad4bb86ce98d3d23652eda8",
 			"barbell.cappedcore.invvol.forward.json": "bc116e611b805b5687ca5956ef978905e997aa298f1d8aa8f8375459bb7ad437",
 		} {
-			raw, err := os.ReadFile(filepath.Join(dir, name))
+			raw, err := os.ReadFile(filepath.Clean(filepath.Join(dir, name)))
 			if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != want {
 				t.Fatal("legacy receipt drift", name, err)
 			}
@@ -137,7 +137,7 @@ func TestER20ForwardAppendAndRollback(t *testing.T) {
 	if err := simulateBarbellForward(slices.Concat(args, altered), io.Discard, now); err == nil {
 		t.Fatal("accepted same-date hash change")
 	}
-	after, err := os.ReadFile(filepath.Join(dir, selectForwardBook(er20Selector, true).name))
+	after, err := os.ReadFile(filepath.Clean(filepath.Join(dir, selectForwardBook(er20Selector, true).name)))
 	if err != nil || !bytes.Equal(current, after) {
 		t.Fatal("overwrote prior receipt", err)
 	}
