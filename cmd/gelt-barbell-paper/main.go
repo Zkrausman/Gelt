@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -42,6 +43,32 @@ func read(path, ext string) ([]byte, os.FileInfo, error) {
 	return data, info, nil
 }
 
+// Attach only a complete object. Preserve the original bytes and field
+// order so the planner still rejects duplicate keys and noncanonical input.
+// A later fixture may supply its own updated inline ledger after fills.
+func withBudget(raw, budget []byte, post bool) ([]byte, error) {
+	fields := object(raw)
+	if post && (fields == nil || fields["sleeve_budget"] != nil) {
+		// Let SimulateWithPost check this after persisting the initial stop.
+		return raw, nil
+	}
+	if budget == nil {
+		// A large opening snapshot needs a separately supplied ledger.
+		// Keep the legacy post-fill path for a small account that appreciated.
+		if equity, ok := fields.number("equity", 2); !post && ok && equity.Cmp(money.Int(500)) > 0 {
+			return nil, errArgs
+		}
+		return raw, nil
+	}
+	if fields == nil || fields["sleeve_budget"] != nil || object(budget) == nil {
+		return nil, errArgs
+	}
+	raw = bytes.TrimRight(raw, " \t\r\n")
+	joined := append(raw[:len(raw)-1], `,"sleeve_budget":`...)
+	joined = append(joined, budget...)
+	return append(joined, '}'), nil
+}
+
 func run(ctx context.Context, args []string, out io.Writer) error {
 	return runWith(ctx, args, out, nil, time.Now)
 }
@@ -65,6 +92,16 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 	}
 	flags := flag.NewFlagSet("gelt-barbell-paper", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
+	seen := map[string]bool{}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") {
+			key, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+			if seen[key] {
+				return errArgs
+			}
+			seen[key] = true
+		}
+	}
 	// Parse fetch in isolation. Never evaluate fixture-reading callbacks in this mode.
 	for _, arg := range args {
 		name, _, _ := strings.Cut(strings.TrimLeft(arg, "-"), "=")
@@ -75,16 +112,6 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 		state := flags.String("state-dir", "", "private producer directory")
 		dest := flags.String("out", "", "snapshot.json in producer directory")
 		dry := flags.Bool("dry-run", true, "plan only")
-		seen := map[string]bool{}
-		for _, value := range args {
-			if strings.HasPrefix(value, "-") {
-				key, _, _ := strings.Cut(strings.TrimLeft(value, "-"), "=")
-				if seen[key] {
-					return errArgs
-				}
-				seen[key] = true
-			}
-		}
 		if flags.Parse(args) != nil || flags.NArg() != 0 || !*fetch || !*dry || *state == "" ||
 			*dest != "snapshot.json" && *dest != *state+"/snapshot.json" {
 			return errArgs
@@ -92,6 +119,7 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 		return fetchSnapshot(ctx, *state, rt, now)
 	}
 	var pricing barbellpaper.Pricing
+	var budget []byte
 	local := func(dst *[]byte) func(string) error {
 		return func(path string) error {
 			if *dst != nil || path == "" {
@@ -105,6 +133,7 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 			return nil
 		}
 	}
+	flags.Func("sleeve-budget", "frozen virtual sleeve ledger", local(&budget))
 	flags.Func("quotes", "local quote book and freshness policy", local(&pricing.Quotes))
 	flags.Func("spread-floors", "FLEET-795 recommendations (requires quotes)", local(&pricing.Floors))
 	dry := flags.Bool("dry-run", true, "plan only")
@@ -125,6 +154,10 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 	if err != nil {
 		return err
 	}
+	account, err = withBudget(account, budget, false)
+	if err != nil {
+		return err
+	}
 	if *dry {
 		plan, err := pricing.Reconcile(receipt, account)
 		if err != nil {
@@ -140,6 +173,10 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 		return pricing.SimulateWithPost(ctx, receipt, account, nil, data, *journal, out)
 	}
 	after, _, err := read(*post, ".json")
+	if err != nil {
+		return err
+	}
+	after, err = withBudget(after, budget, true)
 	if err != nil {
 		return err
 	}

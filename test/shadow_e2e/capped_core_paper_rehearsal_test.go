@@ -607,3 +607,174 @@ func (r rehearsal) health(t *testing.T, batch rehearsalBatch, drift []byte, reas
 	require(t, cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == code &&
 		bytes.Equal(out, append(matrixJSON(t, want), '\n')), "healthcheck", reason, err, string(out))
 }
+
+// This separate fixed-cap control isolates the $500 accounting boundary.
+// The publisher rehearsal above continues to use its actual InvVol caps.
+func TestCappedCoreLargeAccountRehearsal(t *testing.T) {
+	dir := matrixDir(t)
+	info, ok := debug.ReadBuildInfo()
+	race := ok && slices.Contains(info.Settings, debug.BuildSetting{Key: "-race", Value: "true"})
+	buildSoakCommands(t, dir, race)
+	const budget = 5 * time.Second
+	start := time.Now()
+	ctx, cancel := context.WithDeadline(t.Context(), start.Add(budget))
+	defer cancel()
+	r := rehearsal{
+		soakCommands: soakCommands{chaosCLI: chaosCLI{ctx: ctx, scratch: matrixDir(t)}, dir: dir},
+		journal:      matrixDir(t),
+	}
+	r.largeAccount(t)
+	elapsed := time.Since(start)
+	t.Logf("synthetic $100k sleeve excluding builds: %s (race=%t)", elapsed, race)
+	require(t, elapsed < budget && ctx.Err() == nil, "large-account deadline", elapsed, ctx.Err())
+}
+
+type sleeveCycle struct {
+	account rehearsalAccount
+	ledger  barbellpaper.SleeveBudget
+}
+
+func (s sleeveCycle) args(t *testing.T) []string {
+	t.Helper()
+	day, first, fund := "02", "04-03", "04-04"
+	if strings.HasPrefix(s.account.At, "2025-07-03") {
+		day, first, fund = "03", "04-04", "04-07"
+	}
+	receipt := fmt.Sprintf(`{"schema":"gelt.barbell.forward.v1","crypto_tape_sha256":"%s","etf_tape_sha256":"%s",
+"strategy":"%s","mode":"invvol","state":"active","as_of":"2025-07-%sT00:00:00Z",
+"tier3_locked":true,"route":"ROUTE_SHADOW_ONLY","status":"NOT_QUALIFIED","equity":"500.00",
+"reserve_cash":"50.00","etf_cap":"225.00","crypto_cap":"225.00","max_dd_pct":"0.000000","breaker_trips":0,
+"etf_held":"GLD","crypto_held":"BTC/USD","bars_processed":90,"etf_bars_processed":60,
+"crypto_first_date":"2025-%sT00:00:00Z","etf_first_date":"2025-%sT00:00:00Z"}`,
+		strings.Repeat("1", 64), strings.Repeat("2", 64), rehearsalStrategy, day, first, fund)
+	return []string{"--forward", soakFile(t, "receipt.json", []byte(receipt)),
+		"--snapshot", soakFile(t, "snapshot.json", matrixJSON(t, s.account)),
+		"--sleeve-budget", soakFile(t, "sleeve-budget.json", matrixJSON(t, s.ledger))}
+}
+
+// The only permitted replies are successful lookups of the original IDs.
+// An externally pending cancellation is unresolved until a later terminal
+// observation. The fixture never requests a broker mutation.
+func (r rehearsal) sleeveReplay(t *testing.T, s sleeveCycle, hold bool, replies ...soakReply) barbellpaper.Plan {
+	t.Helper()
+	for _, reply := range replies {
+		require(t, reply.Status == 200 && strings.HasPrefix(reply.URL,
+			soakOrigin+"/v2/orders:by_client_order_id?client_order_id=bb-"), "unexpected fixture", reply.URL)
+	}
+	args := append(s.args(t), "--dry-run=false", "--mock-journal", r.journal,
+		"--mock-replies", soakFile(t, "lookups.json", matrixJSON(t, replies)))
+	code, diagnostic := 0, ""
+	if hold {
+		code, diagnostic = 1, soakHold
+	}
+	raw := r.invoke(t, "gelt-barbell-paper", code, diagnostic, args...)
+	var result struct {
+		Plan barbellpaper.Plan `json:"plan"`
+		Mock map[string]string `json:"mock_results"`
+	}
+	check(t, json.Unmarshal(raw, &result))
+	p := result.Plan
+	require(t, p.Locked && p.Origin == soakOrigin && p.Sleeve != nil &&
+		p.At.Format(time.RFC3339) == s.account.At, "unbound sleeve", p)
+	want := map[string]string{}
+	for _, i := range p.Intents {
+		if p.Breaker {
+			require(t, i.Priority && i.Target.String() == "0.00" &&
+				(i.Order == nil || i.Order.Side == "sell"), "breaker entry", i)
+		}
+		if i.Order != nil {
+			want[i.Order.ID] = "existing"
+			if hold {
+				want[i.Order.ID] = "hold"
+			}
+		}
+	}
+	require(t, reflect.DeepEqual(result.Mock, want), "unproved order", result.Mock)
+	return p
+}
+
+func (r rehearsal) largeAccount(t *testing.T) {
+	t.Helper()
+	owner := rehearsalPosition{"BTC/USD", rehearsalFloor, rehearsalFloor, "100000.000000000"}
+	entry := sleeveCycle{
+		rehearsalAccount{openJuly2, "99999.75", "99989.60", []rehearsalPosition{owner}},
+		barbellpaper.SleeveBudget{InitialUSD: "500.00", RealizedPnLUSD: "0.00",
+			FeesPaidUSD: "0.00", Positions: []barbellpaper.SleevePosition{}},
+	}
+	var preview barbellpaper.Plan
+	check(t, json.Unmarshal(r.invoke(t, "gelt-barbell-paper", 0, "", entry.args(t)...), &preview))
+	require(t, !preview.Breaker && preview.Sleeve != nil && preview.Sleeve.VirtualEquity == "500.00" &&
+		preview.Sleeve.MarketValueUSD == "0.00" && preview.Remaining.String() == "50.00" &&
+		len(preview.Intents) == 2, "large account leaked into sleeve", preview)
+	for j, symbol := range []string{"GLD", "BTC/USD"} {
+		o := preview.Intents[j].Order
+		require(t, o != nil && o.Symbol == symbol && o.Side == "buy" && o.Notional != nil &&
+			o.Notional.String() == "225.00", "wrong entry", o)
+	}
+	gld, btc := *preview.Intents[0].Order, *preview.Intents[1].Order
+	p := r.sleeveReplay(t, entry, false, soakLookup(gld, 200), soakLookup(btc, 200))
+	require(t, reflect.DeepEqual(p, preview), "preview differs from replay", p)
+	r.absent(t, rehearsalLatch, "paper.jsonl")
+	stockClaim, coinClaim := r.read(t, "etf-buy.json"), r.read(t, "crypto-buy.json")
+
+	// Partial fills cost $200 per leg. The BTC fee consumes 0.000005
+	// units. GLD loses $74.51 and the base fee accounts for the other $0.50.
+	loss := sleeveCycle{
+		rehearsalAccount{closeJuly2, "99924.74", "99589.60", []rehearsalPosition{
+			{"GLD", "1.000000000", "1.000000000", "125.490000000"},
+			{"BTC/USD", "0.002202247", "0.002202247", "100000.000000000"},
+		}},
+		barbellpaper.SleeveBudget{RealizedPnLUSD: "0.00", FeesPaidUSD: "0.50",
+			Positions: []barbellpaper.SleevePosition{
+				{Symbol: "GLD", Qty: "1", CostBasisUSD: "200.00"},
+				{Symbol: "BTC/USD", Qty: "0.001995", CostBasisUSD: "199.50"},
+			}},
+	}
+	buys := func(status string) []soakReply {
+		return []soakReply{rehearsalFill(gld, status, "1", "200", "0", 1),
+			rehearsalFill(btc, status, "0.002", "100000", "25", 2)}
+	}
+	p = r.sleeveReplay(t, loss, true, buys("pending_cancel")...)
+	require(t, p.Breaker && p.Sleeve.VirtualEquity == "424.99" && p.Sleeve.VirtualCash == "100.00" &&
+		len(p.Intents) == 2 && p.Intents[1].Deferred == "NYSE_CLOSED", "missing off-hours stop", p)
+	latch := r.read(t, rehearsalLatch)
+	require(t, bytes.Contains(latch, []byte(`"trigger_equity":"424.99"`)), "wrong latch", string(latch))
+	chaosFile(t, filepath.Join(r.journal, "etf-buy.json"), stockClaim)
+	chaosFile(t, filepath.Join(r.journal, "crypto-buy.json"), coinClaim)
+	r.absent(t, "paper.jsonl")
+
+	// Both cancellations now have terminal evidence. Only BTC can exit.
+	loss.account.At = "2025-07-02T20:00:01Z"
+	sellBTC := expectedExit(t, "2025-07-02T00:00:00Z", "crypto", "BTC/USD", "gtc", "0.001995000")
+	p = r.sleeveReplay(t, loss, false, append(buys("canceled"), soakLookup(sellBTC, 200))...)
+	require(t, p.Breaker && len(p.Intents) == 2 && reflect.DeepEqual(p.Intents[0].Order, &sellBTC) &&
+		p.Intents[1].Deferred == "NYSE_CLOSED", "unexpected off-hours exit", p)
+	r.absent(t, "etf-buy.json", "crypto-buy.json")
+	require(t, bytes.Count(r.read(t, "paper.jsonl"), []byte{'\n'}) == 2, "lost partial fills")
+	chaosFile(t, filepath.Join(r.journal, rehearsalLatch), latch)
+
+	// At the next open only the owner floor remains in BTC. A rebound
+	// above $425 cannot enable a new entry before GLD has settled.
+	reopen := sleeveCycle{
+		rehearsalAccount{openJuly3, "99958.75", "99788.60125", []rehearsalPosition{
+			{"GLD", "1.000000000", "1.000000000", "160.000000000"}, owner,
+		}},
+		barbellpaper.SleeveBudget{RealizedPnLUSD: "0.00", FeesPaidUSD: "0.99875",
+			Positions: loss.ledger.Positions[:1]},
+	}
+	sellGLD := expectedExit(t, "2025-07-03T00:00:00Z", "etf", "GLD", "day", "1.000000000")
+	p = r.sleeveReplay(t, reopen, false, rehearsalFill(sellBTC, "filled", "0.001995", "100000", "25", 3),
+		soakLookup(sellGLD, 200))
+	require(t, p.Breaker && p.Sleeve.VirtualEquity == "459.00125" && len(p.Intents) == 1 &&
+		reflect.DeepEqual(p.Intents[0].Order, &sellGLD), "lost latch on rebound", p)
+	chaosFile(t, filepath.Join(r.journal, rehearsalLatch), latch)
+
+	flat := entry
+	flat.account.At, flat.account.Equity, flat.account.Cash = "2025-07-03T13:30:01Z", "99958.75", "99948.60125"
+	flat.ledger.RealizedPnLUSD, flat.ledger.FeesPaidUSD = "-40.00", "0.99875"
+	p = r.sleeveReplay(t, flat, false, rehearsalFill(sellGLD, "filled", "1", "160", "0", 4))
+	require(t, p.Breaker && len(p.Intents) == 0 && p.Sleeve.VirtualCash == "459.00125" &&
+		p.Sleeve.MarketValueUSD == "0.00" && bytes.Count(r.read(t, "paper.jsonl"), []byte{'\n'}) == 4,
+		"settlement failed", p)
+	r.absent(t, rehearsalLatch, "etf-buy.json", "crypto-buy.json")
+}
