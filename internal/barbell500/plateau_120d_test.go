@@ -9,6 +9,7 @@ import (
 )
 
 func TestPlateauCenter(t *testing.T) {
+	t.Parallel()
 	etf, crypto := synthetic(false), synthetic(true)
 	e, c, err := skewPanels(etf, crypto, EnforceBreaker)
 	if err != nil {
@@ -36,6 +37,7 @@ func TestPlateauCenter(t *testing.T) {
 }
 
 func TestPlateauNeighborhood(t *testing.T) {
+	t.Parallel()
 	etf, _ := signedFixture()
 	e, err := parse(etf, false)
 	if err != nil {
@@ -81,6 +83,7 @@ func TestPlateauNeighborhood(t *testing.T) {
 }
 
 func TestPlateauPassAndDispersion(t *testing.T) {
+	t.Parallel()
 	makePoint := func(length int, net money.Decimal) plateauPoint {
 		pt := plateauPoint{neighborhood: neighborhood{length, 5, 20}, Venues: map[string][3]plateauTier{}}
 		for _, v := range []string{"coinbase", "alpaca"} {

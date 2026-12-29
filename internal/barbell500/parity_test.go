@@ -45,6 +45,7 @@ func synthetic(spot bool) Tape {
 }
 
 func TestBatch9Parity(t *testing.T) {
+	t.Parallel()
 	// Fraction outputs from frozen.sleeve and frozen.audit on fixture().
 	want := [][4]string{
 		{"29033031212739533/57116757504032", "3003/13340", "6673863/14236448", "46686825/32096072"},
@@ -65,6 +66,7 @@ func TestBatch9Parity(t *testing.T) {
 }
 
 func TestAuditEpisodes(t *testing.T) {
+	t.Parallel()
 	var a audit
 	for i, n := range []int64{500, 425, 420, 600, 510, 425, 500} {
 		if err := a.record(start+int64(i)*day, money.Int(n)); err != nil {
@@ -78,6 +80,7 @@ func TestAuditEpisodes(t *testing.T) {
 }
 
 func TestEntryAndExitBoundaries(t *testing.T) {
+	t.Parallel()
 	p, err := parse(synthetic(true), true)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +113,7 @@ func TestEntryAndExitBoundaries(t *testing.T) {
 }
 
 func TestRejectInvalidPanels(t *testing.T) {
+	t.Parallel()
 	for _, mutate := range []func(*Tape){
 		func(c *Tape) { c.Tier3Locked = false },
 		func(c *Tape) { c.Route = "other" },

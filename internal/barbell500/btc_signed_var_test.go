@@ -8,6 +8,7 @@ import (
 )
 
 func TestBTCSignedVarianceWindow(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 65)
 	for i := range rows {
 		rows[i].close = money.Int(100)
@@ -55,6 +56,7 @@ func signedFixture() (Tape, Tape) {
 }
 
 func TestSignedGateBothBooks(t *testing.T) {
+	t.Parallel()
 	e, c := signedFixture()
 	ep, cp, err := skewPanels(e, c, EnforceBreaker)
 	if err != nil {
@@ -87,6 +89,7 @@ func TestSignedGateBothBooks(t *testing.T) {
 }
 
 func TestSignedWindowExpiry(t *testing.T) {
+	t.Parallel()
 	for _, days := range []int{21, 28, 35} {
 		rows := make([]bar, days+4)
 		for i := range rows {
@@ -102,6 +105,7 @@ func TestSignedWindowExpiry(t *testing.T) {
 }
 
 func TestSignedVolCapEntryAndHold(t *testing.T) {
+	t.Parallel()
 	etf, crypto := signedFixture()
 	e, c, err := skewPanels(etf, crypto, EnforceBreaker)
 	if err != nil {

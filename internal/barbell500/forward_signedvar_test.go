@@ -9,6 +9,7 @@ import (
 )
 
 func TestForwardSignedVarReplayParity(t *testing.T) {
+	t.Parallel()
 	e, c := signedFixture()
 	// A one-close ETF signal on the five-session clock, after the ETH
 	// exit. Lowvol exits the next session, 120d four sessions later.
@@ -68,6 +69,7 @@ func TestForwardSignedVarReplayParity(t *testing.T) {
 }
 
 func TestForwardSignedVarControlAndLag(t *testing.T) {
+	t.Parallel()
 	e, c := signedFixture()
 	ep, cp, err := skewPanels(e, c, EnforceBreaker)
 	if err != nil {
@@ -102,6 +104,7 @@ func TestForwardSignedVarControlAndLag(t *testing.T) {
 }
 
 func TestForwardSignedVarBlockedExit(t *testing.T) {
+	t.Parallel()
 	e, c := signedFixture()
 	macro := forward120dFixture(t, e)
 	c.Bars["ETH/USD"][57][0] = "1"
@@ -127,6 +130,7 @@ func TestForwardSignedVarBlockedExit(t *testing.T) {
 }
 
 func TestForwardSignedVarFreezeAtHigh(t *testing.T) {
+	t.Parallel()
 	e, c := forwardFixture734(t, time.Date(2025, 7, 15, 0, 0, 0, 0, time.UTC), 93)
 	btc := c.Bars["BTC/USD"]
 	for i := 89; i <= 91; i++ {

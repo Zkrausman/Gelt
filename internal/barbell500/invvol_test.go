@@ -8,6 +8,7 @@ import (
 )
 
 func TestInvVolSplitFractionBoundaries(t *testing.T) {
+	t.Parallel()
 	d := money.MustParse
 	for _, tc := range [][3]string{
 		{"0", "0", "225"}, {"1", "0", "150"}, {"0", "1", "300"},
@@ -39,6 +40,7 @@ func invFixture() invBooks {
 }
 
 func TestInvVolTransferAndBuyFloors(t *testing.T) {
+	t.Parallel()
 	ix := [2]int{1, 1}
 	targets := [2]string{"GLD", "ETH/USD"}
 	for _, etf := range []int64{150, 300} {
@@ -82,6 +84,7 @@ func TestInvVolTransferAndBuyFloors(t *testing.T) {
 }
 
 func TestInvVolDriftAndDeadbands(t *testing.T) {
+	t.Parallel()
 	targets := [2]string{"GLD", "ETH/USD"}
 	equal := invLimits{capUSD, capUSD}
 	for _, delta := range []int64{0, 1} {
@@ -125,6 +128,7 @@ func TestInvVolDriftAndDeadbands(t *testing.T) {
 }
 
 func TestInvVolFreezeCarriesAndExits(t *testing.T) {
+	t.Parallel()
 	books := invFixture()
 	limits := invLimits{money.Int(150), money.Int(300)}
 	left, right := books[0], books[1]
@@ -146,6 +150,7 @@ func TestInvVolFreezeCarriesAndExits(t *testing.T) {
 }
 
 func TestInvVolInvalidOrStranded(t *testing.T) {
+	t.Parallel()
 	e, c := synthetic(false), synthetic(true)
 	reject := func(mode Mode) {
 		t.Helper()
@@ -173,6 +178,7 @@ func TestInvVolInvalidOrStranded(t *testing.T) {
 // At Monday's common open the only nonzero control variance is GLD's.
 // A drawdown on either side of the weekend must veto the $150 trim.
 func TestInvVolControlWindowAndFreeze(t *testing.T) {
+	t.Parallel()
 	etf, crypto := synthetic(false), synthetic(true)
 	for _, tape := range []Tape{etf, crypto} {
 		for _, rows := range tape.Bars {

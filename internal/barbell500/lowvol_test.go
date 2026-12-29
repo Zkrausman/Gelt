@@ -17,6 +17,7 @@ func lowVolRows(last int64) []bar {
 }
 
 func TestLowVolFractionVectors(t *testing.T) {
+	t.Parallel()
 	// Batch 14 score() with Python Fraction. All unlisted closes are 100.
 	for _, tc := range []struct {
 		base, first, penultimate, last int64
@@ -41,6 +42,7 @@ func TestLowVolFractionVectors(t *testing.T) {
 }
 
 func TestLowVolIneligible(t *testing.T) {
+	t.Parallel()
 	rows := lowVolRows(110)
 	for _, i := range []int{-1, 0, 120, 122} {
 		if !lowVolScore(rows, i).IsZero() {
@@ -71,6 +73,7 @@ func TestLowVolIneligible(t *testing.T) {
 }
 
 func TestLowVolWinner(t *testing.T) {
+	t.Parallel()
 	p := panel{rows: map[string][]bar{
 		"GLD": lowVolRows(110), "QQQ": lowVolRows(120), "SMH": lowVolRows(110),
 		"SPY": lowVolRows(110), "TLT": lowVolRows(100), "XLE": lowVolRows(99),
@@ -87,6 +90,7 @@ func TestLowVolWinner(t *testing.T) {
 }
 
 func TestReplayWithLowVol(t *testing.T) {
+	t.Parallel()
 	etf, crypto := synthetic(false), synthetic(true)
 	i := slices.Index(etf.Sessions, int64(start+day))
 	etf.Bars["QQQ"][i-2][1] = "80"

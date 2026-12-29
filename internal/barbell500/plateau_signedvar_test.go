@@ -8,6 +8,7 @@ import (
 )
 
 func TestSignedPlateauCenter(t *testing.T) {
+	t.Parallel()
 	etf, crypto := signedFixture()
 	e, c, err := skewPanels(etf, crypto, EnforceBreaker)
 	if err != nil {
@@ -49,6 +50,7 @@ func TestSignedPlateauCenter(t *testing.T) {
 }
 
 func TestSignedPlateauRates(t *testing.T) {
+	t.Parallel()
 	r := SignedPlateauReport{Center: signedCenter{28, neighborhood{120, 5, 20}}}
 	// Only the signed window differs. One neighbor fails risk at 3x
 	// on a single venue and the other fails the primary 2x check.

@@ -19,6 +19,7 @@ func conjunctionFixture() (Tape, Tape) {
 }
 
 func TestForwardConjunctionParity(t *testing.T) {
+	t.Parallel()
 	e, c := conjunctionFixture()
 	// Follow the gate exit with a one-close ETF signal on the 120d
 	// clock. The two plans exit on different sessions at different prices.
@@ -67,6 +68,7 @@ func TestForwardConjunctionParity(t *testing.T) {
 }
 
 func TestForwardConjunctionGateAndVolCap(t *testing.T) {
+	t.Parallel()
 	e, c := conjunctionFixture()
 	ep, cp, err := skewPanels(e, c, EnforceBreaker)
 	if err != nil {
@@ -109,6 +111,7 @@ func TestForwardConjunctionGateAndVolCap(t *testing.T) {
 }
 
 func TestForwardConjunctionBlockedExit(t *testing.T) {
+	t.Parallel()
 	e, c := forwardFixture734(t, time.Date(2025, 7, 15, 0, 0, 0, 0, time.UTC), 93)
 	btc := c.Bars["BTC/USD"]
 	for i := 89; i <= 91; i++ {

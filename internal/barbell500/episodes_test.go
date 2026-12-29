@@ -19,6 +19,7 @@ func episodeDates(n int) []int64 {
 }
 
 func TestDrawdownEpisodes(t *testing.T) {
+	t.Parallel()
 	d := money.MustParse
 	nav := []money.Decimal{d("500"), d("450"), d("475"), d("500"), d("490"), d("460")}
 	dates := episodeDates(len(nav))
@@ -47,6 +48,7 @@ func TestDrawdownEpisodes(t *testing.T) {
 }
 
 func TestDrawdownEpisodeTiesAndExactFractions(t *testing.T) {
+	t.Parallel()
 	d := money.MustParse
 	dates := episodeDates(9)
 	// Skip two dates to distinguish elapsed sessions from calendar days.
@@ -65,6 +67,7 @@ func TestDrawdownEpisodeTiesAndExactFractions(t *testing.T) {
 }
 
 func TestDrawdownEpisodeRefusals(t *testing.T) {
+	t.Parallel()
 	dates := episodeDates(4)
 	nav := []money.Decimal{money.Int(5), money.Int(4), money.Int(5), money.Int(6)}
 	reject := func(ts []int64, values []money.Decimal) {
@@ -89,6 +92,7 @@ func TestDrawdownEpisodeRefusals(t *testing.T) {
 }
 
 func TestEpisodeValueExactWire(t *testing.T) {
+	t.Parallel()
 	for text, exact := range map[string]money.Decimal{
 		`"499.999999999"`:                     money.MustParse("499.999999999"),
 		`"0.000000000002"`:                    money.MustParse("0.000000000002"),

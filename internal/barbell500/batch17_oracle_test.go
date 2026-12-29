@@ -73,6 +73,7 @@ func batch17Oracle(t *testing.T) map[string][3]batch17Row {
 
 // Check every frozen zero-lag row independently of private cache availability.
 func TestBatch17Oracle(t *testing.T) {
+	t.Parallel()
 	for venue, tiers := range batch17Oracle(t) {
 		for _, r := range tiers {
 			final, ok := new(big.Rat).SetString(r.Final)

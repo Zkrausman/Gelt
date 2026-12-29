@@ -31,6 +31,7 @@ func prefix120d(c Tape, n int) Tape {
 }
 
 func TestForward120dReplayParity(t *testing.T) {
+	t.Parallel()
 	e, c := synthetic(false), synthetic(true)
 	// A profitable first rotation, then a second one just before the
 	// breakout. The crypto crash latches both accounts, so the historical
@@ -90,6 +91,7 @@ func TestForward120dReplayParity(t *testing.T) {
 }
 
 func TestForward120dClockAndFreeze(t *testing.T) {
+	t.Parallel()
 	end := time.Date(2025, 7, 12, 0, 0, 0, 0, time.UTC)
 	for _, inverse := range []bool{false, true} {
 		e, c := forwardFixture734(t, end, 90)
@@ -129,6 +131,7 @@ func TestForward120dClockAndFreeze(t *testing.T) {
 }
 
 func TestForward120dVolCap(t *testing.T) {
+	t.Parallel()
 	e, c := forwardFixture734(t, time.Date(2025, 7, 12, 0, 0, 0, 0, time.UTC), 57)
 	for _, row := range c.Bars[pair[0]] {
 		row[1] = "100"
@@ -147,6 +150,7 @@ func TestForward120dVolCap(t *testing.T) {
 }
 
 func TestForward120dBlockedExitFreezesCapsAtHigh(t *testing.T) {
+	t.Parallel()
 	e, c := forwardFixture734(t, time.Date(2025, 7, 15, 0, 0, 0, 0, time.UTC), 93)
 	btc := c.Bars[pair[0]]
 	for i := 89; i <= 91; i++ {

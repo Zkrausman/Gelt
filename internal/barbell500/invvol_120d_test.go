@@ -9,6 +9,7 @@ import (
 )
 
 func Test120dPlanClock(t *testing.T) {
+	t.Parallel()
 	etf := synthetic(false)
 	i := slices.Index(etf.Sessions, int64(start+day))
 	// A larger gain arrives immediately after the scheduled decision.
@@ -34,6 +35,7 @@ func Test120dPlanClock(t *testing.T) {
 }
 
 func Test120dInvVolVariants(t *testing.T) {
+	t.Parallel()
 	e, c := synthetic(false), synthetic(true)
 	// Keep the ETF invested for one five-session interval only.
 	i := slices.Index(e.Sessions, int64(start+day))

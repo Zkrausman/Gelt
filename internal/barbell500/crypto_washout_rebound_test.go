@@ -24,6 +24,7 @@ func washoutFixture(t *testing.T) panel {
 }
 
 func TestWashoutStopsCostsAndCausality(t *testing.T) {
+	t.Parallel()
 	for _, rule := range washoutRules {
 		c := washoutFixture(t)
 		rows := c.rows[rule.symbol]
@@ -58,6 +59,7 @@ func TestWashoutStopsCostsAndCausality(t *testing.T) {
 }
 
 func TestWashoutSharedUngatedTrend(t *testing.T) {
+	t.Parallel()
 	c := washoutFixture(t)
 	btc, eth := c.rows["BTC/USD"], c.rows["ETH/USD"]
 	btc[55].close = money.Int(170)
@@ -82,6 +84,7 @@ func TestWashoutSharedUngatedTrend(t *testing.T) {
 }
 
 func TestWashoutBreakerFloorAndSettlement(t *testing.T) {
+	t.Parallel()
 	c := washoutFixture(t)
 	btc := c.rows["BTC/USD"]
 	btc[55].close, btc[90].close = money.Int(90), money.Int(85)
@@ -110,6 +113,7 @@ func TestWashoutBreakerFloorAndSettlement(t *testing.T) {
 }
 
 func TestWashoutExactCorrelation(t *testing.T) {
+	t.Parallel()
 	var x, y []money.Decimal
 	for i, k := range []int64{7, 18, 5, 1, 1} {
 		a := money.Int(0)
@@ -151,6 +155,7 @@ func TestWashoutExactCorrelation(t *testing.T) {
 }
 
 func TestWashoutMatchedLead(t *testing.T) {
+	t.Parallel()
 	e, c := conjunctionFixture()
 	j := slices.Index(e.Sessions, int64(start+day))
 	e.Bars["QQQ"][j-1][1] = "115"
