@@ -114,8 +114,11 @@ func readResponse(res *http.Response) ([]byte, error) {
 }
 
 func (f fence) get(ctx context.Context, resource string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
+	if d, ok := ctx.Deadline(); !ok || time.Until(d) > 12*time.Second {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 12*time.Second)
+		defer cancel()
+	}
 	client := &http.Client{Transport: f, CheckRedirect: func(*http.Request, []*http.Request) error { return errFetch }}
 	for attempt := 0; attempt < 3; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, paperV2+resource, nil)
