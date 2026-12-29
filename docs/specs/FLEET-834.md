@@ -32,10 +32,10 @@ Crypto buys deduct base fees, sales deduct USD fees. Charge fees once and
 release proportional basis on sale. Reject recurring or over-18-place
 basis allocations. Require at least $50 virtual cash. Derive virtual
 equity from current marks, preserving exact products for the $425 latch.
-The budget keeps the planner's strict four-field schema. Derived
-`virtual_cash` and `virtual_equity` accompany it in the durable publication
-summary and deterministic stdout JSON so a later mark cannot reuse stale
-equity. The existing simulator owns subsequent priority exits and latch
+The budget, durable publication summary and deterministic stdout JSON
+include `virtual_cash` and `virtual_equity`. The CLI projects the budget
+back to its original ledger inputs for the planner, which always recomputes
+equity from current marks. The existing simulator owns subsequent priority exits and latch
 clearance.
 
 Missing or inconsistent inputs, duplicate identities, unresolved fills,

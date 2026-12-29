@@ -30,7 +30,8 @@ func TestPublishFiveSessions(t *testing.T) {
 		if day > 0 {
 			a.Positions[1].Price = s.mark
 		}
-		if !canonical(publicationBytes(t, root, budgetFile), a.Budget) {
+		raw, err := PlanningBudget(publicationBytes(t, root, budgetFile))
+		if err != nil || !canonical(raw, a.Budget) {
 			t.Fatal("invalid opening")
 		}
 		if day == 3 {
@@ -94,7 +95,7 @@ func TestPublishFiveSessions(t *testing.T) {
 		}
 	}
 	var ev safetyEvidence
-	var final SleeveBudget
+	var final publishedBudget
 	if !canonical(publicationBytes(t, root, safetyFile), &ev) || len(ev.BTC) != 4 || len(ev.Orders) != 4 ||
 		ev.Orders[1].Status != "partial_fill" || !ev.Locked || len(seen) != 4 ||
 		bytes.Count(publicationBytes(t, root, driftFile), []byte("\n")) != 4 ||

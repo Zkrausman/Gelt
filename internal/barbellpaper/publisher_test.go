@@ -252,3 +252,27 @@ func TestPublishBreakerBoundaryAndReserve(t *testing.T) {
 		}
 	}
 }
+
+func TestPublishDecisionCollision(t *testing.T) {
+	_, _, o := stageBTC(t)
+	first := fill{o.ID, "barbell500-volcap-lowvol-invvol", o.Symbol, time.Date(2025, 7, 2, 0, 0, 0, 0, time.UTC), o.Side, "100000", "25"}
+	second := first
+	second.Key = "bb-1111111111111111111111111111111111111111"
+	if _, _, err := projections([]publicationEntry{{Rows: []fill{first}}, {Rows: []fill{second}}}); err == nil {
+		t.Fatal("ambiguous decision")
+	}
+}
+
+func TestPublishEquivalentFee(t *testing.T) {
+	_, _, o := stageBTC(t)
+	r := report(t, o, "canceled", "0.001", "100000", "25")
+	var prev observation
+	if !canonical(r.Body, &prev) {
+		t.Fatal("fixture")
+	}
+	prev.Fee, prev.Status = "25.00", "partially_filled"
+	c := cycle{Orders: []tracked{{Order: o, Last: &prev}}}
+	if err := terminalLookups(t.Context(), &c, script{r}); err != nil {
+		t.Fatal(err)
+	}
+}

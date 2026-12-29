@@ -24,6 +24,30 @@ const (
 	safetyFile  = "evidence.json"
 )
 
+type publishedBudget struct {
+	SleeveBudget
+	Cash   string `json:"virtual_cash,omitempty"`
+	Equity string `json:"virtual_equity,omitempty"`
+}
+
+// PlanningBudget accepts the original seed or a published ledger. Feed
+// only accounting inputs to the planner, which always marks positions anew.
+func PlanningBudget(raw []byte) ([]byte, error) {
+	var b publishedBudget
+	if !canonical(raw, &b) {
+		return nil, errHold
+	}
+	if b.Cash != "" || b.Equity != "" {
+		cash, ok := cashBalance(b.Cash)
+		equity, err := money.Parse(b.Equity)
+		if !ok || cash.Cmp(money.Int(50)) < 0 || err != nil || equity.Cmp(cash) < 0 ||
+			dollars(equity) != b.Equity || equity.Cmp(money.Int(1_000_000_000_000)) >= 0 {
+			return nil, errHold
+		}
+	}
+	return publicationJSON(b.SleeveBudget), nil
+}
+
 type Publication struct {
 	At      time.Time `json:"at"`
 	Orders  int       `json:"orders"`
@@ -132,9 +156,11 @@ func terminalLookups(ctx context.Context, c *cycle, rt script) error {
 		if prev := t.Last; prev != nil {
 			old, _ := decimal(prev.Qty)
 			oldPrice, _ := decimal(prev.Price)
+			oldFee, _ := decimal(prev.Fee)
+			fee, _ := decimal(a.Fee)
 			price, _ := decimal(a.Price)
 			if prev.Broker != a.Broker || q.Cmp(old) < 0 || prev.terminal() && *prev != a ||
-				q == old && (price != oldPrice || a.Fee != prev.Fee) ||
+				q == old && (price != oldPrice || fee != oldFee) ||
 				q.Cmp(old) > 0 && q.Mul(price).Cmp(old.Mul(oldPrice)) <= 0 ||
 				t.Order.LimitPrice != nil && !incrementWithinLimit(t.Order, *prev, a) {
 				return errHold
@@ -259,6 +285,7 @@ func projections(entries []publicationEntry) ([]byte, []byte, error) {
 	ev := safetyEvidence{Locked: true}
 	var paper []byte
 	clients, brokers := map[string]bool{}, map[string]bool{}
+	decisions := map[fill]bool{}
 	for _, e := range entries {
 		ev.BTC = append(ev.BTC, e.BTC)
 		for _, a := range e.Terminal {
@@ -273,6 +300,12 @@ func projections(entries []publicationEntry) ([]byte, []byte, error) {
 			ev.Orders = append(ev.Orders, outcome{a.ID, status, a.Qty})
 		}
 		for _, row := range e.Rows {
+			// The soak reader also indexes strategy/symbol/bar/side.
+			decision := fill{Strategy: row.Strategy, Symbol: row.Symbol, Bar: row.Bar, Side: row.Side}
+			if decisions[decision] {
+				return nil, nil, errHold
+			}
+			decisions[decision] = true
 			paper = append(append(paper, publicationJSON(row)...), '\n')
 		}
 	}
@@ -328,7 +361,7 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 	}
 	var after snapshot
 	var rt script
-	var current SleeveBudget
+	var current publishedBudget
 	if !canonical(files["post.json"], &after) || !canonical(files["terminal.json"], &rt) ||
 		!canonical(files[budgetFile], &current) || terminalLookups(ctx, &c, rt) != nil {
 		return zero, errHold
@@ -365,8 +398,16 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 	if err != nil {
 		return zero, errHold
 	}
-	closing := fingerprint(current) == e.Closing
-	if !(fingerprint(current) == e.Opening && c.Confirmed.IsZero() || replay && closing) {
+	next := publishedBudget{b, e.Summary.VirtualCash, e.Summary.VirtualEquity}
+	opening := fingerprint(current.SleeveBudget) == e.Opening
+	if len(prior) == 0 {
+		opening = opening && current.Cash == "" && current.Equity == ""
+	} else {
+		prev := prior[len(prior)-1].Summary
+		opening = opening && current.Cash == prev.VirtualCash && current.Equity == prev.VirtualEquity
+	}
+	closing := fingerprint(current) == fingerprint(next)
+	if !(opening && c.Confirmed.IsZero() || replay && closing) {
 		return zero, errHold
 	}
 	for _, pair := range []struct {
@@ -385,7 +426,7 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 	// Preflight every persistent size before replacing any committed state.
 	c.Confirmed = after.At
 	c.Flatten = e.Summary.Breaker && len(b.Positions) > 0
-	if len(publicationJSON(envelope{c, c.digest()})) > maxJournal || len(publicationJSON(b)) > maxJournal {
+	if len(publicationJSON(envelope{c, c.digest()})) > maxJournal || len(publicationJSON(next)) > maxJournal {
 		return zero, errHold
 	}
 	if !replay && replace(root, historyFile, raw) != nil {
@@ -402,7 +443,7 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 			return zero, errHold
 		}
 	}
-	if !closing && writeBudget(root, publicationJSON(b), checkpoint) != nil {
+	if !closing && writeBudget(root, publicationJSON(next), checkpoint) != nil {
 		return zero, errHold
 	}
 	if checkpoint("after-budget") != nil {
@@ -426,8 +467,8 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 		}
 	}
 	data, err := publicationFile(root, budgetFile)
-	var installed SleeveBudget
-	if err != nil || !canonical(data, &installed) || fingerprint(installed) != e.Closing || c.save(root) != nil {
+	var installed publishedBudget
+	if err != nil || !canonical(data, &installed) || fingerprint(installed) != fingerprint(next) || c.save(root) != nil {
 		return zero, errHold
 	}
 	saved, err := loadCycle(root)

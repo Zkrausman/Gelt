@@ -59,6 +59,11 @@ func TestReconcileFillsCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := out.String()
+	ledger, _, err := read(args[5], ".json")
+	fields := object(ledger)
+	if err != nil || fields.str("virtual_cash") != "275.00" || fields.str("virtual_equity") != "499.4375" {
+		t.Fatal("missing virtual balances in budget", string(ledger), err)
+	}
 	var result barbellpaper.Publication
 	if json.Unmarshal(out.Bytes(), &result) != nil || result.VirtualEquity != "499.4375" ||
 		call("--reconcile-fills", dir) != nil || out.String() != first {
@@ -80,5 +85,17 @@ func TestReconcileFillsCLI(t *testing.T) {
 	out.Reset()
 	if err := run(t.Context(), args, &out); err != nil || json.Unmarshal(out.Bytes(), &p) != nil || *p.Sleeve != *result.SleeveBalances {
 		t.Fatal("published ledger cannot feed next plan", err)
+	}
+}
+
+func TestReconcileFillsFilename(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	name := "reconcile-fills=forward.json"
+	fixture(t, dir, name, paperForward(t))
+	fixture(t, dir, "account.json", largeSnapshot)
+	fixture(t, dir, "budget.json", openBudget)
+	if err := run(t.Context(), []string{"--forward", name, "--snapshot", "account.json", "--sleeve-budget", "budget.json"}, io.Discard); err != nil {
+		t.Fatal(err)
 	}
 }
