@@ -3,6 +3,7 @@
 package buildinfo_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,6 +32,13 @@ func TestCommandVersions(t *testing.T) {
 				t.Fatalf("%s %s: %v %q", name, flag, err, out)
 			}
 		}
+	}
+	// A version-shaped filename still belongs to its original flag.
+	digest := exec.CommandContext(t.Context(), filepath.Join(bin, "gelt-lifecycle"), // #nosec G204 -- test-built offline command.
+		"-digest", "-period", "daily", "-as-of", "2025-01-01T00:00:00Z", "-fleet", "--version")
+	digest.Dir, digest.Env = work, []string{"HOME=" + work}
+	if out, err := digest.CombinedOutput(); err != nil || !json.Valid(out) {
+		t.Fatalf("expected digest JSON, got %v %q", err, out)
 	}
 	if files, err := os.ReadDir(work); err != nil || len(files) != 0 {
 		t.Fatalf("unexpected state: %v %v", files, err)

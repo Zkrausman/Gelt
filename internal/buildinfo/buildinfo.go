@@ -62,11 +62,10 @@ func String() string { return Info().String() }
 // PrintVersion runs before command dispatch, including custom flag parsers.
 // Use the command's stable name even when its executable has been renamed.
 func PrintVersion(name string) bool {
-	for _, arg := range os.Args[1:] {
-		if arg == "-version" || arg == "--version" {
-			fmt.Println(name, String())
-			return true
-		}
+	// With other arguments, a parser may consume "--version" as a value.
+	if len(os.Args) != 2 || os.Args[1] != "-version" && os.Args[1] != "--version" {
+		return false
 	}
-	return false
+	fmt.Println(name, String())
+	return true
 }

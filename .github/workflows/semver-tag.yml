@@ -55,7 +55,8 @@ jobs:
 
           def bumps_minor(subject):
               m = conventional.match(subject)
-              return "BREAKING CHANGE" in subject or (m and (m[1] == "feat" or m[2]))
+              message = subject[m.end():].lstrip() if m else subject
+              return re.match(r"BREAKING CHANGE(?::|$)", message) or (m and (m[1] == "feat" or m[2]))
 
           if breaking or any(map(bumps_minor, subjects)):
               minor, patch = minor + 1, 0

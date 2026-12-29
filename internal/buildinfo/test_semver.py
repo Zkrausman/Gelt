@@ -76,6 +76,12 @@ class TagWorkflow(unittest.TestCase):
                 self.assertEqual(self.git("rev-parse", expected + "^{}"), commit)
         self.assertFalse((self.root / "BAD").exists())
 
+    def test_breaking_change_mention_is_routine(self):
+        self.git("tag", "v0.1.0")
+        self.commit("docs: explain the BREAKING CHANGE footer")
+        self.invoke()
+        self.assertEqual(self.pushes, [["origin", "refs/tags/v0.1.1"]])
+
     def test_newer_push_runs_first(self):
         self.git("tag", "-a", "v0.1.0", "-m", "baseline")
         older = self.commit("FLEET-857: feat(cli): display provenance (#725)")
