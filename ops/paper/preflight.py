@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import hashlib
 import json
 import os
@@ -17,6 +17,7 @@ ETF = {"GLD", "QQQ", "SMH", "TLT", "XLE"}
 CRYPTO = {"BTC/USD", "ETH/USD"}
 STATE = {"paper.env", "manifest.json", "receipt.json", "snapshot.json"}
 EVIDENCE = {"journal", "journal.json", "drift.json"}
+BUDGET = "sleeve-budget.json"
 MARKER = "OWNER_APPROVED"
 CAPPED = "barbell500-lowvol-capped-core-invvol"
 FETCH = {"paper.env", "manifest.json", MARKER}
@@ -72,12 +73,12 @@ def names(fd, limit):
 
 
 def inventory(fd, fetch=False):
-    files = names(fd, 9)
+    files = names(fd, 10)
     if fetch:
         check(MARKER in files, "APPROVAL_REQUIRED")
         check(files in (FETCH, FETCH | {"snapshot.json"}), "INVENTORY")
     else:
-        check(files - {MARKER, "quotes.json"} in (STATE, STATE | EVIDENCE), "INVENTORY")
+        check(files - {MARKER, "quotes.json", BUDGET} in (STATE, STATE | EVIDENCE), "INVENTORY")
     result = {}
     for name in files:
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
@@ -184,6 +185,57 @@ def planner_inputs(receipt, snapshot, now):
     check(type(episodes) is list and "://" not in json.dumps(episodes))
 
 
+def ledger_amount(value, signed=False):
+    check(re.fullmatch(r"-?(?:0|[1-9][0-9]{0,11})\.[0-9]{2,18}", value), "SLEEVE_BUDGET")
+    result = Decimal(value)
+    check(not result.is_signed() or signed and result != 0, "SLEEVE_BUDGET")
+    return result
+
+
+def sleeve_cash(fd, snapshot, expected):
+    """Reconcile the net strategy book at the frozen account marks."""
+    raw = read(fd, BUDGET)
+    check(digest(raw) == expected, "SLEEVE_HASH")
+    ledger = decode(raw)
+    fields = ["realized_pnl_usd", "fees_paid_usd", "positions"]
+    # Go accepts insignificant whitespace but requires canonical string tokens.
+    check(b"\\" not in raw and list(ledger) in (fields, ["initial_usd", *fields])
+          and type(ledger["positions"]) is list, "SLEEVE_BUDGET")
+    initial = amount(ledger.get("initial_usd", "500.00"))
+    check(0 < initial <= 500, "SLEEVE_BUDGET")
+    with localcontext() as ctx:
+        # 12+9 digit quantities and marks, plus seven products and cash.
+        ctx.prec = 50
+        cash = (initial + ledger_amount(ledger["realized_pnl_usd"], signed=True)
+                - ledger_amount(ledger["fees_paid_usd"]))
+        book = {}
+        for row in snapshot["positions"]:
+            symbol = row["symbol"]
+            units = amount(row["qty"], 9)
+            if symbol == "BTC/USD":
+                units -= Decimal(FLOOR)
+                check(units >= 0, "OWNER_FLOOR")
+            if units:
+                book[symbol] = (units, amount(row["price"], 9))
+        market = Decimal(0)
+        for row in ledger["positions"]:
+            check(type(row) is dict and list(row) == ["symbol", "qty", "cost_basis_usd"]
+                  and row["symbol"] in book, "SLEEVE_INVENTORY")
+            units, price = book.pop(row["symbol"])
+            text = row["qty"]
+            check(type(text) is str and len(text) <= 128 and
+                  re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", text)
+                  and Decimal(text) == units, "SLEEVE_INVENTORY")
+            basis = ledger_amount(row["cost_basis_usd"])
+            check(basis > 0, "SLEEVE_BUDGET")
+            cash -= basis
+            market += units * price
+        check(not book, "SLEEVE_INVENTORY")
+        check(cash >= 50, "RESERVE")
+        check(425 < cash + market < 10**12, "BREAKER")
+        return cash
+
+
 def inspect(fd, files, now, require_approval, fetch=False):
     manifest = read(fd, "manifest.json", 4096)
     m = decode(manifest)
@@ -212,12 +264,19 @@ def inspect(fd, files, now, require_approval, fetch=False):
     private(stub)
     check(stub.st_size == 0, "ENV_NOT_EMPTY")
     receipt, snapshot = read(fd, "receipt.json"), read(fd, "snapshot.json")
+    snapshot_obj = decode(snapshot)
+    if BUDGET in files:
+        budget_hash = m.pop("sleeve_budget_sha256")
+    else:
+        check(amount(snapshot_obj["equity"]) <= 500, "SLEEVE_REQUIRED")
     if "quotes.json" in files:
         check(m.pop("quotes_sha256") == digest(read(fd, "quotes.json")))
     check(set(m) == {"origin", "OwnerBTCFloor", "route", "tier3_locked",
                      "receipt_sha256", "snapshot_sha256"} and
           m["receipt_sha256"] == digest(receipt) and m["snapshot_sha256"] == digest(snapshot))
-    planner_inputs(decode(receipt), decode(snapshot), now)
+    planner_inputs(decode(receipt), snapshot_obj, now)
+    if BUDGET in files:
+        sleeve_cash(fd, snapshot_obj, budget_hash)
     return digest(manifest)
 
 

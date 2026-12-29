@@ -78,11 +78,58 @@ and use lowercase hexadecimal. Freeze writes during checks.
   `https://paper-api.alpaca.markets`, `tier3_locked` true, `route`
   equal to `ROUTE_SHADOW_ONLY`, `OwnerBTCFloor` equal to the string
   `0.000207247`, `receipt_sha256`, `snapshot_sha256` and, only for a collared
-  packet, `quotes_sha256`.
+  packet, `quotes_sha256`. Include `sleeve_budget_sha256` exactly when
+  `sleeve-budget.json` is present. Hash its exact bytes, including any
+  trailing newline, before binding the approval and journal metadata.
 - `OWNER_APPROVED` contains only `packet` equal to
   `SUPERVISED_PAPER_SOAK_2`, `manifest_sha256`, `approved_at` and
   `expires_at`. Start is inclusive and expiry exclusive, at most 24
   hours apart. A malformed or expired marker always fails.
+
+## Virtual $500 sleeve on a larger account
+
+For opening equity above $500, supply a separate `sleeve-budget.json`.
+Both gates refuse a missing or unbound ledger. The private file must be a
+single-link regular file owned by the operator at 0600. No symlinks.
+The file is optional at or below $500. Never combine the flag with an
+inline opening ledger. Keep the fetch directory free of planning files.
+
+For a synthetic empty strategy book, the entire ledger can be
+
+```json
+{"initial_usd":"500.00","realized_pnl_usd":"0.00","fees_paid_usd":"0.00","positions":[]}
+```
+
+Use the [FLEET-816 ledger](../../docs/specs/FLEET-816.md) field order and
+quoted decimals. Omitted initial capital defaults to $500. Keep each net
+position's remaining basis separate from cumulative fees. For example,
+after a $200 BTC partial fill at $100,000 with a 25 bp fee paid in BTC,
+the position is `{"symbol":"BTC/USD","qty":"0.001995","cost_basis_usd":"199.50"}`.
+Add $0.50 to fees. The account must still include the 0.000207247 BTC
+owner floor, so the total in this example is 0.002202247 BTC.
+
+Preflight and health require virtual cash of at least $50 and equity
+strictly above $425. They also retain the account and receipt gates.
+A refusal stops new entries. Preserve all outstanding claims and the
+original trigger. Use the separate offline simulator to rehearse settlement
+and priority exits. A pending cancellation is not terminal evidence.
+
+For this packet use the explicit command below in place of the small-book
+planner example. The uninstalled service template has no sleeve flag.
+Do not use it for large accounts.
+
+```sh
+python3 -BES ops/paper/preflight.py --state-dir "$fixture" --dry-run=true
+"$planner" --forward "$fixture/receipt.json" --snapshot "$fixture/snapshot.json" \
+  --sleeve-budget "$fixture/sleeve-budget.json"
+```
+
+Use a dedicated private fixture journal for offline `--dry-run=false`.
+Supply only scripted lookups and reconcile the original order IDs. If
+`--post-snapshot` reflects fills, append the corresponding updated
+`sleeve_budget` object inside that later snapshot. An omitted post
+ledger reuses the opening file and must still match the inventory and
+cash changes. No flag authorizes broker execution.
 
 ## Dry-run smoke check
 
