@@ -58,3 +58,61 @@ improvement requires fewer rotations, lower ETF fees, higher net,
 no deeper drawdown and no trips across all nine comparisons. Report
 tradeoffs and ties regardless. One shared ETF history and repeated
 cost stresses provide descriptive evidence only.
+
+## Files and reproduction
+
+- `internal/barbell500/rank_buffer.go` and `rank_buffer_test.go` implement
+  and test the scores, holdings, defense, replay and exact comparisons.
+- `cmd/gelt-qualify/main.go`, `batch48_cmd.go` and `batch48_cmd_test.go`
+  isolate dispatch, reject extra flags and test refusal and rendering.
+- `docs/research/batch48-rank-buffer.{json,md}` record the results.
+  `docs/research/HYPOTHESIS_LEDGER.md` indexes Batches 46 and 48.
+  This protocol and evidence live in `docs/specs/FLEET-845.md`.
+
+Commit `71f2cec9bd0770c33bc52386936978bd3fc1e131` froze the protocol.
+Commit `e6a13dafcac13785b2b97b3acefd142ef1d3b3ea` fixed the implementation
+and six passing synthetic tests before input access. The tests include
+the cutoff and a later timestamp on every tape, a weekend parity failure
+with empty stdout, rank ties, both boundaries, SPY equality on challenger
+and incumbent, cash reentry, breaker priority and exact output.
+
+Follow Batch 39 staging above. The three [manifest pins](FLEET-836.md#evidence)
+and both sets of export hashes matched. Maximum timestamp on each tape
+was 1757462400 UTC. From the checkout root under the shared test lock,
+run the compiled command with the three SHA-named files. Append
+`-markdown` to the same invocation for the summary.
+
+```sh
+go build -p 2 -o "$work/qualify" ./cmd/gelt-qualify
+"$work/qualify" -batch48-rank-buffer -etf-tape "$macro" \
+  -coinbase-crypto-tape "$coinbase" -alpaca-crypto-tape "$alpaca"
+```
+
+## Verdict
+
+Reject all three alternatives. Every one of 27 comparisons saved ETF
+fees but lost net and Calmar and deepened maximum drawdown. No breaker
+trips in 36 accounts. All nine paired changes agreed in direction for
+both net and drawdown. The 2022 buffers tied each other at every cost.
+Both held SMH through the January 4 rotation into XLE until the January
+24 cash exit. Consensus rotated on January 19. At 2× the buffers lost
+10.386898 net points versus control and consensus lost 8.447633.
+
+Both venues saw direct ETF rotations fall from 50 to 16, 7 and 17
+for Top-2, Top-3 and consensus respectively. Even at 3× Top-3 lost
+0.492843 and 0.495031 net points on Coinbase and Alpaca while raising
+DD by 1.467472 and 1.240274 points. Keep the frozen control. No
+independent validation or promotion.
+
+An independent Python Fraction reconstruction matched switch and
+rotation counts across 251 bear and 632 Train+Val ETF opens and all
+12 bear accounts' net, DD and fees. All nine common control vectors
+matched [Batch 46](../research/batch46-dd-scale.json) exactly.
+Exact subtraction reproduced 288 deltas and all 18 venue signs.
+A 100-digit Decimal check reproduced 36 Calmars within 1e−26.
+All 504 Markdown account cells matched the JSON.
+
+| Output | SHA-256 including LF |
+|---|---|
+| [JSON](../research/batch48-rank-buffer.json) | `f9e345cd7ad9bf0faaddafbb0d617cf7f3891679a1deccf13b7755767863cc18` |
+| [Markdown](../research/batch48-rank-buffer.md) | `c719197b461d5c38cd3e7b210cf0cba8fe2c5d0b0b7423bad585146e87d460c9` |
