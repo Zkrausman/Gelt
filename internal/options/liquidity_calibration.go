@@ -88,7 +88,8 @@ func (terms ContractTerms) ReplayLiquidityCalibration(records []Snapshot, spots 
 	if cash.Cmp(limit) < 0 {
 		limit = cash
 	}
-	if fees := fee.Mul(money.Int(4)); !fees.Valid() || fees.Cmp(limit) >= 0 {
+	// A valid fee can exhaust the budget. Screen first and let fund count the skip.
+	if !fee.Mul(money.Int(4)).Valid() {
 		return LiquidityReport{}, errFixture
 	}
 	// Check the whole series, even superseded clocks, unused roots and

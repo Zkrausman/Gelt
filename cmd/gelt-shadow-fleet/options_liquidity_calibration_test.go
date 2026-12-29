@@ -157,3 +157,23 @@ func TestLiquidityCalibrationRefusals(t *testing.T) {
 		t.Fatal("output on rejection", files, err)
 	}
 }
+
+func TestLiquidityCalibrationFeeBoundary(t *testing.T) {
+	for _, cash := range []string{"2.63", "2.62", "2.61"} {
+		t.Run(cash, func(t *testing.T) {
+			args := calibrationArgs(t, false)
+			args[slices.Index(args, "-cash")+1] = cash
+			raw := runOperatorCLI(t, 0, args...)
+			var report options.LiquidityReport
+			if err := json.Unmarshal(raw, &report); err != nil {
+				t.Fatal(err)
+			}
+			cell := report.Grid[0]
+			if cell.Candidates != 1 || cell.Passed != 1 || cell.FilterSurvival == nil || *cell.FilterSurvival != money.Int(1) ||
+				cell.SkippedBudget != 1 || cell.Trades != 0 || cell.ExitSurvival != nil || !cell.Fees.IsZero() ||
+				cell.Cash != report.Cash || cell.Equity == nil || *cell.Equity != report.Cash {
+				t.Fatal(cell)
+			}
+		})
+	}
+}
