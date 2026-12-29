@@ -206,3 +206,34 @@ below $425 or any breaker latch. Never clear a latch on a rebound.
 4. Never contact a live origin, including POST or DELETE. Never touch
    owner BTC, route real money, trade live options below $2,500 or treat
    reaching that amount as permission. All live activity remains locked.
+
+## Offline Stage 2 gate before Packet #2 review
+
+**Current producer outputs must HOLD.** All three lack a code revision
+and complete lock evidence. A bare healthy flag cannot identify a run.
+The drill also discards its supporting files. Do not patch reports, infer
+a revision from the checkout, or generate pins from unverified files.
+See [FLEET-855](../../docs/specs/FLEET-855.md) for the exact evidence
+contract and remaining producer gaps.
+
+For an independently authenticated, frozen synthetic generation, supply
+the three original lowercase SHA-256 pins for `morning/morning.json`,
+`soak.json` and `healthcheck.json` respectively. Use absolute paths with
+trusted parents, owned 0700 evidence directories and single-link 0600
+files. Use a fresh destination outside the evidence under a private
+0700 parent. No environment files, approval markers or host state belong
+in this tree.
+
+```sh
+python3 -IS ops/paper/stage2_gate.py \
+  --evidence-dir /private/frozen-stage2 \
+  --morning-sha256 "$morning_pin" --soak-sha256 "$soak_pin" \
+  --healthcheck-sha256 "$healthcheck_pin" --out-dir /private/review-001
+```
+
+Exit 0 means `READY_FOR_OWNER_REVIEW` only. Exit 1 means `HOLD`. Read
+the JSON on stdout. A safe destination receives `stage2-gate.md` then
+`stage2-gate.json` as the final seal. Discard incomplete generations and
+stop on any error, missing evidence or changed bytes. Invalid arguments
+and unsafe paths can prevent publication. Both verdicts are unsigned
+and grant no approval, activation, spending or trading authority.
