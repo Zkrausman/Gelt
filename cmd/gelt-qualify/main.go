@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if batch45Requested(os.Args[1:]) {
+		os.Exit(batch45(os.Args[1:]))
+	}
 	if sizingRequested(os.Args[1:]) {
 		os.Exit(cryptoSizing(os.Args[1:]))
 	}
