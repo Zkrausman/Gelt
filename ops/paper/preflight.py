@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from decimal import Decimal, localcontext
+from decimal import Decimal, Inexact, localcontext
 import hashlib
 import json
 import os
@@ -135,6 +135,25 @@ def amount(value, scale=2):
     return Decimal(value)
 
 
+def position_amount(value):
+    """Exact balance, including post-fee dust. Never use for an order or price."""
+    check(type(value) is str and re.fullmatch(r"(?:0|[1-9][0-9]{0,11})\.[0-9]{1,18}", value))
+    return Decimal(value)
+
+
+@contextmanager
+def position_arithmetic():
+    # A balance times a mark can have 27 fractional places. Reject any
+    # oversized product that cannot be represented exactly at precision 50.
+    with localcontext() as ctx:
+        ctx.prec = 50
+        ctx.traps[Inexact] = True
+        try:
+            yield
+        except Inexact:
+            raise Refusal("INVALID_INPUT") from None
+
+
 def locked(obj):
     check(obj["tier3_locked"] is True and obj["route"] == "ROUTE_SHADOW_ONLY", "LOCK_OR_ROUTE")
 
@@ -161,7 +180,9 @@ def planner_inputs(receipt, snapshot, now):
         symbol = row["symbol"]
         check(symbol in ETF | CRYPTO and symbol not in seen and amount(row["price"], 9) > 0)
         seen.add(symbol)
-        check(amount(row["available"], 9) <= amount(row["qty"], 9))
+        qty, available = position_amount(row["qty"]), position_amount(row["available"])
+        # Go's positionAmount keeps at least nine places on snapshot wires.
+        check(qty.as_tuple().exponent <= -9 and available.as_tuple().exponent <= -9 and available <= qty)
     pending = snapshot.get("pending_buys", [])
     check(type(pending) is list and set(pending) <= ETF | CRYPTO and len(set(pending)) == len(pending))
     # No alternate endpoint fields, including inside opaque episode metadata.
@@ -203,15 +224,13 @@ def sleeve_cash(fd, snapshot, expected):
           and type(ledger["positions"]) is list, "SLEEVE_BUDGET")
     initial = amount(ledger.get("initial_usd", "500.00"))
     check(0 < initial <= 500, "SLEEVE_BUDGET")
-    with localcontext() as ctx:
-        # 12+9 digit quantities and marks, plus seven products and cash.
-        ctx.prec = 50
+    with position_arithmetic():
         cash = (initial + ledger_amount(ledger["realized_pnl_usd"], signed=True)
                 - ledger_amount(ledger["fees_paid_usd"]))
         book = {}
         for row in snapshot["positions"]:
             symbol = row["symbol"]
-            units = amount(row["qty"], 9)
+            units = position_amount(row["qty"])
             if symbol == "BTC/USD":
                 units -= Decimal(FLOOR)
                 check(units >= 0, "OWNER_FLOOR")
@@ -222,10 +241,7 @@ def sleeve_cash(fd, snapshot, expected):
             check(type(row) is dict and list(row) == ["symbol", "qty", "cost_basis_usd"]
                   and row["symbol"] in book, "SLEEVE_INVENTORY")
             units, price = book.pop(row["symbol"])
-            text = row["qty"]
-            check(type(text) is str and len(text) <= 128 and
-                  re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?", text)
-                  and Decimal(text) == units, "SLEEVE_INVENTORY")
+            check(position_amount(row["qty"]) == units, "SLEEVE_INVENTORY")
             basis = ledger_amount(row["cost_basis_usd"])
             check(basis > 0, "SLEEVE_BUDGET")
             cash -= basis

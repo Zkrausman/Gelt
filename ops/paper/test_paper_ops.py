@@ -2,6 +2,7 @@
 
 from configparser import ConfigParser
 from datetime import datetime, timezone
+from decimal import localcontext
 import hashlib
 import json
 import os
@@ -517,6 +518,136 @@ class PaperOps(unittest.TestCase):
         self.snapshot.update(pending_buys=["GLD"])
         self.publish_budget()
         self.bad(reason="PENDING_BUY")
+
+    def btc_claim(self, side, size, limit=None):
+        """Bind one synthetic claim to the current snapshot, budget and fill."""
+        self.claim.unlink()
+        self.sleeve.unlink(missing_ok=True)
+        held = side == "buy" or limit is not None
+        self.receipt["crypto_held"] = "BTC/USD" if held else ""
+        parts = [self.receipt["as_of"], "crypto", "BTC/USD", side, sha(b"225.00" if held else b"0.00")]
+        if limit is not None:
+            parts.extend(["limit", "gtc", size, limit])
+            quote = dict(symbol="BTC/USD", ts_utc=self.snapshot["at"], bid="99.90", ask="100",
+                         bid_size="10", ask_size="10")
+            raw = encode(dict(max_age_ms=1000, quotes=[quote]))
+            put(self.state / "quotes.json", raw)
+            self.manifest["quotes_sha256"] = sha(raw)
+        key = "bb-" + sha("|".join(parts).encode())[:40]
+        self.claim = self.journal / (key + ".json")
+        self.sleeve = self.journal / "crypto-buy.json"
+        self.order = dict(client_order_id=key, symbol="BTC/USD", side=side,
+                          type="market" if limit is None else "limit", time_in_force="gtc")
+        if limit is not None:
+            self.order.update(qty=size, limit_price=limit)
+        elif side == "sell":
+            self.order.update(qty=size)
+        else:
+            self.order.update(notional=size)
+        self.fill.update(idempotency_key=key, symbol="BTC/USD", side=side)
+        put(self.claim, self.order)
+        if side == "buy":
+            put(self.sleeve, self.order)
+        put(self.budget_path, self.budget)
+        self.manifest["sleeve_budget_sha256"] = sha(encode(self.budget))
+        self.publish()
+
+    def test_position_post_fee_sell_and_floor(self):
+        self.large_packet()
+        btc = self.snapshot["positions"][0]
+        btc.update(qty="0.0022022470001", available="0.0022022470001", price="100000.000000001")
+        lot = dict(symbol="BTC/USD", qty="0.0019950000001", cost_basis_usd="199.50")
+        self.budget.update(fees_paid_usd="0.50", positions=[lot])
+        self.btc_claim("sell", "0.001995000")
+        self.run_cli()
+        self.run_cli(health=True)
+        lot["qty"] = "0.001995000000100001"
+        self.btc_claim("sell", "0.001995000")
+        self.reject_both("SLEEVE_INVENTORY")
+        lot["qty"] = "0.0019950000001"
+        for available in ("0.002202246", "0.002202246999999999"):
+            btc["available"] = available
+            self.btc_claim("sell", "0.001995000")
+            self.run_cli()
+            self.assertEqual(self.run_cli(health=True, ok=False), "OWNER_FLOOR")
+            with localcontext() as ctx:
+                ctx.prec = 6
+                self.bad(reason="OWNER_FLOOR")
+                self.assertEqual(ctx.prec, 6)
+        btc["available"] = btc["qty"]
+        self.btc_claim("sell", "0.001995001")
+        self.bad(reason="OWNER_FLOOR")
+        for size in ("0.0019950000001", "0.0019950000", "0.00199500"):
+            self.btc_claim("sell", size)
+            self.assertEqual(self.run_cli(health=True, ok=False), "INVALID_INPUT")
+        self.btc_claim("sell", "0.001995000", "99.900000000")
+        self.run_cli(health=True)
+        for size, price in [("0.0019950000001", "99.900000000"), ("0.001995000", "99.9000000000")]:
+            self.btc_claim("sell", size, price)
+            self.bad(reason="INVALID_INPUT")
+
+    def test_position_wire_boundaries(self):
+        self.large_packet()
+        btc = self.snapshot["positions"][0]
+        btc.update(qty="1.000207247000000000", available="1.000207247000000000")
+        lot = dict(symbol="BTC/USD", qty="1.0", cost_basis_usd="199.50")
+        self.budget.update(positions=[lot])
+        self.publish_budget()
+        self.run_cli()
+        self.run_cli(health=True)
+        for row, field in [(btc, "qty"), (btc, "available"), (lot, "qty")]:
+            original = row[field]
+            whole, fraction = original.split(".")
+            for value in (whole + "." + fraction.ljust(19, "0"),
+                          "-0.000000000", "-1.0", "1e0", "NaN", "Inf", "00.1", "01.0",
+                          "1", "1.", ".1", " 1.0", "1000000000000.0", 1, True, None):
+                with self.subTest(ledger=row is lot, field=field, value=value):
+                    row[field] = value
+                    self.publish_budget()
+                    self.reject_both("INVALID_INPUT")
+            row[field] = original
+        for row, field, invalid in [(btc, "available", "1.00020724"),
+                                    (btc, "available", "1.000207247000000001"),
+                                    (btc, "price", "100000.0000000000"),
+                                    (self.snapshot, "equity", "99999.750"),
+                                    (self.receipt, "etf_cap", "225.000"),
+                                    (self.receipt, "reserve_cash", "50.000"),
+                                    (self.receipt, "max_dd_pct", "0.0000000")]:
+            original = row[field]
+            row[field] = invalid
+            self.publish_budget()
+            self.reject_both("INVALID_INPUT")
+            row[field] = original
+
+    def test_position_exact_mark_and_claim_exposure(self):
+        self.large_packet()
+        btc = self.snapshot["positions"][0]
+        btc.update(qty="0.000207247000000001", available="0.000207247000000001", price="0.000000001")
+        lot = dict(symbol="BTC/USD", qty="0.000000000000000001", cost_basis_usd="75.00")
+        self.budget.update(positions=[lot])
+        # Cash is exactly $425. The last 10^-27 USD keeps equity above
+        # the breaker and puts an otherwise full-size buy over its cap.
+        for size, limit, ok in [("224.99", None, True), ("225.00", None, False),
+                                ("2.249900000", "100.000000000", True),
+                                ("2.250000000", "100.000000000", False)]:
+            self.btc_claim("buy", size, limit)
+            self.run_cli()
+            reason = self.run_cli(health=True, ok=ok)
+            self.assertEqual(reason, None if ok else "CAP")
+
+    def test_position_large_balance_exact_reconciliation(self):
+        self.large_packet()
+        btc = self.snapshot["positions"][0]
+        btc.update(qty="999999999999.123456789123456789", available="999999999999.123456789123456789",
+                   price="0.000000001")
+        lot = dict(symbol="BTC/USD", qty="999999999999.123249542123456789", cost_basis_usd="200.00")
+        self.budget.update(positions=[lot])
+        self.publish_budget()
+        self.run_cli()
+        self.run_cli(health=True)
+        btc["price"] = "999999999999.999999999"
+        self.publish_budget()
+        self.reject_both("INVALID_INPUT")
 
     def test_budget_two_limit_claims_share_cash(self):
         self.large_packet()

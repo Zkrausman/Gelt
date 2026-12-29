@@ -72,7 +72,7 @@ def account(held=False, recovered=False):
     book, lots = [], []
     if held:
         book.append(position("GLD", D(1), gold))
-        lots = [dict(symbol="GLD", qty="1", cost_basis_usd=cents(cost)),
+        lots = [dict(symbol="GLD", qty="1.000000000", cost_basis_usd=cents(cost)),
                 dict(symbol=BTC, qty=str(net), cost_basis_usd=cents(cost-fee))]
     book.append(position(BTC, FLOOR+net, mark))
     budget = dict(initial_usd=cents(INITIAL), realized_pnl_usd="0.00",
