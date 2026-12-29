@@ -14,10 +14,10 @@ import (
 	"gelt/internal/options"
 )
 
-const optionsDebitCreditBenchOp = "options-debit-credit-bench"
+const optionsVerticalBenchOp = "options-debit-credit-bench"
 
 func optionsDebitCreditBench(args []string, out io.Writer) error {
-	fs := flag.NewFlagSet(optionsDebitCreditBenchOp, flag.ContinueOnError)
+	fs := flag.NewFlagSet(optionsVerticalBenchOp, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
 	for _, key := range []string{"op", "fixture", "close-dte", "out", "markdown"} {
@@ -39,7 +39,7 @@ func optionsDebitCreditBench(args []string, out io.Writer) error {
 			return nil
 		})
 	}
-	if slices.Contains(args, "--") || fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != optionsDebitCreditBenchOp ||
+	if slices.Contains(args, "--") || fs.Parse(args) != nil || fs.NArg() != 0 || values["op"] != optionsVerticalBenchOp ||
 		values["fixture"] == "" || values["fixture"] == values["out"] {
 		return errOperator
 	}

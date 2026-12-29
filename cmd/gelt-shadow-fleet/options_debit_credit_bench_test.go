@@ -35,7 +35,7 @@ func TestDebitCreditBenchCLI(t *testing.T) {
 	dir := privateReplayDir(t)
 	input := debitCreditInput(t, false)
 	path, md := filepath.Join(dir, "report.json"), filepath.Join(dir, "report.md")
-	args := []string{"-op", optionsDebitCreditBenchOp, "-fixture", input, "-out", path, "-markdown", md}
+	args := []string{"-op", optionsVerticalBenchOp, "-fixture", input, "-out", path, "-markdown", md}
 	raw := runOperatorCLI(t, 0, args...)
 	var r options.DebitCreditReport
 	if err := json.Unmarshal(raw, &r); err != nil || r.Schema != "gelt.options.debit_credit_bench.v1" ||
@@ -47,7 +47,7 @@ func TestDebitCreditBenchCLI(t *testing.T) {
 	root := watchTestRoot(t, dir)
 	data, err := readPrivate(root, "report.json", snapshotLimit)
 	if err != nil || !bytes.Equal(raw, data) || !bytes.HasSuffix(raw, []byte("\n")) ||
-		!bytes.Equal(raw, runOperatorCLI(t, 0, "-fixture", input, "--op="+optionsDebitCreditBenchOp, "-close-dte=2")) {
+		!bytes.Equal(raw, runOperatorCLI(t, 0, "-fixture", input, "--op="+optionsVerticalBenchOp, "-close-dte=2")) {
 		t.Fatal("unstable or nonprivate JSON", err)
 	}
 	table, err := readPrivate(root, "report.md", snapshotLimit)
@@ -70,7 +70,7 @@ func TestDebitCreditBenchCLIRefusals(t *testing.T) {
 	dir := privateReplayDir(t)
 	input := debitCreditInput(t, false)
 	path := filepath.Join(dir, "out.json")
-	args := []string{"-op", optionsDebitCreditBenchOp, "-fixture", input, "-out", path}
+	args := []string{"-op", optionsVerticalBenchOp, "-fixture", input, "-out", path}
 	reject := func(a []string) {
 		t.Helper()
 		var out bytes.Buffer
