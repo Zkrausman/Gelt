@@ -50,11 +50,14 @@ tolerance or waived discrepancy converts those observations to a match.
 
 Each sequence starts with $500 virtual cash and the owner's BTC segregated
 from strategy holdings. Flat synthetic pre-roll, the prior Friday ETF
-close and Sunday crypto close feed four daily opens from July 14 through
-17, 2025. Each prefix ends at the exclusive UTC bucket boundary. Paper
-evaluates the resulting receipt at 14:00 UTC that day, except for the
-21:00 UTC breaker observation. The synthetic fill and mark price equals
-the corresponding shadow open. No future prices enter a prefix.
+close and Sunday crypto close feed a Monday, July 14, 2025 bootstrap
+and four comparisons on July 15–18. Paper consumes only the completed
+prior-day receipt at its exclusive UTC boundary (`as_of`). On that date,
+Paper marks and fills at the synthetic open, 13:30 UTC for the ETF session.
+Wednesday's breaker check runs at 21:00 UTC with that day's mark. Thursday's
+13:30 UTC open is the first eligible sale. The independent benchmark
+replays through the same session as the Paper mark. Its outputs never enter
+the Paper planner. Differences caused by receipt timing remain visible.
 
 | Sequence | Observation |
 |---|---|
@@ -95,6 +98,6 @@ historical tape, network, runtime service or spending authority is used.
 - `docs/specs/FLEET-844.md` records the synthetic contract and limitations.
 
 The compiled CLI returned 1 for full (24 of 28 rows differed, including
-two target and two holdings differences) and 0 for cash (four matches).
+target and holdings differences) and 0 for cash (four matches).
 The focused tests reproduced the exact GLD difference and checked stable
 JSON and Markdown, unsafe file rejection and cancellation.

@@ -81,7 +81,7 @@ type parityMarket struct {
 	prices map[string]money.Decimal
 }
 
-// Monday through Thursday opens. All earlier observations are flat
+// Monday through Friday opens. All earlier observations are flat
 // except the Friday ETF signal and Sunday crypto breakout. Trim BOTH
 // calendars at the observation boundary before calling the engine.
 func parityHistory(sequence string, day int) (parityMarket, error) {
@@ -104,16 +104,16 @@ func parityHistory(sequence string, day int) (parityMarket, error) {
 					closePrice = 110
 				}
 				if symbol == "GLD" && n == 1 {
-					open = 110
+					open = 125
 				}
 			case "rotation", "reserve":
-				if symbol == "GLD" && n == -1 || symbol == "TLT" && (n == 0 || n == 1) {
+				if symbol == "GLD" && (n == -1 || n == 0) || symbol == "TLT" && (n == 1 || n == 2) {
 					closePrice = 110
 				}
 			case "breaker":
 				if symbol == "GLD" {
 					open = 225
-					if n == 1 {
+					if n == 2 {
 						open = 150
 					}
 					if n >= -1 {
@@ -143,8 +143,15 @@ func parityHistory(sequence string, day int) (parityMarket, error) {
 					case 1:
 						closePrice = "107"
 					}
-					if sequence == "dust" && n == 1 {
-						open = "4"
+					if sequence == "dust" {
+						switch n {
+						case 0:
+							closePrice = "106"
+						case 1:
+							closePrice = "99"
+						case 2:
+							open = "4"
+						}
 					}
 				} else if n == 1 {
 					closePrice = "110"
@@ -269,12 +276,11 @@ func parityMark(s snapshot) (money.Decimal, [2]string, error) {
 	return v, held, nil
 }
 
-func (b *parityBook) execute(ctx context.Context, day int, m parityMarket, s barbell500.Forward, row *parityRow) (*SleeveBalances, error) {
-	f := parityReceipt(m.etf, m.crypto, s)
+func (b *parityBook) execute(ctx context.Context, day int, f forward, prices map[string]money.Decimal, s barbell500.Forward, row *parityRow) (*SleeveBalances, error) {
 	a := b.account
 	a.At = row.At
 	for i, p := range a.Positions {
-		a.Positions[i].Price = m.prices[p.Symbol].Fixed(9)
+		a.Positions[i].Price = prices[p.Symbol].Fixed(9)
 	}
 	value, _, err := parityMark(a.snapshot)
 	if err != nil {
@@ -293,13 +299,13 @@ func (b *parityBook) execute(ctx context.Context, day int, m parityMarket, s bar
 		return nil, errParity
 	}
 	probe := preview
-	if row.ShadowBreaker {
+	if f.State == "breaker_halted" {
 		control, err := parityHistory("cash", day)
 		if err != nil {
 			return nil, err
 		}
 		flat, err := barbell500.SimulateForwardCappedCore(control.etf, control.crypto, true)
-		if err != nil || flat.State != "active" || flat.AsOf != s.AsOf {
+		if err != nil || flat.State != "active" || flat.AsOf != f.AsOf {
 			return nil, errParity
 		}
 		probe, err = planAccount(parityReceipt(control.etf, control.crypto, flat), a.snapshot, !latch.At.IsZero(), nil, a.Budget)
@@ -316,10 +322,10 @@ func (b *parityBook) execute(ctx context.Context, day int, m parityMarket, s bar
 	placements, terminal := script{}, script{}
 	for _, intent := range preview.Intents {
 		want := money.Int(0)
-		if !preview.Breaker && intent.Symbol == f.ETFHeld {
+		if !row.ShadowBreaker && intent.Symbol == s.ETFHeld {
 			want = s.ETFCap
 		}
-		if !preview.Breaker && intent.Symbol == f.CryptoHeld {
+		if !row.ShadowBreaker && intent.Symbol == s.CryptoHeld {
 			want = s.CryptoCap
 		}
 		target, valid := decimal(intent.Target.String())
@@ -336,7 +342,7 @@ func (b *parityBook) execute(ctx context.Context, day int, m parityMarket, s bar
 		}
 		o := *intent.Order
 		row.Actions = append(row.Actions, action+o.Side)
-		r, err := b.fill(&after, o, m.prices[o.Symbol])
+		r, err := b.fill(&after, o, prices[o.Symbol])
 		if err != nil {
 			return nil, err
 		}
@@ -388,18 +394,30 @@ func (b *parityBook) step(ctx context.Context, sequence string, day int) (parity
 	if err != nil {
 		return parityRow{}, err
 	}
-	s, err := barbell500.SimulateForwardCappedCore(m.etf, m.crypto, true)
-	if err != nil || s.Reserve != money.Int(50) || s.State == "warmup" || s.ETFCap.Cmp(money.Int(225)) > 0 ||
+	// Paper can only consume the last completed receipt. Use the next
+	// session's open for its marks and fills. The same-session shadow
+	// replay is a benchmark only and never supplied to the planner.
+	prior, err := barbell500.SimulateForwardCappedCore(m.etf, m.crypto, true)
+	if err != nil {
+		return parityRow{}, errParity
+	}
+	f := parityReceipt(m.etf, m.crypto, prior)
+	today, err := parityHistory(sequence, day+1)
+	if err != nil || today.etf.Sessions[len(today.etf.Sessions)-1].Truncate(24*time.Hour) != f.AsOf {
+		return parityRow{}, errParity
+	}
+	s, err := barbell500.SimulateForwardCappedCore(today.etf, today.crypto, true)
+	if err != nil || s.AsOf != f.AsOf.AddDate(0, 0, 1) || s.Reserve != money.Int(50) || s.State == "warmup" || s.ETFCap.Cmp(money.Int(225)) > 0 ||
 		s.ETFCap.Add(s.CryptoCap).Cmp(money.Int(450)) > 0 {
 		return parityRow{}, errParity
 	}
-	row := parityRow{Sequence: sequence, Bar: s.AsOf, At: s.AsOf.Add(14 * time.Hour), ETF: s.ETFCap.String(), Crypto: s.CryptoCap.String(),
+	row := parityRow{Sequence: sequence, Bar: f.AsOf, At: f.AsOf.Add(13*time.Hour + 30*time.Minute), ETF: s.ETFCap.String(), Crypto: s.CryptoCap.String(),
 		ShadowHoldings: [2]string{s.ETFHeld, s.CryptoHeld}, ShadowEquity: s.Equity.String(), ShadowBreaker: s.BreakerTrips == 1,
 		Actions: []string{}, Drift: []string{}}
 	if sequence == "breaker" && day == 1 {
-		row.At = s.AsOf.Add(21 * time.Hour)
+		row.At = f.AsOf.Add(21 * time.Hour)
 	}
-	balances, err := b.execute(ctx, day, m, s, &row)
+	balances, err := b.execute(ctx, day, f, today.prices, s, &row)
 	if err != nil {
 		return parityRow{}, err
 	}

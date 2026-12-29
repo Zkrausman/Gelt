@@ -23,7 +23,7 @@ func TestShadowParityFirstFill(t *testing.T) {
 	}
 	f := parityReceipt(m.etf, m.crypto, shadow)
 	_, a := funded(t)
-	a.At, a.Cash, a.Equity = f.AsOf.Add(14*time.Hour), "500.00", "500.00"
+	a.At, a.Cash, a.Equity = f.AsOf.Add(13*time.Hour+30*time.Minute), "500.00", "500.00"
 	dir := t.TempDir()
 	root := journal(t, dir)
 	putPublication(t, root, budgetFile, a.Budget)
@@ -75,8 +75,8 @@ func TestShadowParitySequences(t *testing.T) {
 	}
 	rotation := rows["rotation"]
 	if rotation[0].Difference != "75/667" || rotation[0].Fills != 1 || rotation[1].ShadowHoldings[0] != "TLT" ||
-		rotation[1].PaperHoldings[0] != "" || !slices.Contains(rotation[1].Actions, "TLT@225.00:AWAIT_EXIT") ||
-		rotation[2].PaperHoldings[0] != "TLT" || rotation[3].PaperHoldings[0] != "" {
+		rotation[1].PaperHoldings[0] != "GLD" || !slices.Contains(rotation[2].Actions, "TLT@225.00:AWAIT_EXIT") ||
+		rotation[2].PaperHoldings[0] != "" || rotation[3].PaperHoldings[0] != "TLT" || rotation[3].ShadowHoldings[0] != "" {
 		t.Fatal(rotation)
 	}
 	crypto := rows["crypto"]
@@ -91,7 +91,20 @@ func TestShadowParitySequences(t *testing.T) {
 		t.Fatal(cap)
 	}
 	crash := rows["breaker"]
-	if crash[1].PaperEquity != "425" || !crash[1].ShadowBreaker || crash[1].Fills != 0 || !slices.Contains(crash[1].Actions, "GLD@0.00:NYSE_CLOSED") ||
+	// Wednesday's off-hours mark must use Wednesday's GLD session,
+	// then flatten at Thursday's first eligible open.
+	for _, i := range []int{1, 2} {
+		m, err := parityHistory("breaker", i+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gld := m.etf.Bars["GLD"]
+		bar := gld[len(gld)-1]
+		if !bar.At.Truncate(24*time.Hour).Equal(crash[i].At.Truncate(24*time.Hour)) || money.Int(275).Add(bar.Open).String() != crash[i].PaperEquity {
+			t.Fatalf("Paper at %s marked %s with 275 cash and one GLD at %s", crash[i].At, crash[i].PaperEquity, bar.Open)
+		}
+	}
+	if crash[1].At.Hour() != 21 || crash[2].At.Hour() != 13 || crash[2].At.Minute() != 30 || crash[1].PaperEquity != "425" || !crash[1].ShadowBreaker || crash[1].Fills != 0 || !slices.Contains(crash[1].Actions, "GLD@0.00:NYSE_CLOSED") ||
 		!crash[2].PaperBreaker || crash[2].Fills != 1 || crash[2].PaperHoldings[0] != "" || crash[2].ShadowHoldings[0] != "" {
 		t.Fatal(crash)
 	}
