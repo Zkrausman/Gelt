@@ -22,10 +22,11 @@ const (
 // Missing individual receipts are explicit. Omit the entire extension when
 // none were published so previous JSON and Markdown remain byte-identical.
 type digestCompanions struct {
-	V1        [2]companionBook `json:"volcap-lowvol"`
-	Capped    [2]companionBook `json:"lowvol-capped-core"`
-	Lifecycle string           `json:"capped_core_lifecycle"`
-	Ledger    ledgerSummary    `json:"options_ledger"`
+	V1        [2]companionBook  `json:"volcap-lowvol"`
+	Capped    [2]companionBook  `json:"lowvol-capped-core"`
+	Lifecycle string            `json:"capped_core_lifecycle"`
+	Ledger    ledgerSummary     `json:"options_ledger"`
+	ER20      *[2]companionBook `json:"er20-capped-core,omitempty"`
 }
 
 type companionBook struct {
@@ -91,7 +92,7 @@ func (d *morningDigest) loadCompanions(path string, now time.Time) error {
 		}
 		c.V1[i] = row
 	}
-	if err := c.loadCapped(root, now, d.Route); err != nil {
+	if err := c.loadForwardBooks(root, now, d.Route); err != nil {
 		return err
 	}
 	var ledger options.ForwardLedger
@@ -108,7 +109,7 @@ func (d *morningDigest) loadCompanions(path string, now time.Time) error {
 			ledger.Drag, ledger.DragBPS, ledger.Realized, ledger.Unrealized, ledger.OptionsLiveUnlockUSD, ledger.LiveAllocated,
 		}}
 	}
-	if found || c.Lifecycle != "absent" || c.Capped[0].CompanionMark != nil || c.Capped[1].CompanionMark != nil {
+	if found || c.ER20 != nil || c.Lifecycle != "absent" || c.Capped[0].CompanionMark != nil || c.Capped[1].CompanionMark != nil {
 		d.Companions = &c
 	}
 	return nil
@@ -116,7 +117,7 @@ func (d *morningDigest) loadCompanions(path string, now time.Time) error {
 
 // Scheduled publications take precedence. As with digestBarbells, direct
 // exports are considered only when their scheduled directory does not exist.
-func (c *digestCompanions) loadCapped(root *os.Root, now time.Time, route string) error {
+func (c *digestCompanions) loadForwardBooks(root *os.Root, now time.Time, route string) error {
 	dir, err := digestChild(root, "barbell-forward", true)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -126,30 +127,18 @@ func (c *digestCompanions) loadCapped(root *os.Root, now time.Time, route string
 	default:
 		defer func() { _ = dir.Close() }()
 	}
-	check := morningDigest{Route: route}
-	for i := range c.Capped {
-		book := selectForwardBook(cappedCoreSelector, i == 1)
-		c.Capped[i] = companionBook{Mode: book.mode, Status: "absent", Lifecycle: "absent"}
-		check.Barbell[i].Mode = book.mode
-		before, err := dir.Lstat(book.name)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return errOperator
-		}
-		r, raw, err := readBarbellForward(dir, book.name)
-		if err != nil || !auditUnchanged(dir, book.name, before) || r.AsOf.After(now) {
-			return errOperator
-		}
-		c.Capped[i].Status = r.Status
-		c.Capped[i].CompanionMark = &CompanionMark{r.AsOf, r.State, r.Equity, r.MaxDDPct, r.BreakerTrips, r.ETFHeld, r.CryptoHeld}
-		check.Barbell[i] = barbellClock{Mode: r.Mode, AsOf: r.AsOf, State: r.State, first: r.CryptoFirstDate,
-			receiptSHA: fmt.Sprintf("%x", sha256.Sum256(raw)), etfSHA: r.ETFSHA, cryptoSHA: r.CryptoSHA}
-		if r.BreakerTrips == 1 {
-			check.Barbell[i].Breaker = "TRIPPED"
-		}
+	var er20 [2]companionBook
+	if _, err := loadCompanionPair(dir, now, er20Selector, &er20); err != nil {
+		return err
 	}
+	if er20[0].CompanionMark != nil || er20[1].CompanionMark != nil {
+		c.ER20 = &er20
+	}
+	books, err := loadCompanionPair(dir, now, cappedCoreSelector, &c.Capped)
+	if err != nil {
+		return err
+	}
+	check := morningDigest{Route: route, Barbell: books}
 	var audit barbellAudit
 	found, err := companionReceipt(root, "barbell-lifecycle", cappedLifecycleName, benchMaxBytes, &audit)
 	if err != nil || !found {
@@ -168,6 +157,34 @@ func (c *digestCompanions) loadCapped(root *os.Root, now time.Time, route string
 		}
 	}
 	return nil
+}
+
+func loadCompanionPair(dir *os.Root, now time.Time, selector string, rows *[2]companionBook) ([2]barbellClock, error) {
+	var clocks [2]barbellClock
+	for i := range rows {
+		book := selectForwardBook(selector, i == 1)
+		rows[i] = companionBook{Mode: book.mode, Status: "absent", Lifecycle: "absent"}
+		clocks[i].Mode = book.mode
+		before, err := dir.Lstat(book.name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return clocks, errOperator
+		}
+		r, raw, err := readBarbellForward(dir, book.name)
+		if err != nil || !auditUnchanged(dir, book.name, before) || r.AsOf.After(now) {
+			return clocks, errOperator
+		}
+		rows[i].Status = r.Status
+		rows[i].CompanionMark = &CompanionMark{r.AsOf, r.State, r.Equity, r.MaxDDPct, r.BreakerTrips, r.ETFHeld, r.CryptoHeld}
+		clocks[i] = barbellClock{Mode: r.Mode, AsOf: r.AsOf, State: r.State, first: r.CryptoFirstDate,
+			receiptSHA: fmt.Sprintf("%x", sha256.Sum256(raw)), etfSHA: r.ETFSHA, cryptoSHA: r.CryptoSHA}
+		if r.BreakerTrips == 1 {
+			clocks[i].Breaker = "TRIPPED"
+		}
+	}
+	return clocks, nil
 }
 
 // Both producers write canonical compact JSON plus LF. An exact round trip
@@ -335,6 +352,9 @@ func (c digestCompanions) markdown(b *strings.Builder) {
 	for i := range c.V1 {
 		c.V1[i].markdown(b, "v1 volcap-lowvol")
 		c.Capped[i].markdown(b, cappedCoreSelector)
+		if c.ER20 != nil {
+			c.ER20[i].markdown(b, er20Selector)
+		}
 	}
 	l := c.Ledger
 	fmt.Fprintf(b, "\n- Options ledger — %s", l.Status)

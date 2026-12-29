@@ -302,3 +302,107 @@ func TestDailyDigestCompanionsUnsafePaths(t *testing.T) {
 	}
 	refuseDigest818(t, root, now)
 }
+
+func TestDailyDigestER20Additive(t *testing.T) {
+	root, now, life := books818(t)
+	dir := filepath.Join(root, "barbell-forward")
+	input, _, _ := cappedInputs(t)
+	flags := []string{"-barbell-lifecycle-file", life}
+	before := digestOutput818(t, root, now, "json", flags...)
+	mdBefore := digestOutput818(t, root, now, "md", flags...)
+	var receipts [2]barbellReceipt
+	for i := range receipts {
+		raw := publishER20(t, dir, input, now, i == 1)
+		if err := json.Unmarshal(raw, &receipts[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw := digestOutput818(t, root, now, "json", flags...)
+	md := digestOutput818(t, root, now, "md", flags...)
+	var d morningDigest
+	if err := json.Unmarshal(raw, &d); err != nil || d.Companions == nil || d.Companions.ER20 == nil || !d.Tier3Locked || d.Route != "ROUTE_SHADOW_ONLY" {
+		t.Fatal(string(raw), err)
+	}
+	for i, row := range d.Companions.ER20 {
+		r := receipts[i]
+		want := CompanionMark{r.AsOf, r.State, r.Equity, r.MaxDDPct, r.BreakerTrips, r.ETFHeld, r.CryptoHeld}
+		if row.CompanionMark == nil || *row.CompanionMark != want || row.Mode != r.Mode || row.Status != "NOT_QUALIFIED" ||
+			row.Lifecycle != "absent" || d.Companions.Capped[i].Lifecycle != "OBSERVE" {
+			t.Fatal(row, r)
+		}
+		if !bytes.Contains(md, []byte("| er20-capped-core | "+r.Mode+" | "+r.AsOf.Format(time.DateOnly)+" | active | $"+r.Equity.String()+" |")) {
+			t.Fatal(string(md))
+		}
+	}
+	// Removing just the two new projections must recover the prior bytes.
+	field := append([]byte(`,"er20-capped-core":`), forwardJSON(t, d.Companions.ER20)...)
+	if !bytes.Equal(bytes.Replace(raw, field, nil, 1), before) {
+		t.Fatal("changed legacy JSON")
+	}
+	var filtered bytes.Buffer
+	for line := range bytes.Lines(md) {
+		if !bytes.HasPrefix(line, []byte("| er20-capped-core |")) {
+			filtered.Write(line)
+		}
+	}
+	if !bytes.Equal(filtered.Bytes(), mdBefore) {
+		t.Fatal("changed legacy Markdown")
+	}
+}
+
+func TestDailyDigestER20Partial(t *testing.T) {
+	root := collectorScratch(t)
+	input, now, _ := cappedInputs(t)
+	publishER20(t, root, input, now, true)
+	c := digest763(t, root, now).Companions
+	if c == nil || c.ER20 == nil || c.ER20[0].Status != "absent" || c.ER20[0].CompanionMark != nil ||
+		c.ER20[1].Status != "NOT_QUALIFIED" || c.Capped[1].CompanionMark != nil || c.V1[1].CompanionMark != nil {
+		t.Fatal(c)
+	}
+	dir := filepath.Join(root, "barbell-forward")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if digest763(t, root, now).Companions != nil {
+		t.Fatal("mixed scheduled and direct receipts")
+	}
+	publishER20(t, dir, input, now, false)
+	c = digest763(t, root, now).Companions
+	if c == nil || c.ER20 == nil || c.ER20[0].CompanionMark == nil || c.ER20[1].Status != "absent" {
+		t.Fatal(c)
+	}
+}
+
+func TestDailyDigestER20RefusesTampering(t *testing.T) {
+	root := collectorScratch(t)
+	input, now, _ := cappedInputs(t)
+	raw := publishER20(t, root, input, now, true)
+	name := selectForwardBook(er20Selector, true).name
+	refuseDigest818(t, root, now.Truncate(24*time.Hour).Add(-time.Second))
+	for _, change := range [][2]string{
+		{`"tier3_locked":true`, `"tier3_locked":false`},
+		{"ROUTE_SHADOW_ONLY", "other"}, {"NOT_QUALIFIED", "QUALIFIED"},
+		{"0.000207247", "0.000207246"}, {`,"hard_stop_usd":"425.00"`, ""},
+		{"er20-capped-core", "lowvol-capped-core"}, {`"mode":"invvol"`, `"mode":"fixed"`},
+		{`"etf_cap":"225.00"`, `"etf_cap":"300.00"`}, {`"reserve_cash":"50.00"`, `"reserve_cash":"49.99"`},
+		{`"breaker_trips":0`, `"breaker_trips":1`}, {`"schema":`, `"owner_btc_floor":"0","schema":`},
+	} {
+		bad := bytes.Replace(raw, []byte(change[0]), []byte(change[1]), 1)
+		if bytes.Equal(bad, raw) {
+			t.Fatal("fixture mutation missed", change)
+		}
+		digestFixture(t, root, name, bad)
+		refuseDigest818(t, root, now)
+	}
+	// A correctly encoded fixed receipt cannot stand in for inverse.
+	fixed := publishER20(t, root, input, now, false)
+	digestFixture(t, root, name, fixed)
+	refuseDigest818(t, root, now)
+	if err := os.Remove(filepath.Join(root, name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(selectForwardBook(er20Selector, false).name, filepath.Join(root, name)); err != nil {
+		t.Fatal(err)
+	}
+	refuseDigest818(t, root, now)
+}
