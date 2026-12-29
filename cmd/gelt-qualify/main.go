@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if batch46Requested(os.Args[1:]) {
+		os.Exit(batch46(os.Args[1:]))
+	}
 	if batch45Requested(os.Args[1:]) {
 		os.Exit(batch45(os.Args[1:]))
 	}
