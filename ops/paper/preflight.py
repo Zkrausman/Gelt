@@ -180,9 +180,7 @@ def planner_inputs(receipt, snapshot, now):
         symbol = row["symbol"]
         check(symbol in ETF | CRYPTO and symbol not in seen and amount(row["price"], 9) > 0)
         seen.add(symbol)
-        qty, available = position_amount(row["qty"]), position_amount(row["available"])
-        # Go's positionAmount keeps at least nine places on snapshot wires.
-        check(qty.as_tuple().exponent <= -9 and available.as_tuple().exponent <= -9 and available <= qty)
+        check(position_amount(row["available"]) <= position_amount(row["qty"]))
     pending = snapshot.get("pending_buys", [])
     check(type(pending) is list and set(pending) <= ETF | CRYPTO and len(set(pending)) == len(pending))
     # No alternate endpoint fields, including inside opaque episode metadata.

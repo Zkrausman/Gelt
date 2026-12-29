@@ -606,8 +606,7 @@ class PaperOps(unittest.TestCase):
                     self.publish_budget()
                     self.reject_both("INVALID_INPUT")
             row[field] = original
-        for row, field, invalid in [(btc, "available", "1.00020724"),
-                                    (btc, "available", "1.000207247000000001"),
+        for row, field, invalid in [(btc, "available", "1.000207247000000001"),
                                     (btc, "price", "100000.0000000000"),
                                     (self.snapshot, "equity", "99999.750"),
                                     (self.receipt, "etf_cap", "225.000"),
@@ -618,6 +617,25 @@ class PaperOps(unittest.TestCase):
             self.publish_budget()
             self.reject_both("INVALID_INPUT")
             row[field] = original
+
+    def test_position_short_fraction_at_owner_floor(self):
+        self.large_packet()
+        btc = self.snapshot["positions"][0]
+        lot = dict(symbol="BTC/USD", qty="0.0019950000001", cost_basis_usd="199.50")
+        self.budget.update(fees_paid_usd="0.50", positions=[lot])
+        btc.update(qty="0.0022022470001", price="100000.000000001")
+        for available in ("0.00220224", "0.002202240"):
+            btc["available"] = available
+            self.btc_claim("sell", "0.001994993")
+            self.run_cli()
+            self.run_cli(health=True)
+            self.btc_claim("sell", "0.001994994")
+            self.bad(reason="OWNER_FLOOR")
+        btc.update(qty="0.1", available="0.1")
+        lot["qty"] = "0.099792753"
+        self.btc_claim("sell", "0.099792753")
+        self.run_cli()
+        self.run_cli(health=True)
 
     def test_position_exact_mark_and_claim_exposure(self):
         self.large_packet()

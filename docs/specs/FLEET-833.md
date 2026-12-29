@@ -18,7 +18,7 @@ availability of `0.0022022470001`, both CLI entry points previously returned
 
 | Field | Fractional digits |
 | --- | --- |
-| Snapshot quantity and available units | 9–18 |
+| Snapshot quantity and available units | 1–18 |
 | Sleeve-budget position quantity | 1–18 |
 | Sell and limit order quantities, limit prices and snapshot marks | Exactly 9 |
 | Equity, caps, reserve, initial budget and market buy notional | Exactly 2 |
@@ -27,9 +27,9 @@ availability of `0.0022022470001`, both CLI entry points previously returned
 Position values are nonnegative plain decimal strings with at most 12
 integer digits. The decimal point is mandatory. Reject signs, extra leading
 zeros, exponents, non-finite values, whitespace and JSON numbers.
-Snapshot validation retains the minimum from Go's
-`internal/barbellpaper/plan.go` (`positionAmount` uses the larger of nine
-and the fractional length). Ledger equality permits shorter fractions.
+Python accepts equivalent short and padded balances. Go's `positionAmount`
+in `internal/barbellpaper/plan.go` expects at least nine snapshot places.
+This change only affects Python validation and leaves Go formatting intact.
 Existing free-cash and realized P&L, cost and fee rules are unchanged.
 
 Balance arithmetic uses local Decimal precision 50 and traps inexact
@@ -49,7 +49,7 @@ Selling 0.001995001 or lowering availability to 0.002202246 fails with
   affordability and remaining inventory.
 - `ops/paper/rehearse_100k.py` changes only the synthetic GLD lot string
   from `1` to `1.000000000`. The holding and $75.01 loss are unchanged.
-- `ops/paper/test_paper_ops.py` adds four boundary tests. This document is
+- `ops/paper/test_paper_ops.py` adds five boundary tests. This document is
   `docs/specs/FLEET-833.md`.
 
 The synthetic fixture exercised both scripts as subprocesses with empty
@@ -60,11 +60,11 @@ claims. The rehearsal still reported `BREAKER` at $424.99.
 
 ```text
 python3 -m unittest discover -s ops/paper -p 'test_paper_ops.py' -k test_position -v
-Ran 4 tests
+Ran 5 tests
 OK
 
 ops/paper/test_*.py discovery, Python-only selection
-39 discovered, 38 run, 38 passed
+40 discovered, 39 run, 39 passed
 ```
 
 The one excluded test, `test_capped_core_replay_to_healthcheck`, builds
