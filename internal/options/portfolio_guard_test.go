@@ -37,7 +37,8 @@ func guardReport(t *testing.T, f guardFixture, dte int) PortfolioGuardReport {
 		t.Fatal("incomplete or unlocked report", r)
 	}
 	for _, s := range r.Snapshots {
-		if s.Free.Sign() < 0 || s.Collateral.Cmp(r.Cap) > 0 || s.MaxLoss.Cmp(s.Collateral) > 0 ||
+		if s.Free.Sign() < 0 || s.Cap != r.InitialCash.Add(s.ClosedPnL).Mul(money.MustParse("0.15")) ||
+			s.Collateral.Cmp(s.Cap) > 0 || s.MaxLoss.Cmp(s.Collateral) > 0 ||
 			s.Free.Add(s.Collateral) != r.InitialCash.Add(s.ClosedPnL) || len(s.Candidates) != len(f.Spots) {
 			t.Fatal("unreconciled snapshot", s)
 		}
@@ -53,12 +54,12 @@ func TestPortfolioGuardGrossBeforePremium(t *testing.T) {
 	s := r.Snapshots[0]
 	first, second := s.Candidates[0], s.Candidates[1]
 	if !bytes.Equal(benchJSON(t, r), benchJSON(t, guardReport(t, f, 2))) ||
-		r.InitialCash != d("500") || r.Cap != d("75") || r.Fee != d("0.655") ||
+		r.InitialCash != d("500") || r.Snapshots[0].Cap != d("75") || r.Fee != d("0.655") ||
 		s.Verdict != "REJECT" || s.Open != 1 || s.Free != d("447.38") ||
 		s.Collateral != d("52.62") || s.MaxLoss != d("36.62") || first.Root != "QQQ" ||
 		first.Verdict != "PASS" || first.Reason != "admitted" || second.Root != "SPY" ||
 		second.Verdict != "REJECT" || second.Reason != "collateral_cap" {
-		t.Fatal(r.Cap, s)
+		t.Fatal(r.Snapshots[0].Cap, s)
 	}
 	for _, row := range s.Candidates {
 		if row.Side != "credit" || row.Width != d("50") || row.EntryCost != d("-16") ||
@@ -73,13 +74,13 @@ func TestPortfolioGuardGrossBeforePremium(t *testing.T) {
 	// misses it even though cent rounding would show the same cash.
 	f.Cash = "701.60"
 	r = guardReport(t, f, 2)
-	if r.Cap != d("105.24") || r.Snapshots[0].Open != 2 || r.Snapshots[0].Verdict != "PASS" {
+	if r.Snapshots[0].Cap != d("105.24") || r.Snapshots[0].Open != 2 || r.Snapshots[0].Verdict != "PASS" {
 		t.Fatal(r.Snapshots[0])
 	}
 	f.Cash = "701.5999999999999999"
 	r = guardReport(t, f, 2)
-	if r.Cap != d("105.239999999999999985") || r.Snapshots[0].Open != 1 {
-		t.Fatal(r.Cap, r.Snapshots[0])
+	if r.Snapshots[0].Cap != d("105.239999999999999985") || r.Snapshots[0].Open != 1 {
+		t.Fatal(r.Snapshots[0].Cap, r.Snapshots[0])
 	}
 	f.Cash = "52.6199999999999999"
 	s = guardReport(t, f, 2).Snapshots[0]
@@ -97,7 +98,7 @@ func TestPortfolioGuardMixedAccountAndCloses(t *testing.T) {
 	r := guardReport(t, f, 2)
 	s := r.Snapshots[0]
 	// The shared 15% cap admits more than the old benchmark's $250.
-	if r.Cap != d("315") || s.Verdict != "PASS" || s.Open != 3 || s.Free != d("1792.14") ||
+	if r.Snapshots[0].Cap != d("315") || s.Verdict != "PASS" || s.Open != 3 || s.Free != d("1792.14") ||
 		s.Collateral != d("307.86") || s.MaxLoss != d("272.86") ||
 		s.Candidates[0].Collateral != d("52.62") || s.Candidates[1].Collateral != d("202.62") ||
 		s.Candidates[2].EntryCost != d("50") {
@@ -161,6 +162,13 @@ func TestPortfolioGuardOccupiedThenReallocate(t *testing.T) {
 	if s.Verdict != "PASS" || s.Open != 1 || s.Candidates[0].Short != "IBIT250307P00100000" ||
 		s.Candidates[0].Reason != "admitted" || s.Candidates[1].Reason != "forced_close" ||
 		s.ClosedPnL != money.MustParse("-11.62") || s.Free != money.MustParse("435.76") {
+		t.Fatal(s)
+	}
+	// At the exact initial limit, the SPY loss blocks IBIT in the same session.
+	f.Cash = "350.80"
+	s = guardReport(t, f, 2).Snapshots[7]
+	if s.Cap != money.MustParse("50.877") || s.Free != money.MustParse("339.18") ||
+		s.Open != 0 || s.Candidates[0].Reason != "collateral_cap" || s.Candidates[1].Reason != "forced_close" {
 		t.Fatal(s)
 	}
 }
@@ -228,5 +236,30 @@ func TestPortfolioGuardNoEligibleAndWorstClose(t *testing.T) {
 	r := guardReport(t, f, 2)
 	if r.Snapshots[7].Free != money.MustParse("463.38") || r.Snapshots[7].ClosedPnL != money.MustParse("-36.62") {
 		t.Fatal(r.Snapshots[7])
+	}
+}
+
+func TestPortfolioGuardReentryAfterLoss(t *testing.T) {
+	t.Parallel()
+	f := guardTape(t, "QQQ", "SPY")
+	f.Cash = "701.60"
+	for i := 0; i < 4; i += 2 {
+		f.Observations[7].Quotes[i].Ask = "1.50" // close at full width
+	}
+	for i := range f.Observations[8].Quotes {
+		q := &f.Observations[8].Quotes[i]
+		q.Symbol = strings.Replace(q.Symbol, "250221", "250307", 1)
+	}
+	benchTerms(t, &f.rollFixture)
+	r := guardReport(t, f, 2)
+	start, exit, next := r.Snapshots[0], r.Snapshots[7], r.Snapshots[8]
+	if start.Open != 2 || exit.Open != 0 || exit.Free != money.MustParse("628.36") ||
+		exit.ClosedPnL != money.MustParse("-73.24") {
+		t.Fatal(start, exit)
+	}
+	limit := exit.Free.Mul(money.MustParse("0.15"))
+	if exit.Cap != limit || next.Cap != limit || next.Open != 1 || next.Collateral.Cmp(limit) > 0 || next.Free != money.MustParse("575.74") ||
+		next.Candidates[1].Reason != "collateral_cap" {
+		t.Fatalf("after losses limit=%s open=%d gross=%s free=%s", limit, next.Open, next.Collateral, next.Free)
 	}
 }

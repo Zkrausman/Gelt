@@ -68,7 +68,10 @@ diagnostic. No verdict authorizes trading.
 
 ## Accounting and sample output
 
-The fixed gross collateral cap is exactly 15% of initial cash. Use
+Recompute the gross collateral cap after all due closes and before
+each session’s admissions. It equals exactly 15% of settled capital
+(initial cash plus cumulative closed P&L). Open premiums and unrealized
+marks cannot fund new positions. Use
 `money.Decimal` throughout. Reserve $0.655 per leg per crossing, or $2.62
 round trip. Debit reserves 100 × natural debit plus fees, equal to maximum
 loss. Credit reserves 100 × strike width plus fees. The opening premium
@@ -79,8 +82,8 @@ open collateral to initial cash plus cumulative closed P&L. Free cash
 stays nonnegative and at most one spread per root can remain open.
 
 The `gelt.options.portfolio_guard.v1` report binds the fixture bytes by
-SHA-256 and carries the exact locks, fee, cap, initial cash, close DTE and
-chronological `snapshots`. Each snapshot contains the account totals and
+SHA-256 and carries the exact locks, fee, initial cash, close DTE and
+chronological `snapshots`. Each snapshot contains the current cap, account totals and
 root-ordered `candidates`. Each priced decision includes both OCCs, the
 deadline and entry amounts. Close rows add actual DTE and net P&L.
 
@@ -89,12 +92,16 @@ Combined maximum loss is $73.24. Combined gross collateral is $105.24,
 above the $75 limit. Selected output fields follow.
 
 ```json
-{"collateral_cap_usd":75,"snapshots":[{"at":"2025-02-07T15:30:00Z",
+{"snapshots":[{"collateral_cap_usd":75,"at":"2025-02-07T15:30:00Z",
  "verdict":"REJECT","open_count":1,"gross_collateral_usd":52.62,
  "open_max_loss_usd":36.62,"free_cash_usd":447.38,"closed_pnl_usd":0,
  "candidates":[{"root":"QQQ","verdict":"PASS","reason":"admitted"},
  {"root":"SPY","verdict":"REJECT","reason":"collateral_cap"}]}]}
 ```
+
+In the loss regression, $701.60 initially funds both spreads exactly.
+Closing each for a $36.62 loss leaves $628.36. The cap drops to $94.254
+on the close date and only one new $52.62 spread fits the next session.
 
 ## Changed files and evidence
 
@@ -105,6 +112,6 @@ above the $75 limit. Selected output fields follow.
 * `cmd/gelt-shadow-fleet/main.go`, `options_portfolio_guard.go` and
   `options_portfolio_guard_test.go` wire the operation and exercise child
   dispatch, repeatable output, private publication and refusal paths.
-* `docs/specs/FLEET-853.md` documents the contract. All eight focused
+* `docs/specs/FLEET-853.md` documents the contract. All nine focused
   `TestPortfolioGuard` tests passed. The PR records the source identities,
   independent review and verification results.

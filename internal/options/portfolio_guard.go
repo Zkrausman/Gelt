@@ -25,7 +25,6 @@ type PortfolioGuardReport struct {
 	Evidence    string          `json:"evidence"`
 	InputSHA256 string          `json:"input_sha256"`
 	InitialCash money.Decimal   `json:"initial_cash_usd"`
-	Cap         money.Decimal   `json:"collateral_cap_usd"`
 	Fee         money.Decimal   `json:"fee_per_leg_contract"`
 	CloseDTE    int             `json:"close_dte"`
 	Snapshots   []GuardSnapshot `json:"snapshots"`
@@ -35,6 +34,7 @@ type GuardSnapshot struct {
 	At         time.Time       `json:"at"`
 	Verdict    string          `json:"verdict"`
 	Candidates []GuardDecision `json:"candidates"`
+	Cap        money.Decimal   `json:"collateral_cap_usd"`
 	Open       int             `json:"open_count"`
 	Collateral money.Decimal   `json:"gross_collateral_usd"`
 	MaxLoss    money.Decimal   `json:"open_max_loss_usd"`
@@ -111,9 +111,10 @@ func ReplayPortfolioGuard(raw []byte, closeDTE int) (PortfolioGuardReport, error
 	}
 	report := PortfolioGuardReport{StressLocks: locks, Schema: "gelt.options.portfolio_guard.v1",
 		Synthetic: true, Evidence: "INDICATIVE_QUOTE_AVAILABILITY_ONLY", InputSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)),
-		InitialCash: cash, Cap: cash.Mul(money.MustParse("0.15")), Fee: money.MustParse("0.655"), CloseDTE: closeDTE}
+		InitialCash: cash, Fee: money.MustParse("0.655"), CloseDTE: closeDTE}
 	account := guardAccount{held: make(map[string]GuardDecision), free: cash}
 	fees := report.Fee.Mul(money.Int(4))
+	fraction := money.MustParse("0.15")
 	for _, s := range records {
 		chain, err := auditChain(s)
 		if err != nil {
@@ -144,16 +145,19 @@ func ReplayPortfolioGuard(raw []byte, closeDTE int) (PortfolioGuardReport, error
 				snap.Candidates[i] = row
 			}
 		}
+		// Use settled capital after every due close. Open premiums and
+		// unrealized marks cannot expand this session's funding limit.
+		snap.Cap = cash.Add(account.closed).Mul(fraction)
 		for i, root := range roots {
 			row := &snap.Candidates[i]
 			if row.Verdict == "" {
-				*row = account.admit(root, f.Sides[root], choices[root], fees, report.Cap)
+				*row = account.admit(root, f.Sides[root], choices[root], fees, snap.Cap)
 			}
 			if row.Verdict == "REJECT" || row.Verdict == "HOLD" && snap.Verdict == "PASS" {
 				snap.Verdict = row.Verdict
 			}
 		}
-		if !account.reconcile(&snap, cash, report.Cap) {
+		if !account.reconcile(&snap, cash) {
 			return zero, errFixture
 		}
 		report.Snapshots = append(report.Snapshots, snap)
@@ -225,7 +229,7 @@ func (a *guardAccount) observe(row GuardDecision, quotes map[string]leg, at time
 	return row, nil
 }
 
-func (a *guardAccount) reconcile(s *GuardSnapshot, initial, capUSD money.Decimal) bool {
+func (a *guardAccount) reconcile(s *GuardSnapshot, initial money.Decimal) bool {
 	s.Free, s.Open, s.ClosedPnL = a.free, len(a.held), a.closed
 	for root, p := range a.held {
 		if p.Root != root || p.MaxLoss.Sign() <= 0 || p.MaxLoss.Cmp(p.Collateral) > 0 {
@@ -234,6 +238,6 @@ func (a *guardAccount) reconcile(s *GuardSnapshot, initial, capUSD money.Decimal
 		s.Collateral = s.Collateral.Add(p.Collateral)
 		s.MaxLoss = s.MaxLoss.Add(p.MaxLoss)
 	}
-	return s.Free.Sign() >= 0 && s.Collateral == a.reserved && s.Collateral.Cmp(capUSD) <= 0 &&
+	return s.Free.Sign() >= 0 && s.Collateral == a.reserved && s.Collateral.Cmp(s.Cap) <= 0 &&
 		s.Free.Add(s.Collateral) == initial.Add(s.ClosedPnL)
 }

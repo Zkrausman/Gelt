@@ -78,12 +78,12 @@ func portfolioGuardMarkdown(r options.PortfolioGuardReport) []byte {
 	b.WriteString("# Synthetic options portfolio guard\n\n")
 	fmt.Fprintf(&b, "**%s · %s · tier3_locked: %t · options_live_unlock_usd: %s · live_allocated: %s**\n\n",
 		r.Status, r.Route, r.Tier3Locked, r.OptionsLiveUnlockUSD, r.LiveAllocated)
-	fmt.Fprintf(&b, "Gross collateral cap $%s (15%% of $%s). Close by %d DTE. Indicative quotes only. No fill evidence.\n\n",
-		r.Cap, r.InitialCash, r.CloseDTE)
-	b.WriteString("| Session | Verdict | Open | Gross $ | Max loss $ | Free $ | Closed P&L $ |\n|---|---|---:|---:|---:|---:|---:|\n")
+	fmt.Fprintf(&b, "Gross collateral cap is 15%% of settled capital. Initial cash $%s. Close by %d DTE. Indicative quotes only. No fill evidence.\n\n",
+		r.InitialCash, r.CloseDTE)
+	b.WriteString("| Session | Verdict | Open | Cap $ | Gross $ | Max loss $ | Free $ | Closed P&L $ |\n|---|---|---:|---:|---:|---:|---:|---:|\n")
 	for _, s := range r.Snapshots {
-		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s | %s |\n",
-			s.At.Format("2006-01-02"), s.Verdict, s.Open, s.Collateral, s.MaxLoss, s.Free, s.ClosedPnL)
+		fmt.Fprintf(&b, "| %s | %s | %d | %s | %s | %s | %s | %s |\n",
+			s.At.Format("2006-01-02"), s.Verdict, s.Open, s.Cap, s.Collateral, s.MaxLoss, s.Free, s.ClosedPnL)
 	}
 	return []byte(b.String())
 }

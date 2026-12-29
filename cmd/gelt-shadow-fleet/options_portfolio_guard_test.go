@@ -48,11 +48,11 @@ func TestPortfolioGuardCLI(t *testing.T) {
 	if err := json.Unmarshal(out, &r); err != nil || r.Schema != "gelt.options.portfolio_guard.v1" ||
 		r.Status != "NOT_QUALIFIED" || r.Route != "ROUTE_SHADOW_ONLY" || !r.Tier3Locked ||
 		r.OptionsLiveUnlockUSD != "2500.00" || r.LiveAllocated != "0.00" || !r.Synthetic ||
-		r.CloseDTE != 2 || r.Cap != money.Int(75) || len(r.Snapshots) != 1 {
+		r.CloseDTE != 2 || len(r.Snapshots) != 1 {
 		t.Fatal(err, string(out))
 	}
 	s := r.Snapshots[0]
-	if s.Verdict != "REJECT" || s.Open != 1 || s.Collateral != money.MustParse("52.62") ||
+	if s.Cap != money.Int(75) || s.Verdict != "REJECT" || s.Open != 1 || s.Collateral != money.MustParse("52.62") ||
 		s.Free != money.MustParse("447.38") || s.MaxLoss != money.MustParse("36.62") ||
 		len(s.Candidates) != 2 || s.Candidates[0].Root != "QQQ" || s.Candidates[0].Verdict != "PASS" ||
 		s.Candidates[1].Root != "SPY" || s.Candidates[1].Reason != "collateral_cap" {
@@ -65,7 +65,7 @@ func TestPortfolioGuardCLI(t *testing.T) {
 	}
 	summary, err := gateRead(md)
 	if err != nil || !bytes.Equal(summary, portfolioGuardMarkdown(r)) ||
-		!bytes.Contains(summary, []byte("| 2025-02-07 | REJECT | 1 | 52.62 | 36.62 | 447.38 | 0 |")) ||
+		!bytes.Contains(summary, []byte("| 2025-02-07 | REJECT | 1 | 75 | 52.62 | 36.62 | 447.38 | 0 |")) ||
 		!bytes.Contains(summary, []byte("NOT_QUALIFIED · ROUTE_SHADOW_ONLY")) {
 		t.Fatal(err, string(summary))
 	}
@@ -139,7 +139,7 @@ func TestPortfolioGuardCLIDeadline(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 	exit := r.Snapshots[5]
-	if exit.Free != money.MustParse("482.38") || exit.Open != 0 || exit.Candidates[0].Reason != "forced_close" ||
+	if exit.Cap != money.MustParse("72.357") || exit.Free != money.MustParse("482.38") || exit.Open != 0 || exit.Candidates[0].Reason != "forced_close" ||
 		*exit.Candidates[0].CloseDTE != 7 || exit.Candidates[0].Side != "debit" {
 		t.Fatal(exit)
 	}
