@@ -16,8 +16,14 @@ import (
 )
 
 func TestReconcileFillsCLI(t *testing.T) {
+	t.Setenv("GOTMPDIR", "/tmp") // sticky parent for stateDirectory, as in setupFetch
 	dir := t.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := root.Chmod(".", 0700); err != nil {
 		t.Fatal(err)
 	}
 	btc := `{"symbol":"BTC/USD","qty":"0.000207247","available":"0.000207247","price":"100000.000000000"}`

@@ -407,15 +407,18 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 		opening = opening && current.Cash == prev.VirtualCash && current.Equity == prev.VirtualEquity
 	}
 	closing := fingerprint(current) == fingerprint(next)
-	if !(opening && c.Confirmed.IsZero() || replay && closing) {
+	canStart := opening && c.Confirmed.IsZero()
+	canResume := replay && closing
+	if !canStart && !canResume {
 		return zero, errHold
 	}
 	for _, pair := range []struct {
 		name      string
 		old, next []byte
 	}{{driftFile, oldPaper, paper}, {safetyFile, oldSafety, safety}} {
-		if !(c.Confirmed.IsZero() && bytes.Equal(files[pair.name], pair.old) ||
-			replay && closing && bytes.Equal(files[pair.name], pair.next)) {
+		previous := c.Confirmed.IsZero() && bytes.Equal(files[pair.name], pair.old)
+		installed := canResume && bytes.Equal(files[pair.name], pair.next)
+		if !previous && !installed {
 			return zero, errHold
 		}
 	}
