@@ -53,6 +53,7 @@ type sequenceAudit struct {
 	observations map[byte]lifecycle.Receipt
 	gates        map[string]gateStep
 	books        map[rotation][]PaperClose
+	transitions  map[capitalInput]capitalStep
 	live         money.Decimal
 }
 
@@ -166,6 +167,7 @@ func previewObservation(event byte) (lifecycle.Receipt, error) {
 }
 
 type gateStep struct {
+	history []lifecycle.Receipt
 	receipt lifecycle.Receipt
 	gate    lifecycle.CappedCoreGate
 }
@@ -176,34 +178,32 @@ func (a *sequenceAudit) gate(prefix, finalDrift string) (gateStep, error) {
 	if g, ok := a.gates[prefix]; ok && finalDrift == "" {
 		return g, nil
 	}
-	var rows []lifecycle.Receipt
-	for i := range len(prefix) {
-		event := prefix[i]
-		r, ok := a.observations[event]
-		if !ok {
-			var err error
-			r, err = previewObservation(event)
-			if err != nil {
-				return gateStep{}, err
-			}
-			a.observations[event] = r
+	// Earlier receipts were already constructed on this tape. Reuse their
+	// immutable metrics, but still run the gate over the entire history.
+	last := len(prefix) - 1
+	history := a.gates[prefix[:last]].history
+	event := prefix[last]
+	r, ok := a.observations[event]
+	if !ok {
+		var err error
+		r, err = previewObservation(event)
+		if err != nil {
+			return gateStep{}, err
 		}
-		r.At, r.Seq, r.Key = r.At.AddDate(0, 0, i), i+1, strconv.Itoa(i+1)
-		r.Metrics = maps.Clone(r.Metrics)
-		r.Metrics["bar_unix"] = strconv.FormatInt(r.At.Unix(), 10)
-		rows = append(rows, r)
+		a.observations[event] = r
 	}
-	last := len(rows) - 1
-	// Replay the complete history for each seed's distinct final metric.
-	// Only identical intermediate prefixes can share a gate result.
+	r.At, r.Seq, r.Key = r.At.AddDate(0, 0, last), last+1, strconv.Itoa(last+1)
+	r.Metrics = maps.Clone(r.Metrics)
+	r.Metrics["bar_unix"] = strconv.FormatInt(r.At.Unix(), 10)
 	if finalDrift != "" {
-		rows[last].Metrics["slippage_drift_bps"] = finalDrift
+		r.Metrics["slippage_drift_bps"] = finalDrift
 	}
 	sim := lifecycle.Simulation{Snapshot: lifecycle.Snapshot{Locked: true},
-		Committed: rows[:last], Latest: map[string]lifecycle.Receipt{cappedLead: rows[last]}}
+		Committed: history, Latest: map[string]lifecycle.Receipt{cappedLead: r}}
 	g, err := sim.CappedCoreReentry(cappedLead, []byte(corePolicy), nil, nil)
-	step := gateStep{rows[last], g}
+	step := gateStep{receipt: r, gate: g}
 	if err == nil && finalDrift == "" {
+		step.history = append(history[:len(history):len(history)], r)
 		a.gates[prefix] = step
 	}
 	return step, err
@@ -277,6 +277,22 @@ type rotation struct {
 	below        bool
 }
 
+// The BTC-only book has no ETF sessions, pending fills or emergencies.
+// Key shared transitions by the actual prior holdings and latch, and all
+// varying inputs to this day's snapshot. Advance stages a new private book.
+type capitalInput struct {
+	day, waiting, out int
+	shock             byte
+	halted            bool
+	price, inventory  money.Decimal
+	sleeves           [3]paperSleeve
+}
+
+type capitalStep struct {
+	book  PaperBook
+	close PaperClose
+}
+
 func (a *sequenceAudit) capital(path rotation) error {
 	closes, ok := a.books[path]
 	if !ok {
@@ -287,7 +303,24 @@ func (a *sequenceAudit) capital(path rotation) error {
 		if path.below {
 			prices[4] = money.MustParse("74999.999999999999")
 		}
+		if a.transitions == nil {
+			a.transitions = make(map[capitalInput]capitalStep)
+		}
 		for day, price := range prices {
+			key := capitalInput{day: day, waiting: path.waiting, price: price, inventory: inventory,
+				halted:  book.risk != nil && book.risk.Halted,
+				sleeves: [3]paperSleeve{book.sleeves["a"], book.sleeves["b"], book.sleeves["c"]}}
+			if day > 0 {
+				key.out = path.out
+			}
+			if day == 1 {
+				key.shock = path.shock
+			}
+			if cached, ok := a.transitions[key]; ok {
+				book, inventory = cached.book, cached.close.Inventory["BTC"]
+				closes = append(closes, cached.close)
+				continue
+			}
 			s, err := a.snapshot(path, day)
 			if err != nil {
 				return fmt.Errorf("capital bar %d: %w", day, err)
@@ -317,6 +350,10 @@ func (a *sequenceAudit) capital(path rotation) error {
 			if err := a.checkClose(path, day, price, close); err != nil {
 				return fmt.Errorf("capital bar %d: %w", day, err)
 			}
+			if len(close.Risk.Emergencies) != 0 {
+				return errors.New("unexpected emergency on BTC book")
+			}
+			a.transitions[key] = capitalStep{book, close}
 			closes = append(closes, close)
 		}
 		a.books[path] = closes

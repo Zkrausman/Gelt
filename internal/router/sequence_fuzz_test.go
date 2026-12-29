@@ -1,6 +1,7 @@
 package router
 
 import (
+	"reflect"
 	"testing"
 
 	"gelt/internal/lifecycle"
@@ -84,4 +85,29 @@ func FuzzSequenceAudit(f *testing.F) {
 			t.Fatal(seed, r, err)
 		}
 	})
+}
+
+// Replaying one seed must produce exactly the same settled book as a
+// batch that shares the opening, other shock codes or the breaker prefix.
+func TestSequenceSharedClosesMatchFreshBooks(t *testing.T) {
+	newAudit := func() sequenceAudit {
+		return sequenceAudit{profile: lifecycle.Small500(), floor: money.MustParse(OwnerBTCFloor),
+			observations: map[byte]lifecycle.Receipt{'d': {Reason: "DRAWDOWN_BREACH"}, 'c': {Reason: "ALPHA_DECAY"}},
+			books:        make(map[rotation][]PaperClose)}
+	}
+	batch := newAudit()
+	for _, shock := range []byte{'d', 'c'} {
+		for _, out := range []int{1, 2} {
+			for _, below := range []bool{false, true} {
+				path := rotation{out: out, waiting: 0, shock: shock, below: below}
+				fresh := newAudit()
+				if err := batch.capital(path); err != nil {
+					t.Fatal(path, err)
+				}
+				if err := fresh.capital(path); err != nil || !reflect.DeepEqual(fresh.books[path], batch.books[path]) {
+					t.Fatal("shared transition changed replay", path, err)
+				}
+			}
+		}
+	}
 }

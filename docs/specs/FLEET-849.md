@@ -92,3 +92,15 @@ The compiled CLI in an empty environment with only PATH, HOME and
 GOMAXPROCS set produced byte-identical default, explicit and documented
 JSON. Linux strace with network tracing across all threads recorded no
 network system calls. Count zero exited 1.
+
+### Timing correction after review
+
+Hosted run 52602367373 passed all checks but logged 3.18 seconds for
+the seeded test, exceeding the target. The correction reuses immutable
+prefix receipts and identical BTC transitions within an invocation.
+The transition key includes prior sleeves, latch, inventory, day, mark
+and applicable rank and shock inputs. A regression compares every close
+in eight shared paths against fresh books. The seed grammar, final full
+history replays and safety assertions are unchanged.
+The corrected focused race run took 1.23 seconds for the 1,000 seeds
+and 2.475 seconds for the router package including the new regression.
