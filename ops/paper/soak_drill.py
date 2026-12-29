@@ -48,6 +48,9 @@ def inventory(journal):
 def invoke(fd, cwd, *args, crash=False):
     # Only fixed flags, empty stdin and generated fixtures. Deny networking
     # even if a future binary accidentally changes its offline defaults.
+    # Some compiled readers only check type and size. Require private,
+    # single-link inputs on both sides of each read-only file handoff.
+    inputs = {p: read(p) for p in args if isinstance(p, Path) and p.suffix in (".json", ".jsonl")}
     binary = f"/proc/self/fd/{fd}"
     with demo.network_filter() as rules:
         cmd = ["/usr/bin/setpriv", "--no-new-privs", "--seccomp-filter", f"/proc/self/fd/{rules}",
@@ -64,6 +67,7 @@ def invoke(fd, cwd, *args, crash=False):
                    "inject=renameat:error=EIO:signal=SIGKILL:when=2", *cmd]
         result = subprocess.run(cmd, cwd=cwd, env={"GOMAXPROCS": "1"}, pass_fds=(fd, rules),
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+    check(all(read(path) == raw for path, raw in inputs.items()), "CHANGED_INPUT")
     if crash:
         check(result.returncode == -signal.SIGKILL and not result.stdout
               and b'"sleeve-budget.json"' in result.stderr, "CRASH")
@@ -422,18 +426,29 @@ def decision(root, paper, sim, adverse):
 
 def drill(binaries):
     with localcontext() as ctx, tempfile.TemporaryDirectory(dir="/tmp", prefix="gelt-drill-") as tmp, \
-            gate.root(str(binaries.absolute())), demo.executable(binaries/"gelt-barbell-paper") as paper, \
-            demo.executable(binaries/"gelt-execsim") as sim:
+            gate.root(str(binaries.absolute())) as folder, \
+            demo.executable(f"/proc/self/fd/{folder}/gelt-barbell-paper") as paper, \
+            demo.executable(f"/proc/self/fd/{folder}/gelt-execsim") as sim:
         ctx.prec = 60
         ctx.traps[Inexact] = True
-        for fd in (paper, sim):
-            info = os.fstat(fd)
-            check(info.st_nlink == 1 and info.st_mode == stat.S_IFREG | 0o700, "BINARY")
+
+        def verify_binaries():
+            with gate.root(str(binaries.absolute())) as current:
+                check(os.path.samestat(os.fstat(folder), os.fstat(current)), "BINARY_DIR")
+                for fd, name in ((paper, "gelt-barbell-paper"), (sim, "gelt-execsim")):
+                    info = os.fstat(fd)
+                    entry = os.stat(name, dir_fd=current, follow_symlinks=False)
+                    check(os.path.samestat(info, entry) and info.st_nlink == 1
+                          and info.st_mode == stat.S_IFREG | 0o700, "BINARY")
+
+        verify_binaries()
         root = Path(tmp)
         gate.private(root.lstat(), True)
-        return dict(synthetic=True, tier3_locked=True, OwnerBTCFloor=FLOOR, activation=False,
-                    adverse=decision(directory(root/"adverse"), paper, sim, True),
-                    healthy=decision(directory(root/"healthy"), paper, sim, False))
+        report = dict(synthetic=True, tier3_locked=True, OwnerBTCFloor=FLOOR, activation=False,
+                      adverse=decision(directory(root/"adverse"), paper, sim, True),
+                      healthy=decision(directory(root/"healthy"), paper, sim, False))
+        verify_binaries()
+        return report
 
 
 def main(args):

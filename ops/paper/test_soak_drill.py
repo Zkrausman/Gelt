@@ -101,6 +101,40 @@ class Soak(unittest.TestCase):
         self.assertEqual(out.buffer.getvalue(), b"")
         self.assertEqual(err.getvalue(), "Synthetic soak refused\n")
 
+    def test_swapped_binary_parent(self):
+        executable = drill.demo.executable
+        real = self.base/"real"
+
+        def swap(binary):
+            if not real.exists():
+                self.bins.rename(real)
+                self.bins.symlink_to(real)
+            return executable(binary)
+
+        try:
+            with patch.object(drill.demo, "executable", swap):
+                self.refused()
+            self.assertTrue(self.bins.is_symlink())
+        finally:
+            if real.exists():
+                self.bins.unlink()
+                real.rename(self.bins)
+
+    def test_unsafe_drag_input(self):
+        put = drill.put
+        changed = []
+
+        def expose(path, *args):
+            pin = put(path, *args)
+            if path.name == "tape.json":
+                path.chmod(0o644)
+                changed.append(path)
+            return pin
+
+        with patch.object(drill, "put", expose):
+            self.refused()
+        self.assertEqual(len(changed), 1)
+
     def test_cash_and_sub_satoshi_floor(self):
         original = drill.snapshot
         for field in ("free_cash", "qty", "available"):
