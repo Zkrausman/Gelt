@@ -60,6 +60,8 @@ func main() {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case requestedOptionsOp(os.Args[1:], optionsPortfolioGuardOp):
+			err = optionsPortfolioGuard(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], optionsVerticalBenchOp):
 			err = optionsDebitCreditBench(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], optionsRollBenchOp):
