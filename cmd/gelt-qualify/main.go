@@ -12,6 +12,9 @@ import (
 )
 
 func main() {
+	if vetoCrisisRequested(os.Args[1:]) {
+		os.Exit(vetoCrisisScreen(os.Args[1:]))
+	}
 	if compressionRequested(os.Args[1:]) {
 		os.Exit(cryptoCompression(os.Args[1:]))
 	}
