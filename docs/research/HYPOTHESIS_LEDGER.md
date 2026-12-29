@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–44
+# Hypothesis ledger · Batches 1–45
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -48,10 +48,11 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [38 · Combined overlays](batch38-combined-overlay.md) | rejected | All 36 paired alternatives reduced drawdown but lost net return and Calmar. Only the $225 GLD/UUP sleeve traded. The $150 BTC washout budget could not fund fees above its gross floor. No selection. |
 | [39 · ETF hysteresis](batch39-etf-hysteresis.md) | rejected | The five-session hold gained 3.82 and 1.84 points on Train+Val at 2× but lost 6.43 points in 2022. Delaying the only rotation from January 4 to 10 explains the loss. |
 | [40 · SHY carry](batch40-shy-carry.md) | rejected | All nine 2022 parking comparisons reduced net and deepened drawdown. The 18 Train+Val gains reflect just one shared veto episode. Keep the frozen control. |
-| [41 · Weekly ETF cadence](batch41-weekly-cadence.md) | rejected | All 27 comparisons saved fees. Monday and Friday improved Train+Val net at every cost, but every weekly schedule reduced 2022 net and deepened drawdown. Keep daily switching. |
-| [42 · Crypto compression](batch42-crypto-compression.md) | rejected | Only `vol_squeeze_breakout` saved fees against fixed `control_volcap`. It, `trend200_breakout` and `dual_confirm_2bar` all earned less and deepened drawdown across both venues and all costs. No trips or qualification. |
-| [43 · Veto crisis overlay](batch43-veto-crisis-overlay.md) | rejected | UUP and 60-session momentum raised 2022 net at all costs, but every alternative deepened drawdown. GLD's small Train+Val gains cover only five shared veto opens. None of 27 comparisons cleared the correlation gate. Keep cash. |
-| [44 · Crypto sizing and ETH relative strength](batch44-crypto-sizing.md) | rejected | Against `control_fixed_225`, `crypto_rv20_half_scale` and `crypto_vol_and_ratio_joint` gained 0.3571 points on Coinbase and lost 1.3684 points on Alpaca at 2×. `crypto_eth_btc_ratio_gate` vetoed no entries. Maximum drawdown tied in all 18 comparisons. No trips or selection. |
+| [41 · Weekly ETF cadence](batch41-weekly-cadence.md) | rejected | All 27 comparisons saved ETF fees. At 2×, `mon_weekly` and `fri_weekly` lost 6.433771 and 3.826256 points in 2022 despite Train+Val gains on both venues. All nine bear comparisons including `wed_weekly` lost net and deepened drawdown. Keep daily switching. |
+| [42 · Crypto compression](batch42-crypto-compression.md) | rejected | Only `vol_squeeze_breakout` saved crypto fees against fixed `control_volcap`. At 2× it earned 52.0547% on Coinbase and 51.9779% on Alpaca. All 18 comparisons including `trend200_breakout` and `dual_confirm_2bar` lost net and deepened drawdown. No trips or qualification. |
+| [43 · Veto crisis overlay](batch43-veto-crisis-overlay.md) | rejected | `veto_uup_only` and `veto_gld_uup_mom60` raised 2022 net in 6/6 cases. All nine bear comparisons deepened drawdown. `veto_gld_only` gained 0.080262 points on each Train+Val venue at 2× across only five shared veto opens. None of 27 comparisons cleared the correlation gate. Keep cash. |
+| [44 · Crypto sizing and ETH relative strength](batch44-crypto-sizing.md) | rejected | Against `control_fixed_225`, `crypto_rv20_half_scale` and `crypto_vol_and_ratio_joint` gained 0.357067946015 points on Coinbase and lost 1.368402874643 points on Alpaca at 2×. `crypto_eth_btc_ratio_gate` vetoed no entries. Maximum drawdown tied in all 18 comparisons. No trips or selection. |
+| [45 · Kaufman ER(20) ETF entry veto](batch45-efficiency-veto.md) | active | `er20_020` improved net and maximum DD in all nine matched cases. `er20_025` and `er20_030` lost net at all three 2022 costs. All 27 comparisons reduced ETF fees and DD. Zero trips. Descriptive only, no selection. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
@@ -536,4 +537,16 @@ adjusted SHY after one, three or five flat decisions. At 2× the three
 rules lost 1.783400, 1.507699 and 1.317486 percentage points in 2022.
 Both Train+Val venues gained 0.087378, 0.055287 and 0.048874 points
 from one October–November 2023 episode. No trips or selection.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 45 · ETF entry efficiency
+
+[ER(20)](batch45-efficiency-veto.md) compares a candidate's absolute
+20-session move with its total path length. At 2× fees, the 0.20 veto
+raised net by 1.164645 points in 2022 and by 4.142073 and 3.753175
+on Coinbase and Alpaca. Maximum DD fell by 0.077603, 0.343590 and
+0.280168 points respectively. It blocked six opens in 2022 and 75
+per venue on the same Train+Val ETF history. The 0.30 veto also lost
+net on both venues at 1×. Both venues agreed on all nine net and DD
+directions. No independent replication, cumulative DSR or qualification.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.

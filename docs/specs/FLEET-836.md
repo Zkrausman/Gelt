@@ -73,3 +73,40 @@ go run ./cmd/gelt-qualify -batch45-efficiency-veto \
   -etf-tape "$macro" -coinbase-crypto-tape "$coinbase" \
   -alpaca-crypto-tape "$alpaca"
 ```
+
+## Evidence
+
+Commit `2e35360507e555c5c5392ace5224c4e6f0493d92` froze the four
+rules, wired CLI and tests before price access. Verified the following
+manifest identities under `~/.local/share/gelt-datalake/` before loading
+payloads. Checked each canonical export and calendar-first digest
+against Batch 39. All three maximum timestamps were 1757462400 UTC.
+
+| Private child | Manifest SHA-256 | Sessions |
+|---|---|---:|
+| trainval-macro-etf-6-1d | `165c03412c7f95dc1b7c49aee76907492cfc0f7030984a6d7539fee3d8d5b5cf` | 1288 |
+| trainval-coinbase-1d-pre20250911 | `ecfef6fe9bbc2fdce94339073b2fecd17b0f793f0cfc8cd4a1d1009f05754733` | 921 |
+| trainval-alpaca-1d-pre20250911 | `af5b81babbdb13bccfdcda77f7bae2de7fa53c7df53c89840736c44950baef07` | 921 |
+
+The compiled command produced [36 rows](../research/batch45-efficiency-veto.json)
+with SHA-256 `7ae447d4aad5e82b41cdbf869bed53c1abf1f739004ad42d175098c69a78503f`.
+A separate invocation produced the [summary](../research/batch45-efficiency-veto.md)
+with SHA-256 `7ce61f0efe34dd1fa0f194163365244f7d3c995ea7f771baa9f85bdc07c15959`.
+
+All 27 matched alternatives lowered DD and ETF fees. Net rose in 3/9
+bear and 16/18 combined comparisons. Only 0.20 gained net across all
+nine cases. At 2× it raised net by 1.164645, 4.142073 and 3.753175
+points in 2022, Coinbase and Alpaca respectively. The higher thresholds
+lost net throughout 2022. The 0.30 rule also lost net at 1× on both
+venues. Both venues agreed on all nine net and DD directions. No trips
+in 36 accounts. Crisis independence and cumulative DSR remain unproven.
+
+All nine control vectors matched Batch 41 exactly. A separate Python
+Fraction reconstruction of the daily ranking, defense and ER reproduced
+all ETF switch, rotation and veto counts. Across 251 bear opens it found
+6, 9 and 13 vetoes. Across 632 Train+Val ETF opens it found 75, 115
+and 165. Exact subtraction verified all 252 deltas. A 100-digit Decimal
+check reproduced all Calmar values within 1e−26. All 504 Markdown data
+cells matched the receipt. The seven focused synthetic tests passed,
+including late bars on each tape, exact equality, reentry, immediate
+SPY exits, breaker priority and refusal on control divergence.
