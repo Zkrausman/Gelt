@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"gelt/internal/barbell500"
 	"gelt/internal/barbellpaper"
 	"gelt/internal/etfshadow"
 	"gelt/internal/money"
-	"gelt/internal/shadowfleet"
 )
 
 var errParity = errors.New("shadow parity audit failed")
@@ -127,7 +127,7 @@ func AuditShadowParity(manifest []byte, terminal bool, read ShadowCheckpoint) (S
 type parityInputs struct {
 	etf               barbell500.ForwardETF
 	crypto            barbell500.Tape
-	frames            []shadowfleet.CoinbaseFrame
+	frames            []parityFrame
 	etfSHA, cryptoSHA string
 }
 
@@ -152,21 +152,70 @@ func (p parityInputs) extends(old parityInputs) bool {
 	return false
 }
 
-func parityFrames(raw []byte) ([]shadowfleet.CoinbaseFrame, error) {
+// Mirror CoinbaseFrame.Valid without linking the collector's alert and
+// transport dependencies into either offline command. Tests encode actual
+// collector structs, including their case-sensitive OHLCV fields.
+type parityBar struct {
+	Symbol                   string
+	T                        time.Time
+	O, H, L, C, V, Timeframe string
+	Closed                   bool
+	Provenance               string `json:"provenance"`
+}
+
+type parityFrame struct {
+	At   time.Time   `json:"as_of"`
+	Bars []parityBar `json:"bars"`
+}
+
+var parityNumber = regexp.MustCompile(`^[0-9]{1,18}([.][0-9]{1,18})?$`)
+
+func (f parityFrame) valid(checkpoint time.Time) bool {
+	symbols := [...]string{"BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LINK/USD", "LTC/USD"}
+	if len(f.Bars) != len(symbols) {
+		return false
+	}
+	for i, b := range f.Bars {
+		stamp, ok := strings.CutPrefix(b.Provenance, "coinbase-exchange received_at=")
+		at, err := time.Parse(time.RFC3339Nano, stamp)
+		if !ok || err != nil || at.Location() != time.UTC || at.Format(time.RFC3339Nano) != stamp ||
+			at.Before(f.At.Add(time.Minute)) || !at.Before(checkpoint.AddDate(0, 0, 1)) ||
+			b.Symbol != symbols[i] || b.T != f.At.AddDate(0, 0, -1) || !b.Closed || b.Timeframe != "1d" {
+			return false
+		}
+		var prices [5]money.Decimal
+		for j, text := range []string{b.O, b.H, b.L, b.C, b.V} {
+			if !parityNumber.MatchString(text) {
+				return false
+			}
+			prices[j], err = money.Parse(text)
+			if err != nil || prices[j].String() != text {
+				return false
+			}
+		}
+		o, h, l, c := prices[0], prices[1], prices[2], prices[3]
+		if l.Sign() <= 0 || l.Cmp(o) > 0 || l.Cmp(c) > 0 || h.Cmp(o) < 0 || h.Cmp(c) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func parityFrames(raw []byte) ([]parityFrame, error) {
 	raw = bytes.Trim(raw, " \t\r\n")
 	if bytes.HasPrefix(raw, []byte("{")) {
 		var lines [][]byte
 		for line := range bytes.Lines(raw) {
 			line = bytes.Trim(line, " \t\r\n")
-			if len(line) > 4096 || len(lines) >= shadowfleet.CoinbaseLimit || !json.Valid(line) {
+			if len(line) > 4096 || len(lines) >= 3650 || !json.Valid(line) {
 				return nil, errParity
 			}
 			lines = append(lines, line)
 		}
 		raw = append(append([]byte{'['}, bytes.Join(lines, []byte(","))...), ']')
 	}
-	var frames []shadowfleet.CoinbaseFrame
-	if json.Unmarshal(raw, &frames) != nil || len(frames) == 0 || len(frames) > shadowfleet.CoinbaseLimit {
+	var frames []parityFrame
+	if json.Unmarshal(raw, &frames) != nil || len(frames) == 0 || len(frames) > 3650 {
 		return nil, errParity
 	}
 	canonical, err := json.Marshal(frames)
@@ -251,11 +300,11 @@ func parityTapes(etf, crypto []byte, first, at time.Time) (parityInputs, error) 
 	}
 	p.crypto = barbell500.Tape{Tier3Locked: true, Route: barbell500.Route, Source: "coinbase", Bars: map[string][][]string{}}
 	for i, f := range p.frames {
-		// A frozen collector may have backfilled old bars. Bound provenance
-		// by the exclusive fixture cutoff, not the host clock.
+		// A collector can receive closed bars only after the grace period.
+		// No checkpoint may use data collected on a later UTC date.
 		raw, err := json.Marshal(f)
 		if err != nil || len(raw) > 4096 || f.At != first.AddDate(0, 0, i) ||
-			!f.Valid("1d", time.Date(2025, 9, 11, 0, 0, 0, 0, time.UTC).Add(-time.Nanosecond)) {
+			!f.valid(at) {
 			return p, errParity
 		}
 		p.crypto.Sessions = append(p.crypto.Sessions, f.Bars[0].T.Unix())

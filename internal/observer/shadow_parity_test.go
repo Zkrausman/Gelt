@@ -123,6 +123,10 @@ func TestShadowParityRefusals(t *testing.T) {
 		{"etf.json", "ROUTE_SHADOW_ONLY", "OTHER", "invalid_tape"},
 		{"etf.json", `"c":100`, `"c":101`, "hash_mismatch"},
 		{"crypto.json", "LINK/USD", "BTC/USD", "invalid_tape"},
+		{"crypto.json", `"H":"200"`, `"H":"99"`, "invalid_tape"},
+		{"crypto.json", `"V":"1"`, `"V":"1.00"`, "invalid_tape"},
+		{"crypto.json", "T00:01:00Z", "T00:00:59Z", "invalid_tape"},
+		{"crypto.json", `"Closed":true`, `"Closed":false`, "invalid_tape"},
 		{"crypto.json", `"V":"1"`, `"V":"2"`, "hash_mismatch"},
 	} {
 		old := files[tc.name]

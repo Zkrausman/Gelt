@@ -37,7 +37,8 @@ directory contains the following six files frozen together.
 
 - `crypto.json` contains the cumulative canonical six-product daily Coinbase
   frame array or JSONL. Require ordered closed frames at consecutive UTC
-  midnights, valid OHLCV and provenance before the cutoff.
+  midnights and valid OHLCV. Collection must follow the one-minute grace
+  period and precede the next UTC midnight after the checkpoint.
 - `etf.json` contains the canonical six-symbol NYSE tape or collector
   envelope. Permit ETF pre-roll. Require an unbroken calendar suffix ending
   at the last completed exchange session by the checkpoint. No future rows.

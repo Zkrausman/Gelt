@@ -20,7 +20,7 @@ import (
 
 // Freeze independently specified warmup receipts across the July 3 half
 // day, Independence Day and weekend. Only the crypto clock advances.
-func frozenParity(t *testing.T) string {
+func frozenParity(t *testing.T, future bool) string {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, data []byte) {
@@ -45,11 +45,15 @@ func frozenParity(t *testing.T) string {
 		if err := os.Mkdir(filepath.Join(dir, day), 0700); err != nil {
 			t.Fatal(err)
 		}
+		received := at.Add(time.Minute)
+		if future && i == 0 {
+			received = time.Date(2025, 9, 10, 0, 1, 0, 0, time.UTC)
+		}
 		f := shadowfleet.CoinbaseFrame{At: at}
 		for _, s := range []string{"BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LINK/USD", "LTC/USD"} {
 			f.Bars = append(f.Bars, shadowfleet.CoinbaseBar{
 				Bar:       shadowfleet.Bar{Symbol: s, T: at.AddDate(0, 0, -1), O: "100", H: "101", L: "99", C: "100", V: "2"},
-				Timeframe: "1d", Closed: true, Provenance: "coinbase-exchange received_at=" + at.Add(time.Minute).Format(time.RFC3339),
+				Timeframe: "1d", Closed: true, Provenance: "coinbase-exchange received_at=" + received.Format(time.RFC3339),
 			})
 		}
 		line, err := json.Marshal(f)
@@ -74,7 +78,7 @@ func frozenParity(t *testing.T) string {
 }
 
 func TestShadowParityCLI(t *testing.T) {
-	dir := frozenParity(t)
+	dir := frozenParity(t, false)
 	var out bytes.Buffer
 	call := func(extra ...string) error {
 		out.Reset()
@@ -91,9 +95,14 @@ func TestShadowParityCLI(t *testing.T) {
 	if call() != nil || first != out.String() || call("--markdown") != nil || !strings.Contains(out.String(), "matched checkpoints 3") {
 		t.Fatal(out.String())
 	}
-	path := filepath.Join(dir, "2025-07-05", "barbell.cappedcore.invvol.forward.json")
-	data, err := os.ReadFile(path)
-	if err != nil || os.WriteFile(path, bytes.Replace(data, []byte("500.00"), []byte("500.01"), 1), 0600) != nil {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	const path = "2025-07-05/barbell.cappedcore.invvol.forward.json"
+	data, err := root.ReadFile(path)
+	if err != nil || root.WriteFile(path, bytes.Replace(data, []byte("500.00"), []byte("500.01"), 1), 0600) != nil {
 		t.Fatal("mutation")
 	}
 	if call() == nil || !strings.Contains(out.String(), "equity_drift") || !strings.Contains(out.String(), "2025-07-05") {
@@ -103,7 +112,7 @@ func TestShadowParityCLI(t *testing.T) {
 		r.Coverage != "terminal_only" || r.Checkpoints != 1 || r.ReplayBars != 3 || r.Receipts != 4 {
 		t.Fatal(out.String())
 	}
-	if os.Remove(path) != nil || call("--markdown") == nil || !strings.Contains(out.String(), "missing_receipt") {
+	if root.Remove(path) != nil || call("--markdown") == nil || !strings.Contains(out.String(), "missing_receipt") {
 		t.Fatal(out.String())
 	}
 	if call("--markdown", "--markdown") == nil || call("--unknown") == nil {
@@ -112,7 +121,7 @@ func TestShadowParityCLI(t *testing.T) {
 }
 
 func TestShadowParityFiles(t *testing.T) {
-	dir := frozenParity(t)
+	dir := frozenParity(t, false)
 	reject := func(path string) {
 		var out bytes.Buffer
 		if run([]string{"-shadow-parity-audit", path}, nil, &out, nil) == nil || !strings.Contains(out.String(), `"verdict":"FAIL"`) ||
@@ -138,4 +147,14 @@ func TestShadowParityFiles(t *testing.T) {
 		t.Fatal("fifo")
 	}
 	reject(dir)
+}
+
+// All four receipts have the correct hashes of the altered tapes.
+func TestShadowParityFutureProvenance(t *testing.T) {
+	dir := frozenParity(t, true)
+	var out bytes.Buffer
+	err := run([]string{"-shadow-parity-audit", dir}, nil, &out, nil)
+	if err == nil || !strings.Contains(out.String(), "invalid_tape") || !strings.Contains(out.String(), "2025-07-04") {
+		t.Fatal(err, out.String())
+	}
 }
