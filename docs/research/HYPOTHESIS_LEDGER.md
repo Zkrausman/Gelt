@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–45 and 47
+# Hypothesis ledger · Batches 1–48
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -53,7 +53,9 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [43 · Veto crisis overlay](batch43-veto-crisis-overlay.md) | rejected | `veto_uup_only` and `veto_gld_uup_mom60` raised 2022 net in 6/6 cases. All nine bear comparisons deepened drawdown. `veto_gld_only` gained 0.080262 points on each Train+Val venue at 2× across only five shared veto opens. None of 27 comparisons cleared the correlation gate. Keep cash. |
 | [44 · Crypto sizing and ETH relative strength](batch44-crypto-sizing.md) | rejected | Against `control_fixed_225`, `crypto_rv20_half_scale` and `crypto_vol_and_ratio_joint` gained 0.357067946015 points on Coinbase and lost 1.368402874643 points on Alpaca at 2×. `crypto_eth_btc_ratio_gate` vetoed no entries. Maximum drawdown tied in all 18 comparisons. No trips or selection. |
 | [45 · Kaufman ER(20) ETF entry veto](batch45-efficiency-veto.md) | active | `er20_020` improved net and maximum DD in all nine matched cases. `er20_025` and `er20_030` lost net at all three 2022 costs. All 27 comparisons reduced ETF fees and DD. Zero trips. Descriptive only, no selection. |
+| [46 · ETF drawdown scaling](batch46-dd-scale.md) | rejected | All 18 Train+Val alternatives saved ETF fees but lost net and Calmar and deepened drawdown. In 2022 the 4% and 6% cuts lost net at every cost. The 8% cut never triggered and tied control. |
 | [47 · ETF entry efficiency sensitivity](batch47-er20-plateau.md) | rejected | None of four neighbors repeated the center’s 9/9 gains in both net and maximum DD. Joint improvements versus capped core were 3/9 for `er15_020`, 2/9 for `er25_020`, 8/9 for `er20_015` and 6/9 for `er20_022`. No broad plateau established. |
+| [48 · ETF rank buffers and consensus](batch48-rank-buffer.md) | rejected | All 27 comparisons saved ETF fees but lost net and Calmar and deepened drawdown. Top-2 and Top-3 tied each other exactly in 2022. Consensus kept one bear rotation. No breaker trips. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
@@ -552,6 +554,17 @@ net on both venues at 1×. Both venues agreed on all nine net and DD
 directions. No independent replication, cumulative DSR or qualification.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
 
+### Batch 46 · Halving the ETF cap during drawdown
+
+[All three thresholds](batch46-dd-scale.md) produced identical results
+within each Train+Val venue and cost. Each account stepped down once
+and never recovered. At 2×, net fell 13.407597 points on Coinbase and
+12.353216 on Alpaca. Maximum DD rose 0.188418 and 0.287847 points.
+In 2022 the 4% and 6% cuts each lowered DD by 0.117450 points at 2×
+but cost 2.217354 net points. The 8% rule tied all three bear controls.
+No breaker trips. Ordinary transfers also affect sleeve drawdown.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
 ### Batch 47 · Sensitivity around ER(20) ≥ 0.20
 
 The [four neighbors](batch47-er20-plateau.md) saved ETF fees in all
@@ -562,4 +575,16 @@ on Coinbase. The 0.22 threshold raised net on both venues but lost
 1.329838, 1.193576 and 1.057450 points in 2022 at 1×, 2× and 3×.
 Venue directions agreed in 11/12 neighbor pairs for net and 11/12
 for drawdown. No trips across 54 accounts. Keep Batch 45 descriptive.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 48 · ETF rank buffers and dual-horizon consensus
+
+[Top-2, Top-3 and 60/120 consensus](batch48-rank-buffer.md) cut
+Train+Val rotations from 50 to 16, 7 and 17 per venue. Even at 3×,
+Top-3 saved over $25 in ETF fees but lost 0.492843 net points on
+Coinbase and 0.495031 on Alpaca. Both venues agreed on all nine net
+and DD directions. In 2022 both buffers skipped the January 4 switch
+from SMH to XLE and lost 10.386898 points versus control at 2×.
+Consensus waited until January 19 and lost 8.447633 points at 2×.
+Keep daily switching. Shared histories provide descriptive evidence only.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
