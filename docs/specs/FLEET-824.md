@@ -3,7 +3,7 @@ ticket: FLEET-824
 issue: 655
 base: 3c2277005493b9acf395618017bc2de16dbf2452
 scope: Tier 1 offline test scheduling
-status: verification_pending
+status: locally_verified
 tier3_locked: true
 ---
 
@@ -80,7 +80,6 @@ and tests received SIGTERM before emitting a result. It contributed
 no timing. Both reported default runs unset GOMAXPROCS only for the
 test binary. No private input flags or build tags were enabled.
 
-
 ## Verification
 
 The race run of `./internal/barbell500 ./test/archcheck` passed in
@@ -89,8 +88,26 @@ seconds respectively. Package vet, lint against the base (zero issues),
 `go build ./...` and `govulncheck ./...` passed. Removing just the
 scheduling additions restored all 29 changed test files byte for byte.
 
-The required `-race -count=2` check remains unverified. The first run
-ended with SIGTERM and no output. Verbose runs at two CPUs and default
-CPUs received the same signal after 333 and 191 of 336 top-level passes
-respectively. No race warning, failed assertion, skip or timeout appeared
-in either log. Partial runs do not establish a two-pass result.
+On December 29 at 00:03 ET the owner accepted the measured reductions
+and approved two independent uncached race runs in place of a single
+`-count=2` invocation. At `1cf3b83c924cf86a7f0cd70caff55ab395a6277b`
+the two commands below each started a fresh process with GOMAXPROCS=2
+and the same locked environment as above. The test files are unchanged
+from the timed candidate.
+
+```sh
+go test -v -race -p 2 -count=1 ./internal/barbell500
+go test -v -race -p 2 -count=1 ./internal/barbell500
+```
+
+| Run | Wall seconds | Go package seconds | Top-level tests | Subtests | Exit |
+|---|---:|---:|---:|---:|---:|
+| First | 188.45 | 188.104 | 168 | 37 | 0 |
+| Second | 170.20 | 169.839 | 168 | 37 | 0 |
+
+Both logs contained the same 205 distinct passing names, zero skips
+and zero race warnings. Separate processes reset package state between
+runs. The original same-process check never completed. Three earlier
+`-count=2` attempts received SIGTERM, one without output and two after
+333 and 191 top-level passes. A separate interrupted single run stopped
+after 65 passes. None of those partial results count toward verification.
