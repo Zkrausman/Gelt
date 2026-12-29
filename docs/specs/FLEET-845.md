@@ -27,8 +27,8 @@ The historical name `macro6_lowvol_60` uses a 120-session gain. Rank
 GLD, QQQ, SMH, TLT and XLE by positive gain squared divided by positive
 population variance of the last 20 daily simple returns. Use completed
 closes i−121 to i−1 or i−61 to i−1 for gain. Resolve exact ties
-alphabetically. Rank eligible symbols before defense. Preserve immediate
-cash exits for an empty or SPY-vetoed frozen winner. Never retain a
+alphabetically. Rank eligible symbols before defense. Exit on an empty
+ranking or a vetoed selected target. Never retain a
 vetoed incumbent, including during disagreement. QQQ, SMH and XLE
 require the last SPY close strictly above the prior 200-close mean
 including that close. GLD and TLT have no SPY condition.
@@ -116,3 +116,17 @@ All 504 Markdown account cells matched the JSON.
 |---|---|
 | [JSON](../research/batch48-rank-buffer.json) | `f9e345cd7ad9bf0faaddafbb0d617cf7f3891679a1deccf13b7755767863cc18` |
 | [Markdown](../research/batch48-rank-buffer.md) | `c719197b461d5c38cd3e7b210cf0cba8fe2c5d0b0b7423bad585146e87d460c9` |
+
+## Independent review correction
+
+Review of `5582331b76d8cebd9c1a17002a389e120b0a0a98` identified that
+a veto on the raw leader could evict an eligible defensive holding.
+At SPY equality with QQQ first, GLD second, GLD held and GLD leading
+at 60 sessions, the new regression reproduced cash for all three
+alternatives. They must keep GLD. The control still goes to cash.
+Apply SPY to the selected target and disallow a vetoed incumbent from
+using the rank buffer. Preserve all other rules and inputs.
+
+The regression failed on all three alternatives before the correction.
+All seven focused tests passed after it. An independent reconstruction
+found no open in either window where this case changed the holding.

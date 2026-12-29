@@ -79,7 +79,7 @@ func TestRankBufferTargets(t *testing.T) {
 				want = ""
 			}
 			blocked := rankDay{[]string{equity, "TLT"}, equity}
-			if d.target(r, spy, 200, equity) != want || blocked.target(r, spy, 200, "TLT") != "" ||
+			if d.target(r, spy, 200, equity) != want || blocked.target(r, spy, 200, "") != "" ||
 				(rankDay{}).target(r, spy, 200, "TLT") != "" {
 				t.Fatal("veto at equality or missing leader", r, equity)
 			}
@@ -88,6 +88,33 @@ func TestRankBufferTargets(t *testing.T) {
 	d.short = "GLD"
 	if d.target(consensus, spy, 200, "TLT") != "GLD" || d.target(consensus, spy, 200, "") != "GLD" {
 		t.Fatal("defensive agreement")
+	}
+}
+
+func TestRankBufferCandidateVeto(t *testing.T) {
+	t.Parallel()
+	spy := make([]bar, 200)
+	for i := range spy {
+		spy[i].close = money.Int(100)
+	}
+	d := rankDay{[]string{"QQQ", "GLD"}, "GLD"}
+	for _, r := range []rankRule{holdTop2, holdTop3, consensus} {
+		if got := d.target(r, spy, 200, "GLD"); got != "GLD" {
+			t.Errorf("%s sold defensive incumbent on an unselected challenger: %q", r, got)
+		}
+	}
+	if d.target(rankControl, spy, 200, "GLD") != "" {
+		t.Fatal("control must veto QQQ")
+	}
+	d.short = "QQQ"
+	if d.target(consensus, spy, 200, "GLD") != "" {
+		t.Fatal("agreed but vetoed challenger")
+	}
+	d.order = []string{"QQQ", "SMH", "XLE", "GLD"}
+	for _, r := range []rankRule{holdTop2, holdTop3} {
+		if d.target(r, spy, 200, "GLD") != "" || d.target(r, spy, 200, "SMH") != "" {
+			t.Fatal("vetoed challenger with displaced or unsafe incumbent", r)
+		}
 	}
 }
 

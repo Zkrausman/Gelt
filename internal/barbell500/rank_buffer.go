@@ -64,15 +64,14 @@ func rankOpen(e panel, i int) rankDay {
 }
 
 func (d rankDay) target(rule rankRule, spy []bar, i int, held string) string {
-	if len(d.order) == 0 || equityVeto(d.order[0], spy, i) {
+	if len(d.order) == 0 {
 		return ""
 	}
-	winner := d.order[0]
-	if rule == consensus && winner != d.short {
-		if equityVeto(held, spy, i) {
-			return ""
-		}
-		return held
+	// Choose the actual candidate before applying SPY. A blocked
+	// challenger cannot evict a defensive holding the rule would keep.
+	target := d.order[0]
+	if rule == consensus && target != d.short {
+		target = held
 	}
 	if rule == holdTop2 || rule == holdTop3 {
 		pos := slices.Index(d.order, held)
@@ -80,7 +79,10 @@ func (d rankDay) target(rule rankRule, spy []bar, i int, held string) string {
 			return held
 		}
 	}
-	return winner
+	if equityVeto(target, spy, i) {
+		return ""
+	}
+	return target
 }
 
 type RankBufferReport struct {
