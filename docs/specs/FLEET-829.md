@@ -34,6 +34,13 @@ GOMAXPROCS is passed in the environment. The planner must return the
 expected canonical plan, including IDs, timing, balances and intents, or
 the specific missing-ledger refusal. No fetch or execution mode is used.
 
+External mode requires Linux Landlock, libseccomp.so.2 and a version of
+`/usr/bin/setpriv` with Landlock and seccomp filter support (tested with
+util-linux 2.41.3). The child receives read-only access to the synthetic
+planning inputs and runtime dependencies. Socket creation, connections and
+io_uring setup terminate the child. The command fails if the restrictions
+cannot be applied. No settings or policies are installed on the host.
+
 All inputs are generated inside a temporary 0700 tree with 0600 files and a
 fixed synthetic UTC clock. The empty env stub is checked by metadata. The
 fixture approval marker cannot authorize an actual session. The CLI accepts
@@ -75,9 +82,15 @@ both the ledger and its manifest hash and requires refusal by both gates.
 - `ops/paper/test_rehearse_100k.py` tests exact conservation, file guards, isolation, plan mismatches, atomic publication and repeatability.
 - `docs/specs/FLEET-829.md` records usage, expected results and verification scope.
 
-All seven new tests and 26 compatible existing Ops tests passed. The existing
+All eight new tests and 26 compatible existing Ops tests passed. The existing
 `test_capped_core_replay_to_healthcheck` was excluded because it builds Go
 and exercises a mock submission. No compiled planner was used in this run.
 The external interface was tested with an isolated Python executable double.
 Linux strace on both final modes observed zero socket calls and only exclusive
 write-only creation of empty env stubs beneath the disposable rehearsal root.
+
+
+The independent review of `85ae685` identified missing child isolation.
+A synthetic outside-file read and an intercepted socket attempt reproduced
+the gap. The correction adds the process restrictions and negative tests
+for file reads, writes and socket creation. No second review was run.

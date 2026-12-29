@@ -197,15 +197,69 @@ def executable(binary):
         os.close(fd)
 
 
+@contextmanager
+def network_filter():
+    """Export a native libseccomp filter for setpriv. Never relax on error."""
+    # With no HOME, ctypes may ask the host name service for a user directory.
+    no_home = "HOME" not in os.environ
+    if no_home:
+        os.environ["HOME"] = "/nonexistent"
+    try:
+        import ctypes
+    finally:
+        if no_home:
+            del os.environ["HOME"]
+    lib = ctypes.CDLL("libseccomp.so.2")
+    lib.seccomp_init.restype = ctypes.c_void_p
+    allow, kill = 0x7fff0000, 0x80000000  # SCMP_ACT_ALLOW, SCMP_ACT_KILL_PROCESS
+    ctx = ctypes.c_void_p(lib.seccomp_init(allow))
+    gate.check(ctx.value, "NO_SECCOMP")
+    try:
+        # No inherited sockets. Also block asynchronous socket creation.
+        for name in (b"socket", b"socketpair", b"connect", b"io_uring_setup"):
+            number = lib.seccomp_syscall_resolve_name(name)
+            gate.check(number >= 0 and lib.seccomp_rule_add(
+                ctx, ctypes.c_uint32(kill), number, 0) == 0, "NO_SECCOMP")
+        with os.fdopen(os.memfd_create("rehearsal-filter"), "w+b") as rules:
+            gate.check(lib.seccomp_export_bpf(ctx, rules.fileno()) == 0, "NO_SECCOMP")
+            rules.seek(0)
+            yield rules.fileno()
+    finally:
+        lib.seccomp_release(ctx)
+
+
+def isolated_args(fd, rules, budget):
+    # Landlock grants only runtime dependencies and read-only synthetic inputs.
+    # No home, environment stub, output directory or host account is granted.
+    binary = f"/proc/self/fd/{fd}"
+    args = ["/usr/bin/setpriv", "--no-new-privs", "--seccomp-filter",
+            f"/proc/self/fd/{rules}", "--landlock-access", "fs"]
+    def grant(access, path):
+        args.extend(["--landlock-rule", f"path-beneath:{access}:{path}"])
+
+    grant("read-file,execute", binary)
+    grant("read-file,execute", "/usr/bin/python3")
+    for folder in ("/usr/lib", "/usr/lib64"):
+        if os.path.isdir(folder):
+            grant("read-dir,read-file,execute", folder)
+    grant("read-file,read-dir", "/usr/share/zoneinfo")
+    grant("read-dir", ".")
+    grant("read-file", "receipt.json")
+    grant("read-file", "snapshot.json")
+    if budget:
+        grant("read-file", gate.BUDGET)
+    return [*args, "--", binary]
+
+
 def planner(fd, state, expected):
-    args = [f"/proc/self/fd/{fd}", "--dry-run=true", "--forward", "receipt.json",
-            "--snapshot", "snapshot.json"]
+    args = ["--dry-run=true", "--forward", "receipt.json", "--snapshot", "snapshot.json"]
     if expected is not None:
         args += ["--sleeve-budget", gate.BUDGET]
-    with gate.root(str(state)) as root:
+    with gate.root(str(state)) as root, network_filter() as rules:
         before = gate.inventory(root)
-        result = subprocess.run(args, cwd=state, env={"GOMAXPROCS": "2"},
-                                pass_fds=(fd,), stdin=subprocess.DEVNULL,
+        command = isolated_args(fd, rules, expected is not None)
+        result = subprocess.run([*command, *args], cwd=state, env={"GOMAXPROCS": "2"},
+                                pass_fds=(fd, rules), stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=10, check=False)
         gate.check(before == gate.inventory(root), "PLANNER_MODIFIED_FIXTURES")
     if expected is None:

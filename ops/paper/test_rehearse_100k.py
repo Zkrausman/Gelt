@@ -209,6 +209,22 @@ class Rehearsal(unittest.TestCase):
             self.invoke("--bin", self.fake, success=False)
             self.assertFalse(self.summary.exists())
 
+    def test_planner_isolation(self):
+        outside = self.base/"synthetic-canary"
+        outside.write_text("private")
+        probes = [
+            f"assert Path({str(outside)!r}).read_text() == 'private'",
+            "import socket; socket.socket(socket.AF_UNIX).close()",
+            "Path('paper.env').read_bytes()",
+            "Path('unexpected').write_text('forbidden')",
+        ]
+        for probe in probes:
+            with self.subTest(probe=probe):
+                self.fake.write_text(FAKE.replace("def sha(text):", probe+"\ndef sha(text):"))
+                failure = self.invoke("--bin", self.fake, success=False)
+                self.assertEqual(failure.stderr, b"PLANNER_FAILED\n")
+                self.assertFalse(self.summary.exists())
+
     def test_atomic_failure_preserves_previous_summary(self):
         self.invoke()
         original = self.summary.read_bytes()
