@@ -118,6 +118,10 @@ func (r compressionRule) score(rows []bar) money.Decimal {
 			return money.Decimal{}
 		}
 	case dualConfirm:
+		// Both closes cleared the original high above.
+	case compressionControl:
+		// The control uses the frozen pathPolicy chooser exclusively.
+		return money.Decimal{}
 	default:
 		return money.Decimal{}
 	}
