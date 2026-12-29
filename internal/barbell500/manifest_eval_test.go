@@ -22,6 +22,7 @@ const candidateJSON = `{
 	"enforce_breaker":false,"cost_multipliers":[1,2,3]}`
 
 func TestManifestRefusalsBeforeTapeAccess(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ from, to string }{
 		{`"schema"`, `"extra":1,"schema"`},
 		{`"schema"`, `"Schema"`},
@@ -64,6 +65,7 @@ func TestManifestRefusalsBeforeTapeAccess(t *testing.T) {
 }
 
 func TestUnsupportedManifests(t *testing.T) {
+	t.Parallel()
 	for _, tuple := range [][3]string{
 		{"macro6_120d", "signedvar_volcap_55_20", "fixed"},
 		{"macro6_lowvol_60", "signedvar_volcap_55_20", "spyscale"},
@@ -114,6 +116,7 @@ func putTape(t *testing.T, path string, tape Tape) string {
 }
 
 func TestManifestPinsAndDefaultSplit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	e, c := synthetic(false), synthetic(true)
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
@@ -149,6 +152,7 @@ func TestManifestPinsAndDefaultSplit(t *testing.T) {
 }
 
 func TestManifestAirlock(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
 	for _, spot := range []bool{false, true} {
@@ -179,6 +183,7 @@ func TestManifestAirlock(t *testing.T) {
 }
 
 func TestTrend200ManifestParity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		allocator, profile string
 		replay             replayFunc
@@ -193,6 +198,7 @@ func TestTrend200ManifestParity(t *testing.T) {
 		}
 		for _, crash := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/crash=%t", tc.allocator, crash), func(t *testing.T) {
+				t.Parallel()
 				e, c, i := trend200Fixture()
 				if crash {
 					// Remain long through a 50% gap, then recover.
@@ -244,6 +250,7 @@ func TestTrend200ManifestParity(t *testing.T) {
 }
 
 func TestSkew252ManifestComparisons(t *testing.T) {
+	t.Parallel()
 	legacy, prior := 0, 0
 	for tuple := range manifestReplays {
 		if tuple[0] == volTarget || tuple[0] == cappedCore {
@@ -300,6 +307,7 @@ func TestSkew252ManifestComparisons(t *testing.T) {
 }
 
 func TestManifestYearsCrossYearGap(t *testing.T) {
+	t.Parallel()
 	e, c := yearGapFixture()
 	dir := t.TempDir()
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
@@ -342,6 +350,7 @@ func TestManifestYearsCrossYearGap(t *testing.T) {
 }
 
 func TestManifestYearsCausalityAndReconciliation(t *testing.T) {
+	t.Parallel()
 	e, c := yearGapFixture()
 	m := candidateManifest{ETFVariant: "macro6_120d", CryptoVariant: "volcap_55_20", Allocator: "invvol"}
 	path := func() ([]ManifestYear, []Run) {
@@ -374,6 +383,7 @@ func TestManifestYearsCausalityAndReconciliation(t *testing.T) {
 }
 
 func TestCalendarYearsLocalHighAndTripDates(t *testing.T) {
+	t.Parallel()
 	marks := make([]money.Decimal, (end-start)/day)
 	for i := range marks {
 		marks[i] = money.Int(500)
@@ -397,6 +407,7 @@ func TestCalendarYearsLocalHighAndTripDates(t *testing.T) {
 }
 
 func TestFixed25bpManifestYears(t *testing.T) {
+	t.Parallel()
 	e, c := yearGapFixture()
 	dir := t.TempDir()
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
@@ -420,6 +431,7 @@ func TestFixed25bpManifestYears(t *testing.T) {
 }
 
 func TestSignedManifestDispatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
 	e, c := signedFixture()
@@ -457,6 +469,7 @@ func TestSignedManifestDispatch(t *testing.T) {
 }
 
 func TestSignedVolCapManifestDispatch(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
 	e, c := signedFixture()
@@ -500,6 +513,7 @@ func TestSignedVolCapManifestDispatch(t *testing.T) {
 }
 
 func TestVolTargetMandatoryManifestGate(t *testing.T) {
+	t.Parallel()
 	dir := privateStage(t)
 	ep, cp := filepath.Join(dir, "macro.json"), filepath.Join(dir, "coinbase.json")
 	e, c := synthetic(false), synthetic(true)

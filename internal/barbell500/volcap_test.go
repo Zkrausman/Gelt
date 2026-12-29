@@ -7,6 +7,7 @@ import (
 )
 
 func TestVolCapFractionVectors(t *testing.T) {
+	t.Parallel()
 	// Python Fraction quiet() vectors. Alternating 0% and +8% gives
 	// a nonzero mean and exactly 4% population standard deviation.
 	for _, tc := range []struct {
@@ -36,6 +37,7 @@ func TestVolCapFractionVectors(t *testing.T) {
 }
 
 func TestVolCapWindow(t *testing.T) {
+	t.Parallel()
 	rows := make([]bar, 24)
 	for j := 1; j <= 21; j++ {
 		rows[j].close = one
@@ -59,6 +61,7 @@ func TestVolCapWindow(t *testing.T) {
 }
 
 func TestReplayWithVolCap(t *testing.T) {
+	t.Parallel()
 	etf, crypto := synthetic(false), synthetic(true)
 	// BTC beats quiet ETH at the first breakout, but fails the cap.
 	// The later ETH breakout also fails. No runner-up may enter.
@@ -85,6 +88,7 @@ func TestReplayWithVolCap(t *testing.T) {
 }
 
 func TestVolCapOnlyGatesEntries(t *testing.T) {
+	t.Parallel()
 	crypto := synthetic(true)
 	crypto.Bars["BTC/USD"][56][1] = "150"
 	crypto.Bars["BTC/USD"][57][1] = "90"

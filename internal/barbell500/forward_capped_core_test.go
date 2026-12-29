@@ -9,6 +9,7 @@ import (
 )
 
 func TestForwardCappedCoreParity(t *testing.T) {
+	t.Parallel()
 	e, c := conjunctionFixture()
 	// No signals during warmup or after the two round trips. The first
 	// equity breakout is vetoed at equality, the second follows a SPY rise.
@@ -66,6 +67,7 @@ func TestForwardCappedCoreParity(t *testing.T) {
 }
 
 func TestForwardCappedCoreVeto(t *testing.T) {
+	t.Parallel()
 	for _, symbol := range []string{"QQQ", "SMH", "XLE", "GLD", "TLT"} {
 		e, c := signedFixture()
 		j := slices.Index(e.Sessions, int64(start+65*day))
@@ -92,6 +94,7 @@ func TestForwardCappedCoreVeto(t *testing.T) {
 }
 
 func TestForwardCappedCoreBlockedExit(t *testing.T) {
+	t.Parallel()
 	e, c := forwardFixture734(t, time.Date(2025, 7, 15, 0, 0, 0, 0, time.UTC), 93)
 	btc := c.Bars["BTC/USD"]
 	for i := 89; i <= 91; i++ {
@@ -122,6 +125,7 @@ func TestForwardCappedCoreBlockedExit(t *testing.T) {
 // The hard boundary is inclusive. A peak loss can also halt above $425.
 // A recovery allows a blocked exit, never reactivation.
 func TestForwardCappedCoreBreakerBoundaries(t *testing.T) {
+	t.Parallel()
 	e, c := conjunctionFixture()
 	ep, cp, err := skewPanels(e, c, EnforceBreaker)
 	if err != nil {
@@ -159,6 +163,7 @@ func TestForwardCappedCoreBreakerBoundaries(t *testing.T) {
 // At a high the control would move to $150/$300. An independent ETF
 // switch must still execute at the old budget if the crypto exit blocks.
 func TestForwardCappedCoreGrossExitThreshold(t *testing.T) {
+	t.Parallel()
 	e, c := conjunctionFixture()
 	const i = 65
 	j := slices.Index(e.Sessions, c.Sessions[i])
@@ -203,6 +208,7 @@ func TestForwardCappedCoreGrossExitThreshold(t *testing.T) {
 // The frozen replay starts on a Sunday with ETF pre-roll. Monday's
 // LowVol trade must not wait for 55 daily crypto bars.
 func TestForwardCappedCorePreRoll(t *testing.T) {
+	t.Parallel()
 	e, c := signedFixture()
 	for _, rows := range c.Bars {
 		for _, row := range rows {
