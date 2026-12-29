@@ -383,6 +383,171 @@ class PaperOps(unittest.TestCase):
             put(self.state / "paper.env", bad.encode())
             self.run_cli(extra=flags, ok=False)
 
+    def large_packet(self):
+        self.snapshot.update(equity="99999.75", free_cash="99989.60", positions=[
+            dict(symbol="BTC/USD", qty=preflight.FLOOR, available=preflight.FLOOR, price="100000.000000000")])
+        self.budget = dict(initial_usd="500.00", realized_pnl_usd="0.00", fees_paid_usd="0.00", positions=[])
+        self.budget_path = self.state / "sleeve-budget.json"
+        self.claim.unlink()
+        key = "bb-" + sha("|".join([self.receipt["as_of"], "etf", "GLD", "buy",
+                                   sha(b"225.00")]).encode())[:40]
+        self.order.update(client_order_id=key)
+        self.fill.update(idempotency_key=key)
+        self.claim = self.journal / (key + ".json")
+        self.publish_budget()
+
+    def publish_budget(self, raw=None):
+        put(self.budget_path, self.budget if raw is None else raw)
+        self.manifest["sleeve_budget_sha256"] = sha(self.budget_path.read_bytes())
+        put(self.claim, self.order)
+        put(self.sleeve, self.order)
+        self.publish()
+
+    def reject_both(self, reason=None):
+        self.bad(False, reason)
+        self.bad(True, reason)
+
+    def test_large_account_requires_bound_budget(self):
+        self.snapshot.update(equity="500.01")
+        self.publish()
+        self.reject_both("SLEEVE_REQUIRED")
+        self.large_packet()
+        self.run_cli()
+        self.run_cli(health=True)
+        self.budget.pop("initial_usd")
+        self.publish_budget()
+        self.run_cli(health=True)
+        put(self.budget_path, encode(self.budget) + b" ")
+        self.reject_both("SLEEVE_HASH")
+        self.publish_budget()
+        del self.manifest["sleeve_budget_sha256"]
+        self.publish()
+        self.reject_both()
+        self.budget_path.unlink()
+        self.reject_both("SLEEVE_REQUIRED")
+        self.snapshot["sleeve_budget"] = self.budget
+        self.publish()
+        self.reject_both("SLEEVE_REQUIRED")
+
+    def test_budget_private_file(self):
+        self.large_packet()
+        path = self.budget_path
+        path.chmod(0o640)
+        self.reject_both("UNSAFE_PATH")
+        path.chmod(0o600)
+        other = self.base / "alias"
+        other.hardlink_to(path)
+        self.reject_both("UNSAFE_PATH")
+        path.unlink()
+        path.symlink_to(other)
+        self.reject_both("UNSAFE_PATH")
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        self.reject_both("UNSAFE_PATH")
+        path.unlink()
+        path.mkdir(mode=0o700)
+        self.reject_both("UNSAFE_PATH")
+        path.rmdir()
+        self.publish_budget(encode(self.budget) + b" " * (4 << 20))
+        self.reject_both()
+
+    def test_budget_schema(self):
+        self.large_packet()
+        for key, values in [
+            ("initial_usd", ["-1.00", "0.00", "500.01", "500.0", "0500.00", 500, None]),
+            ("fees_paid_usd", ["-0.01", "-0.00", "0.0", "NaN", "1e-2", 0, True]),
+            ("realized_pnl_usd", ["-500.01", "-0.00", "1/2", "0.0000000000000000001", 0]),
+            ("positions", [None, {}, [None], [dict(symbol="BTC/USD", qty=preflight.FLOOR,
+                                                cost_basis_usd="20.00")]]),
+        ]:
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    self.publish_budget(encode(dict(self.budget, **{key: value})))
+                    self.reject_both()
+        raw = encode(self.budget)
+        for bad in [b"", b"null", raw + b"{}", b'{"fees_paid_usd":"0.00",' + raw[1:],
+                    encode(dict(self.budget, virtual_cash="500.00")),
+                    encode(dict(reversed(list(self.budget.items())))),
+                    raw.replace(b"500.00", b"500.0\\u0030")]:
+            self.publish_budget(bad)
+            self.reject_both()
+
+    def test_budget_exact_stop_and_net_inventory(self):
+        self.large_packet()
+        self.snapshot.update(equity="99924.74")
+        self.snapshot["positions"][0].update(qty="0.002202247", available="0.002202247")
+        lot = dict(symbol="BTC/USD", qty="0.001995", cost_basis_usd="199.50")
+        self.budget.update(realized_pnl_usd="-74.50", fees_paid_usd="0.50", positions=[lot])
+        self.publish_budget()
+        self.reject_both("BREAKER")
+        self.budget.update(realized_pnl_usd="-74.499999999999999999")
+        self.order.update(notional="175.50")
+        self.publish_budget()
+        self.run_cli()
+        self.run_cli(health=True)
+        for positions in [[], [lot, lot], [dict(lot, symbol="GLD")], [dict(lot, symbol="DOGE/USD")],
+                          [dict(lot, qty="0.002202247")], [dict(lot, qty="0.0019950001")],
+                          [dict(lot, cost_basis_usd="-1.00")], [dict(lot, cost_basis_usd="0.00")]]:
+            self.publish_budget(encode(dict(self.budget, positions=positions)))
+            self.reject_both()
+        self.snapshot["positions"][0].update(qty="0.000207246", available="0.000207246")
+        self.publish_budget()
+        self.reject_both("OWNER_FLOOR")
+
+    def test_budget_market_claim_cap_and_reserve(self):
+        self.large_packet()
+        for notional, reason in [("225.01", "CAP"), ("99.99", "ENTRY_FLOOR")]:
+            self.order.update(notional=notional)
+            self.publish_budget()
+            self.bad(reason=reason)
+        self.order.update(notional="225.00")
+        self.snapshot.update(free_cash="224.99")
+        self.publish_budget()
+        self.bad(reason="RESERVE")
+        self.snapshot.update(free_cash="99989.60")
+        self.snapshot["positions"][0].update(qty="0.002457247", available="0.002457247")
+        self.budget.update(realized_pnl_usd="-0.01", positions=[
+            dict(symbol="BTC/USD", qty="0.00225", cost_basis_usd="225.00")])
+        self.publish_budget()
+        self.run_cli()
+        self.bad(reason="RESERVE")
+        self.budget.update(realized_pnl_usd="0.00")
+        self.publish_budget()
+        self.run_cli(health=True)
+        self.snapshot.update(pending_buys=["GLD"])
+        self.publish_budget()
+        self.bad(reason="PENDING_BUY")
+
+    def test_budget_two_limit_claims_share_cash(self):
+        self.large_packet()
+        self.claim.unlink()
+        quotes = []
+        fills = []
+        for leg, symbol, qty, tif in [("etf", "GLD", "2.250000000", "day"),
+                                      ("crypto", "BTC/USD", "2.250000000", "gtc")]:
+            quotes.append(dict(symbol=symbol, ts_utc=self.snapshot["at"], bid="99.90",
+                               ask="100", bid_size="10", ask_size="10"))
+            price = "100.000000000"
+            identity = "|".join([self.receipt["as_of"], leg, symbol, "buy",
+                                 sha(b"225.00"), "limit", tif, qty, price])
+            key = "bb-" + sha(identity.encode())[:40]
+            order = dict(client_order_id=key, symbol=symbol, side="buy", type="limit",
+                         time_in_force=tif, qty=qty, limit_price=price)
+            put(self.journal / (key + ".json"), order)
+            put(self.journal / (leg + "-buy.json"), order)
+            fills.append(dict(self.fill, idempotency_key=key, symbol=symbol))
+        self.drift.update(matched=2, fills=fills)
+        book = dict(max_age_ms=1000, quotes=quotes)
+        put(self.state / "quotes.json", book)
+        self.manifest["quotes_sha256"] = sha(encode(book))
+        self.publish()
+        self.run_cli(health=True)
+        self.budget.update(fees_paid_usd="0.000000000000000001")
+        put(self.budget_path, self.budget)
+        self.manifest["sleeve_budget_sha256"] = sha(encode(self.budget))
+        self.publish()
+        self.bad(reason="RESERVE")
+
     def test_capped_core_replay_to_healthcheck(self):
         # Published claims come from the compiled offline replay, with a frozen synthetic clock.
         binary = self.base / "planner"
@@ -429,6 +594,27 @@ class PaperOps(unittest.TestCase):
         self.fill.update(symbol="ETH/USD", idempotency_key=key)
         self.publish()
         self.assertEqual(preflight.run(self.args, healthcheck.audit, self.now), {"healthy": True})
+        # The compiled planner and both ops gates must agree on the
+        # same claim even when the surrounding account has excess cash.
+        self.snapshot.update(equity="99999.75", free_cash="99989.60")
+        ledger = dict(realized_pnl_usd="0.00", fees_paid_usd="0.00", positions=[])
+        sidecar = self.state / "sleeve-budget.json"
+        put(sidecar, ledger)
+        self.manifest["sleeve_budget_sha256"] = sha(encode(ledger))
+        self.publish()
+        large = json.loads(plan("--sleeve-budget", sidecar))
+        self.assertEqual(large["sleeve_budget"]["virtual_equity"], "500.00")
+        self.assertEqual(large["intents"][0]["order"], order)
+        self.assertEqual(preflight.run(self.args, healthcheck.audit, self.now), {"healthy": True})
+        ledger.update(realized_pnl_usd="-75.01")
+        put(sidecar, ledger)
+        self.manifest["sleeve_budget_sha256"] = sha(encode(ledger))
+        self.publish()
+        self.assertTrue(json.loads(plan("--sleeve-budget", sidecar))["breaker"])
+        self.reject_both("BREAKER")
+        del self.manifest["sleeve_budget_sha256"]
+        sidecar.unlink()
+        self.snapshot.update(equity="500.00")
         self.snapshot.update(free_cash="300.00", positions=[dict(
             symbol="ETH/USD", qty="2.000000000", available="2.000000000", price="100.000000000")])
         self.publish()

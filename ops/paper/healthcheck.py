@@ -8,7 +8,7 @@ import statistics
 import sys
 
 from preflight import (CRYPTO, ETF, FLOOR, amount, check, cli, decode, digest, identity,
-                       names, private, read, timestamp, DIRECTORY)
+                       names, private, read, sleeve_cash, timestamp, DIRECTORY)
 
 
 def fresh(fd, name, earliest, now):
@@ -62,7 +62,34 @@ def limit_claim(order, quotes, receipt, snapshot):
     check(order["client_order_id"] == "bb-" + digest(identity.encode())[:40], "TORN_CLAIM")
 
 
-def claims(fd, earliest, now, expected, snapshot, quotes, receipt):
+def budget_buy(order, spend, snapshot, receipt):
+    symbol = order["symbol"]
+    crypto = symbol in CRYPTO
+    leg = "crypto" if crypto else "etf"
+    check(symbol == receipt[leg + "_held"], "CAP")
+    check(all((s in CRYPTO) != crypto for s in snapshot.get("pending_buys", [])), "PENDING_BUY")
+    target = min(amount(receipt[leg + "_cap"]), Decimal("225.00"))
+    exposure = Decimal(0)
+    for row in snapshot["positions"]:
+        if (row["symbol"] in CRYPTO) != crypto:
+            continue
+        units = amount(row["qty"], 9)
+        if row["symbol"] == "BTC/USD":
+            units -= Decimal(FLOOR)
+        if units:
+            check(row["symbol"] == symbol, "AWAIT_EXIT")
+            exposure += units * amount(row["price"], 9)
+    check(exposure + spend <= target, "CAP")
+    if not exposure:
+        check(spend >= (150 if crypto else 100), "ENTRY_FLOOR")
+    if crypto:
+        check(spend >= 10, "CRYPTO_MINIMUM")
+    if order["type"] == "market":
+        identity = "|".join([receipt["as_of"], leg, symbol, "buy", digest(str(target).encode())])
+        check(order["client_order_id"] == "bb-" + digest(identity.encode())[:40], "TORN_CLAIM")
+
+
+def claims(fd, earliest, now, expected, snapshot, quotes, receipt, virtual=None):
     before = identity(os.fstat(fd))
     private(os.fstat(fd), True)
     entries = names(fd, 32)
@@ -89,7 +116,7 @@ def claims(fd, earliest, now, expected, snapshot, quotes, receipt):
             fields += ["qty", "limit_price"]
             size = amount(order["qty"], 9)
             limit_claim(order, quotes, receipt, snapshot)
-            if side == "buy":
+            if side == "buy" and virtual is None:
                 check(all((s in CRYPTO) != crypto for s in snapshot.get("pending_buys", [])), "PENDING_BUY")
                 cash -= size * quotes[symbol][side]
                 check(cash >= 50, "RESERVE")
@@ -101,10 +128,18 @@ def claims(fd, earliest, now, expected, snapshot, quotes, receipt):
             size = amount(order[value], 2 if side == "buy" else 9)
         check(list(order) == fields and json.dumps(order, separators=(",", ":")).encode() == raw, "TORN_CLAIM")
         check(size > 0)
-        if side == "sell" and (quotes or symbol == "BTC/USD"):
+        if side == "sell" and (virtual is not None or quotes or symbol == "BTC/USD"):
             check(available.get(symbol, 0) >= size, "OWNER_FLOOR" if symbol == "BTC/USD" else "INVENTORY_HELD")
             available[symbol] -= size
         if side == "buy":
+            if virtual is not None:
+                with localcontext() as ctx:
+                    ctx.prec = 50
+                    spend = size if order["type"] == "market" else size * quotes[symbol][side]
+                    budget_buy(order, spend, snapshot, receipt)
+                    cash -= spend
+                    virtual -= spend
+                    check(cash >= 0 and virtual >= 50, "RESERVE")
             sleeve = "crypto-buy.json" if crypto else "etf-buy.json"
             check(sleeve not in sleeves and sleeve in entries and read(fd, sleeve, 2048) == raw,
                   "TORN_CLAIM")
@@ -162,11 +197,15 @@ def audit(fd, now, manifest):
     fresh(fd, "journal.json", earliest, now)
     # Never credit buys or reuse the same free inventory across sell claims.
     snapshot = decode(read(fd, "snapshot.json"))
+    policy = decode(read(fd, "manifest.json", 4096))
+    virtual = None
+    if "sleeve_budget_sha256" in policy:
+        virtual = sleeve_cash(fd, snapshot, policy["sleeve_budget_sha256"])
     quotes = collars(fd, snapshot)
     receipt = decode(read(fd, "receipt.json"))
     journal = os.open("journal", DIRECTORY, dir_fd=fd)
     try:
-        orders = claims(journal, earliest, now, meta["journal_sha256"], snapshot, quotes, receipt)
+        orders = claims(journal, earliest, now, meta["journal_sha256"], snapshot, quotes, receipt, virtual)
     finally:
         os.close(journal)
     raw = read(fd, "drift.json")
