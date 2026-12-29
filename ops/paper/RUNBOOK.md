@@ -207,33 +207,55 @@ below $425 or any breaker latch. Never clear a latch on a rebound.
    owner BTC, route real money, trade live options below $2,500 or treat
    reaching that amount as permission. All live activity remains locked.
 
-## Offline Stage 2 gate before Packet #2 review
+## Offline Stage 2 reference drill before Packet #2 review
 
-**Current producer outputs must HOLD.** All three lack a code revision
-and complete lock evidence. A bare healthy flag cannot identify a run.
-The drill also discards its supporting files. Do not patch reports, infer
-a revision from the checkout, or generate pins from unverified files.
-See [FLEET-855](../../docs/specs/FLEET-855.md) for the exact evidence
-contract and remaining producer gaps.
+Run only against fresh synthetic inputs and trusted offline builds of
+`gelt-barbell-paper` and `gelt-execsim` from the same clean revision.
+Set `bin` to their absolute private directory (0700, binaries 0700).
+No service, broker, credentials, historical feed or supervised window
+is involved. Keep the output generation frozen. Use a new destination
+for each attempt and discard interrupted generations.
 
-For an independently authenticated, frozen synthetic generation, supply
-the three original lowercase SHA-256 pins for `morning/morning.json`,
-`soak.json` and `healthcheck.json` respectively. Use absolute paths with
-trusted parents, owned 0700 evidence directories and single-link 0600
-files. Use a fresh destination outside the evidence under a private
-0700 parent. No environment files, approval markers or host state belong
-in this tree.
-
-```sh
-python3 -IS ops/paper/stage2_gate.py \
-  --evidence-dir /private/frozen-stage2 \
+```bash
+set -euo pipefail
+umask 077
+rev=$(git rev-parse --verify HEAD)
+work=$(mktemp -d /tmp/gelt-stage2-XXXXXXXX)
+evidence="$work/evidence"
+python3 -IS ops/paper/soak_drill.py --bin-dir "$bin" --git-rev "$rev" \
+  --out-dir "$evidence" > "$work/soak.stdout"
+cmp "$work/soak.stdout" "$evidence/soak.json"
+stage2_pin() { sha256sum -- "$1" | cut -d' ' -f1; }
+morning_pin=$(stage2_pin "$evidence/morning/morning.json")
+soak_pin=$(stage2_pin "$evidence/soak.json")
+manifest_pin=$(stage2_pin "$evidence/sessions/healthy/2025-07-02/manifest.json")
+python3 -IS ops/paper/healthcheck.py --stage2-summary --git-rev "$rev" \
   --morning-sha256 "$morning_pin" --soak-sha256 "$soak_pin" \
-  --healthcheck-sha256 "$healthcheck_pin" --out-dir /private/review-001
+  --manifest-sha256 "$manifest_pin" --out "$evidence/healthcheck.json"
+healthcheck_pin=$(stage2_pin "$evidence/healthcheck.json")
+python3 -IS ops/paper/stage2_gate.py --evidence-dir "$evidence" \
+  --morning-sha256 "$morning_pin" --soak-sha256 "$soak_pin" \
+  --healthcheck-sha256 "$healthcheck_pin" --out-dir "$work/review"
 ```
 
-Exit 0 means `READY_FOR_OWNER_REVIEW` only. Exit 1 means `HOLD`. Read
-the JSON on stdout. A safe destination receives `stage2-gate.md` then
-`stage2-gate.json` as the final seal. Discard incomplete generations and
-stop on any error, missing evidence or changed bytes. Invalid arguments
-and unsafe paths can prevent publication. Both verdicts are unsigned
-and grant no approval, activation, spending or trading authority.
+The drill runs `ops/fleet/morning_pipeline.py --git-rev "$rev"` internally
+on the original healthy shadow tree and pinned Packet #2 before cleanup.
+It retains the exact healthy inputs under `morning/packet2/`, the adverse
+inputs under `adverse/`, and five opening files for each day and track
+under `sessions/`. Only the source revision defaults to checkout HEAD
+when omitted on morning or soak. Without `--out-dir`, soak retains no
+evidence. A standalone morning PASS alone cannot qualify a generation.
+Its locks describe the review policy. The summary and gate also check
+the raw fixed and inverse receipts for $225 per sleeve and $50 reserve.
+
+The summary rechecks both tracks and the final healthy manifest before
+creating a new 0600 file. The expected adverse partial fill, crash replay,
+$425 trip and persistent breaker HOLD must remain visible. Healthy must
+pass independently. The ordinary single-cycle health CLI is unchanged.
+
+Keep the three pins independently for later verification. Never repin
+received or modified evidence to clear a failure. The [Stage 2 gate](../../docs/specs/FLEET-855.md)
+requires all 12 checks to pass for exit 0, `READY_FOR_OWNER_REVIEW`.
+Exit 1 means HOLD. Read `stage2-gate.md` and the final `stage2-gate.json`
+seal together. Both outcomes remain unsigned with activation false and
+grant no approval, spending or trading authority.

@@ -1,4 +1,5 @@
 """Run two synthetic five-session chains against trusted local Linux builds."""
+from contextlib import ExitStack
 from datetime import date, timedelta
 from decimal import Decimal as D, Inexact, localcontext
 import os
@@ -15,6 +16,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1])]
 import decision_packet2 as packet
 import preflight as gate
 import rehearse_100k as demo
+import stage2_gate as verifier
 from ops.fleet import test_stage2_readiness as synthetic
 from preflight import check, decode, digest
 from rehearse_100k import encode, put
@@ -28,6 +30,7 @@ BUDGET = gate.BUDGET
 LATCH = "breaker-latch.json"
 HISTORY = "publications.json"
 NOW = int(synthetic.NOW.timestamp())
+morning = verifier.morning
 
 
 def directory(path):
@@ -128,6 +131,8 @@ def stage(folder, receipt, opening, source, units, mark, first):
     # there, then project only the accounting inputs for Python's seed reader.
     raw = read(source)
     check(raw == encode(ledger(units, not first)), "PUBLISHED_BUDGET")
+    # Freeze the actual opening publisher bytes before the first mock fill or replay.
+    put(folder/"publisher.json", raw, NOW)
     seed = decode(raw)
     if not first:
         del seed["virtual_cash"], seed["virtual_equity"]
@@ -383,14 +388,37 @@ def reports(root, sim, adverse, rows, count):
     return result.stdout, raw
 
 
-def decision(root, paper, sim, adverse):
+def reference_books(source):
+    """Build both sizing modes at the reference allocation before sealing lifecycle hashes."""
+    forward_dir = directory(source/"barbell-forward")
+    lifecycle = directory(source/"barbell-lifecycle")
+    audit = packet.stage.audit
+    policy = dict(tier3_locked=True, route="ROUTE_SHADOW_ONLY", qualification="NOT_QUALIFIED")
+    for capped, names, report in ((False, packet.stage.health.BARBELL_NAMES, "barbell.lifecycle.json"),
+                                  (True, audit.CAPPED_NAMES, audit.CAPPED_REPORT)):
+        books = []
+        for mode, name in zip(("fixed", "invvol"), names, strict=True):
+            row = dict(synthetic.receipt(mode == "invvol"), etf_cap=str(demo.CAP),
+                       crypto_cap=str(demo.CAP), reserve_cash=str(demo.RESERVE))
+            if capped:
+                row.update(strategy="barbell500-lowvol-capped-core-"+mode, drawdown_episodes=[],
+                           equity="500.00", max_dd_pct="0.000000", etf_held="", crypto_held="")
+            pin = put(forward_dir/name, row, NOW)
+            books.append(dict(policy, receipt_sha256=pin, mode=mode, verified=True, state="SHADOW",
+                              action="OBSERVE", transitions=[]))
+        doc = dict(policy, schema="gelt.barbell.lifecycle.v1", books=books,
+                   **{k: row[k] for k in audit.GENERATION})
+        put(lifecycle/report, encode(doc)+b"\n", NOW)
+
+
+def decision(root, paper, sim, adverse, revision):
     rows, count, frozen, shadows = sessions(root, paper, adverse)
     soak, drag = reports(root, sim, adverse, rows, count)
     check(inventory(root/"publisher") == frozen and read(root/"shadow.jsonl") == shadows, "CHANGED_EVIDENCE")
     evidence = directory(root/"reports")
     source = directory(root/"shadow")
     synthetic.make_daily(source)
-    synthetic.make_books(source)
+    reference_books(source)
     synthetic.make_options(source)
     rehearsal = directory(root/"rehearsal")
     cases = [demo.scenario(rehearsal, name, paper) for name in ("healthy", "loss", "missing_budget")]
@@ -398,7 +426,7 @@ def decision(root, paper, sim, adverse):
                    OwnerBTCFloor=FLOOR, planner="external_dry_run", scenarios=cases)
     hashes = {demo.SUMMARY: put(evidence/demo.SUMMARY, summary, NOW)}
     ready = packet.stage.evaluate(source, evidence/demo.SUMMARY, synthetic.NOW)
-    for key, doc in (("readiness", ready), ("soak", soak), ("drag", drag)):
+    for key, doc in (("readiness", morning.encoded(ready)), ("soak", soak), ("drag", drag)):
         name = packet.FILES[key]
         hashes[name] = put(evidence/name, doc, NOW)
     manifest = dict(schema="gelt.paper.packet2.inputs.v1", synthetic=True, tier3_locked=True,
@@ -420,11 +448,56 @@ def decision(root, paper, sim, adverse):
           and read(output/(packet.OUTPUT+".json")) == proc.stdout
           and read(output/(packet.OUTPUT+".md")) == packet.markdown(doc), "PACKET")
     total = sum(D(row["accounting_drift_usd"]) for row in rows)
-    return dict(sessions=rows, unique_orders=count, duplicates=len(frozen["paper.jsonl"].splitlines())-count,
+    return dict(git_rev=revision, sessions=rows, unique_orders=count,
+                duplicates=len(frozen["paper.jsonl"].splitlines())-count,
                 accounting_drift_usd=demo.cents(total), soak=decode(soak), packet2=doc)
 
 
-def drill(binaries):
+def retain(root, report, out):
+    # Only named, pinned inputs leave the scratch tree. No journals, markers or env stubs.
+    entries = {Path("morning")}
+
+    def copy(path, name, pin):
+        raw = read(path)
+        check(digest(raw) == pin, "CHANGED_ORIGINAL")
+        out.write(name, raw)
+        entries.add(name)
+
+    for track in ("adverse", "healthy"):
+        for day, row in zip(DAYS, report[track]["sessions"], strict=True):
+            folder = root/track/day
+            target = Path("sessions")/track/day
+            projection = row["projection"]
+            copy(folder/"publisher.json", target/"publisher.json", projection["publisher_sha256"])
+            state = folder/"state"
+            copy(state/"manifest.json", target/"manifest.json", projection["manifest_sha256"])
+            manifest = decode(read(out.path/target/"manifest.json"))
+            check(manifest["sleeve_budget_sha256"] == projection["seed_sha256"], "SEED")
+            for name, field in (("snapshot.json", "snapshot"), ("receipt.json", "receipt"),
+                                (BUDGET, "sleeve_budget")):
+                copy(state/name, target/name, manifest[field+"_sha256"])
+    for name in (packet.MANIFEST, *packet.FILES.values()):
+        copy(root/"adverse"/"reports"/name, Path("adverse")/name, report["adverse"]["packet2"]["sha256"][name])
+
+    # Let the actual morning producer retain the healthy packet and its original shadow tree.
+    healthy = report["healthy"]["packet2"]
+    proc = subprocess.run([sys.executable, "-IS", morning.__file__, "--git-rev", report["git_rev"],
+        "--shadow-root", root/"healthy/shadow", "--packet2-dir", root/"healthy/reports",
+        "--as-of-utc", healthy["as_of_utc"], "--manifest-sha256", healthy["sha256"][packet.MANIFEST],
+        "--out-dir", out.path/"morning"], cwd=root, env={}, capture_output=True,
+        stdin=subprocess.DEVNULL, timeout=30)
+    check(proc.returncode == 0 and not proc.stderr and proc.stdout == read(out.path/"morning/morning.json")
+          and read(out.path/"morning/reports"/(packet.OUTPUT+".json")) == morning.encoded(healthy),
+          "MORNING")
+    for key in ("readiness", "rehearsal"):
+        name = packet.FILES[key]
+        check(read(out.path/"adverse"/name) == read(out.path/"morning/packet2"/name), "MIXED_SOURCE")
+    entries.update(out.folders.keys()-{Path(".")})
+    out.check_tree(entries)
+    out.write(Path("soak.json"), morning.encoded(report), before_publish=lambda tmp: out.check_tree(entries | {tmp}))
+
+
+def drill(binaries, revision, destination):
     with localcontext() as ctx, tempfile.TemporaryDirectory(dir="/tmp", prefix="gelt-drill-") as tmp, \
             gate.root(str(binaries.absolute())) as folder, \
             demo.executable(f"/proc/self/fd/{folder}/gelt-barbell-paper") as paper, \
@@ -445,17 +518,33 @@ def drill(binaries):
         root = Path(tmp)
         gate.private(root.lstat(), True)
         report = dict(synthetic=True, tier3_locked=True, OwnerBTCFloor=FLOOR, activation=False,
-                      adverse=decision(directory(root/"adverse"), paper, sim, True),
-                      healthy=decision(directory(root/"healthy"), paper, sim, False))
+                      git_rev=revision, locks=morning.LOCKS.copy(),
+                      adverse=decision(directory(root/"adverse"), paper, sim, True, revision),
+                      healthy=decision(directory(root/"healthy"), paper, sim, False, revision))
         verify_binaries()
+        if destination is not None:
+            with ExitStack() as stack:
+                stack.enter_context(gate.root(str(destination.parent)))
+                retain(root, report, morning.bundle.Output(stack, destination))
         return report
 
 
 def main(args):
     try:
-        check(len(args) == 2 and args[0] == "--bin-dir", "ARGS")
-        report = drill(Path(args[1]))
-        sys.stdout.buffer.write(encode(report)+b"\n")
+        parser = morning.Parser(allow_abbrev=False, add_help=False)
+        parser.add_argument("--bin-dir", required=True, action=morning.er20.Once)
+        parser.add_argument("--git-rev", action=morning.er20.Once)
+        parser.add_argument("--out-dir", action=morning.er20.Once)
+        opts = parser.parse_args(args)
+        check(opts.bin_dir, "ARGS")
+        binaries = Path(opts.bin_dir).absolute()
+        destination = None
+        if opts.out_dir is not None:
+            destination = verifier.path(opts.out_dir)
+            check(destination != binaries and binaries not in destination.parents
+                  and destination not in binaries.parents, "OVERLAP")
+        report = drill(binaries, morning.revision(opts.git_rev), destination)
+        sys.stdout.buffer.write(morning.encoded(report))
         return 0
     except (gate.Refusal, OSError, ValueError, TypeError, LookupError, ArithmeticError,
             AttributeError, RuntimeError, subprocess.SubprocessError):

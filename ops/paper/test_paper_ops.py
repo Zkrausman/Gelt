@@ -117,6 +117,22 @@ class PaperOps(unittest.TestCase):
         if reason:
             self.assertEqual(result["reason"], reason)
 
+    def test_stage2_summary_needs_verified_reports_not_just_pins(self):
+        out = self.base/"healthcheck.json"
+        args = ["--stage2-summary", "--git-rev", "a"*40, "--morning-sha256", "b"*64,
+                "--soak-sha256", "c"*64, "--manifest-sha256", "d"*64, "--out", out]
+        cases = [args, args[:-2], args+args[1:3], args+["--state-dir", self.state]]
+        for index in (2, 4, 6, 8):
+            for invalid in (SECRET, "0"*len(args[index]), args[index].upper(), args[index][1:]):
+                cases.append([*args[:index], invalid, *args[index+1:]])
+        for case in cases:
+            result = subprocess.run([sys.executable, "-BES", HERE/"healthcheck.py", *case],
+                                    env={}, cwd=self.base, capture_output=True, timeout=10)
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (1, b"", b"Synthetic Stage 2 summary refused\n"))
+            self.assertFalse(out.exists())
+        self.assertIsNone(self.run_cli(health=True))
+
     def mutate(self, obj, field, values, health=True):
         original = obj.copy()
         for value in values:
