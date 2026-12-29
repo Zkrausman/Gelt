@@ -38,7 +38,15 @@ func TestBatch45CLI(t *testing.T) {
 	}
 	runManifest(t, 2, args...)
 	runManifest(t, 2, append(slices.Clone(args), "-markdown")...)
+	plateau := append(slices.Clone(args), "-plateau")
+	if _, err := barbell500.EfficiencyPlateauScreen(args[2], args[4], args[6]); !errors.Is(err, barbell500.ErrEfficiencyParity) {
+		t.Fatal("plateau control parity", err)
+	}
+	runManifest(t, 2, plateau...)
+	runManifest(t, 2, append(slices.Clone(plateau), "-markdown")...)
 	for _, bad := range [][]string{
+		{"-plateau"}, {"-plateau=true"}, append(slices.Clone(plateau), "-plateau"),
+		append(slices.Clone(plateau), "-period", "21"), append(slices.Clone(args), "--plateau"),
 		args[:5], {"--batch45-efficiency-veto=true"}, {"bad", batch45Flag, "bad", "bad"},
 		append(slices.Clone(args), "-minimum", "0.40"),
 		append(slices.Clone(args[:5]), "-etf-tape", args[6]),
@@ -57,6 +65,10 @@ func TestBatch45CLI(t *testing.T) {
 				t.Fatal("bad prefix reached replay", i, err)
 			}
 			runManifest(t, 2, args...)
+			if _, err := barbell500.EfficiencyPlateauScreen(args[2], args[4], args[6]); err == nil || errors.Is(err, barbell500.ErrEfficiencyParity) {
+				t.Fatal("plateau accepted invalid prefix", i, err)
+			}
+			runManifest(t, 2, plateau...)
 		}
 		writeFixture(t, args[i], weeklyFixture(i != 2))
 	}
@@ -80,6 +92,33 @@ func TestBatch45Rendering(t *testing.T) {
 	output.Reset()
 	if err := writeBatch45(&output, report, false); err != nil || !json.Valid(output.Bytes()) ||
 		!bytes.Contains(output.Bytes(), []byte(`"net_pct":"1/3"`)) {
+		t.Fatal(err, output.String())
+	}
+}
+
+func TestERPlateauRendering(t *testing.T) {
+	t.Parallel()
+	var report barbell500.EfficiencyPlateauReport
+	err := json.Unmarshal([]byte(`{"synthetic":true,"rules":[{"id":"er15_020","changes":15,"minimum_er":0.20}],
+ "rows":[{"venue":"etf_only","stress":2,"id":"er15_020","metrics":{"net_pct":"1/3","max_dd_pct":"1","etf_fees_usd":"2"},
+ "delta_vs_control":{"net_pct":"1/7","max_dd_pct":"-1/4"},"delta_vs_center":{"net_pct":"-1/3","max_dd_pct":"0"}}],
+ "venue_concordance":[{"id":"er15_020","same_net_direction":true}]}`), &report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := writePlateau(&output, report, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Synthetic fixtures only", "er15_020 | 15 | 0.20 | 1/9 | 1/9 | 1/9 | 1/3 | 0/3",
+		"2022 | 2× | er15_020 | 0.333333 | 1.000000 | — | 0.142857 | -0.250000 | -0.333333 | 0.000000"} {
+		if !bytes.Contains(output.Bytes(), []byte(want)) {
+			t.Fatal(want, output.String())
+		}
+	}
+	output.Reset()
+	if err := writePlateau(&output, report, false); err != nil || !json.Valid(output.Bytes()) ||
+		!bytes.Contains(output.Bytes(), []byte(`"net_pct":"-1/3"`)) {
 		t.Fatal(err, output.String())
 	}
 }
