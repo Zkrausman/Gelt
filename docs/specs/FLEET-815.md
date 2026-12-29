@@ -70,3 +70,42 @@ only. Cumulative DSR is unknown. No selection or qualification.
   dispatch and verify the isolated CLI.
 - This spec, `docs/research/batch42-crypto-compression.{json,md}`
   and `docs/research/HYPOTHESIS_LEDGER.md` record protocol and results.
+
+## Reproduction and evidence
+
+Commit `e85790410b5fc13e80114815fb3b6fe680189e03` froze the protocol,
+CLI, replay and tests before staging. Follow the Batch 39 link above
+with Batch 11 `inputs()` and a private 0700 staging directory. All three
+manifest, canonical export and calendar-first SHA-256 pins matched.
+The macro export has 1,288 sessions including warmup. Both crypto
+exports have 921 daily observations. All end at 1757462400 UTC.
+Use the calendar-first filenames from the JSON `tape_sha256` map
+under `/tmp/gelt-trainval-XXXXXXXX`, with single-link 0600 files.
+
+```sh
+go build -p 2 -o "$work/gelt-qualify" ./cmd/gelt-qualify
+"$work/gelt-qualify" -crypto-compression-screen \
+  -etf-tape "$work"/macro-*.json \
+  -coinbase-crypto-tape "$work"/coinbase-*.json \
+  -alpaca-crypto-tape "$work"/alpaca-*.json > "$work/report.json"
+cmp "$work/report.json" docs/research/batch42-crypto-compression.json
+```
+
+The [24-row receipt](../research/batch42-crypto-compression.json)
+is 51,821 bytes including LF, SHA-256
+`37b8782741ff9a04bb794821b8bd7e68f30decd432b44f98c4569644c40bd0a3`.
+All six controls matched the fixed replay. A separate Python Fraction
+calculation rebuilt the four rules from the authenticated exports and
+matched both fees, round trips, net, maximum drawdown and zero trips in
+all 24 accounts. Annual growth computed at 100-digit precision reproduced
+each Calmar after truncation. Independent correlations and DSR agreed
+within 1.01e-9 and 5.01e-10 respectively. The [comparison](../research/batch42-crypto-compression.md)
+rejects all three replacements. The shared ETF series and repeated
+cost tiers limit the evidence.
+
+Eight focused Go tests passed, including cutoff and malformed calendar
+refusal, control mismatch, strict boundaries, gross floors, dust and
+breaker preemption. Synthetic cases exercise behavior only. The two
+research guide suites passed 30 tests. Datalake, intake and stats passed
+61, 37 and 24 tests. The offline paper2agent suite passed 103 tests
+using cached Python 3.12.14 and existing packages in private scratch.
