@@ -1,6 +1,6 @@
 """Check a single supervised rehearsal cycle. Never contact a broker or release a claim."""
 
-from decimal import Decimal, localcontext
+from decimal import Decimal
 import json
 import os
 import re
@@ -8,7 +8,8 @@ import statistics
 import sys
 
 from preflight import (CRYPTO, ETF, FLOOR, amount, check, cli, decode, digest, identity,
-                       names, private, read, sleeve_cash, timestamp, DIRECTORY)
+                       names, position_amount, position_arithmetic, private, read,
+                       sleeve_cash, timestamp, DIRECTORY)
 
 
 def fresh(fd, name, earliest, now):
@@ -47,12 +48,11 @@ def limit_claim(order, quotes, receipt, snapshot):
     check(held and (side == "sell" or symbol == held), "TORN_CLAIM")
     target = min(amount(receipt[sleeve + "_cap"]), Decimal("225.00")) if symbol == held else Decimal("0.00")
     if side == "buy":
-        with localcontext() as ctx:
-            ctx.prec = 50  # Products of two 12+9 digit values, summed over a sleeve.
+        with position_arithmetic():
             exposure = amount(order["qty"], 9) * quotes[symbol][side]
             for row in snapshot["positions"]:
                 if (row["symbol"] in CRYPTO) == (symbol in CRYPTO):
-                    units = amount(row["qty"], 9)
+                    units = position_amount(row["qty"])
                     if row["symbol"] == "BTC/USD":
                         units = max(Decimal(0), units - Decimal(FLOOR))
                     exposure += units * amount(row["price"], 9)
@@ -62,6 +62,7 @@ def limit_claim(order, quotes, receipt, snapshot):
     check(order["client_order_id"] == "bb-" + digest(identity.encode())[:40], "TORN_CLAIM")
 
 
+@position_arithmetic()
 def budget_buy(order, spend, snapshot, receipt):
     symbol = order["symbol"]
     crypto = symbol in CRYPTO
@@ -73,7 +74,7 @@ def budget_buy(order, spend, snapshot, receipt):
     for row in snapshot["positions"]:
         if (row["symbol"] in CRYPTO) != crypto:
             continue
-        units = amount(row["qty"], 9)
+        units = position_amount(row["qty"])
         if row["symbol"] == "BTC/USD":
             units -= Decimal(FLOOR)
         if units:
@@ -89,13 +90,14 @@ def budget_buy(order, spend, snapshot, receipt):
         check(order["client_order_id"] == "bb-" + digest(identity.encode())[:40], "TORN_CLAIM")
 
 
+@position_arithmetic()
 def claims(fd, earliest, now, expected, snapshot, quotes, receipt, virtual=None):
     before = identity(os.fstat(fd))
     private(os.fstat(fd), True)
     entries = names(fd, 32)
     check(entries, "EMPTY_JOURNAL")
     rows, orders, sleeves = [], {}, {}
-    available = {row["symbol"]: min(amount(row["qty"], 9), amount(row["available"], 9))
+    available = {row["symbol"]: min(position_amount(row["qty"]), position_amount(row["available"]))
                  for row in snapshot["positions"]}
     available["BTC/USD"] = available.get("BTC/USD", Decimal(0)) - Decimal(FLOOR)
     cash = Decimal(snapshot["free_cash"])
@@ -133,13 +135,11 @@ def claims(fd, earliest, now, expected, snapshot, quotes, receipt, virtual=None)
             available[symbol] -= size
         if side == "buy":
             if virtual is not None:
-                with localcontext() as ctx:
-                    ctx.prec = 50
-                    spend = size if order["type"] == "market" else size * quotes[symbol][side]
-                    budget_buy(order, spend, snapshot, receipt)
-                    cash -= spend
-                    virtual -= spend
-                    check(cash >= 0 and virtual >= 50, "RESERVE")
+                spend = size if order["type"] == "market" else size * quotes[symbol][side]
+                budget_buy(order, spend, snapshot, receipt)
+                cash -= spend
+                virtual -= spend
+                check(cash >= 0 and virtual >= 50, "RESERVE")
             sleeve = "crypto-buy.json" if crypto else "etf-buy.json"
             check(sleeve not in sleeves and sleeve in entries and read(fd, sleeve, 2048) == raw,
                   "TORN_CLAIM")
