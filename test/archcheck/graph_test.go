@@ -174,7 +174,7 @@ var packageLayers = map[string]int{
 	"gelt/internal/simulation": 2, "gelt/internal/audit": 2, "gelt/internal/barbell500": 2,
 
 	"gelt/internal/money": 0, "gelt/internal/metrics": 0, "gelt/pkg/config": 0,
-	"gelt/pkg/telemetry": 0, "gelt/pkg/reportdir": 0,
+	"gelt/pkg/telemetry": 0, "gelt/pkg/reportdir": 0, "gelt/internal/buildinfo": 0,
 
 	"gelt/pkg/rules": 1, "gelt/pkg/data": 1, "gelt/pkg/signals": 1, "gelt/pkg/pricing": 1,
 	"gelt/pkg/options": 1, "gelt/pkg/options/offlinefixture": 1, "gelt/pkg/regime": 1,

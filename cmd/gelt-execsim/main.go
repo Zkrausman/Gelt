@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 
+	"gelt/internal/buildinfo"
 	"gelt/internal/execsim"
 	"gelt/internal/money"
 )
@@ -128,6 +129,9 @@ func run(args []string, input io.Reader, out, diag io.Writer) error {
 	return json.NewEncoder(diag).Encode(map[string]int{"INVALID_QUOTE": invalid, "quote_gap": gaps, "records": n})
 }
 func main() {
+	if buildinfo.PrintVersion("gelt-execsim") {
+		return
+	}
 	if err := run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

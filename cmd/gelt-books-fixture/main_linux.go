@@ -10,6 +10,7 @@ import (
 
 	"gelt/internal/books"
 	"gelt/internal/brk150/inventory"
+	"gelt/internal/buildinfo"
 	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
 	_ "gelt/pkg/robinhood" // Bind read-only market data.
 	"gelt/pkg/rules"
@@ -104,6 +105,9 @@ func run(j books.Journal, packet []byte) (books.State, error) {
 }
 
 func main() {
+	if buildinfo.PrintVersion("gelt-books-fixture") {
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] != "--smoke" && os.Args[1] != "--lifecycle" && os.Args[1] != "--allocation" {
 		if err := manifestCLI(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, err)

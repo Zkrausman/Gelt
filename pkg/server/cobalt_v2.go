@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"gelt/internal/buildinfo"
 )
 
 // CobaltFiles contains only operator-selected paths, captured at startup.
@@ -200,6 +202,8 @@ func (c *console) events(w http.ResponseWriter, r *http.Request) {
 }
 
 type consoleState struct {
+	BuildVersion string             `json:"build_version"`
+	GitCommit    string             `json:"git_commit"`
 	VenueDrift   venueDriftView     `json:"venue_drift"`
 	Audit        optionsAuditView   `json:"options_audit"`
 	Episodes     forwardSummaries   `json:"forward_episodes"`
@@ -228,7 +232,7 @@ func snapshot[T any](path string, decode func([]byte) *T) *T {
 
 func (c *console) stateAt(now time.Time) consoleState {
 	p := c.files
-	var s consoleState
+	s := consoleState{BuildVersion: buildinfo.Version, GitCommit: buildinfo.Commit}
 	s.Options = c.options.summary(now)
 	s.Bench = benchSummary(c.benchPath)
 	s.Leaderboard = manifestLeaderboard(c.boardPath)

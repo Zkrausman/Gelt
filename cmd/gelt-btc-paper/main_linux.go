@@ -18,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"gelt/internal/buildinfo"
 	_ "gelt/pkg/notify" // Bind the default alert dispatcher.
 )
 
@@ -178,6 +179,9 @@ func dispatch(args []string, runWindow func([]string) error) error {
 }
 
 func main() {
+	if buildinfo.PrintVersion("gelt-btc-paper") {
+		return
+	}
 	if err := entry(os.Args[1:]); err != nil {
 		if len(os.Args) > 1 && os.Args[1] == driftCommand {
 			_, _ = fmt.Fprintln(os.Stderr, "offline drift audit failed")

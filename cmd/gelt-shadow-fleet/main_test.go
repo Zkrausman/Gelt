@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/buildinfo"
 	"gelt/pkg/store"
 )
 
@@ -167,6 +168,7 @@ func TestForwardSpineProcessRestart(t *testing.T) {
 		t.Helper()
 		raw, e := run(state, frames).CombinedOutput()
 		var view struct {
+			buildinfo.Metadata
 			Fleet     []struct{ At time.Time }
 			Lifecycle struct {
 				Locked bool `json:"tier3_locked"`
@@ -177,6 +179,9 @@ func TestForwardSpineProcessRestart(t *testing.T) {
 		}
 		if e != nil || json.Unmarshal(frames[len(frames)-1], &last) != nil || json.Unmarshal(raw, &view) != nil || !view.Lifecycle.Locked || len(view.Fleet) != 1 || !view.Fleet[0].At.Add(time.Hour).Equal(last.At) {
 			t.Fatalf("invalid CLI output %v %s", e, raw)
+		}
+		if view.Version != buildinfo.Version || view.Commit != buildinfo.Commit {
+			t.Fatalf("forward provenance: %+v", view.Metadata)
 		}
 		return raw
 	}

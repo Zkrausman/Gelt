@@ -6,12 +6,16 @@ import (
 	"fmt"
 	"os"
 
+	"gelt/internal/buildinfo"
 	"gelt/pkg/backtest"
 	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
 	_ "gelt/pkg/robinhood" // Bind read-only market data.
 )
 
 func main() {
+	if buildinfo.PrintVersion("gelt-qualify") {
+		return
+	}
 	if batch49Requested(os.Args[1:]) {
 		os.Exit(batch49(os.Args[1:]))
 	}

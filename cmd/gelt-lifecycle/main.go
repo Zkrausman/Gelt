@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"gelt/internal/buildinfo"
 	"gelt/internal/lifecycle"
 	"gelt/internal/router"
 	_ "gelt/pkg/notify" // Bind the default alert dispatcher.
@@ -151,6 +152,9 @@ func execute(args []string, out io.Writer) (int, error) {
 }
 
 func main() {
+	if buildinfo.PrintVersion("gelt-lifecycle") {
+		return
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	_, err := run(os.Args[1:])
 	if err != nil {
