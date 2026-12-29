@@ -82,3 +82,30 @@ $225 despite a $300 limit. Tests covered a later resize, a buy just
 below and exactly at the funded floor, idle cash, post-fee recovery,
 SPY equality, breaker priority, zero-step parity,
 calendar rejection, CLI refusal and exact rendering.
+
+## Empirical results
+
+Commit `90f0a677b08e8d2ce6e9282b7aacc810ad888629` froze the protocol
+before price access. All manifest and export pins matched [Batch 45](FLEET-836.md#evidence).
+The maximum timestamp was 1757462400 on each tape. The compiled CLI
+produced [36 exact rows](../research/batch46-dd-scale.json), SHA-256
+`7c7f7401e665a3ae7acf8fa5c3cbfdc901b5eba50578f58929c0dec64cc0e007`.
+
+Reject all three variants as improvements. All 18 Train+Val alternatives
+saved ETF fees but lost net and Calmar and deepened DD. Within each
+venue and fee tier the three outcomes were identical. At 2×, net fell
+13.407597 points on Coinbase and 12.353216 on Alpaca. DD rose 0.188418
+and 0.287847 points. Each reduced account recorded one episode, 37 trims
+and no restoration. Both venue directions agreed in all nine pairs.
+These are shared observations. Sleeve drawdown includes the effect of
+ordinary capital transfers, so it cannot isolate market losses alone.
+
+In 2022 the 4% and 6% rules each stepped down once without recovery.
+At 2× both lost 2.217354 net points while reducing DD 0.117450 points.
+The 8% rule never triggered and exactly tied control at each cost.
+No floor refusals or breaker trips occurred. No selection or qualification.
+
+All nine controls matched Batch 45 exactly. Independent Fraction checks
+reproduced the 12 bear accounts' net, DD, ETF fees, switches, rotations,
+episodes, restores and trims. Across both windows, all 252 deltas matched
+exactly and 100-digit Decimal Calmar checks agreed within 1e−26.
