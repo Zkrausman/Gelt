@@ -1,5 +1,6 @@
 """Offline template, private publication and compiled options audit checks."""
 from configparser import ConfigParser
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -23,6 +24,11 @@ COMMAND = ["/usr/bin/env", "-i", "./gelt-shadow-fleet", "-op", "audit-options-co
            "-observed-at-file", "%h/.local/state/gelt-shadow/options-audit/observed-at.txt",
            "-out", "%h/.local/state/gelt-shadow/options-audit/options.audit.json"]
 
+LEDGER = COMMAND[:4] + ["options-forward-ledger"] + COMMAND[5:9] + [
+    "-roots", "SPY,QQQ,IBIT", "-spots", "SPY=101,QQQ=101,IBIT=101", "-cash", "500",
+    "-fee", "0.655", "-close-dte", "2", "-out", "%h/.local/state/gelt-shadow/options-audit/options.ledger.json"]
+NOW = datetime(2025, 2, 7, 21, 15, tzinfo=timezone.utc)
+
 
 def config(name):
     unit = ConfigParser(interpolation=None)
@@ -44,6 +50,8 @@ class AuditHealth(unittest.TestCase):
         self.folder = self.root / "options-audit"
         self.path = self.folder / "options.audit.json"
         self.clock = self.folder / "observed-at.txt"
+        self.ledger = self.folder / "options.ledger.json"
+        self.captures = self.root / "options-snapshots"
 
     def publish(self, path, raw=b"private-canary"):
         self.folder.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -53,9 +61,11 @@ class AuditHealth(unittest.TestCase):
     def test_template_contract(self):
         svc = config(SERVICE)["Service"]
         self.assertEqual(shlex.split(svc["ExecStart"]), COMMAND)
+        self.assertEqual(shlex.split(svc["ExecStartPost"]), LEDGER)
         self.assertEqual(dict(svc), dict(type="oneshot", workingdirectory="%h/.local/state/gelt-shadow",
                          statedirectory="gelt-shadow/options-audit", statedirectorymode="0700",
-                         execstart=" ".join(COMMAND), umask="0077", nonewprivileges="yes",
+                         execstart=" ".join(COMMAND), execstartpost=" ".join(LEDGER),
+                         umask="0077", nonewprivileges="yes",
                          protectsystem="strict", privatetmp="yes", privatenetwork="yes",
                          restrictaddressfamilies="AF_UNIX", standardoutput="null"))
         timer = config(TIMER)
@@ -110,7 +120,7 @@ class AuditHealth(unittest.TestCase):
                     self.assertEqual(checks, {"templates": False not in expected.values()})
                 else:
                     self.assertEqual(result.returncode, 1)
-                    keys = ("options_audit", "options_observed_at")
+                    keys = ("options_audit", "options_observed_at", "options_ledger")
                     self.assertEqual({k: checks[k] for k in keys if k in checks}, expected)
 
         check()
@@ -118,12 +128,173 @@ class AuditHealth(unittest.TestCase):
         self.publish(self.clock)
         check(options_observed_at=True)
         self.publish(self.path)
-        check(options_observed_at=True, options_audit=True)
+        check(options_observed_at=True, options_audit=True, options_ledger=False)
         self.clock.chmod(0o640)
-        check(options_observed_at=False, options_audit=True)
+        check(options_observed_at=False, options_audit=True, options_ledger=False)
         self.clock.unlink()
-        check(options_audit=True)
+        check(options_audit=True, options_ledger=False)
         self.assertEqual(self.path.read_bytes(), b"private-canary")
+
+    def fixture(self):
+        self.enterContext(patch.object(h.audit, "ledger_now", return_value=NOW))
+        self.captures.mkdir(parents=True, mode=0o700)
+        sessions, rows = [], []
+        for day in (6, 7):
+            date = f"2025-02-0{day}"
+            at = date + "T19:45:01.123456789Z"
+            long, short = "SPY250221C00100000", "SPY250221C00105000"
+            data = encode(dict(utc_date=date, feed="indicative", quotes=[
+                dict(symbol=long, bid="1.40", ask="1.50", timestamp=date + "T19:45:00Z"),
+                dict(symbol=short, bid="1.00", ask="1.05", timestamp=date + "T19:45:00Z")]))
+            digest = hashlib.sha256(data).hexdigest()
+            self.publish(self.captures / (digest + ".json"), data)
+            rows.append(f"{digest}.json={at}\n")
+            event = dict(root="SPY", long=long, short=short, dte=21-day, action="OPEN" if day == 6 else "MARK",
+                         long_price=1.5 if day == 6 else 1.4, short_price=1 if day == 6 else 1.05,
+                         realized_usd=-1.31, unrealized_usd=-15, crossing_drag_usd=7.5 if day == 6 else 0)
+            sessions.append(dict(at=at, snapshot_sha256=digest, events=[event]))
+        tape = "".join(rows).encode()
+        self.publish(self.clock, "".join(reversed(rows)).encode())
+        self.publish(self.path)
+        self.doc = dict(status="NOT_QUALIFIED", route="ROUTE_SHADOW_ONLY", tier3_locked=True,
+                        options_live_unlock_usd="2500.00", live_allocated="0.00", feed="indicative",
+                        reconciliation_status="RECONCILED", close_dte=2, fee_per_leg_contract=0.655,
+                        initial_cash_usd=500, cash_usd=448.69, open_risk_usd=52.62, exit_reserve_usd=1.31,
+                        fees_usd=1.31, realized_usd=-1.31, unrealized_usd=-15, equity_usd=483.69,
+                        entry_debit_usd=50, crossing_drag_usd=7.5, crossing_drag_bps=1500, open_count=1,
+                        closed_count=0, flattened_at_dte_2_count=0, unresolved_quote_holds=0,
+                        skipped_roots=["IBIT", "QQQ"], input_sha256=hashlib.sha256(tape).hexdigest(),
+                        sessions=sessions)
+        self.raw = encode(self.doc) + b"\n"
+        self.receipt(self.raw)
+        self.assertTrue(self.valid())
+
+    def receipt(self, raw):
+        self.publish(self.ledger, raw)
+        for path in (self.clock, self.path, self.ledger):
+            os.utime(path, (NOW.timestamp(), NOW.timestamp()))
+
+    def valid(self, excluded=None):
+        return h.audit.check(self.root, h.publication_directory, excluded)["options_ledger"]
+
+    def test_ledger_health(self):
+        self.fixture()
+        self.assertEqual(h.audit.CLOSED, h.CLOSED)
+        before = self.ledger.stat()
+        self.assertTrue(h.templates(UNITS))
+        env = self.home / "env"
+        env.touch(mode=0o600)
+        self.assertTrue(h.all_clocks(self.root, env, 0)["checks"]["options_ledger"])
+        self.assertEqual(self.ledger.read_bytes(), self.raw)
+        self.assertEqual(self.ledger.stat().st_ctime_ns, before.st_ctime_ns)
+        for protected in (self.clock, self.path, self.ledger, *self.captures.iterdir()):
+            self.assertFalse(self.valid(protected.stat()))
+        # Friday remains current until the Monday audit becomes due.
+        with patch.object(h.audit, "ledger_now", return_value=NOW + timedelta(days=3, seconds=-1)):
+            self.assertTrue(self.valid())
+        with patch.object(h.audit, "ledger_now", return_value=NOW + timedelta(days=3)):
+            self.assertFalse(self.valid())
+        with patch.object(h.audit, "ledger_now", return_value=NOW + timedelta(days=6)):
+            self.assertFalse(self.valid())
+        for path in (self.path, self.clock):
+            os.utime(path, (NOW.timestamp() + 1,) * 2)
+            self.assertFalse(self.valid())
+            self.receipt(self.raw)
+        self.ledger.unlink()
+        self.assertFalse(self.valid())
+        self.assertFalse(h.templates(UNITS))
+
+    def test_ledger_file_contract(self):
+        self.fixture()
+        for mode in (0o400, 0o640, 0o4600):
+            self.ledger.chmod(mode)
+            self.assertFalse(self.valid())
+        self.ledger.chmod(0o600)
+        other = self.home / "alias"
+        os.link(self.ledger, other)
+        self.assertFalse(self.valid())
+        self.ledger.unlink()
+        self.ledger.symlink_to(other)
+        self.assertFalse(self.valid())
+        self.ledger.unlink()
+        os.mkfifo(self.ledger, 0o600)
+        self.assertFalse(self.valid())
+        self.ledger.unlink()
+        self.ledger.mkdir()
+        self.assertFalse(self.valid())
+
+    def test_invalid_ledger(self):
+        self.fixture()
+        for bad in (b"", b"x" * (512 * 1024 + 1), b"{}\n", b"\xff\n", b"[[]]\n",
+                    self.raw[:75], self.raw + b"{}\n", b'{"tier3_locked":true,' + self.raw[1:],
+                    self.raw.replace(b"0.655", b"NaN"), self.raw.replace(b"1.31", b"1e999999999")):
+            self.receipt(bad)
+            self.assertFalse(self.valid())
+        for key, value in [
+                ("status", "QUALIFIED"), ("route", "LIVE"), ("tier3_locked", False), ("tier3_locked", 1),
+                ("options_live_unlock_usd", "2500"), ("options_live_unlock_usd", "500.00"),
+                ("live_allocated", "0.01"), ("live_allocated", 0), ("feed", "opra"),
+                ("reconciliation_status", "UNRESOLVED_HOLD"), ("unresolved_quote_holds", 1),
+                ("close_dte", 1), ("close_dte", True), ("close_dte", 45), ("mid_price_fills", 1),
+                ("entry_debit_usd", 49), ("open_count", True), ("equity_usd", 500),
+                ("fees_usd", 1.3), ("crossing_drag_bps", "1500/1"), ("cash_usd", "448.69"),
+                ("skipped_roots", []), ("input_sha256", "0"*64), ("sessions", []),
+                ("sessions", self.doc["sessions"][::-1])]:
+            with self.subTest(key=key, value=value):
+                self.receipt(encode({**self.doc, key: value}) + b"\n")
+                self.assertFalse(self.valid())
+        for key in self.doc:
+            self.receipt(encode({k: v for k, v in self.doc.items() if k != key}) + b"\n")
+            self.assertFalse(self.valid(), key)
+
+    def test_ledger_events(self):
+        self.fixture()
+        for key, value in [("action", "CLOSE"), ("long_price", 1.45), ("short_price", 1.025),
+                           ("long", "SPY250221P00100000"), ("mid_price_fill", True), ("dte", 1),
+                           ("unrealized_usd", None), ("realized_usd", 0), ("root", "QQQ"),
+                           ("crossing_drag_usd", 0), ("reason", "missing")]:
+            doc = json.loads(self.raw)
+            doc["sessions"][0]["events"][0][key] = value
+            self.receipt(encode(doc) + b"\n")
+            self.assertFalse(self.valid(), key)
+        for key, value in [("events", []), ("at", self.doc["sessions"][0]["at"]),
+                           ("snapshot_sha256", "a"*64), ("unexpected", 1)]:
+            doc = json.loads(self.raw)
+            doc["sessions"][1][key] = value
+            self.receipt(encode(doc) + b"\n")
+            self.assertFalse(self.valid(), key)
+
+    def test_latest_observation_and_integrity(self):
+        self.fixture()
+        original = self.clock.read_bytes()
+        early = b"a"*64 + b".json=2025-02-07T19:45:01.123456788Z\n"
+        self.publish(self.clock, original + early)
+        self.receipt(self.raw)
+        self.assertTrue(self.valid())
+        for bad in (early.replace(b"788Z", b"789Z"), early.replace(b"788Z", b"791Z"),
+                    early.replace(b"788Z", b"790Z"), original, b"x\n"):
+            self.publish(self.clock, original + bad)
+            self.receipt(self.raw)
+            self.assertFalse(self.valid())
+        self.publish(self.clock, original)
+        self.receipt(self.raw)
+        capture = next(self.captures.iterdir())
+        capture.write_bytes(capture.read_bytes().replace(b"1.40", b"1.41"))
+        self.assertFalse(self.valid())
+
+    def test_changed_during_read(self):
+        self.fixture()
+        read = h.audit.private_bytes
+
+        def changed(fd, name, info):
+            raw = read(fd, name, info)
+            if name == self.ledger.name:
+                self.ledger.rename(self.home / "prior")
+                self.receipt(raw)
+            return raw
+
+        with patch.object(h.audit, "private_bytes", changed):
+            self.assertFalse(self.valid())
 
     def test_lifecycle_publication(self):
         from ops.fleet.test_barbell_healthcheck import NOW, NAMES, receipt, write
@@ -199,10 +370,11 @@ class AuditHealth(unittest.TestCase):
                                  ("options_audit", self.path, 65536)):
             with self.subTest(key=key):
                 self.publish(path, b"x" * limit)
-                self.assertTrue(h.templates(UNITS))
+                expected = {} if path == self.clock else {"options_ledger": False}
+                self.assertEqual(h.templates(UNITS), path == self.clock)
                 with patch("builtins.open", side_effect=AssertionError("opened private file")):
-                    self.assertEqual(h.audit.check(self.root, h.publication_directory), {key: True})
-                    self.assertEqual(h.audit.check(self.root, h.publication_directory, path.stat()), {key: False})
+                    self.assertEqual(h.audit.check(self.root, h.publication_directory), {key: True, **expected})
+                    self.assertEqual(h.audit.check(self.root, h.publication_directory, path.stat()), {key: False, **expected})
                 for raw in (b"", b"x" * (limit + 1)):
                     self.publish(path, raw)
                     self.assertFalse(h.templates(UNITS))
@@ -242,10 +414,10 @@ def compiled_audit(binary):
         target.parent.mkdir(mode=0o700)
         shutil.copy(binary, root / "gelt-shadow-fleet")
 
-        def capture(at, bid="5.99"):
-            quotes = [dict(symbol=s, bid=bid, ask="6.00", timestamp="2025-02-06T" + at)
-                      for s in ("SPY250221C00100000", "SPY250221C00102000")]
-            raw = encode(dict(utc_date="2025-02-06", feed="indicative", quotes=quotes))
+        def capture(at, bid="5.99", date="2025-02-06"):
+            quotes = [dict(symbol=s, bid=bid, ask="6.00", timestamp=date + "T" + at)
+                      for s in ("SPY250221C00100000", "SPY250221C00105000")]
+            raw = encode(dict(utc_date=date, feed="indicative", quotes=quotes))
             path = captures / (hashlib.sha256(raw).hexdigest() + ".json")
             path.write_bytes(raw)
             path.chmod(0o600)
@@ -271,6 +443,53 @@ def compiled_audit(binary):
             failed = subprocess.run(args, cwd=root, capture_output=True)
             if not failed.returncode or failed.stdout or target.read_bytes() != result.stdout:
                 raise AssertionError("failed audit changed publication")
+
+        post = shlex.split(svc["ExecStartPost"])
+        if post != LEDGER:
+            raise AssertionError("unexpected ledger command")
+        post = [arg.replace("%h", str(home)) for arg in post]
+        ledger = Path(post[-1])
+        mapping = row + other
+        for count, d in enumerate((7, 10, 11, 12, 13, 14, 18, 19, 20), 2):
+            day = f"2025-02-{d:02d}"
+            if count == 2:
+                morning = capture("15:00:00Z", date=day)
+                mapping += morning.name + "=" + day + "T15:00:01Z\n"
+                clock.write_text(mapping)
+                clock.chmod(0o600)
+                subprocess.run(args, cwd=root, capture_output=True, check=True)
+                subprocess.run(post, cwd=root, capture_output=True, check=True)
+            latest = capture("19:45:00Z", date=day)
+            mapping += latest.name + "=" + day + "T19:45:01Z\n"
+            clock.write_text(mapping)
+            clock.chmod(0o600)
+            subprocess.run(args, cwd=root, capture_output=True, check=True)
+            published = subprocess.run(post, cwd=root, capture_output=True, check=True).stdout
+            doc = json.loads(published)
+            if (ledger.read_bytes() != published or ledger.stat().st_mode & 0o7777 != 0o600
+                    or len(doc["sessions"]) != count or doc["sessions"][0]["snapshot_sha256"] != second.stem
+                    or doc["sessions"][-1]["snapshot_sha256"] != latest.stem):
+                raise AssertionError("wrong daily publication")
+            now = datetime.fromisoformat(day + "T21:15:00+00:00")
+            for path in (clock, target, ledger):
+                os.utime(path, (now.timestamp(), now.timestamp()))
+            with patch.object(Path, "home", return_value=home), patch.object(h.audit, "ledger_now", return_value=now):
+                if not h.audit.check(root, h.publication_directory)["options_ledger"]:
+                    raise AssertionError("compiled ledger failed offline health check")
+        if doc["closed_count"] != 1 or doc["flattened_at_dte_2_count"] != 1:
+            raise AssertionError("expected a two-DTE exit")
+        latest.unlink()
+        clock.write_text(mapping.rsplit(latest.name, 1)[0])
+        failed = subprocess.run(post, cwd=root, capture_output=True)
+        if not failed.returncode or failed.stdout or ledger.read_bytes() != published:
+            raise AssertionError("rolled ledger back to a shorter tape")
+        capture("19:45:00Z", date=day)
+        clock.write_text(mapping)
+        corrupt = published.replace(b'"tier3_locked":true', b'"tier3_locked":false')
+        ledger.write_bytes(corrupt)
+        failed = subprocess.run(post, cwd=root, capture_output=True)
+        if not failed.returncode or failed.stdout or ledger.read_bytes() != corrupt:
+            raise AssertionError("replaced a tampered prior ledger")
 
 
 if __name__ == "__main__":

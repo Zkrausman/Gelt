@@ -73,10 +73,37 @@ type forwardSpread struct {
 	hold             string
 }
 
+// The collector supplies multiple clocks per session. Validate the whole
+// input budget and provenance, but trade only the final observation each day.
+func latestLedgerSessions(records []Snapshot) ([]Snapshot, error) {
+	if len(records) < 2 || len(records) > 256 {
+		return nil, errFixture
+	}
+	remaining := 128 << 20
+	seen := make(map[string]bool)
+	var days []Snapshot
+	for i, s := range records {
+		remaining -= len(s.Data)
+		if remaining < 0 || seen[s.Name] || i > 0 && !s.At.After(records[i-1].At) {
+			return nil, errFixture
+		}
+		seen[s.Name] = true
+		if i+1 < len(records) && s.At.Truncate(24*time.Hour).Equal(records[i+1].At.Truncate(24*time.Hour)) {
+			if _, err := auditChain(s); err != nil {
+				return nil, errFixture
+			}
+			continue
+		}
+		days = append(days, s)
+	}
+	return days, nil
+}
+
 // ReplayForwardLedger uses only the supplied observation clocks. Entries are
 // fixed on day one, in lexical root order, without looking at future liquidity.
 func ReplayForwardLedger(records []Snapshot, spots map[string]money.Decimal, cash, fee money.Decimal, closeDTE int) (ForwardLedger, error) {
-	if len(records) < 2 || len(records) > 256 || !ConsecutiveSnapshotSessions(records) ||
+	records, err := latestLedgerSessions(records)
+	if err != nil || len(records) < 2 || !ConsecutiveSnapshotSessions(records) ||
 		len(spots) == 0 || len(spots) > 3 || closeDTE < 2 || closeDTE >= 45 ||
 		!cash.Valid() || cash.Sign() <= 0 || !fee.Valid() || fee.Sign() < 0 {
 		return ForwardLedger{}, errFixture
@@ -102,12 +129,7 @@ func ReplayForwardLedger(records []Snapshot, spots map[string]money.Decimal, cas
 		Reconciliation: "RECONCILED", CloseDTE: closeDTE, Fee: fee, InitialCash: cash, Cash: cash}
 	var spreads []*forwardSpread
 	hash := sha256.New()
-	remaining := 128 << 20
 	for i, s := range records {
-		remaining -= len(s.Data)
-		if remaining < 0 {
-			return ForwardLedger{}, errFixture
-		}
 		legs, bad, err := forwardChain(s, spreads)
 		if err != nil {
 			return ForwardLedger{}, err

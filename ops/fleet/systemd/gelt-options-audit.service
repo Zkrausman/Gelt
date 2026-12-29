@@ -7,6 +7,7 @@ WorkingDirectory=%h/.local/state/gelt-shadow
 StateDirectory=gelt-shadow/options-audit
 StateDirectoryMode=0700
 ExecStart=/usr/bin/env -i ./gelt-shadow-fleet -op audit-options-corpus -dir %h/.local/state/gelt-shadow/options-snapshots -observed-at-file %h/.local/state/gelt-shadow/options-audit/observed-at.txt -out %h/.local/state/gelt-shadow/options-audit/options.audit.json
+ExecStartPost=/usr/bin/env -i ./gelt-shadow-fleet -op options-forward-ledger -dir %h/.local/state/gelt-shadow/options-snapshots -observed-at-file %h/.local/state/gelt-shadow/options-audit/observed-at.txt -roots SPY,QQQ,IBIT -spots SPY=101,QQQ=101,IBIT=101 -cash 500 -fee 0.655 -close-dte 2 -out %h/.local/state/gelt-shadow/options-audit/options.ledger.json
 UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict

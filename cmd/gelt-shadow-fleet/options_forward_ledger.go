@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"gelt/internal/money"
 	"gelt/internal/options"
@@ -92,7 +97,26 @@ func optionsForwardLedger(args []string, out io.Writer) error {
 		return errSnapshot
 	}
 	data = append(data, '\n')
-	if publishViability(path, data) != nil {
+	parent := filepath.Dir(path)
+	if strings.HasSuffix(path, "/.local/state/gelt-shadow/options-audit/options.ledger.json") &&
+		slices.Equal(dirs, []string{filepath.Join(filepath.Dir(parent), "options-snapshots")}) &&
+		slices.Equal(clocks, []string{filepath.Join(parent, "observed-at.txt")}) {
+		err = publishDailyLedger(path, data, func(end time.Time) ([]byte, error) {
+			i := slices.IndexFunc(records, func(s options.Snapshot) bool { return s.At.Equal(end) })
+			if i < 1 {
+				return nil, errSnapshot
+			}
+			prior, err := options.ReplayForwardLedger(records[:i+1], req.spots, cash, fee, dte)
+			// A later intraday capture cannot release an existing hold.
+			if err != nil || prior.Unresolved != 0 && !report.Sessions[len(prior.Sessions)-1].At.Equal(end) {
+				return nil, errSnapshot
+			}
+			return json.Marshal(prior)
+		})
+	} else {
+		err = publishViability(path, data)
+	}
+	if err != nil {
 		return errSnapshot
 	}
 	if _, err = out.Write(data); err != nil {
@@ -106,7 +130,55 @@ func optionsForwardLedger(args []string, out io.Writer) error {
 
 func forwardLedgerPath(path string) bool {
 	lower := strings.ToLower(path)
+	// env -i supplies no HOME. Admit just the canonical state subtree,
+	// with the same component-by-component no-link walk as all other paths.
+	visible := strings.Replace(path, "/.local/state/gelt-shadow/", "/gelt-shadow/", 1)
 	return filepath.IsAbs(path) && filepath.Clean(path) == path && path != "/" && filepath.Base(path) != "HEAD" &&
-		!strings.Contains(lower, "/.") && !strings.Contains(lower, ".env") && !strings.Contains(lower, "sealed-holdout") &&
+		!strings.Contains(visible, "/.") && !strings.Contains(lower, ".env") && !strings.Contains(lower, "sealed-holdout") &&
 		!strings.Contains(lower+"/", "/gelt-datalake/")
+}
+
+// Only the scheduled destination can advance. The previous file must
+// reproduce byte-for-byte from a prefix of today's observations.
+func publishDailyLedger(path string, data []byte, prefix func(time.Time) ([]byte, error)) error {
+	parent, name := filepath.Dir(path), filepath.Base(path)
+	root, err := etfPrivateRoot(parent)
+	if err != nil {
+		return errSnapshot
+	}
+	defer func() { _ = root.Close() }()
+	dir, err := root.Open(".")
+	if err != nil {
+		return errSnapshot
+	}
+	defer func() { _ = dir.Close() }()
+	if syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
+		return errSnapshot
+	}
+	prior, err := root.Lstat(name)
+	if err == nil {
+		old, err := readPrivate(root, name, forwardLimit)
+		var receipt struct {
+			Sessions []struct{ At time.Time }
+		}
+		if err != nil || json.Unmarshal(old, &receipt) != nil || len(receipt.Sessions) < 2 {
+			return errSnapshot
+		}
+		expected, err := prefix(receipt.Sessions[len(receipt.Sessions)-1].At)
+		if err != nil || !bytes.Equal(old, append(expected, '\n')) {
+			return errSnapshot
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errSnapshot
+	}
+	update := forwardUpdate{name: name, data: data}
+	defer func() {
+		if update.tmp != "" {
+			_ = root.Remove(update.tmp)
+		}
+	}()
+	if update.stage(root) != nil {
+		return errSnapshot
+	}
+	return commitAudit(root, parent, dir, &update, prior)
 }

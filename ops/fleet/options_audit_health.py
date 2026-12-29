@@ -1,5 +1,7 @@
 """Offline options audit, barbell lifecycle and Cobalt contracts for healthcheck.py."""
+from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
+from pathlib import Path
 import hashlib
 import json
 import os
@@ -11,7 +13,7 @@ UNITS = {
     "gelt-barbell-lifecycle.service": "b83b0a462589c8366e467acd2ded81479f0c19155edb888ec27d595f5566ec1c",
     "gelt-barbell-lifecycle.timer": "528ee3946ae896f8be46e1d6bfaf34240308fb41eff1db5c4a515c9c5b45f941",
     "gelt-options-snapshot.service": "1d8eff263be5d2093e365453e8a9412c3c1c505d7cff6d551cac77c529455e03",
-    "gelt-options-audit.service": "8d420bb02c00e785c6cbba6fbba55a12cbda573f925ea47d47f88096fa5ae5a6",
+    "gelt-options-audit.service": "02e8a661bff12d2f07e0e1928d129e9d9a9978e0d38d1c7c242820b023e5b9d8",
     "gelt-options-audit.timer": "772832f51523befc13f94dbc6bc99244204b43ecac440a399a581136cfd0bdf4",
     "gelt-shadow-cobalt.service": "83ee35493d1d245f715f028f9c40a9e5473ed1d1042427b8e58b316d9c614986",
 }
@@ -41,11 +43,13 @@ def cobalt_command(raw):
 
 
 PUBLICATIONS = (("options_audit", "options.audit.json", 64 << 10),
-                ("options_observed_at", "observed-at.txt", 32 << 10))
+                ("options_observed_at", "observed-at.txt", 32 << 10),
+                ("options_ledger", "options.ledger.json", 512 << 10))
 
 
 def check(root, publication_directory, excluded=None):
-    """Check optional metadata only. The collector may precede the first audit."""
+    """A collector may precede the first audit. A published audit requires its ledger."""
+    files = {}
     checks = {}
     opened = False
     try:
@@ -59,14 +63,23 @@ def check(root, publication_directory, excluded=None):
                     info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 except FileNotFoundError:
                     continue
+                files[name] = info
                 checks[key] = (info.st_mode == stat.S_IFREG | 0o600 and info.st_uid == os.geteuid()
                                and info.st_nlink == 1 and 0 < info.st_size <= limit
                                and (excluded is None or not os.path.samestat(info, excluded)))
+            if "options_audit" in checks or "options_ledger" in checks:
+                checks["options_ledger"] = (len(files) == len(PUBLICATIONS) and all(checks.values())
+                                            and ledger_check(root, fd, files, publication_directory, excluded))
+                with publication_directory(root / "options-audit") as current:
+                    if (not unchanged(folder, os.fstat(current)) or any(
+                            not unchanged(info, os.stat(name, dir_fd=current, follow_symlinks=False))
+                            for name, info in files.items())):
+                        raise ValueError("publication changed")
         return checks
     except FileNotFoundError:
         if not opened:
             return {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RuntimeError):
         pass
     return {key: False for key, _, _ in PUBLICATIONS}
 
@@ -141,3 +154,276 @@ def lifecycle(root, now, excluded, private_bundle, unique, names, barbell_docume
         return {"barbell_lifecycle": True}
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
         return {"barbell_lifecycle": False}
+
+
+def unchanged(before, after):
+    return (os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns
+            and before.st_size == after.st_size)
+
+
+def private_bytes(fd, name, info):
+    with open(name, "rb", opener=lambda leaf, flags: os.open(
+            leaf, flags | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)) as f:
+        if not unchanged(info, os.fstat(f.fileno())):
+            raise ValueError("changed before open")
+        raw = f.read(info.st_size + 1)
+        if len(raw) != info.st_size or not unchanged(info, os.fstat(f.fileno())):
+            raise ValueError("changed during read")
+        return raw
+
+
+def unique_fields(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate key")
+    return obj
+
+
+def decimal(token):
+    if not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,32})\.[0-9]{0,31}[1-9]", token):
+        raise ValueError("invalid decimal")
+    return Fraction(token)
+
+
+def document(raw):
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields,
+                      parse_float=decimal, parse_constant=decimal)
+
+
+def stamp(text):
+    # Preserve all nine digits for ordering and the input commitment.
+    match = re.fullmatch(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{0,8}[1-9]))?Z", text)
+    if not match:
+        raise ValueError("noncanonical observation")
+    return (datetime.fromisoformat(match[1]).replace(tzinfo=timezone.utc),
+            int((match[2] or "").ljust(9, "0")))
+
+
+def latest_sessions(raw):
+    latest, seen, times = {}, set(), set()
+    for line in raw.decode("ascii").removesuffix("\n").split("\n"):
+        digest, separator, at = line.partition(".json=")
+        instant = stamp(at)
+        if (not separator or not re.fullmatch("[0-9a-f]{64}", digest)
+                or digest in seen or instant in times or len(seen) >= 256):
+            raise ValueError("invalid observation mapping")
+        seen.add(digest)
+        times.add(instant)
+        day = instant[0].date()
+        if day not in latest or instant > latest[day][0]:
+            latest[day] = instant, digest, at
+    return sorted(latest.values())
+
+
+def ledger_now():
+    return datetime.now(timezone.utc)
+
+
+def ledger_check(root, fd, files, publication_directory, excluded):
+    ledger = files["options.ledger.json"]
+    now = ledger_now()
+    if (ledger.st_mtime_ns < max(files["observed-at.txt"].st_mtime_ns, files["options.audit.json"].st_mtime_ns)
+            or not 0 <= now.timestamp() - ledger.st_mtime <= 5 * 86400):
+        return False
+    selected = latest_sessions(private_bytes(fd, "observed-at.txt", files["observed-at.txt"]))
+    raw = private_bytes(fd, "options.ledger.json", ledger)
+    # Before the scheduled run the previous trading day is still current.
+    due = now.date() - timedelta(days=int((now.hour, now.minute) < (21, 15)))
+    while not session_day(due):
+        due -= timedelta(days=1)
+    if not raw.endswith(b"\n") or len(selected) < 2:
+        return False
+    last, nanos = selected[-1][0]
+    if last.date() < due or int(last.timestamp()) * 10**9 + nanos > ledger.st_mtime_ns:
+        return False
+    doc = document(raw)
+    tape = "".join(f"{digest}.json={at}\n" for _, digest, at in selected)
+    if not ledger_header(doc, selected, hashlib.sha256(tape.encode()).hexdigest()):
+        return False
+    # Only named, digest-bound inputs. Never search for an alternative capture.
+    if Path.home() not in root.parents or ".." in root.parts:
+        return False
+    with publication_directory(root / "options-snapshots") as captures:
+        folder = os.fstat(captures)
+        if folder.st_uid != os.geteuid() or folder.st_mode != stat.S_IFDIR | 0o700:
+            return False
+        valid = reconcile(doc, selected, captures, excluded)
+        with publication_directory(root / "options-snapshots") as current:
+            return valid and unchanged(folder, os.fstat(current))
+
+
+LOCKS = dict(status="NOT_QUALIFIED", route="ROUTE_SHADOW_ONLY", options_live_unlock_usd="2500.00",
+             live_allocated="0.00", feed="indicative", reconciliation_status="RECONCILED")
+COUNTS = {"close_dte", "open_count", "closed_count", "flattened_at_dte_2_count", "unresolved_quote_holds"}
+AMOUNTS = set("""fee_per_leg_contract initial_cash_usd cash_usd open_risk_usd exit_reserve_usd fees_usd
+realized_usd unrealized_usd equity_usd entry_debit_usd crossing_drag_usd""".split())
+EVENT_NUMBERS = {"long_price", "short_price", "realized_usd", "unrealized_usd", "crossing_drag_usd"}
+ROOTS = {"SPY", "QQQ", "IBIT"}
+
+
+def ledger_header(doc, selected, digest):
+    expected = LOCKS.keys() | COUNTS | AMOUNTS | {"tier3_locked", "input_sha256", "sessions", "crossing_drag_bps"}
+    if not isinstance(doc, dict):
+        return False
+    if doc.get("skipped_roots"):
+        expected.add("skipped_roots")
+    return (doc.keys() == expected and doc["tier3_locked"] is True
+            and all(doc[k] == v for k, v in LOCKS.items()) and doc["input_sha256"] == digest
+            and all(type(doc[k]) is int for k in COUNTS) and doc["close_dte"] == 2
+            and all(type(doc[k]) in (int, Fraction) for k in AMOUNTS)
+            and doc["initial_cash_usd"] == 500 and doc["fee_per_leg_contract"] == Fraction("0.655")
+            and doc["unresolved_quote_holds"] == 0 and isinstance(doc["sessions"], list)
+            and len(doc["sessions"]) == len(selected))
+
+
+def quotes(fd, digest, instant, remaining, excluded):
+    name = digest + ".json"
+    info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+    if (info.st_mode != stat.S_IFREG | 0o600 or info.st_uid != os.geteuid()
+            or info.st_nlink != 1 or not 0 < info.st_size <= min(8 << 20, remaining)
+            or excluded is not None and os.path.samestat(info, excluded)):
+        raise ValueError("unsafe snapshot")
+    raw = private_bytes(fd, name, info)
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise ValueError("snapshot digest mismatch")
+    record = document(raw)
+    if (record["utc_date"] != instant[0].date().isoformat() or record["feed"] != "indicative"
+            or not isinstance(record["quotes"], list)):
+        raise ValueError("wrong capture")
+    rows = unique_fields([(q["symbol"], q) for q in record["quotes"]])
+    return rows, remaining - len(raw), info
+
+
+def market(row, instant):
+    at, nanos = stamp(row["timestamp"])
+    age = (instant[0] - at).total_seconds() * 10**9 + instant[1] - nanos
+    if (not 0 <= age <= 900 * 10**9 or at.date() != instant[0].date()
+            or not all(re.fullmatch(r"[0-9]{1,16}(?:\.[0-9]{1,16})?", row[k]) for k in ("bid", "ask"))):
+        raise ValueError("invalid held quote")
+    bid, ask = Fraction(row["bid"]), Fraction(row["ask"])
+    if not 0 < bid <= ask:
+        raise ValueError("invalid spread")
+    return bid, ask
+
+
+# Same pinned NYSE days as healthcheck.CLOSED. Never extrapolate.
+CLOSED = frozenset("""
+2025-01-01 2025-01-09 2025-01-20 2025-02-17 2025-04-18 2025-05-26 2025-06-19 2025-07-04
+2025-09-01 2025-11-27 2025-12-25 2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25
+2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25 2027-01-01 2027-01-18 2027-02-15
+2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24
+""".split())
+
+
+def session_day(day):
+    if not 2025 <= day.year <= 2027:
+        raise ValueError("outside calendar")
+    return day.weekday() < 5 and day.isoformat() not in CLOSED
+
+
+def spread(event, day):
+    root = event["root"]
+    pattern = r"(SPY|QQQ|IBIT)([0-9]{6})([CP])([0-9]{8})"
+    long, short = (re.fullmatch(pattern, event[k]) for k in ("long", "short"))
+    if (not long or not short or long.groups()[:3] != short.groups()[:3] or long[1] != root
+            or min(int(long[4]), int(short[4])) <= 0
+            or (long[4] < short[4]) != (long[3] == "C")
+            or abs(int(long[4]) - 101000) >= abs(int(short[4]) - 101000)):
+        raise ValueError("invalid legs")
+    expiry = date.fromisoformat("20" + long[2])
+    if type(event["dte"]) is not int or event["dte"] != (expiry - day).days or not 2 <= event["dte"] <= 45:
+        raise ValueError("invalid DTE")
+    deadline = expiry - timedelta(days=2)
+    while not session_day(deadline):
+        deadline -= timedelta(days=1)
+    if (event["action"] == "CLOSE") != (day == deadline) or day > deadline:
+        raise ValueError("incorrect close session")
+    return Fraction(abs(int(long[4]) - int(short[4])), 1000)
+
+
+def reconcile(doc, selected, captures, excluded):
+    # Reprice only the reported legs. A mark never pays a fee or incurs crossing drag.
+    held, inputs, remaining = {}, {}, 128 << 20
+    fee = 2 * doc["fee_per_leg_contract"]
+    debit = drag = closed = flattened = realized = 0
+    expected_day = None
+    for i, (session, (instant, digest, at)) in enumerate(zip(doc["sessions"], selected)):
+        day = instant[0].date()
+        if (not isinstance(session, dict) or session.keys() != {"at", "snapshot_sha256", "events"}
+                or session["at"] != at or session["snapshot_sha256"] != digest
+                or not session_day(day) or expected_day and day != expected_day):
+            return False
+        if i + 1 < len(selected):
+            expected_day = day + timedelta(days=1)
+            while not session_day(expected_day):
+                expected_day += timedelta(days=1)
+        rows, remaining, inputs[digest] = quotes(captures, digest, instant, remaining, excluded)
+        events = session["events"]
+        if not isinstance(events, list) or len(events) > 3:
+            return False
+        roots = [e["root"] for e in events]
+        if i == 0:
+            if (not roots or roots != sorted(set(roots))
+                    or doc.get("skipped_roots", []) != sorted(ROOTS.difference(roots))):
+                return False
+            opened = len(roots)
+        elif sorted(roots) != sorted(held):
+            return False
+        unrealized = 0
+        for e in events:
+            if (not isinstance(e, dict) or e.keys() != EVENT_NUMBERS | {"root", "long", "short", "dte", "action"}
+                    or not all(type(e[k]) in (int, Fraction) for k in EVENT_NUMBERS)):
+                return False
+            width = spread(e, day)
+            root, long, short = e["root"], e["long"], e["short"]
+            lb, la = market(rows[long], instant)
+            sb, sa = market(rows[short], instant)
+            mark = (lb - sa) * 100
+            if mark > width * 100:
+                return False
+            if i == 0:
+                basis = (la - sb) * 100
+                if e["action"] != "OPEN" or e["dte"] < 14 or not 0 < basis < width * 100:
+                    return False
+                held[root] = long, short, basis
+                debit += basis
+                realized -= fee
+            elif (long, short) != held[root][:2] or e["action"] not in ("CLOSE", "MARK"):
+                return False
+            prices = (la, sb) if i == 0 else (lb, sa)
+            cost = 0 if e["action"] == "MARK" else (la - lb + sa - sb) * 50
+            drag += cost
+            pnl, floating = -fee, mark - held[root][2]
+            if e["action"] == "CLOSE":
+                del held[root]
+                closed += 1
+                flattened += int(e["dte"] == 2)
+                realized += floating - fee
+                pnl, floating = floating - 2 * fee, 0
+            if ((e["long_price"], e["short_price"]) != prices or e["crossing_drag_usd"] != cost
+                    or e["realized_usd"] != pnl or e["unrealized_usd"] != floating):
+                return False
+            unrealized += floating
+    for digest, info in inputs.items():
+        if not unchanged(info, os.stat(digest + ".json", dir_fd=captures, follow_symlinks=False)):
+            return False
+    basis = sum(p[2] for p in held.values())
+    reserve = len(held) * fee
+    bps = drag * 10000 / debit
+    encoded = doc["crossing_drag_bps"]
+    if type(encoded) is str:
+        denominator = bps.denominator
+        for factor in (2, 5):
+            while denominator % factor == 0:
+                denominator //= factor
+        if denominator == 1 or encoded != str(bps):
+            return False
+    elif type(encoded) not in (int, Fraction) or encoded != bps:
+        return False
+    return (debit + 2 * opened * fee <= 250 and doc["entry_debit_usd"] == debit
+            and doc["open_count"] == len(held) and doc["closed_count"] == closed
+            and doc["flattened_at_dte_2_count"] == flattened and doc["crossing_drag_usd"] == drag
+            and doc["cash_usd"] == 500 + realized - basis >= reserve and doc["exit_reserve_usd"] == reserve
+            and doc["open_risk_usd"] == basis + 2 * reserve and doc["fees_usd"] == fee * (opened + closed)
+            and doc["realized_usd"] == realized and doc["unrealized_usd"] == unrealized
+            and doc["equity_usd"] == 500 + realized + unrealized)
