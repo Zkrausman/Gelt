@@ -1,0 +1,84 @@
+---
+ticket: FLEET-825
+issue: 659
+scope: Offline capped-core demotion and recovery in synthetic route previews
+tier3_locked: true
+files:
+  - internal/router/router.go
+  - internal/router/capped_core_demote.go
+  - internal/router/capped_core_demote_test.go
+  - internal/lifecycle/reentry_hysteresis.go
+  - internal/lifecycle/reentry_hysteresis_test.go
+  - test/shadow_e2e/capped_core_demote_reentry_test.go
+  - docs/specs/FLEET-825.md
+---
+
+# Capped-core demotion and recovery
+
+The existing `gelt-lifecycle -route-plan` replay path applies the gate to
+`lowvol-capped-core`, `barbell500-lowvol-capped-core-fixed` and
+`barbell500-lowvol-capped-core-invvol`. The synthetic inventory binds each
+sleeve to the lifecycle digest. A capped-core sleeve can own multiple assets.
+Single-leg capital tapes and options previews cannot represent this book.
+
+## Decision contract
+
+- On the triggering bar, `FLATTEN_TO_ZERO` halts entries and removes only
+  the sleeve's units. Native slow loss CUSUM (`ALPHA_DECAY`) reports
+  `CUSUM`. Either fast direction, a policy drawdown breach, or daily or
+  rolling realized minus modeled slippage above 10 bps also trips. Existing
+  stricter safety exits still apply. Comparisons use exact `money.Decimal`.
+- Every plan retains `tier3_locked: true` and reserves 0.000207247 BTC
+  before validating all claims. Residual funded positions after an exit
+  must flatten even after a later generic promotion or a restart.
+- N comes from the journal-bound v2 `cooldown_bars` policy. Zero disables
+  recovery. The gate reconstructs the streak from all committed receipts
+  and the fresh observation. A preview writes nothing. Commit observations
+  with the existing lifecycle command. Duplicate previews earn no credit.
+- Each qualifying UTC day needs complete daily and decay measurements,
+  zero detector trips, drift at most 10 bps, no watch, current data and
+  a healthy lifecycle decision. A new breach resets credit. Missing days
+  break continuity. Native checkpoint resets cap the observed count.
+- A clean initial qualification or completed recovery yields at most
+  `PAPER_ELIGIBLE`. This remains shadow-only with zero weight and entries
+  halted. The generic lifecycle journal retains its stage vocabulary.
+  No orders, account access, activation, data ingestion or live authority.
+
+## Verification
+
+The compiled sequence starts a fresh process for every observation. It
+uses invented GLD and BTC positions, a generic 15 bps threshold and N = 2.
+The three-second deadline starts after compilation and includes the
+private fixtures, previews, duplicate preview and journal commits.
+
+| Bar | Trigger or evidence | Required action |
+| --- | --- | --- |
+| 0 | Complete baseline | PAPER_ELIGIBLE |
+| 1 | 30% drawdown | FLATTEN_TO_ZERO, both legs, exact BTC floor |
+| 2 | 10 bps | COOLDOWN, one clean bar |
+| 3 | 10.00000000000000000001 bps | FLATTEN_TO_ZERO, reset |
+| 4 | Generic policy passes | COOLDOWN, one clean bar |
+| 5 | Second consecutive clean observation | PAPER_ELIGIBLE |
+
+Unit cases cover exact rational thresholds, all four triggers, interrupted
+streaks, sibling isolation, replay beyond the display window, underfunded
+inventory and locked-tier rejection.
+
+## Local evidence
+
+Linux amd64, Go 1.26.12, offline dependencies, GOMAXPROCS=2 and Go
+parallelism 2. The following checks passed on the implementation based on
+`ec5016a47dc3be926b50eae504ee57d503e0aa5c`.
+
+| Check | Result |
+| --- | --- |
+| Focused lifecycle, router and compiled sequence | Passed, sequence 64.434095 ms excluding build |
+| Race tests, router and lifecycle | 3.323 s and 6.220 s |
+| Race tests, shadow E2E | 93.323 s, sequence 313.422227 ms excluding build |
+| Race tests, archcheck | 7.300 s, no new islands |
+| Vet, router, lifecycle and shadow E2E | Passed |
+| golangci-lint 2.15.0, repository new findings | Zero issues |
+| Python diff guard | One existing wiring island, zero new |
+
+These are synthetic replay checks only. The three-second budget applies
+to the compiled sequence, not the containing package or its build.
