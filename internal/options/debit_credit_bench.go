@@ -60,6 +60,37 @@ type VerticalMetrics struct {
 	Rolls         []VerticalRoll `json:"rolls,omitempty"`
 }
 
+// MarshalJSON rounds only dimensionless display fields. The account and
+// all monetary fields retain Decimal precision, including open reserves.
+func (m VerticalMetrics) MarshalJSON() ([]byte, error) {
+	type exact VerticalMetrics
+	var out struct {
+		exact
+		Availability *money.WireDecimal `json:"fill_availability_ratio"`
+		Compliance   *money.WireDecimal `json:"forced_close_compliance"`
+		Efficiency   *money.WireDecimal `json:"collateral_efficiency"`
+		MaxDD        *money.WireDecimal `json:"max_drawdown_pct"`
+	}
+	out.exact = exact(m)
+	for _, field := range []struct {
+		value *money.Decimal
+		dst   **money.WireDecimal
+	}{
+		{m.Availability, &out.Availability}, {m.Compliance, &out.Compliance},
+		{m.Efficiency, &out.Efficiency}, {&m.MaxDD, &out.MaxDD},
+	} {
+		if field.value == nil {
+			continue
+		}
+		wire, err := money.NewWireDecimal(*field.value, 18)
+		if err != nil {
+			return nil, err
+		}
+		*field.dst = &wire
+	}
+	return json.Marshal(out)
+}
+
 type VerticalRoll struct {
 	BenchRoll
 	Width      money.Decimal `json:"width_usd"`

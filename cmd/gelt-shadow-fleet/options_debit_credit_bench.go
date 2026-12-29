@@ -85,7 +85,7 @@ func debitCreditMarkdown(r options.DebitCreditReport) []byte {
 		if v == nil {
 			return "—"
 		}
-		return v.String()
+		return v.Fixed(6)
 	}
 	for _, row := range append(slices.Clone(r.Roots), r.Aggregate) {
 		write := func(side string, m options.VerticalMetrics) {

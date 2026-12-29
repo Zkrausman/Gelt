@@ -81,6 +81,15 @@ decline from peak session equity, starting with initial cash. Per-root
 equity adds that root's P&L to starting cash. Aggregate equity adds all
 roots' P&L before measuring drawdown.
 
+The engine retains exact rational quotients. At the report boundary,
+JSON encodes availability, compliance, collateral efficiency and drawdown
+as base-10 strings with 18 decimal places via `money.NewWireDecimal`,
+following the options viability report. Markdown shows six decimal
+places. Missing denominators remain JSON null and display as a dash.
+USD amounts, leg prices and collateral retain their exact decimal values.
+For example, one available pair over three opportunities displays as
+`"0.333333333333333333"` in JSON and `0.333333` in Markdown.
+
 The synthetic CLI test uses $500 and SPY calls at strikes 100 and 102.
 A $50 debit closes for $75. A $35 credit costs $100 to close. Both close
 at 2 DTE with availability and compliance of 1. Selected report fields follow.
