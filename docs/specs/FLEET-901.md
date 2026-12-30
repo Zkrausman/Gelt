@@ -48,7 +48,11 @@ BTC refuses the whole routine book. A $120/$125 GLD spread exceeds the
 checks the proposed targets before spread deferral, omitting closed GLD.
 Its batch verdict is separate from the individual planner actions.
 
-When BTC falls to $62,500, strategy equity reaches $425.00. The audit
+When BTC falls to $62,500, strategy equity reaches $425.00. Both the
+breach and overnight rebound have a $1,000 BTC spread. The priority
+sale must survive that spread. With the latch removed, the identical
+rebound book vetoes a routine BTC buy. At the next open, the unlatched
+control resumes buying on a tight book. The audit
 independently marks custody with no proposed orders and must identify both
 priority exits. The planner and audit receive the previous latch at each
 step. Equity rebounds to $500 overnight with the forward still active.

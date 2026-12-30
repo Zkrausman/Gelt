@@ -106,6 +106,9 @@ func dryPaperStep(name string, at time.Time, latched bool) (dryPaperSession, err
 		book.Quotes[1].At = at.Add(-time.Second - time.Nanosecond).Format(time.RFC3339Nano)
 	case "wide":
 		book.Quotes[0].Bid = "120"
+	case "breaker", "overnight_rebound":
+		// A routine BTC order would be vetoed at this spread.
+		book.Quotes[1].Bid = mark.Sub(money.Int(1000)).String()
 	}
 	p, err := planAccount(f, s, latched, &book, nil)
 	if err != nil || !p.Locked || p.At != at || len(p.Intents) != 2 {
@@ -170,7 +173,9 @@ func (row *dryPaperSession) checkIntents(p Plan, s snapshot) error {
 		}
 		o := i.Order
 		if o == nil {
-			if i.Deferred != "NYSE_CLOSED" && i.Deferred != "SPREAD_SPIKE_VETO" {
+			closed := i.Symbol == "GLD" && i.Deferred == "NYSE_CLOSED" && !nyseOpen(s.At)
+			veto := !i.Priority && i.Deferred == "SPREAD_SPIKE_VETO"
+			if !closed && !veto {
 				return errSoak
 			}
 			*action = i.Deferred

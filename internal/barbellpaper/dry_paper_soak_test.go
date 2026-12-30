@@ -33,15 +33,19 @@ func TestDryPaperSoak(t *testing.T) {
 		open.Remaining != "175.00" {
 		t.Fatal(stop, rebound, open)
 	}
-	// Without the incoming latch the exact same rebound would resume buys.
+	// Without the latch, the same wide book vetoes the routine BTC buy.
 	control, err := dryPaperStep(rebound.Name, rebound.At, false)
+	if err != nil || control.Latched || control.BTC != "SPREAD_SPIKE_VETO" || control.Verdict != WideSpreadDeferred {
+		t.Fatal(control, err)
+	}
+	control, err = dryPaperStep(open.Name, open.At, false)
 	if err != nil || control.Latched || control.BTC != "LIMIT_BUY" || control.Verdict != ApproveDryRun {
 		t.Fatal(control, err)
 	}
 }
 
 func TestDryPaperProjectedFloors(t *testing.T) {
-	s := snapshot{At: time.Date(2025, 7, 7, 14, 0, 0, 0, time.UTC), Equity: "500.00", Cash: "175.00",
+	s := snapshot{At: time.Date(2025, 7, 11, 5, 0, 0, 0, time.UTC), Equity: "500.00", Cash: "175.00",
 		Positions: []position{{"GLD", "1.000000000", "1.000000000", "125.000000000"},
 			{"BTC/USD", "0.002207247", "0.002207247", "100000.000000000"}}}
 	value := func(v string) *money.WireDecimal {
@@ -62,6 +66,9 @@ func TestDryPaperProjectedFloors(t *testing.T) {
 	check(p, true)
 	p.Intents[1].Order.Qty = value("0.002000001")
 	check(p, false)
+	p.Intents[1] = Intent{Symbol: "BTC/USD", Priority: true, Deferred: "SPREAD_SPIKE_VETO"}
+	check(p, false)
+	s.At = s.At.Add(9 * time.Hour)
 	p = Plan{Remaining: wire(money.Int(50), 2), Intents: []Intent{
 		{Symbol: "GLD", Order: &Order{Symbol: "GLD", Type: "limit", Side: "buy", TIF: "day", Qty: value("0.8"), LimitPrice: value("125")}},
 		{Symbol: "BTC/USD", Order: &Order{Symbol: "BTC/USD", Type: "limit", Side: "buy", TIF: "gtc", Qty: value("0.00025"), LimitPrice: value("100000")}},
