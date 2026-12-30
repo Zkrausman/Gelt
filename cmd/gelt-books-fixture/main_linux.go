@@ -108,6 +108,13 @@ func main() {
 	if buildinfo.PrintVersion("gelt-books-fixture") {
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == vintageFlag {
+		if err := vintageCLI(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] != "--smoke" && os.Args[1] != "--lifecycle" && os.Args[1] != "--allocation" {
 		if err := manifestCLI(os.Args[1:], os.Stdout, os.Stderr); err != nil {
 			fmt.Fprintln(os.Stderr, err)
