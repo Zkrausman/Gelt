@@ -22,10 +22,14 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	if tier3Args(args) {
+		return 0, auditTier3(args, out)
+	}
 	if sequenceArgs(args) {
 		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
+	flags.String("audit-tier3-readiness", "", "audit a synthetic JSON fixture for owner review only (standalone)")
 	flags.Bool("sequence-audit", false, "audit synthetic sequences (standalone, optional --seed 849 --count 1000)")
 	verify := flags.Bool("verify-multi-sleeve", false, "verify synthetic small500 sleeve isolation and print JSON (standalone)")
 	multi := flags.String("route-multi-sleeve", "", "route a synthetic multi-sleeve JSON file (standalone)")
