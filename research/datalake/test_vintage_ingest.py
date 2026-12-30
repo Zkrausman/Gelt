@@ -2,7 +2,7 @@
 from copy import deepcopy
 import csv
 from fractions import Fraction
-from io import StringIO
+from io import BytesIO, StringIO
 import os
 from pathlib import Path
 import stat
@@ -15,7 +15,9 @@ from unittest.mock import patch
 from research.campaigns import batch21_vintage_macro_signals as batch
 from research.datalake import alfred_cpi_adapter as alfred
 from research.datalake import cftc_tff_adapter as tff
+from research.datalake import vintage_fetch as fetch
 from research.datalake import vintage_ingest as ingest
+from research.datalake.test_vintage_fetch import JULY, Response, attestation, position
 from research.factory.ledger import decode, digest, encode
 
 
@@ -234,6 +236,56 @@ class Ingest(unittest.TestCase):
         for book in [result["btc"], *result["etf"]]:
             self.assertEqual(book["trips"], 1)
             self.assertTrue(book["trades"][0]["at"].startswith("2023-03-10T"))
+
+    def test_fetch_to_ingest_and_batch21(self):
+        stage = self.root/"stage"
+        supplied = encode(dict(cutoff_utc=ingest.CUTOFF, holdout_materialized=False,
+                               cftc_reports=weekly(), cpi_ledger=monthly()[1]))
+        reports = [dict(position(), report_date_as_yyyy_mm_dd=day+"T00:00:00.000",
+                        lev_money_positions_long=count, lev_money_positions_short="10")
+                   for day, count in (("2023-02-28", "20"), ("2023-03-07", "40"))]
+        responses = [Response(encode(reports))]
+        for row in monthly()[0][2:]:
+            column = "CPIAUCNS_"+row["realtime_start"].replace("-", "")
+            responses.append(Response(csv_bytes([{"observation_date": row["observation_date"],
+                                                  column: row["value"]}])))
+        with patch.object(fetch, "HTTPSConnection") as https, patch("sys.stdin") as stdin, \
+                patch("sys.stdout", new_callable=StringIO) as stdout:
+            stdin.buffer = BytesIO(supplied)
+            https.return_value.getresponse.side_effect = responses
+            fetch.main(["--out", str(stage), "--evidence-sha256", digest(supplied)])
+            pin = stdout.getvalue().strip()
+        proc = subprocess.run([sys.executable, "-B", "-m", ingest.__name__,
+                               "--manifest", stage/"releases.json", "--manifest-sha256", pin,
+                               "--cftc", stage/"tff.csv", "--alfred", stage/"alfred.json",
+                               "--opens", self.opens, "--opens-sha256", digest(self.opens.read_bytes()),
+                               "--out", self.out], check=True, capture_output=True)
+        receipt = decode(proc.stdout)
+        self.assertEqual(receipt["inputs_sha256"]["manifest"], pin)
+        self.assertIs(receipt["holdout_materialized"], False)
+        raw = (self.out/"normalized.json").read_bytes()
+        self.assertEqual(digest(raw), receipt["normalized_sha256"])
+        result = decode(subprocess.run([sys.executable, "-B", "-m", batch.__name__, "--stdin"],
+                                      input=raw, check=True, capture_output=True).stdout)
+        self.assertEqual(result["status"], "NOT_QUALIFIED")
+        self.assertTrue(result["tier3_locked"])
+        for book in [result["btc"], *result["etf"]]:
+            self.assertTrue(book["trades"][0]["at"].startswith("2023-03-10T"))
+
+    def test_repinning_adjacent_cpi_value_cannot_replace_original(self):
+        stage = self.root/"stage"
+        with patch.object(fetch, "HTTPSConnection") as https:
+            https.return_value.getresponse.side_effect = [Response(encode([position()])), Response(JULY)]
+            fetch.stage(encode(attestation()),
+                        "898d6a34ab9e24caff1929d07aeb9edf0d51390d97a3ad7d118588a6352c13a9", stage)
+        self.cftc, self.alfred, self.ledger = stage/"tff.csv", stage/"alfred.json", stage/"releases.json"
+        self.manifest = decode(self.ledger.read_bytes())
+        self.assertEqual(self.manifest["cftc_reports"][0]["published_utc"], "2025-01-13T20:30:00Z")
+        self.alfred.write_bytes(self.alfred.read_bytes().replace(b"323.048", b"322.561"))
+        self.manifest["alfred_sha256"] = digest(self.alfred.read_bytes())
+        self.ledger.write_bytes(encode(self.manifest))
+        self.cli(success=False)
+        self.assertFalse(self.out.exists())
 
     def test_no_open_fabrication_or_overwrite(self):
         initial = self.cli()
