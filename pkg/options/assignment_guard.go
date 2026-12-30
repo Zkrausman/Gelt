@@ -81,7 +81,7 @@ func (f AssignmentFixture) timely(n AssignmentNotice) bool {
 	}
 	expiry := f.Short.Expiry
 	dte := expiry.Sub(f.OpenedAt.Truncate(24 * time.Hour))
-	return expiry.Year() >= 2000 && expiry == expiry.Truncate(24*time.Hour) &&
+	return expiry.Year() >= 2000 && expiry.Equal(expiry.Truncate(24*time.Hour)) &&
 		expiry.Before(time.Date(2025, 9, 11, 0, 0, 0, 0, time.UTC)) &&
 		dte >= 14*24*time.Hour && dte <= 45*24*time.Hour &&
 		f.OpenedAt.Before(n.AssignedAt) && !n.AssignedAt.After(n.ReceivedAt) &&
