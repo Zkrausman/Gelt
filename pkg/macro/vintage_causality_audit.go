@@ -206,7 +206,7 @@ func (c auditCase) check(load auditLoader) (VintageAlignment, error) {
 	}
 	got, err := load(bytes.NewReader(raw))
 	if c.want == nil {
-		if !(errors.Is(err, errVintage) || errors.Is(err, errComposite)) || !reflect.DeepEqual(got, CompositeVintage{}) {
+		if (!errors.Is(err, errVintage) && !errors.Is(err, errComposite)) || !reflect.DeepEqual(got, CompositeVintage{}) {
 			return VintageAlignment{}, fmt.Errorf("expected full vintage refusal: %s", c.name)
 		}
 		return VintageAlignment{}, nil
