@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Drill a pinned gelt-shadow-fleet replacement in a private /tmp fixture."""
 import argparse
-from contextlib import closing
 import fcntl
-import http.client
 import json
 import os
 from pathlib import Path
@@ -15,7 +13,7 @@ import sys
 import tempfile
 
 
-HEALTHCHECK = Path(__file__).resolve().with_name("healthcheck.py")
+COBALT_URL = "http://127.0.0.1:8090/api/state"
 NUMBER = r"(?:0|[1-9][0-9]*)"
 IDENTIFIER = rf"(?:{NUMBER}|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)"
 SEMVER = re.compile(
@@ -29,10 +27,10 @@ def require(condition):
         raise ValueError("fixture check failed")
 
 
-def check_path(path, kind):
+def check_path(path, kind, mode=0o700):
     info = path.lstat()
     require(info.st_uid == os.getuid() and kind(info.st_mode)
-            and stat.S_IMODE(info.st_mode) == 0o700)
+            and stat.S_IMODE(info.st_mode) == mode)
     if kind == stat.S_ISREG:
         require(info.st_nlink == 1)
 
@@ -57,16 +55,16 @@ def unique(pairs):
     return result
 
 
-def cobalt(port):
-    # A fixture listener only. No URL override, proxies or redirects.
-    with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
-        conn.request("GET", "/api/state")
-        response = conn.getresponse()
-        require(response.status == 200)
+def cobalt(fixture):
+    """Replay the injected loopback exchange without opening a socket."""
+    with fixture.open("rb") as source:
         limit = 8 << 20
-        data = response.read(limit + 1)
-        require(len(data) <= limit)
-        return json.loads(data, object_pairs_hook=unique)
+        data = source.read(limit + 1)
+    require(len(data) <= limit)
+    exchange = json.loads(data, object_pairs_hook=unique)
+    require(exchange["method"] == "GET" and exchange["url"] == COBALT_URL
+            and exchange["status"] == 200)
+    return exchange["body"]
 
 
 def drill(args, receipt):
@@ -84,7 +82,10 @@ def drill(args, receipt):
         check_path(installed, stat.S_ISREG)
         require(not os.path.lexists(backup))
         if args.apply:
-            require(args.cobalt_port is not None and 49152 <= args.cobalt_port <= 65535)
+            healthcheck = root / "healthcheck.py"
+            exchange = root / "cobalt.json"
+            check_path(healthcheck, stat.S_ISREG)
+            check_path(exchange, stat.S_ISREG, 0o600)
         receipt["phase"] = "version"
         version, commit = args.expected_version, args.expected_commit
         require(SEMVER.fullmatch(version) and re.fullmatch(r"[0-9a-f]{7,40}", commit))
@@ -108,10 +109,10 @@ def drill(args, receipt):
             try:
                 os.replace(staged, installed)
                 receipt["phase"] = "healthcheck"
-                health = run(root, sys.executable, "-IS", HEALTHCHECK, "--shadow-root", root)
+                health = run(root, sys.executable, "-IS", healthcheck, "--shadow-root", root)
                 require(json.loads(health, object_pairs_hook=unique)["healthy"] is True)
                 receipt["phase"] = "cobalt"
-                state = cobalt(args.cobalt_port)
+                state = cobalt(exchange)
                 require(state["build_version"] == version and state["git_commit"] == commit)
             except (Exception, KeyboardInterrupt):
                 receipt["status"] = "rollback_failed"
@@ -132,7 +133,6 @@ def main(argv=None):
     parser.add_argument("--fixture-root", type=Path, required=True)
     parser.add_argument("--expected-version", required=True)
     parser.add_argument("--expected-commit", required=True)
-    parser.add_argument("--cobalt-port", type=int, help="loopback fixture port 49152–65535 for --apply")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--apply", action="store_true")
     mode.add_argument("--dry-run", action="store_true")

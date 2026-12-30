@@ -42,11 +42,13 @@ assert Path("gelt-shadow-fleet").read_bytes() == Path("candidate").read_bytes()
 assert Path("gelt-shadow-fleet.previous").is_file()
 print('{"healthy":true}')
 """)
-        self.enterContext(patch.object(upgrade, "HEALTHCHECK", self.health))
-        self.http = self.enterContext(patch.object(upgrade.http.client, "HTTPConnection"))
-        self.response = self.http.return_value.getresponse.return_value
-        self.response.status = 200
-        self.response.read.return_value = json.dumps({"build_version": VERSION, "git_commit": COMMIT}).encode()
+        self.health.chmod(0o700)
+        self.exchange = root / "cobalt.json"
+        self.reply = {"method": "GET", "url": "http://127.0.0.1:8090/api/state", "status": 200,
+                      "body": {"build_version": VERSION, "git_commit": COMMIT}}
+        self.exchange.write_text(json.dumps(self.reply))
+        self.exchange.chmod(0o600)
+        self.socket = self.enterContext(patch("socket.socket", side_effect=AssertionError))
 
     def write_candidate(self, stamp):
         self.candidate.write_text(
@@ -55,11 +57,12 @@ print('{"healthy":true}')
         )
         self.candidate.chmod(0o700)
 
-    def invoke(self, status, *flags, version=VERSION, commit=COMMIT, port=53000):
+    def invoke(self, status, *flags, version=VERSION, commit=COMMIT):
         out = io.StringIO()
         with redirect_stdout(out):
             code = upgrade.main(["--fixture-root", str(self.root), "--expected-version", version,
-                                 "--expected-commit", commit, "--cobalt-port", str(port), *flags])
+                                 "--expected-commit", commit, *flags])
+        self.socket.assert_not_called()
         receipt = json.loads(out.getvalue())
         self.assertEqual(receipt["status"], status, receipt)
         self.assertEqual(code, 0 if status in ("upgraded", "dry_run") else 1)
@@ -79,8 +82,6 @@ print('{"healthy":true}')
         self.assertEqual(self.installed.read_bytes(), self.candidate.read_bytes())
         for binary in (self.installed, self.backup):
             self.assertEqual(stat.S_IMODE(binary.stat().st_mode), 0o700)
-        self.http.assert_called_once_with("127.0.0.1", 53000, timeout=10)
-        self.http.return_value.request.assert_called_once_with("GET", "/api/state")
 
     def test_default_and_explicit_dry_run(self):
         self.write_candidate(f"gelt-shadow-fleet {VERSION} (commit {COMMIT})")
@@ -90,7 +91,6 @@ print('{"healthy":true}')
             self.assertEqual(set(self.root.iterdir()), before)
         self.write_candidate("bad")
         self.invoke("rejected")
-        self.http.assert_not_called()
 
     def test_bad_provenance(self):
         for stamp, version, commit in (
@@ -106,7 +106,6 @@ print('{"healthy":true}')
                 receipt = self.invoke("rejected", "--apply", version=version, commit=commit)
                 self.assertEqual(receipt["phase"], "version")
                 self.assertFalse(self.backup.exists())
-        self.http.assert_not_called()
 
     def test_health_failure(self):
         for script in ('raise SystemExit(1)', 'print(\'{"healthy":false}\')'):
@@ -114,32 +113,30 @@ print('{"healthy":true}')
             receipt = self.invoke("rolled_back", "--apply")
             self.assertEqual(receipt["phase"], "healthcheck")
             self.assertFalse(self.backup.exists())
-        self.http.assert_not_called()
 
     def test_cobalt_failure(self):
         for data in ({"build_version": VERSION, "git_commit": COMMIT[:7]},
                      {"build_version": "v1.2.3", "git_commit": COMMIT}, {}, None):
-            self.response.read.return_value = json.dumps(data).encode()
+            self.exchange.write_text(json.dumps(dict(self.reply, body=data)))
             receipt = self.invoke("rolled_back", "--apply")
             self.assertEqual(receipt["phase"], "cobalt")
             self.assertFalse(self.backup.exists())
-        self.response.status = 302
-        self.invoke("rolled_back", "--apply")
-        self.http.return_value.request.side_effect = TimeoutError
+        for change in ({"status": 302}, {"url": "http://example.invalid/api/state"}, {"method": "POST"}):
+            self.exchange.write_text(json.dumps(dict(self.reply, **change)))
+            self.invoke("rolled_back", "--apply")
+        self.exchange.write_text("truncated")
         self.invoke("rolled_back", "--apply")
 
     def test_missing_destination_during_check(self):
         self.health.write_text('import os\nos.unlink("gelt-shadow-fleet")\nraise SystemExit(1)')
         self.invoke("rolled_back", "--apply")
         self.assertFalse(self.backup.exists())
-        self.http.assert_not_called()
 
     def test_install_failure(self):
         with patch.object(os, "replace", side_effect=OSError):
             receipt = self.invoke("rolled_back", "--apply")
         self.assertEqual(receipt["phase"], "install")
         self.assertFalse(self.backup.exists())
-        self.http.assert_not_called()
 
     def test_failed_restore_reports_recovery_copy(self):
         replace = os.replace
@@ -149,15 +146,23 @@ print('{"healthy":true}')
                 raise OSError
             replace(src, dst)
 
-        self.response.status = 500
+        self.exchange.write_text(json.dumps(dict(self.reply, status=500)))
         with patch.object(os, "replace", side_effect=fail_restore):
             receipt = self.invoke("rollback_failed", "--apply")
         self.assertEqual(receipt["backup"], self.backup.name)
         self.assertEqual(self.backup.read_bytes(), self.original)
         self.assertEqual(self.installed.read_bytes(), self.candidate.read_bytes())
 
-    def test_unsafe_paths_and_port(self):
-        self.invoke("rejected", "--apply", port=8090)
+    def test_apply_requires_injected_checks(self):
+        for path in (self.health, self.exchange):
+            with self.subTest(path=path):
+                saved = path.rename(path.with_suffix(".saved"))
+                receipt = self.invoke("rejected", "--apply")
+                self.assertEqual(receipt["phase"], "preflight")
+                self.assertFalse(self.backup.exists())
+                saved.rename(path)
+
+    def test_unsafe_paths(self):
         self.root.chmod(0o755)
         self.invoke("rejected", "--apply")
         self.root.chmod(0o700)
@@ -168,4 +173,3 @@ print('{"healthy":true}')
         self.candidate.unlink()
         self.candidate.symlink_to(self.installed)
         self.invoke("rejected", "--apply")
-        self.http.assert_not_called()
