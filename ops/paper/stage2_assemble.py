@@ -27,21 +27,43 @@ FIXTURE = (b'{"schema":"gelt.synthetic.recovery_matrix.v1","tier3_locked":true,'
            b'"mock_lookup_prefix":"https://paper-api.alpaca.markets/v2/orders:by_client_order_id?client_order_id="}\n')
 # FLEET-852 v1 has a fixed transcript, including all eight closes and refusals.
 RECOVERY_SHA256 = "945a6378775f9a25fd014bedcca3e1d506e11125a3afb5d3b243bbfe5dba34f1"
+DECISION = drill.decision.__code__
+SESSIONS = drill.sessions.__code__
+REPORTS = drill.reports.__code__
+
+
+def soak_stage(stage, error):
+    # Inspect code identities only on failure. Never format frames or read locals.
+    # After sessions and reports, decision prepares and verifies the packet.
+    frame = error.__traceback__
+    while frame is not None:
+        if frame.tb_frame.f_code is DECISION:
+            child = frame.tb_next
+            if child is not None and child.tb_frame.f_code is SESSIONS:
+                return stage+"_sessions"
+            if child is not None and child.tb_frame.f_code is REPORTS:
+                return stage+"_reports"
+            return stage+"_packet"
+        frame = frame.tb_next
+    return stage
 
 
 class AssemblyRefusal(ValueError):
     """Only internal stage names and fixed reason codes cross the CLI boundary."""
 
     def __init__(self, stage, error):
-        self.stage = stage
-        self.code = reason(error)
+        track = stage in ("soak_adverse", "soak_healthy")
+        self.stage = soak_stage(stage, error) if track else stage
+        self.code = reason(error, soak=track or stage in ("soak_adverse_setup", "soak_healthy_setup"))
         super().__init__("assembly refused")
 
 
-def reason(error):
+def reason(error, *, soak=False):
     if isinstance(error, subprocess.TimeoutExpired):
         return "TIMEOUT"
     if isinstance(error, subprocess.SubprocessError):
+        if soak and not isinstance(error, subprocess.CalledProcessError):
+            return "EXC_SUBPROCESS_ERROR"
         return "CHILD_FAILED"
     if isinstance(error, FileExistsError):
         return "ALREADY_EXISTS"
@@ -62,8 +84,20 @@ def reason(error):
                      "CLAIM", "PUBLICATION", "SETTLEMENT_INPUTS", "RELEASE",
                      "DRIFT_ID", "LATCH", "EARLY_LATCH", "SEQUENCE",
                      "ORDER_MARKERS", "EVIDENCE", "PROJECTION", "DUPLICATE",
-                     "CASH", "FILL_LOG", "INVALID_INPUT"):
-            if error.args == (code,):
+                     "CASH", "FILL_LOG", "INVALID_INPUT", "INVENTORY"):
+            if len(error.args) == 1 and type(error.args[0]) is str and error.args[0] == code:
+                return code
+        if soak:
+            return "EXC_REFUSAL_OTHER"
+    if soak:
+        # The packet and gate load separate copies of the readiness module.
+        for kind, code in (
+            ((gate.stage.Hold, drill.packet.stage.Hold, drill.synthetic.brief.Hold), "EXC_HOLD"),
+            (ValueError, "EXC_VALUE_ERROR"), (KeyError, "EXC_KEY_ERROR"),
+            (TypeError, "EXC_TYPE_ERROR"), (RuntimeError, "EXC_RUNTIME_ERROR"),
+            (ArithmeticError, "EXC_ARITHMETIC_ERROR"), (LookupError, "EXC_LOOKUP_ERROR"),
+        ):
+            if isinstance(error, kind):
                 return code
     return "CHECK_FAILED"
 
@@ -166,7 +200,8 @@ def soak_generation(binaries, evidence, revision):
                       git_rev=revision, locks=gate.morning.LOCKS.copy())
         audits = {}
         for track in ("adverse", "healthy"):
-            path = drill.directory(root/track)
+            with phase("soak_"+track+"_setup"):
+                path = drill.directory(root/track)
             with phase("soak_"+track):
                 report[track] = drill.decision(path, paper, sim, track == "adverse", revision)
             with phase("audit_"+track):

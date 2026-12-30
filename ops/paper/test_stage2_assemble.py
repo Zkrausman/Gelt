@@ -111,11 +111,90 @@ class Diagnostics(unittest.TestCase):
                     self.assertFalse((root/assembler.MANIFEST).exists())
 
     def test_soak_codes_require_exact_typed_refusals(self):
-        for code in ("PLAN", "OFF_HOURS", "DRAG", "TRIP", "PLANNER_FAILED", "PLAN_MISMATCH"):
+        for code in ("PLAN", "OFF_HOURS", "DRAG", "TRIP", "PLANNER_FAILED", "PLAN_MISMATCH", "INVENTORY"):
             with self.subTest(code=code):
                 self.assertEqual(assembler.reason(assembler.drill.gate.Refusal(code)), code)
                 self.assertEqual(assembler.reason(ValueError(code)), "CHECK_FAILED")
                 self.assertEqual(assembler.reason(assembler.drill.gate.Refusal(code+"\nprivate-canary")), "CHECK_FAILED")
+
+    def test_track_fallbacks_are_fixed_and_opt_in(self):
+        canary = "/private-canary\nstage=soak_adverse reason=CRASH"
+        refusal = assembler.drill.gate.Refusal
+        for i, (failure, code) in enumerate((
+            (refusal("INVENTORY"), "INVENTORY"),
+            (assembler.gate.private.Refusal("INVENTORY"), "INVENTORY"),
+            (refusal("INVENTORY"+canary), "EXC_REFUSAL_OTHER"),
+            (refusal("INVENTORY", canary), "EXC_REFUSAL_OTHER"),
+            (refusal(["INVENTORY"]), "EXC_REFUSAL_OTHER"),
+            (ValueError("INVENTORY"), "EXC_VALUE_ERROR"),
+            (json.JSONDecodeError(canary, canary, 0), "EXC_VALUE_ERROR"),
+            (KeyError(canary), "EXC_KEY_ERROR"),
+            (TypeError(canary), "EXC_TYPE_ERROR"),
+            (RuntimeError(canary), "EXC_RUNTIME_ERROR"),
+            (subprocess.SubprocessError(canary), "EXC_SUBPROCESS_ERROR"),
+            (subprocess.CalledProcessError(1, canary, output=canary, stderr=canary), "CHILD_FAILED"),
+            (subprocess.TimeoutExpired(canary, 1, output=canary, stderr=canary), "TIMEOUT"),
+            (ZeroDivisionError(canary), "EXC_ARITHMETIC_ERROR"),
+            (IndexError(canary), "EXC_LOOKUP_ERROR"),
+            (assembler.gate.stage.Hold(canary), "EXC_HOLD"),
+            (assembler.drill.packet.stage.Hold(canary), "EXC_HOLD"),
+            (AttributeError(canary), "CHECK_FAILED"),
+        )):
+            stage = "soak_healthy" if i % 2 else "soak_adverse"
+
+            def fail(*args):
+                with assembler.phase(stage):
+                    raise failure
+
+            for enabled in (False, True):
+                root = self.base/f"track-{i}-{enabled}"
+                flags = ["--diagnostic-reason"] if enabled else []
+                with self.subTest(code=code, enabled=enabled), patch.object(assembler, "soak_generation", fail), \
+                        patch.object(assembler.gate.morning, "revision", return_value="1"*40), \
+                        redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    status = assembler.main(["--bin-dir", str(self.bins), "--out-dir", str(root), *flags])
+                    expected = "Synthetic Stage 2 assembly refused\n"
+                    if enabled:
+                        expected += f"stage={stage} reason={code}\n"
+                    self.assertEqual((status, out.getvalue(), err.getvalue()), (1, "", expected))
+                    self.assertFalse((root/assembler.MANIFEST).exists())
+
+    def test_track_subphases_follow_real_drill_frames(self):
+        drill = assembler.drill
+        for binary in ("gelt-barbell-paper", "gelt-execsim"):
+            (self.bins/binary).touch(mode=0o700)
+        with patch.object(drill, "directory", side_effect=ValueError("private-canary")), \
+                self.assertRaises(assembler.AssemblyRefusal) as caught:
+            assembler.soak_generation(self.bins, self.base/"unused", "1"*40)
+        self.assertEqual((caught.exception.stage, caught.exception.code), ("soak_adverse_setup", "EXC_VALUE_ERROR"))
+
+        for track in ("adverse", "healthy"):
+            def check_stage(suffix, code="EXC_VALUE_ERROR"):
+                with self.assertRaises(assembler.AssemblyRefusal) as caught, assembler.phase("soak_"+track):
+                    drill.decision(self.base, None, None, track == "adverse", "1"*40)
+                self.assertEqual(caught.exception.stage, "soak_"+track+suffix)
+                self.assertEqual(caught.exception.code, code)
+
+            with patch.object(drill, "directory", side_effect=ValueError("private-canary")):
+                check_stage("_sessions")
+            adverse = track == "adverse"
+            count = 4 if adverse else 5
+            kpi = dict(tier3_locked=True, btc_floor_held=True, matched_fills=count, partial_fills=int(adverse),
+                       verdict="FAIL" if adverse else "PASS", unmatched_paper=0, unmatched_shadow=0, rejected=0,
+                       min_fills=count, median_drift_bps="10.000000000000")
+            if adverse:
+                kpi["reason"] = "partial_or_rejected"
+            result = subprocess.CompletedProcess([], int(adverse), drill.encode(kpi),
+                                                 b"paper soak: partial_or_rejected\n" if adverse else b"")
+            with patch.object(drill, "sessions", return_value=([], count, {}, b"")):
+                for raw, code in ((b"private-canary", "EXC_VALUE_ERROR"), (b"{}", "EXC_KEY_ERROR"),
+                                  (b'{"price":1.0}', "EXC_HOLD")):
+                    child = subprocess.CompletedProcess([], 0, raw, b"")
+                    with patch.object(drill, "invoke", side_effect=[result, child]):
+                        check_stage("_reports", code)
+                with patch.object(drill, "reports", return_value=(b"", b"")), \
+                        patch.object(drill, "inventory", side_effect=ValueError("private-canary")):
+                    check_stage("_packet")
 
 
 class Assembly(unittest.TestCase):
