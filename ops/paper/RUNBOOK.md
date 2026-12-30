@@ -246,7 +246,15 @@ python3 -IS ops/paper/stage2_assemble.py --bin-dir "$bin" --out-dir "$work/packe
    `evidence/soak.json`. Check `recovery.json` for eight closes, eight refusals,
    two dust deferrals, zero drift and `NOT_QUALIFIED`. The selector labels
    in-process mock lookups only.
-4. Require `signoff: "UNSIGNED"`, `activation: false` and `tier3_locked: true`.
+4. Inspect `confirmed_cycle.adverse` and `confirmed_cycle.healthy` in
+   `packet2-manifest.json`. Each must match its own final GLD sell ID in
+   `evidence/soak.json`, with one match, no unmatched shadow, no failure,
+   10 bps absolute drift and zero fee difference. Require intended and
+   filled amounts of $225.00 adverse and $75.00 healthy. Both must show
+   `exposure_completion_bps: "10000.00"`, `exposure_shortfall_bps: "0.00"`
+   and `unfinished_notional_usd: "0.00"`. A rounded percentage alone
+   cannot prove an exact fill. Reject a missing or inconsistent receipt.
+5. Require `signoff: "UNSIGNED"`, `activation: false` and `tier3_locked: true`.
    Keep the entire generation frozen. A new run can have different source
    identities and hashes. Never replace the pins on received evidence.
 
@@ -260,6 +268,13 @@ inputs under `adverse/`, and five opening files for each day and track
 under `sessions/`. A morning PASS alone cannot qualify a generation.
 Its locks describe the review policy. The summary and gate also check
 the raw fixed and inverse receipts for $225 per sleeve and $50 reserve.
+
+The assembler keeps each original synthetic publisher journal in private
+scratch long enough to run the [confirmed-cycle audit](../../docs/specs/FLEET-869.md)
+against the final session's shadow quote. The audit has read-only access
+and no network. Only the receipts enter the unsigned manifest. Scratch
+journals are discarded. The receipts cover July 2, 2025 only. Full completion
+on the final adverse sale does not clear the earlier partial fill or HOLD.
 
 The summary rechecks both tracks and the final healthy manifest before
 creating a new 0600 file. The expected adverse partial fill, crash replay,
