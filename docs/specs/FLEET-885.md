@@ -58,11 +58,19 @@ are rechecked before rendering.
 
 | Relative path | Required content |
 | --- | --- |
-| `healthcheck.json` | Shadow health result up to 64 KiB. Supply a nonempty Boolean `checks` map from the shadow or all-clocks healthcheck and `healthy` equal to their conjunction. Optional ETF, low-volatility and barbell statuses and barbell states follow the all-clocks format. |
+| `healthcheck.json` | Shadow health result up to 64 KiB. Supply the complete shadow or all-clocks result described below. |
 | `cobalt.json` | Up to 4 KiB. Supply exactly `build_version` and `git_commit` in a JSON object or wrap it in the [synthetic Cobalt exchange](FLEET-868.md). The URL is checked as a literal only. Observed development builds and unknown revisions trigger drift. |
 | `barbell-forward/barbell.forward.json` and `barbell-forward/barbell.invvol.forward.json` | Standard fixed and inverse-volatility forward receipts in the compact `gelt.barbell.forward.v1` producer format. |
 | `barbell-forward/barbell.cappedcore.forward.json` and `barbell-forward/barbell.cappedcore.invvol.forward.json` | Corresponding capped-core receipts with drawdown episodes. Each of the four forward files is at most 512 KiB. |
 | `options-audit/options.calibration.json` | Optional [calibration companion](FLEET-860.md) with final LF, at most 16 KiB. The entire directory may be absent. |
+
+The shadow result requires exactly the Boolean checks `disk_ok`,
+`books_conserved`, `cobalt_inputs` and `shadow_only`. All-clocks adds
+`etf_forward`, `options_snapshots` and `env_permissions`, plus
+`etf_status`, `etf_lowvol_status`, `barbell_status` and `barbell_states`
+at the top level. A current or stale barbell requires a corresponding
+`barbell_forward` check and matching states. In either format,
+`healthy` must equal the conjunction of every supplied check.
 
 All four books must share a generation and history. The reader reuses
 the forward, clamp, drawdown, breaker and shadow-lock checks. The synthetic
@@ -98,7 +106,7 @@ Both formats always include `tier3_locked: true`, `activation: false`,
 ## Scope and verification
 
 Only `ops/fleet/morning_brief.py`, `ops/fleet/test_morning_brief.py` and
-`docs/specs/FLEET-885.md` change. The 13 tests passed on invented data,
+`docs/specs/FLEET-885.md` change. The 14 tests passed on invented data,
 including the isolated CLI, independent version and commit drift, missing
 calibration, changed files, symlinks and sensitive fields. The draft PR
 records the committed diff checks.

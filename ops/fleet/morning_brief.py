@@ -22,8 +22,9 @@ else:
 health, audit = stage.health, stage.audit
 MODES = ("fixed", "invvol")
 ROOTS = ("SPY", "QQQ", "IBIT")
-CHECKS = set("""disk_ok books_conserved cobalt_inputs shadow_only etf_forward options_snapshots
-env_permissions etf_lowvol cobalt_bench options_audit options_observed_at options_ledger
+BASE_CHECKS = {"disk_ok", "books_conserved", "cobalt_inputs", "shadow_only"}
+CLOCK_CHECKS = BASE_CHECKS | {"etf_forward", "options_snapshots", "env_permissions"}
+CHECKS = CLOCK_CHECKS | set("""etf_lowvol cobalt_bench options_audit options_observed_at options_ledger
 options_calibration barbell_forward barbell_lifecycle""".split())
 LOCKS = dict(tier3_locked=True, activation=False, options_live_unlock_usd="2500.00",
              route="ROUTE_SHADOW_ONLY", qualification="NOT_QUALIFIED")
@@ -90,22 +91,33 @@ def forwards(files, folder):
 
 
 def fleet(doc, books):
-    require(doc.keys() <= {"healthy", "checks", "etf_status", "etf_lowvol_status",
-                           "barbell_status", "barbell_states"})
     checks = doc["checks"]
-    require(checks and checks.keys() <= CHECKS and all(type(v) is bool for v in checks.values()))
+    require(all(type(v) is bool for v in checks.values()))
     require(doc["healthy"] is all(checks.values()))
-    for key in ("etf_status", "etf_lowvol_status", "barbell_status"):
-        if key in doc:
-            require(doc[key] in ("current", "stale", "invalid", "unavailable"))
-    for status, check in (("barbell_status", "barbell_forward"), ("etf_status", "etf_forward")):
-        if status in doc and check in checks:
-            require(checks[check] == (doc[status] == "current"))
-    if "barbell_states" in doc:
-        expected = {mode: books[mode] for mode in MODES}
-        if doc.get("barbell_status") in ("unavailable", "invalid"):
-            expected = {}
-        require(doc["barbell_states"] == expected)
+    if doc.keys() == {"healthy", "checks"}:
+        require(checks.keys() == BASE_CHECKS)
+        return doc
+
+    # All-clocks is a separate producer shape. Never accept selected good
+    # checks from a partial result as a complete healthy observation.
+    require(doc.keys() == {"healthy", "checks", "etf_status", "etf_lowvol_status",
+                           "barbell_status", "barbell_states"})
+    require(CLOCK_CHECKS <= checks.keys() <= CHECKS)
+    etf, status = doc["etf_status"], doc["barbell_status"]
+    require(etf in ("current", "stale", "invalid", "pending_first_tick"))
+    require(checks["etf_forward"] == (etf == "current"))
+    require(doc["etf_lowvol_status"] == (etf if checks.get("etf_lowvol") else "unavailable"))
+    require(status in ("current", "stale", "invalid", "unavailable"))
+    # The healthcheck's early permissions failure omits the barbell check
+    # and reports every mandatory check false.
+    if status == "invalid" and "barbell_forward" not in checks:
+        require(checks.keys() == CLOCK_CHECKS and not any(checks.values()) and etf == "invalid")
+    elif status == "unavailable":
+        require("barbell_forward" not in checks)
+    else:
+        require(checks["barbell_forward"] == (status == "current"))
+    expected = {mode: books[mode] for mode in MODES} if status in ("current", "stale") else {}
+    require(doc["barbell_states"] == expected)
     return doc
 
 

@@ -36,9 +36,11 @@ def fixture(root):
     for folder in ("options-audit", "barbell-forward"):
         (root / folder).mkdir(mode=0o700)
     checks = dict(disk_ok=True, books_conserved=True, cobalt_inputs=True, shadow_only=True,
-                  barbell_forward=True, options_calibration=True)
-    write(root / "healthcheck.json", encoded(dict(healthy=True, checks=checks, barbell_status="current",
-                                                barbell_states=dict(fixed="active", invvol="active"))))
+                  etf_forward=True, options_snapshots=True, env_permissions=True, barbell_forward=True,
+                  options_calibration=True)
+    health = dict(healthy=True, checks=checks, barbell_status="current", etf_status="current",
+                  etf_lowvol_status="unavailable", barbell_states=dict(fixed="active", invvol="active"))
+    write(root / "healthcheck.json", encoded(health))
     write(root / "cobalt.json", encoded(dict(method="GET", status=200, url="http://127.0.0.1:8090/api/state",
                                             body=dict(build_version=VERSION, git_commit=COMMIT))))
     for i, suffix in enumerate(("", ".invvol")):
@@ -124,7 +126,8 @@ class MorningBrief(unittest.TestCase):
                 self.cli(target=target, refused=True)
 
     def test_absent_and_unchecked_calibration(self):
-        self.change("healthcheck.json", checks={"shadow_only": True})
+        checks = dict(shadow_only=True, disk_ok=True, books_conserved=True, cobalt_inputs=True)
+        write(self.root / "healthcheck.json", encoded(dict(healthy=True, checks=checks)))
         self.assertEqual(json.loads(self.cli())["options_calibration"]["status"], "unchecked")
         (self.root / OPTION).unlink()
         data = json.loads(self.cli())
@@ -137,7 +140,8 @@ class MorningBrief(unittest.TestCase):
     def test_unhealthy_and_halted_are_reported(self):
         halted = boundary_receipt("425", "0.15", trips=1)
         write(self.root / FIXED, encoded(halted))
-        self.change("healthcheck.json", healthy=False, checks=dict(disk_ok=True, options_calibration=False),
+        checks = json.loads((self.root / "healthcheck.json").read_bytes())["checks"]
+        self.change("healthcheck.json", healthy=False, checks=dict(checks, options_calibration=False),
                     barbell_states=dict(fixed="breaker_halted", invvol="active"))
         data = json.loads(self.cli())
         self.assertEqual(data["flags"], ["UNHEALTHY", "BARBELL_INACTIVE"])
@@ -186,6 +190,22 @@ class MorningBrief(unittest.TestCase):
             self.cli(refused=True)
         (self.root / "healthcheck.json").unlink()
         self.cli(refused=True)
+
+    def test_refuse_partial_health_even_when_supplied_checks_pass(self):
+        path = self.root / "healthcheck.json"
+        full = json.loads(path.read_bytes())
+        for extra in ({}, {"barbell_status": "stale"}):
+            write(path, encoded(dict(healthy=True, checks={"disk_ok": True}, **extra)))
+            self.cli(refused=True)
+        for missing in ("disk_ok", "books_conserved", "cobalt_inputs", "shadow_only", "etf_forward",
+                        "options_snapshots", "env_permissions", "barbell_forward"):
+            checks = full["checks"].copy()
+            del checks[missing]
+            write(path, encoded(dict(full, checks=checks)))
+            self.cli(refused=True)
+        checks = dict(full["checks"], barbell_forward=False)
+        write(path, encoded(dict(full, healthy=False, checks=checks, barbell_status="stale")))
+        self.assertEqual(json.loads(self.cli())["flags"], ["UNHEALTHY"])
 
     def test_refuse_changed_generation_and_false_health(self):
         self.change("healthcheck.json", healthy=False)
