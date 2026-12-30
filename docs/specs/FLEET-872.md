@@ -23,9 +23,12 @@ five-second budget includes synthetic setup, child execution and both replays.
 
 The test runs the short-window BTC and ETH shadow manifests on eight synthetic
 daily buckets under a virtual clock. A child holds the runner lock on a private
-fixture, writes its PID as diagnostic data, leaves four complete BTC records,
+fixture and the independent lock on its replay directory. It writes its PID
+as diagnostic data and leaves four complete BTC records,
 half the first fill record and a partial snapshot stage, then exits without
-unlocking. An independent nonblocking descriptor checks exclusivity. The
+unlocking. A second descriptor checks file exclusivity. While the child still
+holds the directory lock, shadow replay must return EWOULDBLOCK and
+leave the torn bytes untouched. The
 parent waits for that exact child and reacquires the same inode. The kernel
 releases the lock on exit. No process lookup, signalling or lock deletion
 is involved.
@@ -60,7 +63,7 @@ must be deferred and every order field absent.
 
 Linux, Go 1.26.12, GOMAXPROCS=2. The focused command
 `go test -race -p 2 -count=3 -v -run '^TestBarbellCrashRecovery$' ./test/shadow_e2e`
-passed all three runs. Elapsed times including fixtures were 1.243 s,
+passed all three runs before the directory lock correction. Elapsed times including fixtures were 1.243 s,
 1.136 s and 1.311 s. The expected `invalid ledger` log comes from the
 newline-terminated corruption control. Package output was
 `ok gelt/test/shadow_e2e 4.719s` for all three runs together.

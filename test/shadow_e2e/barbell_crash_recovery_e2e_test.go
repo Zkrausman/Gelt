@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -194,10 +195,26 @@ func TestBarbellInterruptedWriter872(t *testing.T) {
 	path := filepath.Join(dir, ledger872)
 	check(t, journallock.WithPaperRunnerLock(path, func() error {
 		assertLocked872(t, path)
+		lease, err := os.Open(filepath.Clean(dir))
+		check(t, err)
+		check(t, syscall.Flock(int(lease.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
 		matrixWrite(t, dir, ledger872+".paper-runner.lock.lock", fmt.Appendf(nil, "%d", os.Getpid()))
 		matrixWrite(t, dir, ledger872, tail)
 		matrixWrite(t, dir, "btc-short-window.json.tmp", []byte(`{"Bars":`))
+		// The wrapper lock and the replay directory lease are distinct.
+		// A second replay must refuse the busy directory before repair.
+		synctest.Test(t, func(t *testing.T) {
+			<-time.After(time.Until(chaosCutoff))
+			_, err := shadowfleet.Run(t.Context(), shadowfleet.Options{
+				Mode: "replay", Dir: dir, Manifests: os.Getenv("GELT_872_MANIFESTS"), Tape: os.Getenv("GELT_872_TAPE"),
+			})
+			require(t, errors.Is(err, syscall.EWOULDBLOCK), "replay did not respect the directory lock", err)
+		})
+		if t.Failed() {
+			t.FailNow()
+		}
 		fmt.Print(filepath.Base(dir))
+		runtime.KeepAlive(lease)
 		os.Exit(72)
 		return nil
 	}))
@@ -245,7 +262,9 @@ func recoverJournal872(t *testing.T, ctx context.Context, frames []shadowfleet.C
 	check(t, err)
 	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestBarbellInterruptedWriter872$") // #nosec G204 -- this test binary only
 	cmd.Dir, cmd.Stdin = matrixDir(t), bytes.NewReader(torn)
-	cmd.Env = []string{"GELT_872_WRITER=1", "GOMAXPROCS=2", "GORACE=atexit_sleep_ms=0"}
+	manifests, err := filepath.Abs(o.Manifests)
+	check(t, err)
+	cmd.Env = []string{"GELT_872_WRITER=1", "GELT_872_MANIFESTS=" + manifests, "GELT_872_TAPE=" + o.Tape, "GOMAXPROCS=2", "GORACE=atexit_sleep_ms=0"}
 	name, err := cmd.Output()
 	require(t, err != nil && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 72 && filepath.IsLocal(string(name)), err, string(name))
 	o.Dir = filepath.Join(cmd.Dir, string(name))
