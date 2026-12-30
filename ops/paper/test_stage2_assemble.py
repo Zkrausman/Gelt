@@ -1,5 +1,7 @@
 """Assemble real synthetic generations and interrupt individual handoffs."""
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 from pathlib import Path
 import shutil
@@ -13,9 +15,10 @@ from ops.paper import stage2_assemble as assembler
 from ops.paper.test_soak_drill import build_binaries
 
 
-def command(binaries, root, success=True):
+def command(binaries, root, success=True, *, diagnostic=False):
+    flags = ["--diagnostic-reason"] if diagnostic else []
     result = subprocess.run([sys.executable, "-IS", assembler.__file__, "--bin-dir", binaries,
-                             "--out-dir", root], cwd=root.parent, env={}, stdin=subprocess.DEVNULL,
+                             "--out-dir", root, *flags], cwd=root.parent, env={}, stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=90)
     if success:
         if result.returncode or result.stderr or result.stdout != (root/assembler.MANIFEST).read_bytes():
@@ -23,6 +26,59 @@ def command(binaries, root, success=True):
     elif (result.returncode, result.stdout, result.stderr) != (1, b"", b"Synthetic Stage 2 assembly refused\n"):
         raise AssertionError(result)
     return result.stdout
+
+
+class Diagnostics(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.bins = self.base/"bin"
+        self.bins.mkdir(mode=0o700)
+
+    def test_cli_refusal_bytes(self):
+        unsafe = self.base/"shared"
+        unsafe.mkdir(mode=0o700)
+        unsafe.chmod(0o775)
+        parent = unsafe/"private"
+        parent.mkdir(mode=0o700)
+        for leaf, extra, suffix in (
+            (self.base/".private-canary", [], b"stage=paths reason=CHECK_FAILED\n"),
+            (self.bins, [], b"stage=assembly reason=CHECK_FAILED\n"),
+            (unsafe, [], b"stage=inputs reason=ALREADY_EXISTS\n"),
+            (parent/"new", [], b"stage=inputs reason=UNSAFE_PATH\n"),
+            (self.base/"unused", ["--unknown=private-canary"], b"stage=arguments reason=CHECK_FAILED\n"),
+        ):
+            for enabled in (False, True):
+                with self.subTest(leaf=leaf.name, enabled=enabled):
+                    flags = ["--diagnostic-reason"] if enabled else []
+                    result = subprocess.run(
+                        [sys.executable, "-IS", assembler.__file__, "--bin-dir", self.bins,
+                         "--out-dir", leaf, *flags, *extra], cwd=self.base,
+                        env={"PATH": "/usr/bin:/bin", "CANARY": "private-canary"},
+                        stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+                    expected = b"Synthetic Stage 2 assembly refused\n" + (suffix if enabled else b"")
+                    self.assertEqual((result.returncode, result.stdout, result.stderr), (1, b"", expected))
+        self.assertFalse((parent/"new").exists())
+
+    def test_nested_failure_never_echoes_child_data(self):
+        canary = "/private-canary TOKEN=must-not-appear"
+        for i, (failure, code) in enumerate((
+            (assembler.drill.gate.Refusal("CRASH"), "CRASH"),
+            (assembler.drill.gate.Refusal(canary), "CHECK_FAILED"),
+            (ValueError(canary), "CHECK_FAILED"),
+            (OSError(canary), "IO_ERROR"),
+            (subprocess.CalledProcessError(1, canary, output=canary, stderr=canary), "CHILD_FAILED"),
+            (subprocess.TimeoutExpired(canary, 1, stderr=canary), "TIMEOUT"),
+        )):
+            root = self.base/f"generation-{i}"
+            with self.subTest(code=code), patch.object(assembler, "soak_generation", side_effect=failure), \
+                    patch.object(assembler.gate.morning, "revision", return_value="1"*40), \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                status = assembler.main(["--bin-dir", str(self.bins), "--out-dir", str(root), "--diagnostic-reason"])
+                self.assertEqual((status, out.getvalue()), (1, ""))
+                self.assertEqual(err.getvalue(), f"Synthetic Stage 2 assembly refused\nstage=soak reason={code}\n")
+                self.assertFalse((root/assembler.MANIFEST).exists())
 
 
 class Assembly(unittest.TestCase):
@@ -82,7 +138,7 @@ class Assembly(unittest.TestCase):
     def test_frozen_bytes_and_fresh_generations(self):
         other = self.base/"second"
         first = self.check_generation(self.original, self.raw)
-        second = self.check_generation(other, command(self.bins, other))
+        second = self.check_generation(other, command(self.bins, other, diagnostic=True))
         for key in ("verdict", "packet2", "git_rev", "activation", "tier3_locked", "signoff", "confirmed_cycle"):
             self.assertEqual(first[key], second[key])
         self.assertEqual((other/"recovery.json").read_bytes(), (self.original/"recovery.json").read_bytes())

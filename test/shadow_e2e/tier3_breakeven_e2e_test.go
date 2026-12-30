@@ -54,13 +54,21 @@ func TestTier3BreakevenReplay(t *testing.T) {
 
 	// One deadline covers fixture generation, all four workflows and refusals.
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithDeadline(t.Context(), start.Add(5*time.Second))
 	defer cancel()
-	r := shadowReplay888{ctx, dir, bin, paper}
-	t.Run("fees", r.fees)
-	t.Run("trend", r.trend)
-	t.Run("vintage", r.vintage)
-	t.Run("packet2", r.packet2)
+	// Share only the compiled binaries. Each workflow has its own private
+	// working directory and TMPDIR, independent of the Go build cache.
+	run := func(name string, workflow func(shadowReplay888, *testing.T)) {
+		t.Run(name, func(t *testing.T) {
+			work := filepath.Join(dir, name)
+			check(t, os.Mkdir(work, 0700))
+			workflow(shadowReplay888{ctx, work, bin, paper}, t)
+		})
+	}
+	run("fees", shadowReplay888.fees)
+	run("trend", shadowReplay888.trend)
+	run("vintage", shadowReplay888.vintage)
+	run("packet2", shadowReplay888.packet2)
 	elapsed := time.Since(start)
 	t.Logf("compiled offline replay %s", elapsed)
 	require(t, ctx.Err() == nil && elapsed < 5*time.Second, "compiled replay exceeded five seconds")
@@ -72,8 +80,7 @@ func (r shadowReplay888) run(t *testing.T, refusal, name string, args ...string)
 	t.Helper()
 	exe := filepath.Join(r.bin, name)
 	if strings.HasSuffix(name, ".py") {
-		// The assembler starts child scripts using sys.executable. Give it
-		// an absolute argv[0] even though the child has no PATH.
+		// Nested scripts use sys.executable. Always give Python an absolute argv[0].
 		python, err := exec.LookPath("python3")
 		check(t, err)
 		exe, err = filepath.Abs(python)
@@ -83,12 +90,21 @@ func (r shadowReplay888) run(t *testing.T, refusal, name string, args ...string)
 	cmd := exec.CommandContext(r.ctx, exe, args...) // #nosec G204 -- fixed local programs and private synthetic inputs
 	cmd.Dir = r.dir
 	cmd.Env = []string{"TMPDIR=" + r.dir, "GOMAXPROCS=2", "TZ=UTC"}
+	if name == "stage2_assemble.py" {
+		cmd.Env = append(cmd.Env, "PATH=/usr/bin:/bin")
+	}
 	var diag bytes.Buffer
 	cmd.Stderr = &diag
 	out, err := cmd.Output()
 	check(t, r.ctx.Err())
 	if refusal == "" {
 		if err != nil || diag.Len() != 0 || !json.Valid(out) {
+			if name == "stage2_assemble.py" {
+				if match := assemblyDiagnostic.FindSubmatch(diag.Bytes()); match != nil {
+					t.Fatalf("Stage 2 assembly refused: %s", match[1])
+				}
+				t.Fatal("Stage 2 assembly failed without a recognized diagnostic")
+			}
 			t.Fatalf("%s failed: %v %q", name, err, diag.String())
 		}
 		return out

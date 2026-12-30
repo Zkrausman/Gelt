@@ -9,9 +9,29 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// Only the assembler's fixed refusal vocabulary may reach CI. Never echo
+// arbitrary child stderr, even if it resembles an otherwise valid diagnostic.
+var assemblyDiagnostic = regexp.MustCompile("^Synthetic Stage 2 assembly refused\n" +
+	"(stage=(?:arguments|paths|revision|assembly|inputs|evidence|soak|soak_adverse|soak_healthy|" +
+	"audit_adverse|audit_healthy|retain|healthcheck|recovery|gate|verify|manifest|publication) " +
+	"reason=(?:TIMEOUT|CHILD_FAILED|ALREADY_EXISTS|IO_ERROR|UNSAFE_PATH|UNSAFE_BINARY|NO_SECCOMP|" +
+	"COMPILED_GATE|CRASH|INTENT|TORN_COMMIT|RECOVERY|REPLAY|PREFLIGHT|PACKET_BYTES|PACKET|MORNING|" +
+	"CHANGED_INPUT|CHANGED_EVIDENCE|CHECK_FAILED))\n$")
+
+func TestAssemblyDiagnostic(t *testing.T) {
+	const prefix = "Synthetic Stage 2 assembly refused\n"
+	const valid = "stage=soak_adverse reason=CRASH\n"
+	require(t, assemblyDiagnostic.MatchString(prefix+valid), "missing refusal code")
+	for _, extra := range []string{valid + "extra\n", "stage=/tmp/example reason=CRASH\n",
+		"stage=soak reason=UNRECOGNIZED\n", "stage=unknown reason=CRASH\n"} {
+		require(t, !assemblyDiagnostic.MatchString(prefix+extra), "unexpected diagnostic accepted")
+	}
+}
 
 func (r shadowReplay888) packet2(t *testing.T) {
 	root := filepath.Join(r.dir, "packet")
@@ -22,7 +42,8 @@ func (r shadowReplay888) packet2(t *testing.T) {
 		return raw
 	}
 	const manifest = "packet2-manifest.json"
-	raw := r.run(t, "", "stage2_assemble.py", "--bin-dir", r.bin, "--out-dir", root)
+	// The assembler must create this fresh leaf itself. Never reuse a generation.
+	raw := r.run(t, "", "stage2_assemble.py", "--diagnostic-reason", "--bin-dir", r.bin, "--out-dir", root)
 	require(t, bytes.Equal(raw, read(t, manifest)), "published manifest differs")
 	var seal struct {
 		Revision string            `json:"git_rev"`
