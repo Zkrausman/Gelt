@@ -22,7 +22,7 @@ func auditOptionsCorpus(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(optionsAuditOp, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	values := map[string]string{}
-	for _, key := range []string{"op", "dir", "out", "observed-at-file", "contract-terms-file", "close-dte"} {
+	for _, key := range []string{"op", "dir", "out", "calibration-out", "observed-at-file", "contract-terms-file", "close-dte"} {
 		fs.Func(key, "", func(v string) error {
 			if values[key] != "" || v == "" || strings.HasPrefix(v, "-") {
 				return errOperator
@@ -33,6 +33,10 @@ func auditOptionsCorpus(args []string, out io.Writer) error {
 	}
 	if slices.Contains(args, "--") || fs.Parse(args) != nil || fs.NArg() != 0 ||
 		values["op"] != optionsAuditOp || values["dir"] == "" {
+		return errOperator
+	}
+	calibration := values["calibration-out"]
+	if calibration != "" && !validCalibrationOutput(values) {
 		return errOperator
 	}
 	closeDTE := 2
@@ -67,7 +71,14 @@ func auditOptionsCorpus(args []string, out io.Writer) error {
 		return errSnapshot
 	}
 	data = append(data, '\n')
-	if path := values["out"]; path != "" {
+	if calibration != "" {
+		// Cobalt accepts only the original byte-canonical audit. Publish
+		// the bound companion separately, with atomic no-replace semantics.
+		data, err = calibrationBytes(records, report, data)
+		if err != nil || publishViability(calibration, data) != nil {
+			return errSnapshot
+		}
+	} else if path := values["out"]; path != "" {
 		if path == values["observed-at-file"] || path == values["contract-terms-file"] ||
 			filepath.Dir(path) == values["dir"] || publishAudit(path, data) != nil {
 			return errSnapshot
