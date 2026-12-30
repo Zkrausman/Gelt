@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"gelt/pkg/risk"
@@ -28,6 +29,45 @@ func tier3Sample() string {
 	"breaker_trips":0,"owner_btc_floor_breaches":0,
 	"account_equity_usd":"2500.00","pre_fee_edge_usd":"0.51","round_trip_fees_usd":"0.25",
 	"completed_stage2_paper_sessions":[` + strings.Join(rows, ",") + `]}`
+}
+
+func TestTier3ReadinessExistingFlagValue(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := os.WriteFile(tier3Flag, []byte(`{"table":"alerts","ts_utc":"2025-01-02T00:00:00Z","message":"synthetic"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--digest", "--period", "daily", "--as-of", "2025-01-02T00:00:00Z"}
+	var want, got bytes.Buffer
+	if _, err := execute(append(args, "--store="+tier3Flag), &want); err != nil || want.Len() == 0 {
+		t.Fatal("inline store path", err)
+	}
+	if _, err := execute(append(args, "--store", tier3Flag), &got); err != nil || !bytes.Equal(got.Bytes(), want.Bytes()) {
+		t.Fatal("store path was reinterpreted as a command", err)
+	}
+}
+
+func TestTier3ReadinessReplacedFixture(t *testing.T) {
+	path := multiFile(t, tier3Sample())
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(filepath.Base(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce the change between the pathname check and opening the file.
+	pipe := filepath.Join(filepath.Dir(path), "pipe")
+	if err := syscall.Mkfifo(pipe, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(pipe, path); err != nil {
+		t.Fatal(err)
+	}
+	if raw := readTier3Fixture(root, filepath.Base(path), info); raw != nil {
+		t.Fatal("read replaced fixture")
+	}
 }
 
 func TestTier3ReadinessCLI(t *testing.T) {

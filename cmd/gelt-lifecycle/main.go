@@ -22,14 +22,22 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
-	if tier3Args(args) {
+	mentionsTier3 := tier3Args(args)
+	if mentionsTier3 && tier3Args(args[:1]) {
 		return 0, auditTier3(args, out)
 	}
 	if sequenceArgs(args) {
+		if mentionsTier3 {
+			return 0, errTier3Usage
+		}
 		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
-	flags.String("audit-tier3-readiness", "", "audit a synthetic JSON fixture for owner review only (standalone)")
+	// Only a leading audit flag can run the diagnostic. Let flag.Parse
+	// distinguish a mixed command from an existing option's filename.
+	flags.Func("audit-tier3-readiness", "audit a synthetic JSON fixture for owner review only (standalone)", func(string) error {
+		return errTier3Usage
+	})
 	flags.Bool("sequence-audit", false, "audit synthetic sequences (standalone, optional --seed 849 --count 1000)")
 	verify := flags.Bool("verify-multi-sleeve", false, "verify synthetic small500 sleeve isolation and print JSON (standalone)")
 	multi := flags.String("route-multi-sleeve", "", "route a synthetic multi-sleeve JSON file (standalone)")
@@ -47,6 +55,9 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
+	if mentionsTier3 {
+		flags.SetOutput(io.Discard)
+	}
 	digestArgs, verifyArgs, multiArgs := false, false, false
 	for _, arg := range args {
 		name, _, _ := strings.Cut(arg, "=")
@@ -64,6 +75,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if mentionsTier3 {
+			return 0, errTier3Usage
+		}
 		if multiArgs {
 			return 0, errMultiInput
 		}
@@ -79,6 +93,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if tier3Args(flags.Args()) {
+		return 0, errTier3Usage
 	}
 	if multiArgs {
 		name, _, inline := strings.Cut(args[0], "=")
