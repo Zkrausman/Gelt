@@ -47,6 +47,11 @@ PUBLICATIONS = (("options_audit", "options.audit.json", 64 << 10),
                 ("options_ledger", "options.ledger.json", 512 << 10))
 
 
+# Optional fixture companion. The three scheduled publications and their
+# consumers (including stage2_readiness) retain the original contract.
+CALIBRATION = ("options_calibration", "options.calibration.json", 16 << 10)
+
+
 def check(root, publication_directory, excluded=None):
     """A collector may precede the first audit. A published audit requires its ledger."""
     files = {}
@@ -58,7 +63,7 @@ def check(root, publication_directory, excluded=None):
             folder = os.fstat(fd)
             if folder.st_mode != stat.S_IFDIR | 0o700 or folder.st_uid != os.geteuid():
                 raise ValueError("unsafe audit directory")
-            for key, name, limit in PUBLICATIONS:
+            for key, name, limit in (*PUBLICATIONS, CALIBRATION):
                 try:
                     info = os.stat(name, dir_fd=fd, follow_symlinks=False)
                 except FileNotFoundError:
@@ -67,8 +72,13 @@ def check(root, publication_directory, excluded=None):
                 checks[key] = (info.st_mode == stat.S_IFREG | 0o600 and info.st_uid == os.geteuid()
                                and info.st_nlink == 1 and 0 < info.st_size <= limit
                                and (excluded is None or not os.path.samestat(info, excluded)))
+            if "options_calibration" in checks:
+                checks["options_calibration"] = (
+                    checks["options_calibration"] and checks.get("options_audit", False)
+                    and checks.get("options_observed_at", False)
+                    and calibration_check(root, fd, files, publication_directory, excluded))
             if "options_audit" in checks or "options_ledger" in checks:
-                checks["options_ledger"] = (len(files) == len(PUBLICATIONS) and all(checks.values())
+                checks["options_ledger"] = (all(checks.get(k) for k, _, _ in PUBLICATIONS)
                                             and ledger_check(root, fd, files, publication_directory, excluded))
                 with publication_directory(root / "options-audit") as current:
                     if (not unchanged(folder, os.fstat(current)) or any(
@@ -81,7 +91,7 @@ def check(root, publication_directory, excluded=None):
             return {}
     except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RuntimeError):
         pass
-    return {key: False for key, _, _ in PUBLICATIONS}
+    return {key: False for key in checks.keys() | {k for k, _, _ in PUBLICATIONS}}
 
 
 BOOK_ACTIONS = {"SHADOW": "OBSERVE", "COOLDOWN": "COOLDOWN", "DEMOTED": "DEMOTED_TO_SHADOW"}
@@ -199,8 +209,8 @@ def stamp(text):
             int((match[2] or "").ljust(9, "0")))
 
 
-def latest_sessions(raw):
-    latest, seen, times = {}, set(), set()
+def observations(raw):
+    seen, times = set(), set()
     for line in raw.decode("ascii").removesuffix("\n").split("\n"):
         digest, separator, at = line.partition(".json=")
         instant = stamp(at)
@@ -209,6 +219,12 @@ def latest_sessions(raw):
             raise ValueError("invalid observation mapping")
         seen.add(digest)
         times.add(instant)
+        yield instant, digest, at
+
+
+def latest_sessions(raw):
+    latest = {}
+    for instant, digest, at in observations(raw):
         day = instant[0].date()
         if day not in latest or instant > latest[day][0]:
             latest[day] = instant, digest, at
@@ -427,3 +443,137 @@ def reconcile(doc, selected, captures, excluded):
             and doc["open_risk_usd"] == basis + 2 * reserve and doc["fees_usd"] == fee * (opened + closed)
             and doc["realized_usd"] == realized and doc["unrealized_usd"] == unrealized
             and doc["equity_usd"] == 500 + realized + unrealized)
+
+
+def calibration_document(raw):
+    # An exact percentile may have many more places than a quote or fee.
+    def number(token):
+        if not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,32})\.[0-9]{0,255}[1-9]", token):
+            raise ValueError("invalid calibration number")
+        return Fraction(token)
+    if not raw.endswith(b"\n"):
+        raise ValueError("truncated publication")
+    return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields,
+                      parse_float=number, parse_constant=number)
+
+
+def calibration_check(root, fd, files, publication_directory, excluded):
+    """Reprice only an explicitly published companion and its digest-bound fixtures."""
+    def read(name):
+        return private_bytes(fd, name, files[name])
+
+    audit = read("options.audit.json")
+    original = calibration_document(audit)
+    doc = calibration_document(read(CALIBRATION[1]))
+    ordered = sorted(observations(read("observed-at.txt")))
+    tape = "".join(f"{digest}.json={at}\n" for _, digest, at in ordered)
+    header = dict(route="ROUTE_SHADOW_ONLY", qualification="NOT_QUALIFIED", tier3_locked=True,
+                  options_live_unlock_usd="2500.00", feed="indicative", disclaimer="Indicative != OPRA",
+                  close_dte=doc["close_dte"], contract_terms_status=doc["contract_terms_status"])
+    if (not shadow_only(doc) or not shadow_only(original)
+            or type(doc["close_dte"]) is not int or not 2 <= doc["close_dte"] < 45
+            or doc["contract_terms_status"] not in ("UNVERIFIED_CONTRACT_TERMS", "VERIFIED_STANDARD_CONTRACTS")
+            or any(doc[k] != v or original[k] != v for k, v in header.items())
+            or not isinstance(original["roots"], dict) or original["roots"].keys() != ROOTS
+            or type(original["aggregate"]["captures"]) is not int or original["aggregate"]["captures"] != len(ordered)
+            or doc.keys() != header.keys() | {"roots", "schema", "input_sha256", "audit_sha256"}
+            or doc["schema"] != "gelt.options.calibration.v1"
+            or doc["audit_sha256"] != hashlib.sha256(audit).hexdigest()
+            or doc["input_sha256"] != hashlib.sha256(tape.encode()).hexdigest()
+            or not isinstance(doc["roots"], dict) or doc["roots"].keys() != ROOTS
+            or Path.home() not in root.parents or ".." in root.parts):
+        return False
+    stats = {r: dict(samples=0, rejected_zero_bid=0, rejected_wide_spread=0,
+                     min_underlying_move_usd=None, natural_debit_usd=None, natural_close_usd=None)
+             for r in ROOTS}
+    widths = {r: [] for r in ROOTS}
+    remaining, inputs = 128 << 20, {}
+    with publication_directory(root / "options-snapshots") as captures:
+        folder = os.fstat(captures)
+        if folder.st_uid != os.geteuid() or folder.st_mode != stat.S_IFDIR | 0o700:
+            return False
+        for instant, digest, _ in ordered:
+            rows, remaining, inputs[digest] = quotes(captures, digest, instant, remaining, excluded)
+            calibrate_capture(rows, instant, doc["close_dte"], stats, widths)
+        for digest, info in inputs.items():
+            if not unchanged(info, os.stat(digest + ".json", dir_fd=captures, follow_symlinks=False)):
+                return False
+        with publication_directory(root / "options-snapshots") as current:
+            if not unchanged(folder, os.fstat(current)):
+                return False
+    for name, values in widths.items():
+        values.sort()
+        n = len(values)
+        row = stats[name]
+        row["samples"] = n
+        row["median_spread_drag_bps"] = (values[(n-1)//2] + values[n//2])/2 if n else None
+        row["p90_spread_drag_bps"] = values[(9*n-1)//10] if n else None
+        for key, value in row.items():
+            if isinstance(value, Fraction):
+                denominator = value.denominator
+                for prime in (2, 5):
+                    while denominator % prime == 0:
+                        denominator //= prime
+                if denominator != 1:
+                    row[key] = str(value)
+                elif value.denominator == 1:
+                    row[key] = int(value)
+        actual = doc["roots"][name]
+        if actual != row or any(type(actual[k]) is not type(v) for k, v in row.items()):
+            return False
+    return True
+
+
+def calibrate_capture(rows, instant, close_dte, stats, widths):
+    chains = {}
+    # Snapshot prices carry at most 16 decimal places. Scale exactly once
+    # per leg to keep Fraction arithmetic out of the all-strikes scan.
+    scale = 10**16
+    day = instant[0].date()
+    if not 2 <= len(rows) <= 15064 or list(rows) != sorted(rows):
+        raise ValueError("bad chain")
+    for symbol, row in rows.items():
+        m = re.fullmatch(r"(SPY|QQQ|IBIT)([0-9]{6})([CP])([0-9]{8})", symbol)
+        at, nanos = stamp(row["timestamp"])
+        if (not m or not int(m[4]) or (at, nanos) > instant
+                or not all(re.fullmatch(r"(?:0|[1-9][0-9]{0,15})(?:\.[0-9]{1,16})?", row[k]) for k in ("bid", "ask"))):
+            raise ValueError("invalid calibration quote")
+        dte = (date.fromisoformat("20"+m[2]) - day).days
+        if not 1 <= dte <= 45:
+            raise ValueError("invalid expiry")
+        if (dte < 14 or dte <= close_dte or at.date() != day
+                or (at + timedelta(minutes=15), nanos) < instant):
+            continue
+        root = m[1]
+        bid, ask = Fraction(row["bid"]), Fraction(row["ask"])
+        if bid == 0:
+            stats[root]["rejected_zero_bid"] += 1
+            continue
+        if ask < bid:
+            continue
+        width = ask - bid
+        widths[root].append(10000 * width / ask)
+        if width > Fraction(1, 2) or 4 * width > ask:
+            stats[root]["rejected_wide_spread"] += 1
+            continue
+        leg = (int(m[4]) * (scale // 1000), int(bid * scale), int(ask * scale))
+        chains.setdefault((root, dte, m[3]), []).append(leg)
+    for (root, _, right), legs in chains.items():
+        if right == "P":
+            legs.reverse()
+        result = stats[root]
+        minimum = result["min_underlying_move_usd"]
+        best = scale + 1 if minimum is None else int(minimum * scale)
+        for i, (strike, bid, ask) in enumerate(legs):
+            if ask - bid >= best:
+                continue
+            for j in range(i+1, len(legs)):
+                other, wing_bid, wing_ask = legs[j]
+                debit = ask - wing_bid
+                if not 0 < debit <= 5 * scale // 2 or debit >= abs(strike-other):
+                    continue
+                credit = bid - wing_ask
+                if debit - credit < best:
+                    best = debit - credit
+                    result.update(min_underlying_move_usd=Fraction(best, scale),
+                                  natural_debit_usd=Fraction(debit, scale), natural_close_usd=Fraction(credit, scale))

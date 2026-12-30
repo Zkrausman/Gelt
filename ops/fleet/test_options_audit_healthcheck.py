@@ -177,6 +177,44 @@ class AuditHealth(unittest.TestCase):
     def valid(self, excluded=None):
         return h.audit.check(self.root, h.publication_directory, excluded)["options_ledger"]
 
+    def test_calibration_health(self):
+        self.fixture()
+        header = dict(tier3_locked=True, route="ROUTE_SHADOW_ONLY", qualification="NOT_QUALIFIED",
+                      feed="indicative", disclaimer="Indicative != OPRA", close_dte=2,
+                      contract_terms_status="UNVERIFIED_CONTRACT_TERMS", options_live_unlock_usd="2500.00")
+        original = encode(dict(header, roots=dict(SPY={}, QQQ={}, IBIT={}), aggregate=dict(captures=2))) + b"\n"
+        self.publish(self.path, original)
+        self.receipt(self.raw)
+        empty = dict(samples=0, rejected_zero_bid=0, rejected_wide_spread=0, median_spread_drag_bps=None,
+                     p90_spread_drag_bps=None, min_underlying_move_usd=None, natural_debit_usd=None, natural_close_usd=None)
+        spy = dict(empty, samples=4, median_spread_drag_bps="4000/7", p90_spread_drag_bps="2000/3",
+                   min_underlying_move_usd=0.15, natural_debit_usd=0.5, natural_close_usd=0.35)
+        companion = self.folder / "options.calibration.json"
+        doc = dict(header, schema="gelt.options.calibration.v1", audit_sha256=hashlib.sha256(original).hexdigest(),
+                   input_sha256=self.doc["input_sha256"], roots=dict(SPY=spy, QQQ=empty, IBIT=empty))
+
+        def valid(raw, excluded=None):
+            self.publish(companion, raw)
+            return h.audit.check(self.root, h.publication_directory, excluded)["options_calibration"]
+
+        raw = encode(doc) + b"\n"
+        self.assertTrue(valid(raw))
+        self.assertTrue(self.valid())
+        self.assertFalse(valid(raw, companion.stat()))
+        for change in (dict(tier3_locked=1), dict(options_live_unlock_usd="500.00"), dict(feed="opra"),
+                       dict(route="LIVE"), dict(audit_sha256="1"*64), dict(input_sha256="0"*64),
+                       dict(roots={"SPY": spy}), dict(extra=True)):
+            self.assertFalse(valid(encode(dict(doc, **change)) + b"\n"))
+        for key, value in (("samples", 2), ("median_spread_drag_bps", "8000/14"), ("p90_spread_drag_bps", 667),
+                           ("min_underlying_move_usd", 0.14), ("natural_close_usd", "0.35"),
+                           ("rejected_wide_spread", False), ("rejected_zero_bid", 1)):
+            bad = dict(doc, roots=dict(doc["roots"], SPY=dict(spy, **{key: value})))
+            self.assertFalse(valid(encode(bad) + b"\n"))
+        self.assertFalse(valid(b'{"roots":{},' + raw[1:]))
+        self.assertFalse(valid(raw[:-1]))
+        self.publish(self.path, original + b"\n")
+        self.assertFalse(valid(raw))
+
     def test_ledger_health(self):
         self.fixture()
         self.assertEqual(h.audit.CLOSED, h.CLOSED)
@@ -435,6 +473,15 @@ def compiled_audit(binary):
                 or report["aggregate"]["rejected_stale"] != 0 or not report["tier3_locked"]
                 or report["route"] != "ROUTE_SHADOW_ONLY" or report["qualification"] != "NOT_QUALIFIED"):
             raise AssertionError("invalid compiled publication")
+        companion = target.with_name("options.calibration.json")
+        calibrated = subprocess.run(args[:-2] + ["-calibration-out", str(companion)], cwd=root,
+                                    capture_output=True, check=True)
+        with patch.object(Path, "home", return_value=home):
+            checks = h.audit.check(root, h.publication_directory)
+        if (not checks["options_calibration"] or companion.read_bytes() != calibrated.stdout
+                or target.read_bytes() != result.stdout):
+            raise AssertionError("calibration diverged from canonical audit")
+        companion.unlink()
         for bad in (row, row + other + row, row + other + "x", "x" * 32769, None):
             if bad is None:
                 clock.unlink()

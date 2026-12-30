@@ -267,3 +267,30 @@ func TestAuditExportRechecks(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditOptionsCorpusCalibrationRefusals(t *testing.T) {
+	dir, dest := privateReplayDir(t), privateReplayDir(t)
+	capture := writeReplayDay(t, dir, 15, "00:00:00")
+	path := filepath.Join(dest, "options.calibration.json")
+	args := []string{"-op", optionsAuditOp, "-dir", dir, "-calibration-out"}
+	var buf bytes.Buffer
+	if err := auditOptionsCorpus(append(args, path), &buf); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{
+		{path}, {filepath.Join(dest, "new.json"), "-out", filepath.Join(dest, "other.json")},
+		{filepath.Join(dest, "options.audit.json")}, {filepath.Join(dest, "options.ledger.json")},
+		{capture}, {filepath.Join(dir, "new.json")},
+		{"relative.json"}, {dest + "/./bad.json"}, {filepath.Join(dest, ".env.json")},
+		{filepath.Join(dest, "SEALED-HOLDOUT-x.json")}, {filepath.Join(dest, strings.Repeat("b", 64)+".json")},
+	} {
+		var out bytes.Buffer
+		if err := auditOptionsCorpus(append(args, extra...), &out); err == nil || out.Len() != 0 {
+			t.Fatalf("unsafe calibration output %v", extra)
+		}
+	}
+	saved, err := os.ReadFile(path) // #nosec G304 -- synthetic private publication
+	if err != nil || !bytes.Equal(saved, buf.Bytes()) {
+		t.Fatal("changed existing calibration", err)
+	}
+}
