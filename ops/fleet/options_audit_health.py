@@ -239,6 +239,14 @@ def ledger_now():
     return datetime.now(timezone.utc)
 
 
+def expected_session(now):
+    # Before the scheduled run the previous trading day is still current.
+    due = now.date() - timedelta(days=int((now.hour, now.minute) < (21, 15)))
+    while not session_day(due):
+        due -= timedelta(days=1)
+    return due
+
+
 def ledger_check(root, fd, files, publication_directory, excluded):
     ledger = files["options.ledger.json"]
     now = ledger_now()
@@ -247,10 +255,7 @@ def ledger_check(root, fd, files, publication_directory, excluded):
         return False
     selected = latest_sessions(private_bytes(fd, "observed-at.txt", files["observed-at.txt"]))
     raw = private_bytes(fd, "options.ledger.json", ledger)
-    # Before the scheduled run the previous trading day is still current.
-    due = now.date() - timedelta(days=int((now.hour, now.minute) < (21, 15)))
-    while not session_day(due):
-        due -= timedelta(days=1)
+    due = expected_session(now)
     if not raw.endswith(b"\n") or len(selected) < 2:
         return False
     last, nanos = selected[-1][0]
@@ -449,16 +454,22 @@ def reconcile(doc, selected, captures, excluded):
             and doc["equity_usd"] == 500 + realized + unrealized)
 
 
-def calibration_document(raw):
+def calibration_document(raw, *, companion=False):
     # An exact percentile may have many more places than a quote or fee.
     def number(token):
         if not re.fullmatch(r"-?(?:0|[1-9][0-9]{0,32})\.[0-9]{0,255}[1-9]", token):
             raise ValueError("invalid calibration number")
         return Fraction(token)
+
+    def integer(token):
+        if token == "-0":
+            raise ValueError("negative zero")
+        return int(token)
+
     if not raw.endswith(b"\n"):
         raise ValueError("truncated publication")
     return json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields,
-                      parse_float=number, parse_constant=number)
+                      parse_int=integer if companion else int, parse_float=number, parse_constant=number)
 
 
 def calibration_check(root, fd, files, publication_directory, excluded):
@@ -466,10 +477,21 @@ def calibration_check(root, fd, files, publication_directory, excluded):
     def read(name):
         return private_bytes(fd, name, files[name])
 
-    audit = read("options.audit.json")
+    if Path.home() not in root.parents or ".." in root.parts:
+        return False
+    return bool(calibration_summary(root, read("options.audit.json"), read("observed-at.txt"),
+                                    read(CALIBRATION[1]), publication_directory, ledger_now(), excluded))
+
+
+def calibration_summary(root, audit, clock, raw, publication_directory, now, excluded=None):
+    """Validate against the caller's private, pinned audit generation and explicit clock."""
     original = calibration_document(audit)
-    doc = calibration_document(read(CALIBRATION[1]))
-    ordered = sorted(observations(read("observed-at.txt")))
+    doc = calibration_document(raw, companion=True)
+    ordered = sorted(observations(clock))
+    last = ordered[-1][0]
+    if (not session_day(last[0].date()) or last[0].date() < expected_session(now)
+            or last > (now.replace(microsecond=0), now.microsecond * 1000)):
+        return False
     tape = "".join(f"{digest}.json={at}\n" for _, digest, at in ordered)
     header = dict(route="ROUTE_SHADOW_ONLY", qualification="NOT_QUALIFIED", tier3_locked=True,
                   options_live_unlock_usd="2500.00", feed="indicative", disclaimer="Indicative != OPRA",
@@ -484,8 +506,7 @@ def calibration_check(root, fd, files, publication_directory, excluded):
             or doc["schema"] != "gelt.options.calibration.v1"
             or doc["audit_sha256"] != hashlib.sha256(audit).hexdigest()
             or doc["input_sha256"] != hashlib.sha256(tape.encode()).hexdigest()
-            or not isinstance(doc["roots"], dict) or doc["roots"].keys() != ROOTS
-            or Path.home() not in root.parents or ".." in root.parts):
+            or not isinstance(doc["roots"], dict) or doc["roots"].keys() != ROOTS):
         return False
     stats = {r: dict(samples=0, rejected_zero_bid=0, rejected_wide_spread=0,
                      min_underlying_move_usd=None, natural_debit_usd=None, natural_close_usd=None)
@@ -525,7 +546,13 @@ def calibration_check(root, fd, files, publication_directory, excluded):
         actual = doc["roots"][name]
         if actual != row or any(type(actual[k]) is not type(v) for k, v in row.items()):
             return False
-    return True
+        # A natural close can be negative in the producer. The health
+        # readout accepts only nonnegative diagnostics.
+        if row["natural_close_usd"] is not None and row["natural_close_usd"] < 0:
+            return False
+    # Keep terminating decimals exact on the morning JSON wire too.
+    return dict(sha256=hashlib.sha256(raw).hexdigest(), last_session=last[0].date().isoformat(),
+                contract_terms_status=doc["contract_terms_status"], roots=json.loads(raw, parse_float=str)["roots"])
 
 
 def calibrate_capture(rows, instant, close_dte, stats, widths):
@@ -545,8 +572,9 @@ def calibrate_capture(rows, instant, close_dte, stats, widths):
         dte = (date.fromisoformat("20"+m[2]) - day).days
         if not 1 <= dte <= 45:
             raise ValueError("invalid expiry")
-        if (dte < 14 or dte <= close_dte or at.date() != day
-                or (at + timedelta(minutes=15), nanos) < instant):
+        if at.date() != day or (at + timedelta(minutes=15), nanos) < instant:
+            raise ValueError("stale calibration quote")
+        if dte < 14 or dte <= close_dte:
             continue
         root = m[1]
         bid, ask = Fraction(row["bid"]), Fraction(row["ask"])

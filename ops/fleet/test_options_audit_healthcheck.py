@@ -198,24 +198,53 @@ class AuditHealth(unittest.TestCase):
             return h.audit.check(self.root, h.publication_directory, excluded)["options_calibration"]
 
         raw = encode(doc) + b"\n"
+        self.assertNotIn("options_calibration", h.audit.check(self.root, h.publication_directory))
         self.assertTrue(valid(raw))
         self.assertTrue(self.valid())
+        # Friday remains due until Monday 21:15 UTC. Touching the file
+        # cannot advance the authenticated observation session.
+        with patch.object(h.audit, "ledger_now", return_value=NOW + timedelta(days=3, seconds=-1)):
+            self.assertTrue(valid(raw))
+        with patch.object(h.audit, "ledger_now", return_value=NOW + timedelta(days=3)):
+            self.assertFalse(valid(raw))
+        with patch.object(h.audit, "ledger_now", return_value=NOW - timedelta(days=1)):
+            self.assertFalse(valid(raw))
+        with patch.object(h.audit, "ledger_now", return_value=NOW.replace(hour=19, minute=45)):
+            self.assertFalse(valid(raw))
         self.assertFalse(valid(raw, companion.stat()))
         for change in (dict(tier3_locked=1), dict(options_live_unlock_usd="500.00"), dict(feed="opra"),
                        dict(route="LIVE"), dict(audit_sha256="1"*64), dict(input_sha256="0"*64),
                        dict(roots={"SPY": spy}), dict(extra=True)):
             self.assertFalse(valid(encode(dict(doc, **change)) + b"\n"))
-        for key, value in (("samples", 2), ("median_spread_drag_bps", "8000/14"), ("p90_spread_drag_bps", 667),
+        for key, value in (("samples", -1), ("median_spread_drag_bps", -1), ("p90_spread_drag_bps", "-1/3"),
+                           ("min_underlying_move_usd", -0.15), ("natural_close_usd", -0.35),
+                           ("natural_debit_usd", -0.5), ("samples", 2),
+                           ("median_spread_drag_bps", "8000/14"), ("p90_spread_drag_bps", 667),
                            ("min_underlying_move_usd", 0.14), ("natural_close_usd", "0.35"),
                            ("rejected_wide_spread", False), ("rejected_zero_bid", 1)):
             bad = dict(doc, roots=dict(doc["roots"], SPY=dict(spy, **{key: value})))
             self.assertFalse(valid(encode(bad) + b"\n"))
-        for malformed in (b"{\n", b'{"roots":{},' + raw[1:], raw[:-1]):
+        for malformed in (b"{\n", b'{"roots":{},' + raw[1:], raw[:-1],
+                          raw.replace(b'"samples":0', b'"samples":-0')):
             self.publish(companion, malformed)
             self.assertEqual(h.audit.check(self.root, h.publication_directory), dict(
                 options_audit=True, options_observed_at=True, options_ledger=True, options_calibration=False))
         self.publish(self.path, original + b"\n")
         self.assertFalse(valid(raw))
+
+    def test_calibration_quote_age(self):
+        at = h.audit.stamp("2025-02-07T19:45:01.123456789Z")
+        rows = {symbol: dict(bid="1", ask="1", timestamp="2025-02-07T19:30:01.123456789Z")
+                for symbol in ("SPY250221C00100000", "SPY250221C00105000")}
+        widths = {"SPY": []}
+        stats = {"SPY": {"min_underlying_move_usd": None}}
+        h.audit.calibrate_capture(rows, at, 2, stats, widths)
+        self.assertEqual(widths["SPY"], [0, 0])
+        for bad in ("2025-02-07T19:30:01.123456788Z", "2025-02-07T19:45:01.12345679Z",
+                    "2025-02-06T19:45:01Z"):
+            rows["SPY250221C00100000"]["timestamp"] = bad
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                h.audit.calibrate_capture(rows, at, 2, stats, widths)
 
     def test_ledger_health(self):
         self.fixture()
@@ -478,7 +507,8 @@ def compiled_audit(binary):
         companion = target.with_name("options.calibration.json")
         calibrated = subprocess.run(args[:-2] + ["-calibration-out", str(companion)], cwd=root,
                                     capture_output=True, check=True)
-        with patch.object(Path, "home", return_value=home):
+        with patch.object(Path, "home", return_value=home), patch.object(
+                h.audit, "ledger_now", return_value=NOW - timedelta(days=1)):
             checks = h.audit.check(root, h.publication_directory)
         if (not checks["options_calibration"] or companion.read_bytes() != calibrated.stdout
                 or target.read_bytes() != result.stdout):

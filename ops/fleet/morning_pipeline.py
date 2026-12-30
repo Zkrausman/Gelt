@@ -81,6 +81,20 @@ def markdown(report):
     return ("\n".join(rows)+"\n").encode()
 
 
+def calibration_markdown(summary):
+    rows = ["## Indicative options calibration · "+summary["last_session"],
+            "", "Indicative != OPRA · "+summary["contract_terms_status"],
+            "", "| Root | Median drag (bp) | p90 drag (bp) | Minimum move (USD/share) |",
+            "|---|---:|---:|---:|"]
+    for root in ("SPY", "QQQ", "IBIT"):
+        stats = summary["roots"][root]
+        values = [stats[k] for k in ("median_spread_drag_bps", "p90_spread_drag_bps",
+                                     "min_underlying_move_usd")]
+        rows.append("| "+root+" | "+" | ".join("—" if v is None else str(v) for v in values)+" |")
+    rows.extend(["", "Spread-only breakeven bound · SHA-256 "+summary["sha256"]])
+    return "\n".join(rows)
+
+
 def initial():
     return dict(schema="gelt.morning.pipeline.v1", verdict="HOLD", failed_stage="inputs",
                 git_rev=None, locks=LOCKS.copy(),
@@ -147,6 +161,26 @@ class Chain:
                 finally:
                     os.close(fd)
         self.passed("shadow_export", raw)
+
+    def calibration(self, now):
+        # The optional file lives outside the sealed export. Pin its identity
+        # through publication and reprice against the frozen inputs only.
+        key, name, limit = stage.audit.CALIBRATION
+        self.report["failed_stage"] = key
+        source = self.args.shadow_root/"options-audit"/name
+        with stage.health.publication_directory(source.parent) as fd:
+            try:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return None
+        self.files.remember(source, info)
+        raw = self.files.read(source, limit)
+        audit = self.files.read(self.shadow/"options-audit/options.audit.json", 64 << 10)
+        clock = self.files.read(self.shadow/bundle.CLOCK, 32 << 10)
+        summary = stage.audit.calibration_summary(self.shadow, audit, clock, raw,
+                                                  stage.health.publication_directory, now)
+        require(summary, "invalid_calibration")
+        return summary
 
     def export_packet(self):
         self.report["failed_stage"] = "packet_export"
@@ -241,6 +275,7 @@ class Chain:
         now = packet.utc(self.args.as_of_utc).replace(tzinfo=timezone.utc)
         self.report["as_of_utc"] = self.args.as_of_utc
         self.export_shadow()
+        calibration = self.calibration(now)
         self.export_packet()
         self.readiness(now)
         if self.args.mode:
@@ -249,6 +284,7 @@ class Chain:
         self.report["failed_stage"] = "integrity"
         self.verify()
         self.report.update(verdict="PASS", failed_stage=None)
+        return calibration
 
 
 def publish(out, chain, report):
@@ -290,6 +326,8 @@ def arguments(argv):
     for key in ("shadow-root", "packet2-dir", "as-of-utc", "manifest-sha256", "out-dir"):
         parser.add_argument("--"+key, required=True, action=er20.Once)
     parser.add_argument("--er20-dir", action=er20.Once)
+    parser.add_argument("--calibration-readout", choices=("json", "markdown"), action=er20.Once,
+                        help="print verified optional calibration to stderr after PASS")
     parser.add_argument("--git-rev", action=er20.Once)
     parser.add_argument("--mode", choices=er20.MODES, action=er20.Once)
     args = parser.parse_args(argv)
@@ -308,6 +346,7 @@ def arguments(argv):
 
 def main(argv=None):
     report = initial()
+    calibration = None
     try:
         args = arguments(argv)
         report["git_rev"] = revision(args.git_rev)
@@ -317,7 +356,7 @@ def main(argv=None):
             chain = Chain(args, report, out)
             report["failed_stage"] = "inputs"
             try:
-                chain.run()
+                calibration = chain.run()
             except stage.ERRORS:
                 report["verdict"] = "HOLD"
             publish(out, chain, report)
@@ -325,6 +364,11 @@ def main(argv=None):
         if report["failed_stage"] != "inputs" or report["as_of_utc"]:
             report["failed_stage"] = "publication"
         report["verdict"] = "HOLD"
+    # The Stage 2 gate pins the complete JSON, Markdown and directory inventory.
+    if report["verdict"] == "PASS" and calibration and args.calibration_readout:
+        text = (stage.canonical(calibration).decode() if args.calibration_readout == "json"
+                else calibration_markdown(calibration))
+        print(text, file=sys.stderr)
     print(stage.canonical(report).decode())
     return int(report["verdict"] != "PASS")
 
