@@ -47,17 +47,29 @@ def checked(path, pin, limit):
     return raw
 
 
+def standard_reports(raw, reports):
+    # The adapter filters unrelated markets. Check the entire pinned export
+    # before it can silently discard Micro rows or strip contract identity.
+    for row in cftc_tff_adapter.table(raw):
+        require(row.get(cftc_tff_adapter.CONTRACT, "").strip() == batch.STANDARD_CODE
+                and row.get(cftc_tff_adapter.NAME, "").strip() == cftc_tff_adapter.MARKET,
+                "standard CME Bitcoin only")
+    weekly = cftc_tff_adapter.normalize(raw, reports)
+    return [dict(row, contract_code=batch.STANDARD_CODE, contract_size_btc=batch.STANDARD_SIZE)
+            for row in weekly]
+
+
 def prepare(args):
     manifest = decode(checked(args.manifest, args.manifest_sha256, batch.MAX_BYTES))
     require(type(manifest) is dict and manifest.keys() == MANIFEST_FIELDS
             and manifest["schema"] == "gelt.vintage.releases.v1"
             and manifest["cutoff_utc"] == CUTOFF and manifest["holdout_materialized"] is False,
             "release manifest")
-    weekly = cftc_tff_adapter.normalize(checked(args.cftc, manifest["cftc_sha256"], RAW_LIMIT),
-                                        manifest["cftc_reports"])
+    weekly = standard_reports(checked(args.cftc, manifest["cftc_sha256"], RAW_LIMIT),
+                              manifest["cftc_reports"])
     monthly = alfred_cpi_adapter.normalize(checked(args.alfred, manifest["alfred_sha256"], RAW_LIMIT),
                                            manifest["cpi_ledger"])
-    bundle = dict(cftc=weekly, cpi=monthly)
+    bundle = dict(cutoff_utc=CUTOFF, holdout_materialized=False, cftc=weekly, cpi=monthly)
     pins = dict(manifest=args.manifest_sha256, cftc=manifest["cftc_sha256"],
                 alfred=manifest["alfred_sha256"])
     if args.opens is not None:

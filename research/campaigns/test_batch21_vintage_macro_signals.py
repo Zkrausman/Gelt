@@ -39,12 +39,32 @@ def monthly():
 
 
 def bundle():
-    return dict(cftc=weekly(), cpi=monthly(),
+    return dict(cutoff_utc="2025-09-11T00:00:00Z", holdout_materialized=False,
+                cftc=[dict(r, contract_code="133741", contract_size_btc="5") for r in weekly()],
+                cpi=monthly(),
                 btc_opens=[dict(open_utc=f"2023-03-{i:02d}T00:00:00Z", BTC=p)
                            for i, p in zip((9, 10, 11, 12), ("90", "100", "95", "110"))],
                 etf_opens=[dict(open_utc="2023-03-09T14:30:00Z", GLD="90", XLE="60"),
                            dict(open_utc="2023-03-10T14:30:00Z", GLD="100", XLE="50"),
                            dict(open_utc="2023-03-13T13:30:00Z", GLD="120", XLE="45")])
+
+
+def three_quarters():
+    data = bundle()
+    data["btc_opens"] = []
+    data["etf_opens"] = []
+    # A fresh signal at the June 30 scheduled open would carry across July 1.
+    for r in (report("2023-06-20", "2023-06-23T20:30:00Z", 20),
+              report("2023-06-27", "2023-06-29T20:30:00Z", 40)):
+        data["cftc"].append(dict(r, contract_code="133741", contract_size_btc="5"))
+    day = date(2023, 3, 9)
+    while day <= date(2023, 7, 14):
+        price = "100" if day <= date(2023, 3, 10) else "110"
+        data["btc_opens"].append(dict(open_utc=f"{day}T00:00:00Z", BTC=price))
+        if day.weekday() < 5:
+            data["etf_opens"].append(dict(open_utc=f"{day}T13:30:00Z", GLD=price, XLE=price))
+        day += timedelta(days=1)
+    return data
 
 
 class Releases(unittest.TestCase):
@@ -64,7 +84,8 @@ class Releases(unittest.TestCase):
         self.assertEqual(bench.evaluate(before)["btc"]["trips"], 1)
         self.assertEqual(bench.evaluate(after)["btc"]["trades"], [])
         # A later positive delta cannot generate a mid-cycle entry.
-        self.assertGreater(cftc.parse(after["cftc"]).delta(cftc.utc("2023-03-11T00:00:00Z")), 0)
+        _, positions, _, _ = bench.validated(after)
+        self.assertGreater(positions.delta(cftc.utc("2023-03-11T00:00:00Z")), 0)
 
     def test_missing_week_or_stale_pair(self):
         rows = weekly()
@@ -145,6 +166,82 @@ class Releases(unittest.TestCase):
 
 
 class Harness(unittest.TestCase):
+    def test_identity_and_boundary_before_share_calculation(self):
+        for change in (dict(contract_code="133742", contract_size_btc="0.1"),
+                       dict(contract_code=133741), dict(contract_code="133742"),
+                       dict(contract_size_btc="0.1"), dict(contract_size_btc=5), dict(market="MBT")):
+            data = three_quarters()
+            data["cftc"][-1].update(change)
+            for stress in (False, True):
+                with patch.object(cftc, "parse") as parse, self.assertRaisesRegex(ValueError, "standard"):
+                    bench.evaluate(data, stress=stress)
+                parse.assert_not_called()
+        for key in ("contract_code", "contract_size_btc"):
+            data = bundle()
+            del data["cftc"][0][key]
+            with self.assertRaises(ValueError):
+                bench.evaluate(data)
+        for change in (dict(cutoff_utc="2025-09-11"), dict(cutoff_utc="2025-09-12T00:00:00Z"),
+                       dict(holdout_materialized=True), dict(holdout_materialized=0)):
+            with self.assertRaises(ValueError):
+                bench.evaluate(dict(bundle(), **change))
+        for key in ("cutoff_utc", "holdout_materialized"):
+            data = bundle()
+            del data[key]
+            with self.assertRaises(ValueError):
+                bench.evaluate(data)
+
+    def test_quarter_stress_and_exact_costs(self):
+        data = three_quarters()
+        with patch("socket.socket", side_effect=AssertionError("network")):
+            report = bench.evaluate(data, stress=True)
+            self.assertEqual(report, bench.evaluate(three_quarters(), stress=True))
+        self.assertIs(report["holdout_materialized"], False)
+        self.assertEqual(report["cutoff_utc"], "2025-09-11T00:00:00Z")
+        self.assertTrue(report["tier3_locked"])
+        self.assertEqual(report["status"], "NOT_QUALIFIED")
+        folds = report["leave_one_quarter_out"]
+        self.assertEqual(list(folds), ["2023-Q1", "2023-Q2", "2023-Q3"])
+        self.assertEqual(list(report["full"]), ["1x", "2x", "3x"])
+        baseline = bench.evaluate(data)
+        for sleeve in ("btc", "etf"):
+            self.assertEqual(report["full"]["2x"][sleeve], baseline[sleeve])
+        for m in (1, 2, 3):
+            tier = f"{m}x"
+            self.assertEqual(report["full"][tier]["btc"]["trips"], 2)
+            self.assertEqual(folds["2023-Q1"][tier]["etf"][0]["trips"], 0)
+            self.assertEqual(folds["2023-Q1"][tier]["btc"]["trips"], 1)
+            for q in ("2023-Q2", "2023-Q3"):
+                case = folds[q][tier]
+                self.assertEqual(case["btc"]["side_bp"], 25*m)
+                self.assertEqual([x["side_bp"] for x in case["etf"]], [5*m, 10*m, 15*m])
+                for book in [case["btc"], *case["etf"]]:
+                    self.assertEqual(book["trips"], 1)
+                    rate = F(book["side_bp"], 10000)
+                    self.assertEqual(F(book["net_return"]), F(11, 10)*(1-rate)/(1+rate)-1)
+                    self.assertGreater(F(book["fees_usd"]), 0)
+            self.assertTrue(folds["2023-Q2"][tier]["etf"][0]["trades"][-1]["at"].startswith("2023-03-31"))
+        # Changing excluded prices and releases cannot affect the retained path.
+        for row in data["btc_opens"]:
+            if "2023-04" <= row["open_utc"] < "2023-07":
+                row["BTC"] = "999"
+        data["cftc"][-1]["long"] = 0
+        changed = bench.evaluate(data, stress=True)
+        self.assertEqual(folds["2023-Q2"], changed["leave_one_quarter_out"]["2023-Q2"])
+        self.assertNotEqual(report["full"], changed["full"])
+
+    def test_stress_requires_coverage_and_validates_before_omission(self):
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            bench.evaluate(bundle(), stress=True)
+        data = three_quarters()
+        data["etf_opens"] = data["etf_opens"][:3]
+        with self.assertRaisesRegex(ValueError, "coverage"):
+            bench.evaluate(data, stress=True)
+        data = three_quarters()
+        data["cftc"][-1]["published_utc"] = "2025-09-11T00:00:00Z"
+        with self.assertRaisesRegex(ValueError, "cutoff"):
+            bench.evaluate(data, stress=True)
+
     def test_exact_round_trips_and_conservation(self):
         with patch("socket.socket", side_effect=AssertionError("network")):
             result = bench.evaluate(bundle())
@@ -243,6 +340,10 @@ class Harness(unittest.TestCase):
         for bad in (b'{"cpi":[],"cpi":[]}', b'{"x":1.5}', b'{"x":NaN}', b"{}",
                     data.replace(b"2023-03-09T20:30:00Z", b"2025-09-11T00:00:00Z")):
             cli("--stdin", data=bad, success=False)
+        cli("--stress-stdin", data=data, success=False)
+        multi = three_quarters()
+        self.assertEqual(json.loads(cli("--stress-stdin", data=json.dumps(multi).encode())),
+                         bench.evaluate(multi, stress=True))
         cli("--input", success=False)
         with self.assertRaises(PermissionError):
             bench.offline("socket.connect", ())
