@@ -13,6 +13,20 @@ import (
 	"testing"
 )
 
+func readTrendFixture(t *testing.T, path string) []byte {
+	t.Helper()
+	root, err := etfPrivateRoot(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	data, err := readPrivate(root, filepath.Base(path), snapshotLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
 func TestOptionsCalibrationTrendCLI(t *testing.T) {
 	dir, dest := privateReplayDir(t), privateReplayDir(t)
 	writeReplayDay(t, dir, 14, "00:00:00")
@@ -33,14 +47,13 @@ func TestOptionsCalibrationTrendCLI(t *testing.T) {
 		row.Rolling.MinimumMove.String() != "0.574" || row.Rolling.MovePctDebit.String() != "28700/1237" {
 		t.Fatal(row)
 	}
-	file, err := os.ReadFile(path)
-	if err != nil || !bytes.Equal(file, raw) {
-		t.Fatal("JSON differs", err)
+	if !bytes.Equal(readTrendFixture(t, path), raw) {
+		t.Fatal("JSON differs")
 	}
-	table, err := os.ReadFile(md)
-	if err != nil || !bytes.Contains(table, []byte("0.574 | 28700/1237 | true")) ||
+	table := readTrendFixture(t, md)
+	if !bytes.Contains(table, []byte("0.574 | 28700/1237 | true")) ||
 		!bytes.Contains(table, []byte("No executable quotes or fills")) {
-		t.Fatal(err, string(table))
+		t.Fatal(string(table))
 	}
 	var out bytes.Buffer
 	if err := optionsCalibrationTrend(args, &out); err != nil || !bytes.Equal(out.Bytes(), raw) {
@@ -84,10 +97,7 @@ func TestOptionsCalibrationTrendRejectFixtures(t *testing.T) {
 			dir := privateReplayDir(t)
 			first := writeReplayDay(t, dir, 15, "00:00:00")
 			writeReplayDay(t, dir, 14, "00:00:00")
-			data, err := os.ReadFile(first)
-			if err != nil {
-				t.Fatal(err)
-			}
+			data := readTrendFixture(t, first)
 			var record chainRecord
 			if err := json.Unmarshal(data, &record); err != nil {
 				t.Fatal(err)

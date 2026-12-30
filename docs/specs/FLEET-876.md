@@ -86,6 +86,6 @@ lookahead or averaging of session quantiles.
   `docs/specs/FLEET-876.md`.
 
 With Go 1.26.12, `go test -p 2 -count=1 -run CalibrationTrend ./pkg/options ./cmd/gelt-shadow-fleet`
-passed in 0.007 s and 0.027 s respectively. The synthetic SPY CLI case
+passed in 0.003 s and 0.024 s respectively. The synthetic SPY CLI case
 reports four rolling samples, minimum $0.574 per share and exactly
 28700/1237 percent of debit. Its second session alone has no candidate.
