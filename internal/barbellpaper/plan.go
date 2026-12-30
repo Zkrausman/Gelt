@@ -210,10 +210,11 @@ func (pricing Pricing) Reconcile(receipt, account []byte) (Plan, error) {
 	if !canonical(receipt, &f) || !canonical(account, &a) {
 		return Plan{}, errInput
 	}
-	if c == nil && a.Budget == nil {
-		return reconcile(f, a.snapshot, false)
+	p, err := planAccount(f, a.snapshot, false, c, a.Budget)
+	if err != nil || pricing.checkBook(c, p) != nil {
+		return Plan{}, errInput
 	}
-	return planAccount(f, a.snapshot, false, c, a.Budget)
+	return p, nil
 }
 
 func reconcile(f forward, s snapshot, forceBreaker bool) (Plan, error) {
