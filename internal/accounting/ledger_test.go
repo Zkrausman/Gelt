@@ -164,3 +164,17 @@ func TestOpenPurchaseOverlap(t *testing.T) {
 		t.Fatal("fragment matched its own remaining lot")
 	}
 }
+
+func TestLedgerFeeOnceAcrossLots(t *testing.T) {
+	fills := []accounting.Fill{
+		fill("a", 1, 1, 10, 1, ""), fill("b", 2, 2, 10, 1, ""),
+		fill("exit", 3, 3, 12, 0, accounting.FIFO),
+	}
+	fills[2].Fee = money.MustParse("0.01")
+	r := replay(t, fills, 0)
+	if len(r.Matches) != 2 || !r.Position.IsZero() || r.Fees != money.MustParse("2.01") ||
+		r.Matches[0].SaleFee.Add(r.Matches[1].SaleFee) != fills[2].Fee ||
+		r.Reconcile(money.Int(0), money.MustParse("3.99")) != nil {
+		t.Fatal(r)
+	}
+}
