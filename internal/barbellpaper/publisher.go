@@ -334,6 +334,12 @@ func PublishFills(ctx context.Context, root *os.Root) (Publication, error) {
 }
 
 func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) error) (Publication, error) {
+	return reconcilePublication(ctx, root, checkpoint, nil)
+}
+
+// A non-nil audit requests verification only. Share every settlement check
+// through projection validation, then return before any journal mutation.
+func reconcilePublication(ctx context.Context, root *os.Root, checkpoint func(string) error, audit *CycleAudit) (Publication, error) {
 	var zero Publication
 	lock, err := lockDirectory(root)
 	if err != nil {
@@ -425,6 +431,18 @@ func publishFills(ctx context.Context, root *os.Root, checkpoint func(string) er
 	raw := publicationJSON(history)
 	if len(raw) > maxJournal || len(paper) > maxJournal || len(safety) > maxJournal || ctx.Err() != nil {
 		return zero, errHold
+	}
+	if audit != nil {
+		if c.Confirmed.IsZero() || !canResume || files["crypto-buy.json"] != nil || files["etf-buy.json"] != nil ||
+			e.Summary.Breaker && latch.At.IsZero() {
+			return zero, errHold
+		}
+		audit.Exposure, err = cycleExposure(c)
+		if err != nil {
+			return zero, errHold
+		}
+		audit.Paper, _, err = projections([]publicationEntry{e})
+		return e.Summary, err
 	}
 	// Preflight every persistent size before replacing any committed state.
 	c.Confirmed = after.At

@@ -89,6 +89,12 @@ func TestPublishFiveSessions(t *testing.T) {
 			if err != nil || result.VirtualEquity != s.equity || result.Fills != 1 {
 				t.Fatal(day, result, err)
 			}
+			audit, err := AuditConfirmedCycle(t.Context(), root)
+			if err != nil || bytes.Count(audit.Paper, []byte("\n")) != 1 || !bytes.Contains(audit.Paper, []byte(o.ID)) ||
+				day == 1 && audit.Exposure != (Exposure{"50.00", "25.00", "25.00", "5000.00", "5000.00"}) ||
+				day == 4 && audit.Exposure != (Exposure{"250.00", "250.00", "0.00", "10000.00", "0.00"}) {
+				t.Fatal(day, audit, err)
+			}
 			if _, err := root.Lstat("etf-buy.json"); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("held claim")
 			}
