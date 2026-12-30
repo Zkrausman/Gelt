@@ -1,3 +1,5 @@
+//go:build legacy_batches
+
 package barbell500
 
 import "gelt/internal/money"

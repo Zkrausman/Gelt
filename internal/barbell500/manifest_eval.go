@@ -440,12 +440,83 @@ func manifestPath(e, c panel, plan []string, scaled []spyDecision, allocator str
 	return pathPolicy{window: 20}.path(e, c, plan, scaled, allocator, mode, stress)
 }
 
+// Fixed-cap crypto P&L isolates the filter from allocation transfers.
+// Keep the year-end open mark, including any position still held.
+type signedTrace struct {
+	Eligible int           `json:"eligible_opens"`
+	Allowed  int           `json:"permitted_opens"`
+	Vetoes   []string      `json:"blocked_quiet_breakouts"`
+	Events   []signedEvent `json:"events"`
+	Closing  money.Decimal `json:"crypto_closing_usd"`
+	Fees     money.Decimal `json:"crypto_fees_usd"`
+	Account  ManifestYear  `json:"account"`
+}
+
+type signedEvent struct {
+	Date   string        `json:"date"`
+	Symbol string        `json:"symbol"`
+	Reason string        `json:"reason"`
+	Mark   money.Decimal `json:"crypto_mark_usd"`
+}
+
+func (t *signedTrace) observe(ts int64, i int, old string, b *sleeve, gate []bool, flat bool) {
+	at := time.Unix(ts, 0).UTC()
+	if at.Year() != 2023 {
+		return
+	}
+	t.Closing, t.Fees = b.mark, b.fees
+	allowed := gate == nil || gate[i]
+	if !flat && i >= 56 {
+		t.Eligible++
+		if allowed {
+			t.Allowed++
+		} else if old == "" {
+			quietOnly := b.panel
+			quietOnly.volCap = true
+			if s := quietOnly.choose(i, ""); s != "" {
+				t.Vetoes = append(t.Vetoes, at.Format(time.DateOnly)+" "+s)
+			}
+		}
+	}
+	if old == b.held {
+		return
+	}
+	event := signedEvent{at.Format(time.DateOnly), b.held, "entry", b.mark}
+	if old != "" {
+		event.Symbol, event.Reason = old, "breakout_exit"
+		if flat {
+			event.Reason = "breaker_exit"
+		} else if !allowed && b.choose(i, old) == old {
+			event.Reason = "gate_exit"
+		}
+	}
+	t.Events = append(t.Events, event)
+}
+
 type pathPolicy struct {
 	defense  *defensePlan
 	exposure *exposure
 	window   int
 	gate     []bool       // nil keeps the original breakout rules
 	trace    *signedTrace // optional fixed-book diagnostics, never used for sizing
+}
+
+// The common variance denominator cancels in invSplit. Never consult
+// today's open mark when estimating dispersion of the equal-budget books.
+func (p pathPolicy) variance(marks []money.Decimal) money.Decimal {
+	if p.window == 20 {
+		return invVariance(marks)
+	}
+	rows := marks[len(marks)-p.window-1:]
+	var sum, squares money.Decimal
+	for i, value := range rows[1:] {
+		if value != rows[i] {
+			r := value.Quo(rows[i]).Sub(one)
+			sum = sum.Add(r)
+			squares = squares.Add(r.Mul(r))
+		}
+	}
+	return money.Int(int64(p.window)).Mul(squares).Sub(sum.Mul(sum))
 }
 
 func (p pathPolicy) choose(c panel, i int, held string) string {
