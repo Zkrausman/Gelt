@@ -1,0 +1,97 @@
+//go:build linux
+
+package shadow_e2e
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func (r shadowReplay888) packet2(t *testing.T) {
+	root := filepath.Join(r.dir, "packet")
+	read := func(t *testing.T, name string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, name)) // #nosec G304 -- fixed names in the disposable assembly
+		check(t, err)
+		return raw
+	}
+	const manifest = "packet2-manifest.json"
+	raw := r.run(t, "", "stage2_assemble.py", "--bin-dir", r.bin, "--out-dir", root)
+	require(t, bytes.Equal(raw, read(t, manifest)), "published manifest differs")
+	var seal struct {
+		Revision string            `json:"git_rev"`
+		Hashes   map[string]string `json:"sha256"`
+		Packet   map[string]string `json:"packet2"`
+	}
+	check(t, json.Unmarshal(raw, &seal))
+	require(t, len(seal.Revision) == 40 && seal.Packet["healthy"] == "PASS" && seal.Packet["adverse"] == "HOLD", "synthetic tracks")
+	verify := func(t *testing.T, refusal string) []byte {
+		t.Helper()
+		return r.run(t, refusal, "verify_packet2_seal.py", "--bundle-dir", root)
+	}
+	digest := func(raw []byte) string { return fmt.Sprintf("%x", sha256.Sum256(raw)) }
+	first := verify(t, "")
+	want := matrixJSON(t, map[string]any{
+		"verified": true, "synthetic": true, "signoff": "UNSIGNED", "activation": false, "tier3_locked": true,
+		"manifest_sha256": digest(raw), "git_rev": seal.Revision, "age_checked": false,
+	})
+	require(t, bytes.Equal(bytes.TrimSpace(first), want), "unsigned verification receipt")
+
+	// Each control starts with the same clean generation. Keep changed lock
+	// fields distinct from stale inventory pins by updating the outer digest.
+	const markdown = "review/stage2-gate.md"
+	const review = "review/stage2-gate.json"
+	md, gate := read(t, markdown), read(t, review)
+	require(t, seal.Hashes[markdown] == digest(md) && seal.Hashes[review] == digest(gate), "original inventory")
+	refuse := func(name, file string, data, header []byte) {
+		t.Run(name, func(t *testing.T) {
+			if file != "" {
+				original := read(t, file)
+				require(t, !bytes.Equal(original, data), "unchanged evidence")
+				matrixWrite(t, root, file, data)
+				t.Cleanup(func() { matrixWrite(t, root, file, original) })
+			} else {
+				require(t, !bytes.Equal(raw, header), "unchanged manifest")
+			}
+			require(t, json.Valid(header), "invalid control syntax")
+			matrixWrite(t, root, manifest, header)
+			t.Cleanup(func() { matrixWrite(t, root, manifest, raw) })
+			verify(t, "Unsigned Packet 2 verification refused")
+		})
+	}
+	changed := bytes.Clone(md)
+	changed[0] ^= 1
+	refuse("byte", markdown, changed, raw)
+	replace := func(data []byte, from, to string) []byte {
+		t.Helper()
+		require(t, bytes.Count(data, []byte(from)) == 1, "expected one fixture field")
+		return bytes.Replace(data, []byte(from), []byte(to), 1)
+	}
+	refuse("digest", "", nil, replace(raw, digest(md), strings.Repeat("1", 64)))
+	refuse("tier3", "", nil, replace(raw, `"tier3_locked":true`, `"tier3_locked":false`))
+	refuse("activation", "", nil, replace(raw, `"activation":false`, `"activation":true`))
+	refuse("sensitive-key", "", nil, replace(raw, `"confirmed_cycle":`, `"api_key":"","confirmed_cycle":`))
+	var doc struct {
+		Locks map[string]json.RawMessage `json:"locks"`
+	}
+	check(t, json.Unmarshal(gate, &doc))
+	for _, field := range []string{"etf_cap", "crypto_cap", "reserve_cash", "breaker_usd", "owner_btc_floor", "drift_bps", "tier3_locked"} {
+		key := `"` + field + `":`
+		value := `"0.00"`
+		switch field {
+		case "drift_bps":
+			value = "11"
+		case "tier3_locked":
+			value = "false"
+		}
+		modified := replace(gate, key+string(doc.Locks[field]), key+value)
+		refuse(field, review, modified, replace(raw, digest(gate), digest(modified)))
+	}
+	require(t, bytes.Equal(first, verify(t, "")), "restored packet did not reproduce the clean receipt")
+}
