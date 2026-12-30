@@ -489,7 +489,7 @@ def calibration_summary(root, audit, clock, raw, publication_directory, now, exc
     doc = calibration_document(raw, companion=True)
     ordered = sorted(observations(clock))
     last = ordered[-1][0]
-    if (last[0].date() != expected_session(now)
+    if (not session_day(last[0].date()) or last[0].date() < expected_session(now)
             or last > (now.replace(microsecond=0), now.microsecond * 1000)):
         return False
     tape = "".join(f"{digest}.json={at}\n" for _, digest, at in ordered)

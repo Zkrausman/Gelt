@@ -55,8 +55,9 @@ morning reader, which reprices against the frozen shadow export.
   health UTC clock or the pipeline's explicit `--as-of-utc`. Use the
   pinned 2025–2027 exchange calendar and scheduled 21:15 UTC audit
   boundary, including on early closes. Before that boundary the previous
-  session is due. Skip holidays and weekends. Reject mismatched dates
-  and future instants. File mtime cannot establish calibration freshness.
+  session is the minimum. Accept a newer session once observed. Reject
+  older sessions, holidays, weekends and future instants. File mtime
+  cannot establish calibration freshness.
   The ledger retains its independent checks.
 - Reprice every digest-bound capture. Require same-day quotes aged
   0–900 seconds inclusive at nanosecond precision. Reject stale quotes

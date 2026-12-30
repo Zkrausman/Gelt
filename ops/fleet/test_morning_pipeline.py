@@ -181,10 +181,19 @@ class Morning(unittest.TestCase):
 
         self.assertTrue(summary("2025-07-03T21:14:59Z", clock, path.read_bytes()))
         self.assertFalse(summary("2025-07-03T21:15:00Z", clock, path.read_bytes()))
-        for at in ("2025-07-03T21:15:00Z", "2025-07-04T21:15:00Z",
+        self.assertFalse(summary("2025-07-03T16:59:00Z", short, updated))
+        for at in ("2025-07-03T20:00:00Z", "2025-07-03T21:15:00Z", "2025-07-04T21:15:00Z",
                    "2025-07-06T23:59:59Z", "2025-07-07T21:14:59Z"):
             self.assertEqual(summary(at, short, updated)["last_session"], "2025-07-03")
         self.assertFalse(summary("2025-07-07T21:15:00Z", short, updated))
+
+        # A newer date must itself be an exchange session.
+        holiday = raw.replace(b"2025-07-03", b"2025-07-04")
+        filename = fixtures.sha(holiday)+".json"
+        fixtures.write(captures/filename, holiday)
+        tape = f"{first}\n{filename}=2025-07-04T16:59:01Z\n".encode()
+        companion = fixtures.encoded(dict(doc, input_sha256=fixtures.sha(tape)))+b"\n"
+        self.assertFalse(summary("2025-07-04T21:15:00Z", tape, companion))
 
     def test_calibration_preserves_stage2_morning_contract(self):
         from ops.paper import stage2_gate as gate
