@@ -23,8 +23,10 @@ Paper2Agent model service, nor a claim to have completed every upstream skill,
 workflow-state marker, independent delivery gate, or ZIP requirement.
 The upstream license is retained in `licenses/Paper2Agent-MIT.txt`.
 
-FastMCP 4.0.3 / fastmcp-slim 4.0.3 are Apache-2.0; CLARABEL 0.11.1 is
-Apache-2.0. Installed distribution license texts are retained under `licenses/`.
+FastMCP 4.1.2, fastmcp-slim 4.1.2 and CLARABEL 0.11.1 use Apache-2.0.
+`licenses/fastmcp-0.txt` and `licenses/clarabel-0.txt` match the license
+texts in the FastMCP and CLARABEL wheels. The fastmcp-slim wheel declares
+Apache-2.0 in its metadata and includes no separate license file.
 All dependencies are separately distributed through the official PyPI registry;
 the checked-in uv.lock records exact resolved versions, wheel/source URLs and
 SHA256s. No upstream package source is vendored beyond the attributed fixture.
