@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
-	"os"
 	"strings"
 
 	"gelt/internal/barbell500"
@@ -13,49 +10,19 @@ import (
 
 const batch48Flag = "-batch48-rank-buffer"
 
-// Intercept malformed invocations before legacy packet dispatch.
 func batch48Requested(args []string) bool {
-	for _, arg := range args {
-		key, _, _ := strings.Cut(arg, "=")
-		if key == batch48Flag || key == "-"+batch48Flag {
-			return true
-		}
-	}
-	return false
+	return dailyRequested(args, batch48Flag)
 }
 
 func batch48(args []string) int {
-	markdown := len(args) == 8 && args[7] == "-markdown"
-	if markdown {
-		args = args[:7]
-	}
-	if len(args) != 7 || args[0] != batch48Flag {
-		return 2
-	}
-	var etf, cb, ap string
-	paths := map[string]*string{"-etf-tape": &etf, "-coinbase-crypto-tape": &cb, "-alpaca-crypto-tape": &ap}
-	for k := 1; k < len(args); k += 2 {
-		dst := paths[args[k]]
-		if dst == nil || *dst != "" || args[k+1] == "" {
-			return 2
-		}
-		*dst = args[k+1]
-	}
-	report, err := barbell500.RankBufferScreen(etf, cb, ap)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Batch 48 refused input or replay")
-		return 2
-	}
-	if writeBatch48(os.Stdout, report, markdown) != nil {
-		return 2
-	}
-	return 0
+	return runDailyManifest(args, batch48Flag, 48, barbell500.RankBufferScreen, writeBatch48)
 }
 
 func writeBatch48(w io.Writer, report barbell500.RankBufferReport, markdown bool) error {
-	if !markdown {
-		return json.NewEncoder(w).Encode(report)
-	}
+	return writeDailyReceipt(w, report, markdown, renderBatch48)
+}
+
+func renderBatch48(w io.Writer, report barbell500.RankBufferReport) error {
 	var b strings.Builder
 	b.WriteString("# Batch 48 · Can slower ETF rotation improve returns?\n\n")
 	fmt.Fprintf(&b, "**%s · %s · tier3_locked: %t**\n\n", report.Status, report.Route, report.Locked)
@@ -109,19 +76,9 @@ func writeBatch48(w io.Writer, report barbell500.RankBufferReport, markdown bool
 			name = "2022"
 		}
 		m, d := row.Metrics, row.Delta
-		values := []string{m.Net, d.Net, m.DD, d.DD, m.Fees, d.Fees, m.TotalFees}
-		if m.Calmar != nil {
-			values = append(values, *m.Calmar)
-		}
-		for i, s := range values {
-			v, ok := new(big.Rat).SetString(s)
-			if !ok {
-				return fmt.Errorf("invalid Batch 48 metric")
-			}
-			values[i] = v.FloatString(6)
-		}
-		if m.Calmar == nil {
-			values = append(values, "—")
+		values, err := dailyMetrics(48, m.Calmar, m.Net, d.Net, m.DD, d.DD, m.Fees, d.Fees, m.TotalFees)
+		if err != nil {
+			return err
 		}
 		fmt.Fprintf(&b, "| %s | %d× | %s | %s | %s | %s | %s | %s | %d | %d | %s | %s | %s | %d |\n",
 			name, row.Stress, row.ID, values[0], values[1], values[2], values[3], values[7], m.Switches, m.Rotations, values[4], values[5], values[6], m.Trips)
