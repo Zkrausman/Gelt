@@ -19,17 +19,70 @@ import (
 const calibrationTrendOp = "options-calibration-trend"
 
 type calibrationTrendReport struct {
-	Schema               string              `json:"schema"`
-	Tier3Locked          bool                `json:"tier3_locked"`
-	Route                string              `json:"route"`
-	OptionsLiveUnlockUSD string              `json:"options_live_unlock_usd"`
-	Feed                 string              `json:"feed"`
-	Disclaimer           string              `json:"disclaimer"`
-	Qualification        string              `json:"qualification"`
-	ContractTermsStatus  string              `json:"contract_terms_status"`
-	CloseDTE             int                 `json:"close_dte"`
-	Window               int                 `json:"rolling_sessions"`
-	Sessions             []risk.TrendSession `json:"sessions"`
+	Schema               string             `json:"schema"`
+	Tier3Locked          bool               `json:"tier3_locked"`
+	Route                string             `json:"route"`
+	OptionsLiveUnlockUSD string             `json:"options_live_unlock_usd"`
+	Feed                 string             `json:"feed"`
+	Disclaimer           string             `json:"disclaimer"`
+	Qualification        string             `json:"qualification"`
+	ContractTermsStatus  string             `json:"contract_terms_status"`
+	CloseDTE             int                `json:"close_dte"`
+	Window               int                `json:"rolling_sessions"`
+	Sessions             []trendSessionJSON `json:"sessions"`
+}
+
+// Round only after all decisions, including the choice of minimum and its
+// matching debit. Both exports share this base-10 display representation.
+type trendStatsJSON struct {
+	Samples         int                `json:"samples"`
+	RejectedZeroBid int                `json:"rejected_zero_bid"`
+	RejectedWide    int                `json:"rejected_wide_spread"`
+	Median          *money.WireDecimal `json:"median_spread_drag_bps"`
+	P90             *money.WireDecimal `json:"p90_spread_drag_bps"`
+	MinimumMove     *money.WireDecimal `json:"min_underlying_move_usd"`
+	EntryDebit      *money.WireDecimal `json:"natural_debit_usd"`
+	ExitCredit      *money.WireDecimal `json:"natural_close_usd"`
+	ZeroBidRate     *money.WireDecimal `json:"zero_bid_rate"`
+	WideRate        *money.WireDecimal `json:"wide_spread_rate"`
+	MovePctDebit    *money.WireDecimal `json:"min_move_pct_of_natural_debit"`
+	ShadowViable    bool               `json:"shadow_viable"`
+}
+
+type trendRowJSON struct {
+	Root    string         `json:"root"`
+	Bucket  string         `json:"dte_bucket"`
+	Session trendStatsJSON `json:"session"`
+	Rolling trendStatsJSON `json:"rolling"`
+}
+
+type trendSessionJSON struct {
+	Date        string         `json:"utc_date"`
+	Captures    int            `json:"captures"`
+	WindowStart string         `json:"window_start"`
+	Rows        []trendRowJSON `json:"rows"`
+}
+
+func trendDisplay(s risk.TrendStats) (trendStatsJSON, error) {
+	out := trendStatsJSON{Samples: s.Samples, RejectedZeroBid: s.RejectedZeroBid, RejectedWide: s.RejectedWide, ShadowViable: s.ShadowViable}
+	for _, field := range []struct {
+		value *money.Decimal
+		dst   **money.WireDecimal
+	}{
+		{s.Median, &out.Median}, {s.P90, &out.P90}, {s.MinimumMove, &out.MinimumMove},
+		{s.EntryDebit, &out.EntryDebit}, {s.ExitCredit, &out.ExitCredit},
+		{s.ZeroBidRate, &out.ZeroBidRate}, {s.WideRate, &out.WideRate}, {s.MovePctDebit, &out.MovePctDebit},
+	} {
+		if field.value == nil {
+			continue
+		}
+		v, err := money.NewWireDecimal(*field.value, 18)
+		if err != nil {
+			return trendStatsJSON{}, err
+		}
+		*field.dst = &v
+	}
+	return out, nil
 }
 
 func optionsCalibrationTrend(args []string, out io.Writer) error {
@@ -110,12 +163,28 @@ func buildCalibrationTrend(records []options.Snapshot, closeDTE int) (calibratio
 	if err != nil {
 		return report, errSnapshot
 	}
+	var display []trendSessionJSON
+	for _, session := range sessions {
+		day := trendSessionJSON{Date: session.Date, Captures: session.Captures, WindowStart: session.WindowStart}
+		for _, row := range session.Rows {
+			daily, err := trendDisplay(row.Session)
+			if err != nil {
+				return report, err
+			}
+			rolling, err := trendDisplay(row.Rolling)
+			if err != nil {
+				return report, err
+			}
+			day.Rows = append(day.Rows, trendRowJSON{Root: row.Root, Bucket: row.Bucket, Session: daily, Rolling: rolling})
+		}
+		display = append(display, day)
+	}
 	return calibrationTrendReport{
 		Schema: "gelt.options.calibration-trend.v1", Tier3Locked: a.Tier3Locked, Route: a.Route,
 		OptionsLiveUnlockUSD: a.OptionsLiveUnlockUSD, Feed: a.Feed,
 		Disclaimer:    a.Disclaimer + ". Shadow candidates only. No executable quotes or fills.",
 		Qualification: a.Qualification, ContractTermsStatus: a.ContractTermsStatus,
-		CloseDTE: closeDTE, Window: risk.TrendWindow, Sessions: sessions,
+		CloseDTE: closeDTE, Window: risk.TrendWindow, Sessions: display,
 	}, nil
 }
 
@@ -152,7 +221,7 @@ func (r calibrationTrendReport) markdown() []byte {
 		r.Disclaimer, r.Route, r.Qualification, r.ContractTermsStatus, r.Tier3Locked, r.OptionsLiveUnlockUSD, r.CloseDTE, r.Window)
 	b.WriteString("| UTC | Root | DTE | Period | Samples | Median bps | p90 bps | Zero bid rate | Wide rate | Min move USD/share | % of natural debit | Shadow viable |\n")
 	b.WriteString("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---|\n")
-	value := func(d *money.Decimal) string {
+	value := func(d *money.WireDecimal) string {
 		if d == nil {
 			return "—"
 		}
@@ -160,7 +229,7 @@ func (r calibrationTrendReport) markdown() []byte {
 	}
 	for _, session := range r.Sessions {
 		for _, row := range session.Rows {
-			write := func(period string, s risk.TrendStats) {
+			write := func(period string, s trendStatsJSON) {
 				fmt.Fprintf(&b, "| %s | %s | %s | %s | %d | %s | %s | %s | %s | %s | %s | %t |\n",
 					session.Date, row.Root, row.Bucket, period, s.Samples, value(s.Median), value(s.P90),
 					value(s.ZeroBidRate), value(s.WideRate), value(s.MinimumMove), value(s.MovePctDebit), s.ShadowViable)

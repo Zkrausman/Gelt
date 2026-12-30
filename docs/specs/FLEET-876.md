@@ -73,8 +73,9 @@ lookahead or averaging of session quantiles.
   Fees, contract verification and future changes in quotes remain outside
   this bound. All results remain unqualified and shadow-only.
 - Missing denominators, distributions and pairs give null metrics.
-  Genuine zeros survive. Exact terminating decimals are JSON numbers,
-  recurring values are reduced fraction strings.
+  Genuine zeros survive. All calculations use exact `money.Decimal` values.
+  Only the final JSON and Markdown metrics use `money.WireDecimal`
+  strings rounded to 18 decimal places. Counts remain integers.
 
 ## Files and verification
 
@@ -86,6 +87,8 @@ lookahead or averaging of session quantiles.
   `docs/specs/FLEET-876.md`.
 
 With Go 1.26.12, `go test -p 2 -count=1 -run CalibrationTrend ./pkg/options ./cmd/gelt-shadow-fleet`
-passed in 0.003 s and 0.024 s respectively. The synthetic SPY CLI case
-reports four rolling samples, minimum $0.574 per share and exactly
-28700/1237 percent of debit. Its second session alone has no candidate.
+passed in 0.003 s and 0.025 s respectively. With the race detector the same
+focused packages passed in 1.015 s and 2.123 s. The synthetic SPY CLI case
+reports four rolling samples, minimum $0.574 per share and
+23.201293451899757478 percent of debit (exactly 28700/1237 before display).
+Its second session alone has no candidate.

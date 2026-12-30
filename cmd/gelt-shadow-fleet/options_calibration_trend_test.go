@@ -44,14 +44,16 @@ func TestOptionsCalibrationTrendCLI(t *testing.T) {
 	}
 	row := r.Sessions[1].Rows[6]
 	if row.Session.ShadowViable || row.Rolling.Samples != 4 || !row.Rolling.ShadowViable ||
-		row.Rolling.MinimumMove.String() != "0.574" || row.Rolling.MovePctDebit.String() != "28700/1237" {
+		row.Rolling.MinimumMove.String() != "0.574000000000000000" ||
+		row.Rolling.MovePctDebit.String() != "23.201293451899757478" ||
+		row.Session.MovePctDebit != nil || row.Rolling.EntryDebit.String() != "2.474000000000000000" {
 		t.Fatal(row)
 	}
 	if !bytes.Equal(readTrendFixture(t, path), raw) {
 		t.Fatal("JSON differs")
 	}
 	table := readTrendFixture(t, md)
-	if !bytes.Contains(table, []byte("0.574 | 28700/1237 | true")) ||
+	if !bytes.Contains(table, []byte("0.574000000000000000 | 23.201293451899757478 | true")) ||
 		!bytes.Contains(table, []byte("No executable quotes or fills")) {
 		t.Fatal(string(table))
 	}
