@@ -53,11 +53,13 @@ not require either publication.
 
 ## Breaker evidence under test
 
-The sleeve holds $50 cash, one GLD marked at $367 and 0.0001 strategy BTC.
+The sleeve holds $100 cash, one GLD marked at $317 and 0.0001 strategy BTC.
 The account includes another 0.000207247 BTC reserved for the owner.
 Only BTC changes price. A $425.01 control stays clear. At January 1
 14:30 UTC, $80,000 per BTC puts the sleeve exactly at $425.00. A fresh
-plan clears above the threshold. The shared journal must retain the
+plan on identical recovered inputs must allow a $50 BTC top-up and have
+no priority exits. At the open it must also trim GLD without liquidating it.
+The shared journal keeps all $100 unspent and must retain the
 original trigger and digest across the rebound to $427.00 exactly 72 hours
 later. Every plan must keep Tier 3 locked.
 

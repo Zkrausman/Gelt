@@ -6,14 +6,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	"gelt/internal/barbell500"
 	"gelt/internal/barbellpaper"
 	"gelt/internal/etfshadow"
 	"gelt/internal/money"
@@ -59,9 +58,28 @@ func TestHolidayBoundaryChaos(t *testing.T) {
 		_, err = barbellpaper.Reconcile(raw, short)
 		require(t, err != nil, "accepted one tick of reserved BTC as strategy inventory", tick.at)
 
-		// Reopen the same journal for every snapshot. Only at the open
-		// can GLD exit and the strategy's BTC mark reach the $10 minimum.
 		open := tick.at.Equal(openNY)
+		if !fresh.Breaker {
+			// Identical inputs without the journal must allow an ordinary
+			// top-up, not just drop the breaker flag on the same exits.
+			require(t, fresh.Sleeve != nil && fresh.Sleeve.VirtualEquity == tick.equity &&
+				len(fresh.Intents) == 2 && fresh.Remaining.String() == "50.00", fresh)
+			fund, coin := fresh.Intents[0], fresh.Intents[1]
+			require(t, !fund.Priority && !coin.Priority && fund.Symbol == "GLD" && coin.Symbol == "BTC/USD" &&
+				coin.Deferred == "" && coin.Order != nil && coin.Order.Side == "buy" && coin.Order.Notional != nil &&
+				coin.Order.Notional.String() == "50.00", "missing routine BTC top-up", fresh)
+			if open {
+				require(t, fund.Deferred == "" && fund.Order != nil && fund.Order.Side == "sell" && fund.Order.Qty != nil, fresh)
+				trim := money.MustParse(fund.Order.Qty.String())
+				require(t, trim.Sign() > 0 && trim.Cmp(money.Int(1)) < 0, "expected partial GLD trim", fresh)
+			} else {
+				require(t, fund.Order == nil && fund.Deferred == "NYSE_CLOSED", fresh)
+			}
+		}
+		if tick.at.Before(breach) {
+			continue // The Dec 31 preview must not place a buy or create a claim.
+		}
+		// Reopen the same journal from the breach through the open.
 		btc := expectedExit(t, bar.Format(time.RFC3339), "crypto", "BTC/USD", "gtc", "0.000100000")
 		gld := expectedExit(t, bar.Format(time.RFC3339), "etf", "GLD", "day", "1.000000000")
 		script := []soakReply{}
@@ -76,15 +94,9 @@ func TestHolidayBoundaryChaos(t *testing.T) {
 		}
 		check(t, json.Unmarshal(out.Bytes(), &result))
 		p := result.Plan
-		require(t, p.At.Equal(tick.at) && p.Bar.Equal(bar) && p.Locked && p.Breaker == !tick.at.Before(breach) &&
-			p.Sleeve != nil && p.Sleeve.VirtualEquity == tick.equity && p.Remaining.String() == "50.00" &&
+		require(t, p.At.Equal(tick.at) && p.Bar.Equal(bar) && p.Locked && p.Breaker &&
+			p.Sleeve != nil && p.Sleeve.VirtualEquity == tick.equity && p.Remaining.String() == "100.00" &&
 			len(p.Intents) == 2 && len(result.Mock) == len(script), out.String())
-		if !p.Breaker {
-			_, err := os.Lstat(path)
-			require(t, errors.Is(err, os.ErrNotExist) && reflect.DeepEqual(p, fresh) &&
-				p.Intents[0].Symbol == "GLD" && p.Intents[0].Deferred == "NYSE_CLOSED", "early latch", p)
-			continue
-		}
 		chaosFile(t, path, latch)
 		coin, fund := p.Intents[0], p.Intents[1]
 		require(t, coin.Symbol == "BTC/USD" && fund.Symbol == "GLD" && coin.Priority && fund.Priority &&
@@ -120,20 +132,41 @@ func holidayReceipts(t *testing.T, closeNY, openNY time.Time) map[time.Time][]by
 	// midnight and stays the latest completed session through Monday open.
 	end := openNY.Truncate(24 * time.Hour)
 	etf, frames := chaosTapes(t, end, 65)
+	crypto := barbell500.Tape{Source: "synthetic", Route: barbell500.Route, Tier3Locked: true, Bars: map[string][][]string{}}
 	receipts := make(map[time.Time][]byte)
 	warmup := len(frames) - 5
-	for offset, frame := range frames[warmup:] {
-		cutoff := closeNY.Truncate(24*time.Hour).AddDate(0, 0, offset)
+	for i, frame := range frames {
+		cutoff := closeNY.Truncate(24*time.Hour).AddDate(0, 0, i-warmup)
+		crypto.Sessions = append(crypto.Sessions, frame.Bars[0].T.Unix())
 		require(t, frame.At.Equal(cutoff), "missing crypto close", cutoff)
 		for j, symbol := range []string{"BTC/USD", "ETH/USD"} {
 			b := frame.Bars[j]
 			require(t, b.Symbol == symbol && b.Closed && b.T.Add(24*time.Hour).Equal(cutoff), symbol, cutoff)
+			crypto.Bars[symbol] = append(crypto.Bars[symbol], []string{b.O, b.C})
+		}
+		if i < warmup {
+			continue
 		}
 		remaining := 0
 		if cutoff.Before(closeNY) {
 			remaining = 1
 		}
-		raw := forward872(t, etf, frames[:warmup+offset+1], cutoff, remaining)
+		dates, err := etfshadow.Sessions(cutoff)
+		check(t, err)
+		require(t, len(dates) == len(etf.Bars["SPY"])-remaining, "unexpected ETF close count", cutoff)
+		// Keep both forward targets active. The flat ETF tape in forward872
+		// would independently order a full GLD exit even without the latch.
+		e := barbell500.ForwardETF{Sessions: dates, AsOf: cutoff, Route: etf.Route,
+			Tier3Locked: etf.Tier3Locked, Bars: map[string][]barbell500.ForwardBar{}}
+		for symbol, rows := range etf.Bars {
+			for j, row := range rows[:len(dates)] {
+				if symbol == "GLD" {
+					row.Close = money.Int(int64(100 + j))
+				}
+				e.Bars[symbol] = append(e.Bars[symbol], barbell500.ForwardBar{At: row.At, Open: row.Open, Close: row.Close})
+			}
+		}
+		raw := holidayForward(t, e, crypto)
 		checkMatrixLocks(t, raw)
 		receipts[cutoff] = raw
 	}
@@ -141,9 +174,27 @@ func holidayReceipts(t *testing.T, closeNY, openNY time.Time) map[time.Time][]by
 	return receipts
 }
 
+// Adapt the active two-target replay to the canonical Paper receipt wire.
+func holidayForward(t *testing.T, e barbell500.ForwardETF, c barbell500.Tape) []byte {
+	t.Helper()
+	f, err := barbell500.SimulateForward(e, c, true)
+	check(t, err)
+	require(t, f.AsOf.Location() == time.UTC && f.AsOf.Equal(e.AsOf) && f.ETFBarsProcessed == len(e.Sessions) && f.BarsProcessed == len(c.Sessions) &&
+		f.State == "active" && f.BreakerTrips == 0 && f.CryptoHeld == "BTC/USD" && f.ETFHeld == "GLD", f)
+	return fmt.Appendf(nil, `{"schema":"gelt.barbell.forward.v1","crypto_tape_sha256":%q,"etf_tape_sha256":%q,
+		"strategy":"barbell500-volcap-lowvol-invvol","mode":"invvol","state":%q,"as_of":%q,
+		"tier3_locked":%t,"route":%q,"status":"NOT_QUALIFIED","equity":%q,"reserve_cash":%q,
+		"etf_cap":%q,"crypto_cap":%q,"max_dd_pct":%q,"breaker_trips":%d,"etf_held":%q,"crypto_held":%q,
+		"bars_processed":%d,"etf_bars_processed":%d,"crypto_first_date":%q,"etf_first_date":%q}`,
+		chaosSHA(matrixJSON(t, c)), chaosSHA(matrixJSON(t, e)), f.State, f.AsOf.Format(time.RFC3339),
+		e.Tier3Locked && c.Tier3Locked, e.Route, f.Equity.Fixed(2), f.Reserve.Fixed(2), f.ETFCap.Fixed(2), f.CryptoCap.Fixed(2),
+		f.MaxDDPct.Fixed(6), f.BreakerTrips, f.ETFHeld, f.CryptoHeld, f.BarsProcessed, f.ETFBarsProcessed,
+		f.CryptoFirstDate.Format(time.RFC3339), f.ETFFirstDate.Format(time.RFC3339))
+}
+
 const holidayBTC = "0.000307247"
 
-// $50 cash + $367 frozen GLD + 0.0001 strategy BTC. Account equity
+// $100 cash + $317 frozen GLD + 0.0001 strategy BTC. Account equity
 // includes the owner's units, so only the sleeve touches the breaker.
 func holidayAccount(t *testing.T, at time.Time, price int64) []byte {
 	t.Helper()
@@ -153,13 +204,13 @@ func holidayAccount(t *testing.T, at time.Time, price int64) []byte {
 		rehearsalAccount
 		Budget barbellpaper.SleeveBudget `json:"sleeve_budget"`
 	}{
-		rehearsalAccount{at.Format(time.RFC3339), equity.Fixed(2), "50.00", []rehearsalPosition{
+		rehearsalAccount{at.Format(time.RFC3339), equity.Fixed(2), "100.00", []rehearsalPosition{
 			{"BTC/USD", holidayBTC, holidayBTC, mark.Fixed(9)},
-			{"GLD", "1.000000000", "1.000000000", "367.000000000"},
+			{"GLD", "1.000000000", "1.000000000", "317.000000000"},
 		}},
 		barbellpaper.SleeveBudget{RealizedPnLUSD: "0.00", FeesPaidUSD: "0.00", Positions: []barbellpaper.SleevePosition{
 			{Symbol: "BTC/USD", Qty: "0.0001", CostBasisUSD: "10.00"},
-			{Symbol: "GLD", Qty: "1", CostBasisUSD: "440.00"},
+			{Symbol: "GLD", Qty: "1", CostBasisUSD: "390.00"},
 		}},
 	})
 }
