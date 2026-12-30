@@ -58,7 +58,9 @@ def hours(day):
 def required_session(as_of):
     day = as_of.date()
     while True:
-        bounds = hours(day)
+        # A weekend just beyond the pinned calendar can still be served
+        # by its final Friday. Never guess the schedule of an unpinned weekday.
+        bounds = hours(day) if day.weekday() < 5 else None
         if bounds and bounds[1] <= as_of:
             return day
         day -= DAY

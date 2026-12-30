@@ -86,8 +86,9 @@ January 9, 2025, and early closes from `internal/etfshadow/calendar.go`.
 Convert 09:30–16:00 Eastern, or 09:30–13:00 on short days, to UTC with
 the pinned US daylight-saving transitions. Both endpoints are inclusive.
 Before today's close the previous completed session is due. Weekends and
-closed days never contribute gaps. Reject clocks that require an
-out-of-calendar session. This is a session-close diagnostic, independent
+closed days never contribute gaps. The January 1–2, 2028 weekend still
+uses Friday, December 31, 2027. Reject a lookup that reaches a weekday
+outside the pinned calendar. This is a session-close diagnostic, independent
 of the scheduled options audit publication deadline.
 
 A quote must fall on its declared capture day during session hours.
@@ -125,7 +126,7 @@ The JSON schema is `gelt.options.session.audit.v1`. Both formats retain
 
 Only `research/datalake/options_session_audit.py`,
 `research/datalake/test_options_session_audit.py` and this spec change.
-The 15 synthetic tests passed, including rewritten stale captures,
+The 16 synthetic tests passed, including rewritten stale captures,
 Christmas weekend, summer and winter early closes and the 900-second
 boundary. The draft PR records the committed diff checks.
 

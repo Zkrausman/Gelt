@@ -157,6 +157,13 @@ class SessionAudit(unittest.TestCase):
         self.assertFalse(result["fresh"])
         self.assertEqual(result["roots"]["QQQ"]["missing_sessions"], ["2026-12-23", "2026-12-24"])
 
+    def test_weekend_after_last_pinned_friday(self):
+        for day in ("2028-01-01", "2028-01-02"):
+            result = json.loads(self.cli(start="2027-12-31", now=day + "T12:00:00Z"))
+            self.assertEqual(result["required_close_utc"], "2027-12-31T21:00:00Z")
+            self.assertEqual(result["roots"]["SPY"]["missing_sessions"], ["2027-12-31"])
+        self.cli(start="2027-12-31", now="2028-01-03T21:00:00Z", refused=True)
+
     def test_invented_christmas_eve_is_due_through_sunday(self):
         # Generate the entire chain here. The date exercises the pinned
         # winter calendar, with no historical data or external paths.
