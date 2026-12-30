@@ -58,6 +58,10 @@ Neither type contributes to the existing 10 bps slippage test.
   existing clean-bar cooldown and return only to shadow. The multi-sleeve
   audit requires two consecutive clean observations. An impairment during
   recovery resets credit. Completion never reopens or resizes a position.
+- A stale or missing execution observation on a same-bar retry revokes
+  the streak in the checkpoint for that strategy and receipt. A valid
+  retry cannot restore it. The original receipt stays unchanged. The
+  next impaired session starts a new watch and replaces the reset.
 - Router input cannot assert the starvation reason, counters or cooldown.
   Invalid evidence rejects the replay without emitting partial allocations.
 
@@ -75,14 +79,14 @@ bench first and a surviving-sleeve FAST_BREAK or exact account breaker
 during cooldown. Each distinct path runs once per invocation. Counts
 include repeated paths. The original oracle counts stay separate.
 
-All 12 focused tests passed with the race detector. The slowest took
-0.80 seconds. The four complete race suites passed with two build workers.
+All 13 focused tests passed with the race detector. The slowest took
+0.87 seconds. The four complete race suites passed with two build workers.
 
 ```text
-ok  gelt/internal/router     9.804s
-ok  gelt/internal/lifecycle  17.843s
-ok  gelt/cmd/gelt-lifecycle  10.374s
-ok  gelt/test/archcheck      6.212s
+ok  gelt/internal/router     9.577s
+ok  gelt/internal/lifecycle  18.291s
+ok  gelt/cmd/gelt-lifecycle  10.620s
+ok  gelt/test/archcheck      6.126s
 ```
 
 Both verification and the sequence audit with `--seed=849 --count=4`
@@ -96,6 +100,8 @@ returned this fragment with `tier3_locked` set to true.
 
 - `internal/lifecycle/execution_starvation.go`, `input.go`, `decision.go`
   and their tests implement and check the evidence, streak and receipt rules.
+- `internal/lifecycle/run.go` persists receipt-bound retry resets, covered
+  by `TestExecutionWatchRetryReset` in `decision_test.go`.
 - `internal/router/barbell_multisleeve.go` and its tests cover isolated exits,
   safety precedence and the audit paths.
 - `cmd/gelt-lifecycle/main.go`, `route_multi.go` and `route_multi_test.go`

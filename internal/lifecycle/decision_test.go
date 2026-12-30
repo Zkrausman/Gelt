@@ -110,3 +110,48 @@ func TestExecutionDeferralsWithoutFills(t *testing.T) {
 		t.Fatal(first, second)
 	}
 }
+
+func TestExecutionWatchRetryReset(t *testing.T) {
+	wide := &ExecutionObservation{WideSpreadDeferred: true}
+	for _, tc := range []struct {
+		name, fresh string
+		retry       *ExecutionObservation
+	}{
+		{"stale", "gap", wide},
+		{"missing", "current", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			executionTick(t, dir, 0, nil, "0", "5", "current", "", 1)
+			watch := executionTick(t, dir, 1, wide, "0", "5", "current", "", 1)
+			if watch.Reason != executionWatch || watch.Metrics["execution_streak"] != "1" {
+				t.Fatal(watch)
+			}
+			executionTick(t, dir, 1, tc.retry, "0", "5", tc.fresh, "", 0)
+			resetKey := func() string {
+				t.Helper()
+				var pin checkpoint
+				if err := json.Unmarshal(read(t, filepath.Join(dir, "binding.json")), &pin); err != nil {
+					t.Fatal(err)
+				}
+				return pin.ExecutionResets[watch.ID]
+			}
+			if key := resetKey(); key != watch.Key {
+				t.Fatalf("reset bound to %q, want %q", key, watch.Key)
+			}
+			// A subsequent valid retry cannot restore credit or rewrite history.
+			again := executionTick(t, dir, 1, wide, "0", "5", "current", "", 0)
+			if again.Key != watch.Key || again.Metrics["execution_streak"] != "1" || resetKey() != watch.Key {
+				t.Fatal(again)
+			}
+			next := executionTick(t, dir, 2, wide, "0", "5", "current", "", 1)
+			if next.To != paper || next.Reason != executionWatch || next.Metrics["execution_streak"] != "1" || resetKey() != "" {
+				t.Fatal(next)
+			}
+			trip := executionTick(t, dir, 3, wide, "0", "5", "current", "", 1)
+			if trip.To != demoted || trip.Reason != ExecutionStarvation || trip.Metrics["execution_streak"] != "2" {
+				t.Fatal(trip)
+			}
+		})
+	}
+}
