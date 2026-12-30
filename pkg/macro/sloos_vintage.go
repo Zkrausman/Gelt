@@ -126,7 +126,7 @@ func LoadSLOOSVintage(r io.Reader) (SLOOSSummary, error) {
 		quarter := obs.Year()*4 + int(obs.Month()-1)/3
 		t, demand, valid := surveyIndices(row)
 		if !ok || !valid || row["release_kind"] != "initial" || obs.IsZero() ||
-			!known.Truncate(24*time.Hour).After(obs) || quarter <= prevQuarter || !known.After(prev.Known) {
+			!known.After(obs) || quarter <= prevQuarter || !known.After(prev.Known) {
 			return SLOOSSummary{}, fmt.Errorf("%w: sloos row %d", errComposite, len(s.Readings)+1)
 		}
 		veto := t.Cmp(money.Int(5)) > 0 && demand.Cmp(money.Int(-5)) < 0

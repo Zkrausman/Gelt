@@ -37,8 +37,9 @@ or insufficient episodes return false. Evidence stays `SUPPLIED_UNVERIFIED`,
 `NOT_QUALIFIED`, `ROUTE_SHADOW_ONLY` and Tier 3 locked.
 
 - `sloos.readings` lists initial surveys in strictly increasing observation
-  quarters and publication instants. This verifier requires a **later UTC
-  date** than the observation, including for an intraday publication.
+  quarters and publication instants. The publication must be strictly after
+  UTC midnight on the observation date. An exact tie fails. A release
+  one microsecond later or at 18:00 UTC that day passes this clock check.
   Counts are unsigned JSON integers of at most 18 digits. Each opposing
   pair must sum to at most the positive supplied respondent count.
 - `T = 100 × (tightened − eased) / respondents` and

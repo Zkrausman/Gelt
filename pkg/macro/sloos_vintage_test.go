@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const surveyCounts = `"respondents":20,"tightened":4,"eased":2,"stronger":1,"weaker":3`
@@ -91,6 +92,17 @@ func TestSLOOSExactIndices(t *testing.T) {
 	}
 }
 
+func TestSLOOSPublicationAfterObservationMidnight(t *testing.T) {
+	for _, known := range []string{"2022-03-31T00:00:00.000001Z", "2022-03-31T18:00:00Z"} {
+		raw := surveyFixture(surveyRelease("2022-03-31", known, true))
+		got, err := LoadSLOOSVintage(strings.NewReader(raw))
+		if err != nil || len(got.Readings) != 1 || got.Episodes != 1 || !got.Has2022 ||
+			got.Readings[0].Known.Format(time.RFC3339Nano) != known {
+			t.Fatalf("publication %s: %+v, %v", known, got, err)
+		}
+	}
+}
+
 func TestSLOOSRejectsMalformed(t *testing.T) {
 	base := surveyFixture(surveyEpisodes()...)
 	reject := func(raw string) {
@@ -105,7 +117,7 @@ func TestSLOOSRejectsMalformed(t *testing.T) {
 		{"false", "true"}, {"false", "0"}, {"false", "null"},
 		{`"holdout_materialized":false,`, ""}, {`"releases":`, `"releas\u0065s":[],"releases":`},
 		{"initial", "revision"}, {"initial", "SEALED-HOLDOUT-test"},
-		{"2021-05-03", "2021-03-31"}, {"2021-05-03", "2021-03-30"},
+		{"2021-05-03T18:00:00Z", "2021-03-31T00:00:00Z"}, {"2021-05-03", "2021-03-30"},
 		{"2021-05-03", "2021-11-01"}, {"2021-05-03", "2021-12-01"},
 		{"2021-03-31", "2021-02-29"}, {"2021-09-30", "2021-03-01"}, {"2021-03-31", "2021-07-01"},
 		{"2022-08-01T18:00:00Z", VintageCutoff}, {"2022-08-01", "2025-09-12"},
