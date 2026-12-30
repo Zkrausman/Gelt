@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -330,4 +332,25 @@ func TestMissingSnapshotCannotReprovision(t *testing.T) {
 	}
 	held(t, initErr)
 	held(t, tickErr)
+}
+
+func TestVintageEntryPoint(t *testing.T) {
+	path := vintageFile(t)
+	// Exercise main through the existing test executable harness, outside
+	// the checkout and without passing through the host environment.
+	runCLI := func(cmd *exec.Cmd, code int, want string) {
+		t.Helper()
+		cmd.Dir = filepath.Dir(path)
+		cmd.Env = []string{"GELT_TEST_REPLAY=1"}
+		var diag bytes.Buffer
+		cmd.Stderr = &diag
+		out, err := cmd.Output()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != code || string(out) != want || (diag.Len() == 0) != (code == 0) {
+			t.Fatalf("%v stdout=%q stderr=%q", err, out, diag.String())
+		}
+	}
+	runCLI(exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestManifestEntryPoint$", "--",
+		"--verify-vintage-bundle", "normalized.json"), 0, vintageOutput)
+	runCLI(exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestManifestEntryPoint$", "--",
+		"--verify-vintage-bundle", "missing.json"), 1, "")
 }
