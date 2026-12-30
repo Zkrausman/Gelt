@@ -154,7 +154,8 @@ func auditCatalog() (controls, exclusions, refusals []auditCase) {
 
 func (m auditMatch) matches(got CompositeVintage, f auditFixture) bool {
 	if !got.Locked || got.Holdout || got.Cutoff != "2025-09-11T00:00:00Z" ||
-		got.Evidence != "SUPPLIED_UNVERIFIED" || got.SLOOS.Denominators != "UNVERIFIED" ||
+		got.Evidence != "SUPPLIED_UNVERIFIED" || got.SLOOS.Evidence != got.Evidence ||
+		got.Vintage.Evidence != got.Evidence || got.SLOOS.Denominators != "UNVERIFIED" ||
 		len(got.Alignment) != 2 || len(got.SLOOS.Readings) != 2 {
 		return false
 	}

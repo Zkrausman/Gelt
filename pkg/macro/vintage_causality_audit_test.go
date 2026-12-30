@@ -59,6 +59,20 @@ func TestVintageCausalityDetectsBrokenVerifier(t *testing.T) {
 		{"always rejects", func(io.Reader) (CompositeVintage, error) {
 			return CompositeVintage{}, errComposite
 		}},
+		{"invented survey provenance", func(r io.Reader) (CompositeVintage, error) {
+			got, err := LoadCompositeVintage(r)
+			if err == nil {
+				got.SLOOS.Evidence = "SOURCE_VERIFIED"
+			}
+			return got, err
+		}},
+		{"invented panel provenance", func(r io.Reader) (CompositeVintage, error) {
+			got, err := LoadCompositeVintage(r)
+			if err == nil {
+				got.Vintage.Evidence = "SOURCE_VERIFIED"
+			}
+			return got, err
+		}},
 		{"partial result", func(r io.Reader) (CompositeVintage, error) {
 			got, err := LoadCompositeVintage(r)
 			if err != nil {

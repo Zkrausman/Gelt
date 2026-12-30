@@ -84,7 +84,12 @@ dropping later pre-cutoff rows cannot pass.
   deterministic output, argument refusal and real process exits.
 - `docs/specs/FLEET-910.md` records the catalog and synthetic evidence.
 
-Focused Go 1.26.12 non-race tests passed in 0.083 s for macro and 0.047 s
+Two regression loaders falsely asserted verified provenance in the survey
+and panel results separately. Both originally earned 100%. The audit now
+requires both nested evidence labels to match the unverified envelope
+and rejects each false claim without a receipt.
+
+Focused Go 1.26.12 non-race tests passed in 0.105 s for macro and 0.052 s
 for the CLI. Three compiled runs with an empty environment and working
 directory returned byte-identical receipts in under 20 ms each under a
 two-second subprocess timeout. An extra argument returned 1 with empty
