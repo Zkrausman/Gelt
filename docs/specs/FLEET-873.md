@@ -15,7 +15,7 @@ holdout_materialized: false
 
 ## Reproduce the fixture
 
-From the checkout root, run the following in a shell. The first block
+With Python 3.12 or newer at the checkout root, run the following in a shell. The first block
 stages invented data in a fresh directory and records the fixture digest.
 
 ```sh
@@ -79,14 +79,14 @@ quarters and liquidate before the gap under FLEET-867.
 
 `report.md` compares full and omitted runs at each cost with net return,
 maximum drawdown, fees and trips. Percentages and USD round to four
-decimal places. Use JSON for exact calculations.
+decimal places with ties to even. Use JSON for exact calculations.
 
 ## Verification
 
 `research/datalake/test_vintage_eval_cli.py` exercises synthetic
 normalization, duplicate keys, pins, path and timestamp rejection,
 release lag, cost coverage and byte-identical reruns. The focused suite
-passed 20 tests. The separate ingest sign-reversal regression passed.
+passed 21 tests. The separate ingest sign-reversal regression passed.
 No historical evaluation, provider requests, credentials, orders,
 deployment, spend or qualification.
 

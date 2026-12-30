@@ -64,6 +64,19 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(etf["trades"][0]["at"], "2023-03-10T13:30:00+00:00")
         self.assertIn("| Full | 1x | GLD+XLE | 5 | 9.8901% |", md)
 
+    def test_markdown_rounds_exact_return(self):
+        data = fixture()
+        for row in data["btc_opens"]:
+            row["BTC"] = "798000000" if row["open_utc"].startswith("2023-03-10") else "802002807"
+        raw = encode(data)
+        self.bundle.write_bytes(raw)
+        cli.run(self.bundle, digest(raw), self.out)
+        report = decode((self.out / "report.json").read_bytes())
+        self.assertEqual(report["full"]["1x"]["btc"]["net_return"], "7/2000000")
+        # Exactly 0.00035%, halfway between two display values. Round to even.
+        md = (self.out / "report.md").read_text()
+        self.assertEqual(md.split("| Full | 1x | BTC | 25 | ")[1].split(" |")[0], "0.0004%")
+
     def test_bad_pin_duplicate_key_and_no_overwrite(self):
         proc = self.invoke(self.out, "0"*64)
         self.assertNotEqual(proc.returncode, 0)

@@ -46,9 +46,9 @@ def markdown(report):
             for row in [runs["btc"], *runs["etf"]]:
                 lines.append(
                     f"| {label} | {tier} | {'+'.join(row['symbols'])} | {row['side_bp']} "
-                    f"| {float(Fraction(row['net_return'])):.4%} "
-                    f"| {float(Fraction(row['max_drawdown'])):.4%} "
-                    f"| {float(Fraction(row['fees_usd'])):.4f} | {row['trips']} |")
+                    f"| {Fraction(row['net_return']):.4%} "
+                    f"| {Fraction(row['max_drawdown']):.4%} "
+                    f"| {Fraction(row['fees_usd']):.4f} | {row['trips']} |")
     return "\n".join(lines) + "\n"
 
 
