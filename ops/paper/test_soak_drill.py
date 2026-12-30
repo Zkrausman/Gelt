@@ -26,6 +26,42 @@ def build_binaries(base):
     return bins
 
 
+class KPIRefusals(unittest.TestCase):
+    def test_expected_status_still_requires_matching_evidence(self):
+        for adverse in (True, False):
+            count = 4 if adverse else 5
+            status = int(adverse)
+            diagnostic = b"paper soak: partial_or_rejected\n" if adverse else b""
+            doc = dict(tier3_locked=True, btc_floor_held=True, matched_fills=count,
+                       partial_fills=status, verdict="FAIL" if adverse else "PASS",
+                       unmatched_paper=0, unmatched_shadow=0, rejected=0,
+                       min_fills=count, median_drift_bps="10.000000000000")
+            if adverse:
+                doc["reason"] = "partial_or_rejected"
+            raw = drill.encode(doc)
+            drill.check_kpi(subprocess.CompletedProcess([], status, raw, diagnostic), adverse, count)
+            for rc, out, err, code in (
+                (2, b"", b"private-canary", "KPI_EXIT_EMPTY"),
+                (1-status, raw, diagnostic, "KPI_EXIT"),
+                (status, b"", diagnostic, "KPI_EMPTY"),
+                (status, raw, diagnostic+b"private-canary", "KPI_STDERR"),
+                (status, b"private-canary", diagnostic, "KPI_DECODE"),
+                (status, b'{"duplicate":1,"duplicate":2}', diagnostic, "KPI_DECODE"),
+                (status, b"{}", diagnostic, "KPI_SCHEMA"),
+                (status, drill.encode(dict(doc, median_drift_bps="invalid")), diagnostic, "KPI_SCHEMA"),
+                (status, drill.encode(dict(doc, median_drift_bps="10.000000000001")), diagnostic, "KPI"),
+                (status, drill.encode(dict(doc, tier3_locked=False)), diagnostic, "KPI"),
+                (status, drill.encode(dict(doc, btc_floor_held=False)), diagnostic, "KPI"),
+                (status, drill.encode(dict(doc, partial_fills=1-status)), diagnostic, "KPI"),
+            ):
+                result = subprocess.CompletedProcess([], rc, out, err)
+                with self.subTest(adverse=adverse, code=code), patch.object(drill, "invoke", return_value=result) as invoke:
+                    with self.assertRaises(drill.gate.Refusal) as caught:
+                        drill.reports(Path("/synthetic"), None, adverse, [], count)
+                    self.assertEqual(caught.exception.args, (code,))
+                    self.assertEqual(invoke.call_count, 1)
+
+
 class Soak(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

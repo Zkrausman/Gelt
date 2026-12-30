@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Assemble one synthetic, unsigned Stage 2 review generation on Linux."""
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from decimal import Inexact, localcontext
 import os
 from pathlib import Path
@@ -29,10 +29,61 @@ FIXTURE = (b'{"schema":"gelt.synthetic.recovery_matrix.v1","tier3_locked":true,'
 RECOVERY_SHA256 = "945a6378775f9a25fd014bedcca3e1d506e11125a3afb5d3b243bbfe5dba34f1"
 
 
+class AssemblyRefusal(ValueError):
+    """Only internal stage names and fixed reason codes cross the CLI boundary."""
+
+    def __init__(self, stage, error):
+        self.stage = stage
+        self.code = reason(error)
+        super().__init__("assembly refused")
+
+
+def reason(error):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "TIMEOUT"
+    if isinstance(error, subprocess.SubprocessError):
+        return "CHILD_FAILED"
+    if isinstance(error, FileExistsError):
+        return "ALREADY_EXISTS"
+    if isinstance(error, OSError):
+        return "IO_ERROR"
+    if isinstance(error, (gate.private.Refusal, demo.gate.Refusal)):
+        # Never print the exception, child streams, argv or an arbitrary code.
+        for code in ("UNSAFE_PATH", "UNSAFE_BINARY", "NO_SECCOMP", "COMPILED_GATE",
+                     "CRASH", "INTENT", "TORN_COMMIT", "RECOVERY", "REPLAY", "PREFLIGHT",
+                     "PACKET_BYTES", "PACKET", "MORNING", "CHANGED_INPUT", "CHANGED_EVIDENCE",
+                     "PLAN", "OFF_HOURS", "KPI", "KPI_EXIT", "KPI_EXIT_EMPTY", "KPI_EMPTY",
+                     "KPI_STDERR", "KPI_DECODE", "KPI_SCHEMA", "DRAG",
+                     "TRIP", "DRAG_REPLAY", "PLANNER_FAILED",
+                     "PLAN_MISMATCH", "PLANNER_MODIFIED_FIXTURES",
+                     "MISSING_BUDGET_ACCEPTED", "UNEXPECTED_PREFLIGHT",
+                     "UNEXPECTED_HEALTH", "LOSS_MISMATCH", "OWNER_FLOOR",
+                     "UNITS", "BALANCE", "CONSERVATION", "PUBLISHED_BUDGET",
+                     "CLAIM", "PUBLICATION", "SETTLEMENT_INPUTS", "RELEASE",
+                     "DRIFT_ID", "LATCH", "EARLY_LATCH", "SEQUENCE",
+                     "ORDER_MARKERS", "EVIDENCE", "PROJECTION", "DUPLICATE",
+                     "CASH", "FILL_LOG", "INVALID_INPUT"):
+            if error.args == (code,):
+                return code
+    return "CHECK_FAILED"
+
+
+@contextmanager
+def phase(name):
+    try:
+        yield
+    except AssemblyRefusal:
+        raise  # Keep the innermost stage.
+    except ERRORS as error:
+        raise AssemblyRefusal(name, error) from error
+
+
 def run(cmd, cwd, *, env=None, pass_fds=()):
     result = subprocess.run(cmd, cwd=cwd, env=env or {}, pass_fds=pass_fds,
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
-    check(result.returncode == 0 and not result.stderr and result.stdout)
+    if result.returncode != 0:
+        raise subprocess.SubprocessError
+    check(not result.stderr and result.stdout)
     return result.stdout
 
 
@@ -116,10 +167,13 @@ def soak_generation(binaries, evidence, revision):
         audits = {}
         for track in ("adverse", "healthy"):
             path = drill.directory(root/track)
-            report[track] = drill.decision(path, paper, sim, track == "adverse", revision)
-            audits[track] = confirmed_cycle(paper, path)
+            with phase("soak_"+track):
+                report[track] = drill.decision(path, paper, sim, track == "adverse", revision)
+            with phase("audit_"+track):
+                audits[track] = confirmed_cycle(paper, path)
         verify_binaries()
-        drill.retain(root, report, gate.bundle.Output(stack, evidence))
+        with phase("retain"):
+            drill.retain(root, report, gate.bundle.Output(stack, evidence))
         return encoded(report), audits
 
 
@@ -142,16 +196,18 @@ def check_cycles(soak, audits):
 
 def producers(binaries, root, revision):
     evidence = root/"evidence"
-    soak, audits = soak_generation(binaries, evidence, revision)
+    with phase("soak"):
+        soak, audits = soak_generation(binaries, evidence, revision)
     source = gate.Evidence()
     check(source.read(evidence/"soak.json") == soak)
     check_cycles(gate.packet.decode(soak), audits)
     morning = source.read(evidence/"morning/morning.json")
     last = source.read(evidence/"sessions/healthy"/gate.DAYS[-1]/"manifest.json")
     flags = ["--morning-sha256", sha(morning), "--soak-sha256", sha(soak)]
-    health = produce("healthcheck.py", root, "--stage2-summary", "--git-rev", revision,
-                     *flags, "--manifest-sha256", sha(last), "--out", evidence/"healthcheck.json")
-    check(gate.Evidence().read(evidence/"healthcheck.json") == health)
+    with phase("healthcheck"):
+        health = produce("healthcheck.py", root, "--stage2-summary", "--git-rev", revision,
+                         *flags, "--manifest-sha256", sha(last), "--out", evidence/"healthcheck.json")
+        check(gate.Evidence().read(evidence/"healthcheck.json") == health)
     return dict(morning=sha(morning), soak=sha(soak), healthcheck=sha(health)), audits
 
 
@@ -193,19 +249,25 @@ def manifest(root, frozen, report, audits):
 def assemble(binaries, destination, revision):
     check(destination != binaries and binaries not in destination.parents and destination not in binaries.parents)
     with ExitStack() as stack:
-        folder = stack.enter_context(gate.private.root(str(binaries)))
-        stack.enter_context(gate.private.root(str(destination.parent)))
-        out = gate.bundle.Output(stack, destination)
-        pins, audits = producers(binaries, destination, revision)
-        out.write(SELECTOR, FIXTURE)
-        raw = recovery(folder, destination)
-        check(sha(raw) == RECOVERY_SHA256)
-        out.write(RECOVERY, raw)
+        with phase("inputs"):
+            folder = stack.enter_context(gate.private.root(str(binaries)))
+            stack.enter_context(gate.private.root(str(destination.parent)))
+            out = gate.bundle.Output(stack, destination)
+        with phase("evidence"):
+            pins, audits = producers(binaries, destination, revision)
+        with phase("recovery"):
+            out.write(SELECTOR, FIXTURE)
+            raw = recovery(folder, destination)
+            check(sha(raw) == RECOVERY_SHA256)
+            out.write(RECOVERY, raw)
         flags = [arg for k, v in pins.items() for arg in ("--"+k+"-sha256", v)]
-        raw = produce("stage2_gate.py", destination, "--evidence-dir", destination/"evidence",
-                      *flags, "--out-dir", destination/"review")
-        frozen, report = verify(destination, revision, pins, raw)
-        seal = manifest(destination, frozen, report, audits)
+        with phase("gate"):
+            raw = produce("stage2_gate.py", destination, "--evidence-dir", destination/"evidence",
+                          *flags, "--out-dir", destination/"review")
+        with phase("verify"):
+            frozen, report = verify(destination, revision, pins, raw)
+        with phase("manifest"):
+            seal = manifest(destination, frozen, report, audits)
 
         def confirm(name):
             out.check_tree({Path("evidence"), Path("review"), SELECTOR, RECOVERY, name})
@@ -213,9 +275,10 @@ def assemble(binaries, destination, revision):
             check(manifest(destination, frozen, report, audits) == seal)
 
         try:
-            out.write(MANIFEST, seal, before_publish=confirm)
-            confirm(MANIFEST)
-            check(gate.stage.Evidence().read(destination/MANIFEST) == seal)
+            with phase("publication"):
+                out.write(MANIFEST, seal, before_publish=confirm)
+                confirm(MANIFEST)
+                check(gate.stage.Evidence().read(destination/MANIFEST) == seal)
         except ERRORS:
             gate.stage.discard(out.folders[Path(".")], MANIFEST.name)
             raise
@@ -223,14 +286,25 @@ def assemble(binaries, destination, revision):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
     parser = gate.morning.Parser(description=__doc__, allow_abbrev=False, add_help=False)
+    parser.add_argument("--diagnostic-reason", action="store_true")
     for key in ("bin-dir", "out-dir"):
         parser.add_argument("--"+key, required=True, action=gate.morning.er20.Once)
     try:
-        args = parser.parse_args(argv)
-        seal = assemble(gate.path(args.bin_dir), gate.path(args.out_dir), gate.morning.revision(None))
-    except ERRORS:
+        with phase("arguments"):
+            args = parser.parse_args(argv)
+            check(argv.count("--diagnostic-reason") <= 1)
+        with phase("paths"):
+            binaries, destination = gate.path(args.bin_dir), gate.path(args.out_dir)
+        with phase("revision"):
+            revision = gate.morning.revision(None)
+        with phase("assembly"):
+            seal = assemble(binaries, destination, revision)
+    except AssemblyRefusal as error:
         print("Synthetic Stage 2 assembly refused", file=sys.stderr)
+        if "--diagnostic-reason" in argv:
+            print(f"stage={error.stage} reason={error.code}", file=sys.stderr)
         return 1
     sys.stdout.buffer.write(seal)
     return 0
