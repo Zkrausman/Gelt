@@ -56,7 +56,9 @@ func calibrationBytes(records []options.Snapshot, a options.CorpusAudit, audit [
 	}
 	hash := sha256.New()
 	for _, record := range records {
-		fmt.Fprintf(hash, "%s=%s\n", record.Name, record.At.Format(time.RFC3339Nano))
+		if _, err := fmt.Fprintf(hash, "%s=%s\n", record.Name, record.At.Format(time.RFC3339Nano)); err != nil {
+			return nil, err
+		}
 		if err := c.observe(record); err != nil {
 			return nil, err
 		}
