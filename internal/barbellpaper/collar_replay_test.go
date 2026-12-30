@@ -1,6 +1,7 @@
 package barbellpaper
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -115,16 +116,17 @@ func TestCollarReplayBTCFloor(t *testing.T) {
 
 func TestCollarReplayReject(t *testing.T) {
 	for name, change := range map[string]func(*collarSession, *collarSession){
-		"duplicate bar":      func(a, b *collarSession) { b.Forward = a.Forward },
-		"lock":               func(a, b *collarSession) { b.Forward.Locked = false },
-		"broker replay":      func(a, b *collarSession) { b.Results[0].Broker = a.Results[0].Broker },
-		"wrong order":        func(a, b *collarSession) { a.Results[0].ID = b.Results[0].ID },
-		"open partial":       func(a, b *collarSession) { a.Results[0].Closed = false },
-		"overfill":           func(a, b *collarSession) { a.Results[0].Qty = "2.251" },
-		"limit":              func(a, b *collarSession) { a.Results[0].Price = "100.000000001" },
-		"cash discontinuity": func(a, b *collarSession) { b.Before.Cash = "400.00"; b.After.Cash = "287.50" },
-		"unsettled":          func(a, b *collarSession) { b.After.Cash = "275.11" },
-		"future":             func(a, b *collarSession) { a.Book.Quotes[0].At = a.After.At.Format(time.RFC3339) },
+		"active after breach": func(a, b *collarSession) { a.Forward.MaxDD = "20.000000" },
+		"duplicate bar":       func(a, b *collarSession) { b.Forward = a.Forward },
+		"lock":                func(a, b *collarSession) { b.Forward.Locked = false },
+		"broker replay":       func(a, b *collarSession) { b.Results[0].Broker = a.Results[0].Broker },
+		"wrong order":         func(a, b *collarSession) { a.Results[0].ID = b.Results[0].ID },
+		"open partial":        func(a, b *collarSession) { a.Results[0].Closed = false },
+		"overfill":            func(a, b *collarSession) { a.Results[0].Qty = "2.251" },
+		"limit":               func(a, b *collarSession) { a.Results[0].Price = "100.000000001" },
+		"cash discontinuity":  func(a, b *collarSession) { b.Before.Cash = "400.00"; b.After.Cash = "287.50" },
+		"unsettled":           func(a, b *collarSession) { b.After.Cash = "275.11" },
+		"future":              func(a, b *collarSession) { a.Book.Quotes[0].At = a.After.At.Format(time.RFC3339) },
 		"stale sibling": func(a, b *collarSession) {
 			a.Book.Quotes = append(a.Book.Quotes, quote{"QQQ", "2025-07-02T13:29:58Z", "1", "2", "1", "1"})
 		},
@@ -158,5 +160,38 @@ func TestCollarReplayPartialFlatten(t *testing.T) {
 	if err != nil || !r.LatchPreserved || r.Wide != 0 || r.Fills != 2 || r.MaxUnfinished != "125.00" ||
 		r.MedianCompletion.String() != "7222.222222222222" {
 		t.Fatal(r, err)
+	}
+}
+
+func TestCollarReplayDrawdown(t *testing.T) {
+	f, _ := sample(t, openTime)
+	f.MaxDD = "15.000000"
+	f.Equity = "425.00"
+	episode := func(low, depth string) []json.RawMessage {
+		return []json.RawMessage{json.RawMessage(fmt.Sprintf(`{"peak_date":"2025-06-30","trough_date":"2025-07-01","recovery_date":"","recovered":false,"peak_equity":"500","trough_equity":"%s","drawdown_pct":"%s","peak_to_trough_sessions":1,"duration_sessions":1}`, low, depth))}
+	}
+	f.Episodes = episode("425.000002", "0.149999996")
+	if !replayDrawdownValid(f) {
+		t.Fatal("rounded display triggered breaker")
+	}
+	f.Episodes = episode("425", "0.15")
+	if replayDrawdownValid(f) {
+		t.Fatal("accepted exact breach without trip")
+	}
+	f.Trips, f.State = 1, "breaker_halted"
+	if !replayDrawdownValid(f) {
+		t.Fatal("refused valid trip")
+	}
+	f.Episodes = episode("425.000002", "0.15")
+	if replayDrawdownValid(f) {
+		t.Fatal("forged depth")
+	}
+	f.Episodes = nil
+	if !replayDrawdownValid(f) {
+		t.Fatal("refused legacy trip")
+	}
+	f.Trips, f.State = 0, "active"
+	if replayDrawdownValid(f) {
+		t.Fatal("legacy receipt lacks exact evidence")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"time"
 
+	"gelt/internal/barbell500"
 	"gelt/internal/money"
 )
 
@@ -58,7 +59,7 @@ func AuditCollarReplay(raw []byte) (CollarAudit, error) {
 		if i > 0 {
 			prev := b.Sessions[i-1]
 			if !s.Forward.AsOf.After(prev.Forward.AsOf) || !s.Before.At.After(prev.After.At) ||
-				s.Forward.Strategy != prev.Forward.Strategy {
+				s.Forward.Strategy != prev.Forward.Strategy || s.Forward.Trips < prev.Forward.Trips {
 				return CollarAudit{}, errInput
 			}
 			// Marks and equity may change between bars, cash and units may not.
@@ -144,9 +145,67 @@ func (s collarSession) staleBook(p Plan) (bool, error) {
 	return routine && stale, nil
 }
 
+// Forward episodes retain exact fractions even when two depths on
+// opposite sides of the breaker both display as 15.000000 percent.
+type replayEpisode struct {
+	Peak      string                  `json:"peak_date"`
+	Trough    string                  `json:"trough_date"`
+	Recovery  string                  `json:"recovery_date"`
+	Recovered bool                    `json:"recovered"`
+	High      barbell500.EpisodeValue `json:"peak_equity"`
+	Low       barbell500.EpisodeValue `json:"trough_equity"`
+	Depth     barbell500.EpisodeValue `json:"drawdown_pct"`
+	Fall      int                     `json:"peak_to_trough_sessions"`
+	Duration  int                     `json:"duration_sessions"`
+}
+
+func replayDrawdownValid(f forward) bool {
+	equity, ok := amount(f.Equity, 2)
+	dd, valid := amount(f.MaxDD, 6)
+	// Both summary fields are rounded. Bound the implied loss from
+	// initial equity using half a cent and half a displayed DD unit.
+	if !ok || !valid || equity.Add(money.MustParse("0.005")).Cmp(
+		money.Int(500).Sub(dd.Add(money.MustParse("0.0000005")).Mul(money.Int(5)))) < 0 {
+		return false
+	}
+	tripped := f.Trips == 1
+	if f.Episodes == nil {
+		return tripped == (dd.Cmp(money.Int(15)) >= 0) && (tripped || equity.Cmp(money.Int(425)) > 0)
+	}
+	earliest, high := f.CryptoFirst, money.Int(500)
+	var worst money.Decimal
+	for i, raw := range f.Episodes {
+		var e replayEpisode
+		if !canonical(raw, &e) || e.Fall < 1 || e.Duration < e.Fall || e.Duration >= f.Bars || e.Duration >= maxBars {
+			return false
+		}
+		peak, err := time.Parse(time.DateOnly, e.Peak)
+		h, l, depth := e.High.Decimal(), e.Low.Decimal(), e.Depth.Decimal()
+		if err != nil || peak.Before(earliest) || !peak.Before(f.AsOf) ||
+			peak.AddDate(0, 0, e.Fall).Format(time.DateOnly) != e.Trough ||
+			h.Cmp(high) < 0 || l.Cmp(money.Int(50)) < 0 || l.Cmp(h) >= 0 || h.Sub(l).Quo(h) != depth {
+			return false
+		}
+		end := peak.AddDate(0, 0, e.Duration)
+		if e.Recovered {
+			if e.Fall == e.Duration || !end.Before(f.AsOf) || e.Recovery != end.Format(time.DateOnly) {
+				return false
+			}
+		} else if i != len(f.Episodes)-1 || e.Recovery != "" || !end.AddDate(0, 0, 1).Equal(f.AsOf) ||
+			e.Fall == e.Duration && l.Fixed(2) != f.Equity {
+			return false
+		}
+		if depth.Cmp(worst) > 0 {
+			worst = depth
+		}
+		earliest, high = end, h
+	}
+	return worst.Mul(money.Int(100)).Fixed(6) == f.MaxDD && tripped == (worst.Cmp(money.MustParse("0.15")) >= 0)
+}
+
 func (r *collarReplay) step(s collarSession) error {
 	before, err := replayAccount(s.Before)
-	if err != nil || s.Results == nil || !s.After.At.After(s.Before.At) ||
+	if err != nil || !replayDrawdownValid(s.Forward) || s.Results == nil || !s.After.At.After(s.Before.At) ||
 		s.Before.At.Truncate(24*time.Hour) != s.Forward.AsOf {
 		return errInput
 	}

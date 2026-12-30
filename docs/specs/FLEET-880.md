@@ -36,6 +36,12 @@ See `partialBundle` in the engine tests for a complete two-bar example.
   invvol strategy, strictly increasing UTC midnight bars, synthetic tape
   digests, calendar-consistent counts and dates, locked shadow route,
   reserve, caps, state and sleeve symbols. Empty strings mean empty targets.
+  Check the maximum drawdown against the episode dates, peak and trough
+  values, and trip state before planning. Exact depth of at least 15%
+  requires a trip even after equity recovers. A depth of 14.9999996%
+  displays as 15.000000% but does not trip. Legacy receipts without
+  episodes use the displayed threshold and must show equity above $425
+  when untripped. A recorded forward trip cannot disappear on a later bar.
 - Both snapshots contain `at`, `equity`, `free_cash`, `positions`. Use UTC,
   open on the bar date and close strictly later, before the next opening.
   Use decimal strings, two places for equity, two or more for cash.
@@ -96,7 +102,7 @@ grant no readiness or qualification.
   canonical output. This contract is `docs/specs/FLEET-880.md`.
 
 Go 1.26.12 focused tests with `-run CollarReplay -count=1` passed in
-0.041 s and 0.007 s, or 1.280 s and 1.042 s under the race detector.
+0.043 s and 0.008 s, or 1.269 s and 1.043 s under the race detector.
 The complete race runs passed for internal/barbellpaper, the CLI and
 test/archcheck. The synthetic half-fill followed by full completion gives
 the following output.
