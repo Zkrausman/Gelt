@@ -58,12 +58,15 @@ func main() {
 	if buildinfo.PrintVersion("gelt-shadow-fleet") {
 		return
 	}
+	trend := len(os.Args) > 1 && os.Args[1] == calibrationTrendOp
 	watch := watchRequested(os.Args[1:])
 	journal := journalRequested(os.Args[1:])
-	if journal || watch || operatorRequested(os.Args[1:]) {
+	if trend || journal || watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case trend:
+			err = optionsCalibrationTrend(os.Args[2:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], optionsPortfolioGuardOp):
 			err = optionsPortfolioGuard(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], optionsVerticalBenchOp):
