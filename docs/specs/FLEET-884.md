@@ -55,8 +55,10 @@ Supply 2–45 strictly increasing pre-expiry UTC calendar dates. All prices
 and fees are nonnegative plain decimal strings with up to nine integer
 digits and twelve fractional places. Both bids must be positive. Reject
 an ask below bid or a width above $0.50 or 25% of ask, including on exit
-and in any later frames. A zero spread is valid. Natural liquidation
-credit per share must lie between zero and the strike distance inclusive.
+and in any later frames. A zero spread is valid. Reject a package with
+long ask below short bid or long bid minus short ask above strike distance.
+Overlapping markets can produce a negative signed `exit_credit` when
+buying back the short costs more than selling the long yields.
 
 Enter on the first frame at 14–45 DTE, strictly above `close_dte` (2–44).
 Buy the long at ask and sell the short at bid. The debit must be positive
@@ -77,10 +79,11 @@ Gross simulated P&L is $30. These prices do not establish executable fills.
 
 Each `fee_stress` row applies its multiplier to commission and regulatory
 fees on two legs at entry and two at exit. Multiply fees by contracts
-without a share multiplier. Maximum loss is debit plus round-trip fees.
+without a share multiplier. The simulated loss bound includes debit,
+round-trip fees and any additional cost of closing at a negative credit.
 Require every tier to fit the existing $250 synthetic options ceiling.
-Maximum profit is strike distance times shares less maximum loss. Net P&L
-is gross P&L less fees. All three tiers use the same natural quotes.
+Maximum profit is strike distance times shares less debit and fees. Net
+P&L is gross P&L less fees. All three tiers use the same natural quotes.
 
 | Stress | Commission USD | Regulatory USD | Fees USD | Max loss USD | Max profit USD | Net P&L USD |
 |---|---:|---:|---:|---:|---:|---:|
@@ -98,6 +101,6 @@ is gross P&L less fees. All three tiers use the same natural quotes.
   deterministic JSON and Markdown. This specification is `docs/specs/FLEET-884.md`.
 
 Go 1.26.12 focused tests with `-count=1 -run OptionsSpread` passed in
-0.007 s for the engine and 0.007 s for the command, or 1.033 s and
-1.029 s with the race detector. Full race tests passed for
+0.011 s for the engine and 0.009 s for the command, or 1.038 s and
+1.036 s with the race detector. Full race tests passed for
 `./internal/execsim/...`, `./cmd/gelt-execsim/...` and `./test/archcheck/...`.

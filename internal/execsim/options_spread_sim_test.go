@@ -51,6 +51,22 @@ func TestOptionsSpreadNatural(t *testing.T) {
 	}
 }
 
+func TestOptionsSpreadNegativeClose(t *testing.T) {
+	f := spreadExample()
+	f.Frames[2] = OptionsSpreadFrame{"2025-02-19", "1.1", "1.3", "1", "1.2"}
+	r, err := SimulateOptionsSpread(f)
+	if err != nil || r.Exit.TotalUSD != "-20" || r.GrossPnL != "-230" ||
+		r.Tiers[0].NetPnL != "-235.42" || r.Tiers[0].MaxLoss != "235.42" ||
+		r.Tiers[0].MaxProfit != "784.58" || r.Tiers[2].NetPnL != "-246.26" {
+		t.Fatal(err, r)
+	}
+	// Even a paid close must fit the shadow ceiling at 3x.
+	f.Frames[2].LongBid = "1.08"
+	if _, err := SimulateOptionsSpread(f); err == nil {
+		t.Fatal("ignored the cost of crossing on exit")
+	}
+}
+
 func TestOptionsSpreadExactBounds(t *testing.T) {
 	f := spreadExample()
 	f.Frames[0] = OptionsSpreadFrame{"2025-02-07", "1.5", "2", "0.75", "1"}
@@ -95,7 +111,7 @@ func TestOptionsSpreadReject(t *testing.T) {
 		"nonpositive debit":  func(f *OptionsSpreadFixture) { f.Frames[0] = OptionsSpreadFrame{"2025-02-07", "1", "1", "1", "1"} },
 		"debit equals width": func(f *OptionsSpreadFixture) { f.ShortOCC = "SPY250221C00101050"; f.Frames = f.Frames[:2] },
 		"over width":         func(f *OptionsSpreadFixture) { f.Frames[2].LongBid, f.Frames[2].LongAsk = "6.21", "6.22" },
-		"negative credit":    func(f *OptionsSpreadFixture) { f.Frames[2].LongBid, f.Frames[2].LongAsk = "1.19", "1.21" },
+		"inverted vertical":  func(f *OptionsSpreadFixture) { f.Frames[2].LongBid, f.Frames[2].LongAsk = "1", "1.09" },
 		"too short":          func(f *OptionsSpreadFixture) { f.Frames[0].Date = "2025-02-08" },
 		"too long":           func(f *OptionsSpreadFixture) { f.Frames[0].Date = "2025-01-06" },
 		"late flatten":       func(f *OptionsSpreadFixture) { f.CloseDTE = 1 },

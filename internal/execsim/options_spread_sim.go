@@ -140,7 +140,9 @@ func SimulateOptionsSpread(f OptionsSpreadFixture) (OptionsSpreadReport, error) 
 		previous = date
 		dte := int(expiry.Sub(date) / (24 * time.Hour))
 		mark := lb.Sub(sa)
-		if mark.Sign() < 0 || mark.Cmp(width) > 0 {
+		// Overlapping leg markets can cost money to cross on exit.
+		// Reject only a package quoted entirely outside [0, width].
+		if la.Cmp(sb) < 0 || mark.Cmp(width) > 0 {
 			return invalid, errSpreadFixture
 		}
 		if j == 0 {
@@ -175,13 +177,17 @@ func SimulateOptionsSpread(f OptionsSpreadFixture) (OptionsSpreadReport, error) 
 		legs := count.Mul(money.Int(4)).Mul(money.Int(int64(i + 1)))
 		c, reg := commission.Mul(legs), regulatory.Mul(legs)
 		fees := c.Add(reg)
-		loss := debit.Add(fees)
+		cost := debit.Add(fees)
+		loss := cost
+		if credit.Sign() < 0 {
+			loss = loss.Sub(credit)
+		}
 		if loss.Cmp(money.Int(250)) > 0 {
 			return invalid, errSpreadFixture
 		}
 		r.Tiers[i] = SpreadFeeTier{
 			Multiplier: i + 1, Commission: c.String(), Regulatory: reg.String(), Fees: fees.String(),
-			MaxLoss: loss.String(), MaxProfit: width.Mul(shares).Sub(loss).String(), NetPnL: gross.Sub(fees).String(),
+			MaxLoss: loss.String(), MaxProfit: width.Mul(shares).Sub(cost).String(), NetPnL: gross.Sub(fees).String(),
 		}
 	}
 	return r, nil
