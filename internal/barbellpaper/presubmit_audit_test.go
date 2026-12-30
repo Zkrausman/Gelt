@@ -122,6 +122,23 @@ func TestPresubmitOffHoursLatch(t *testing.T) {
 	checkPresubmit(t, b, Tier3UnlockedRefused)
 }
 
+func TestPresubmitFloorRefusalPreservesBreakerExit(t *testing.T) {
+	b := presubmitFixture()
+	b.At = b.At.Add(7*time.Hour + 30*time.Minute)
+	b.Cash = "325.00"
+	b.Positions = append(b.Positions, position{"GLD", "1.000000000", "1.000000000", "100.000000000"})
+	b.Book.Quotes = []quote{}
+	b.Orders = []presubmitOrder{{"BTC/USD", "sell", "0.000000001"}}
+	if !checkPresubmit(t, b, OwnerBTCFloorBreach, "GLD").Latched {
+		t.Fatal("attempted floor sale lost the stop")
+	}
+	b.Positions = b.Positions[1:]
+	b.Orders = []presubmitOrder{}
+	if !checkPresubmit(t, b, OwnerBTCFloorBreach, "GLD").Latched {
+		t.Fatal("missing custody lost the stop")
+	}
+}
+
 func TestPresubmitRoutineBook(t *testing.T) {
 	b := presubmitFixture()
 	b.Orders = b.Orders[:1]

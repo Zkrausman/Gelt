@@ -90,7 +90,12 @@ or $150 crypto entry size. Unsupported order shapes fail as invalid input.
   failure status, private input, mode isolation and transport and clock traps.
 - `docs/specs/FLEET-894.md` records this contract and synthetic evidence.
 
-On Go 1.26.12, the seven focused synthetic tests passed with package
-times of 0.014 s for the auditor and 0.008 s for the CLI. The new-findings
+On Go 1.26.12, the eight focused synthetic tests passed with package
+times of 0.014 s for the auditor and 0.006 s for the CLI. The new-findings
 lint check passed after limiting quote refusal mapping to the known input
 error and propagating unexpected failures.
+
+At `a0f34c26`, a BTC floor refusal hid the GLD exit on a $425 off-hours
+stop. The regression test reproduced the omission. The corrected compiled
+CLI retains `["GLD"]` and the latch for both missing BTC custody and a
+proposed sale into the floor. Both runs still refuse with exit code 1.

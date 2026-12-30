@@ -72,6 +72,16 @@ func AuditPresubmit(raw []byte) (PresubmitAudit, error) {
 		r.Verdict = Tier3UnlockedRefused
 		return r, nil
 	}
+	// A custody refusal must not hide an independent stop. Derive the
+	// required exits from strategy units before inspecting proposed sales.
+	if r.Latched {
+		for symbol, h := range book {
+			if h.units.Sign() > 0 {
+				r.PriorityExits = append(r.PriorityExits, symbol)
+			}
+		}
+		slices.Sort(r.PriorityExits)
+	}
 	var btcAvailable money.Decimal
 	for _, row := range b.Positions {
 		if row.Symbol == "BTC/USD" {
@@ -111,6 +121,10 @@ func AuditPresubmit(raw []byte) (PresubmitAudit, error) {
 		}
 	}
 
+	if r.Latched {
+		r.Verdict = BreakerLatched
+		return r, nil
+	}
 	exposure := make(map[bool]money.Decimal)
 	var dust bool
 	for symbol, h := range book {
@@ -131,15 +145,11 @@ func AuditPresubmit(raw []byte) (PresubmitAudit, error) {
 	}
 	for symbol, h := range book {
 		crypto := isCrypto(symbol)
-		if h.units.Sign() > 0 && (r.Latched || !buying[crypto] && exposure[crypto].IsZero()) {
+		if h.units.Sign() > 0 && !buying[crypto] && exposure[crypto].IsZero() {
 			r.PriorityExits = append(r.PriorityExits, symbol)
 		}
 	}
 	slices.Sort(r.PriorityExits)
-	if r.Latched {
-		r.Verdict = BreakerLatched
-		return r, nil
-	}
 	if len(b.Orders) == 0 {
 		return PresubmitAudit{}, errInput
 	}
