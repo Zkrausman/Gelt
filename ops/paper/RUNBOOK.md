@@ -228,18 +228,26 @@ python3 -IS ops/paper/stage2_assemble.py --bin-dir "$bin" --out-dir "$work/packe
 1. Require exit 0 and `cmp "$work/manifest.stdout" "$work/packet/packet2-manifest.json"`.
    Save the manifest digest and the three source pins independently at creation.
    On failure, discard the interrupted generation and start with a fresh path.
-2. Compare `git_rev` to the trusted build revision. Check every relative SHA-256
-   against the frozen bytes and reject extra files. For example, with jq,
-   run the following from the original shell after authenticating the manifest.
+2. Run the read-only seal verifier from the checkout root.
 
    ```bash
-   (
-     cd "$work/packet"
-     diff -u <(jq -r '.sha256 | keys[]' packet2-manifest.json) \
-       <(find . ! -type d ! -path ./packet2-manifest.json -printf '%P\n' | LC_ALL=C sort)
-     jq -r '.sha256 | to_entries[] | "\(.value)  \(.key)"' packet2-manifest.json | sha256sum --check --strict
-   )
+   python3 -IS ops/paper/verify_packet2_seal.py --bundle-dir "$work/packet"
    ```
+
+   Require exit 0 and `verified: true`. Compare the returned
+   `manifest_sha256` and `git_rev` with the independently saved manifest
+   digest and trusted build revision. An unsigned bundle cannot authenticate
+   its own origin. The verifier reads only the admitted generation and
+   checks every manifest entry, the recovery transcript and the exact
+   directory inventory. A refusal stops review. Preserve the original
+   generation and pins for diagnosis.
+
+   Current v1 has no build version or generation time. Use
+   `--expected-build-version VERSION` only when version evidence exists.
+   For a timestamped manifest, supply `--as-of-utc 2025-07-04T00:00:00Z`
+   (example clock) and optionally `--max-age-hours 24`. Require
+   `age_checked: true` if an age bound is needed. See
+   [FLEET-879](../../docs/specs/FLEET-879.md) for the precise checks.
 
 3. Inspect both files in `review/` for all 12 checks, the original pins and
    `READY_FOR_OWNER_REVIEW`. Require adverse HOLD and healthy PASS in
