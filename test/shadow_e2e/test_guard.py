@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 GUARD = Path(__file__).resolve().parents[2] / "scripts/diff_guard.py"
-CMDS = ("attended", "books-fixture", "btc-paper", "execsim", "lifecycle",
+CMDS = ("attended", "barbell-paper", "books-fixture", "btc-paper", "execsim", "lifecycle",
         "openai-costs", "qualify", "shadow-fleet")
 DEBT = "testdata/wiring_debt.txt"
 MAIN = "cmd/gelt-shadow-fleet/main.go"
