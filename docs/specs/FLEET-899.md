@@ -77,8 +77,10 @@ notional, fees and the two quote observations with age in nanoseconds.
 Missing, ambiguous, malformed, crossed, future or stale evidence makes the
 parent `UNAVAILABLE` with null parent notional and all bps fields null,
 even on full or zero fills. See `arrival` and `mark_60s` for the failed slot
-and reason. If the quote file cannot be read, parsed or keyed safely, every
-parent is `UNAVAILABLE` with reason `invalid_quote_file`. Unavailability is
+and reason. If the file cannot be read, parsed or keyed safely, or any quote
+timestamp is missing, invalid or outside the permitted dates, every parent is
+`UNAVAILABLE` with reason `invalid_quote_file`. This check includes unmatched
+and duplicate quotes. Unavailability is
 a valid report (exit 0). Inspect each parent before using its values.
 
 For an `AVAILABLE` parent, let Q be target quantity, F the sum of included
@@ -103,7 +105,7 @@ before division. Recurring quotients round half-even to 80 significant digits.
 
 ## Verification and files
 
-- `python3 -m unittest ops/paper/test_shortfall_ledger.py` passed 13 tests,
+- `python3 -m unittest ops/paper/test_shortfall_ledger.py` passed 14 tests,
   including isolated CLI runs, 198 ideal versus actual marked wealth cases,
   fractional quantities, nanosecond boundaries, bad evidence and duplicate IDs.
 - The example produced the five values above. The draft PR records the

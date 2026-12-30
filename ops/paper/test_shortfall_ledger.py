@@ -107,7 +107,7 @@ class Shortfall(unittest.TestCase):
                 ("missing", []), ("ambiguous", [quote, quote]),
                 ("crossed", [dict(quote, bid="105")]), ("future", [dict(quote, quote_utc=future)]),
                 ("stale", [dict(quote, quote_utc=stale)]), ("malformed", [missing_bid]),
-                ("malformed", [dict(quote, quote_utc="bad")]), ("malformed", [dict(quote, extra="x")]),
+                ("malformed", [dict(quote, extra="x")]),
                 *[("malformed", [dict(quote, ask=x)]) for x in (None, 1, True, "0", "-2", "NaN", "1e3")],
             ]:
                 with self.subTest(field=field, candidates=candidates):
@@ -183,6 +183,19 @@ class Shortfall(unittest.TestCase):
                 result = self.cli(quotes=bad)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assert_unavailable(json.loads(result.stdout)["parents"][0])
+
+    def test_quote_clock_checked_before_matching_or_deduplication(self):
+        for candidate in (dict(ENTRY, parent_id="other"), ENTRY, MARK):
+            for stamp in (None, "bad", "2025-09-11T00:00:00Z"):
+                with self.subTest(quote=candidate, stamp=stamp):
+                    quote = dict(candidate, quote_utc=stamp)
+                    if stamp is None:
+                        del quote["quote_utc"]
+                    result = self.cli(quotes=lines(*QUOTES, quote))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    row = json.loads(result.stdout)["parents"][0]
+                    self.assert_unavailable(row)
+                    self.assertEqual(row["reason"], "invalid_quote_file")
 
     def test_bad_intent_file_and_age_fail_without_output(self):
         for bad in ("", lines(PARENT) + "{", lines(PARENT).replace('"101"', '101.0'),

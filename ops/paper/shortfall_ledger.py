@@ -42,9 +42,12 @@ def quote_index(rows):
         identity = key(row)
         horizon = row.get("horizon_s")
         require(type(horizon) is int and horizon in (0, WINDOW))
+        # Enforce the fixture cutoff even for unmatched or duplicate quotes.
+        require("quote_utc" in row)
+        when = fixture.stamp(row["quote_utc"])
         slot = identity, horizon
         # Never pick a winner among competing observations for the same slot.
-        slots[slot] = None if slot in slots else row
+        slots[slot] = None if slot in slots else (row, when)
     return slots
 
 
@@ -52,12 +55,11 @@ def sample(slots, identity, horizon, target, max_age_ns):
     slot = identity, horizon
     if slot not in slots:
         return dict(status="UNAVAILABLE", reason="missing")
-    row = slots[slot]
-    if row is None:
+    if slots[slot] is None:
         return dict(status="UNAVAILABLE", reason="ambiguous")
+    row, when = slots[slot]
     try:
         require(row.keys() == QUOTE)
-        when = fixture.stamp(row["quote_utc"])
         bid, ask = fixture.amount(row["bid"]), fixture.amount(row["ask"])
         require(bid > 0 and ask > 0)
     except INVALID:
