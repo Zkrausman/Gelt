@@ -210,8 +210,10 @@ class AuditHealth(unittest.TestCase):
                            ("rejected_wide_spread", False), ("rejected_zero_bid", 1)):
             bad = dict(doc, roots=dict(doc["roots"], SPY=dict(spy, **{key: value})))
             self.assertFalse(valid(encode(bad) + b"\n"))
-        self.assertFalse(valid(b'{"roots":{},' + raw[1:]))
-        self.assertFalse(valid(raw[:-1]))
+        for malformed in (b"{\n", b'{"roots":{},' + raw[1:], raw[:-1]):
+            self.publish(companion, malformed)
+            self.assertEqual(h.audit.check(self.root, h.publication_directory), dict(
+                options_audit=True, options_observed_at=True, options_ledger=True, options_calibration=False))
         self.publish(self.path, original + b"\n")
         self.assertFalse(valid(raw))
 

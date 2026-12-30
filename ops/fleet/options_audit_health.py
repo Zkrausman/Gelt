@@ -73,10 +73,14 @@ def check(root, publication_directory, excluded=None):
                                and info.st_nlink == 1 and 0 < info.st_size <= limit
                                and (excluded is None or not os.path.samestat(info, excluded)))
             if "options_calibration" in checks:
-                checks["options_calibration"] = (
-                    checks["options_calibration"] and checks.get("options_audit", False)
-                    and checks.get("options_observed_at", False)
-                    and calibration_check(root, fd, files, publication_directory, excluded))
+                try:
+                    checks["options_calibration"] = (
+                        checks["options_calibration"] and checks.get("options_audit", False)
+                        and checks.get("options_observed_at", False)
+                        and calibration_check(root, fd, files, publication_directory, excluded))
+                except (OSError, ValueError, KeyError, TypeError, ArithmeticError, RuntimeError):
+                    # Fail the optional check without masking independent ledger evidence.
+                    checks["options_calibration"] = False
             if "options_audit" in checks or "options_ledger" in checks:
                 checks["options_ledger"] = (all(checks.get(k) for k, _, _ in PUBLICATIONS)
                                             and ledger_check(root, fd, files, publication_directory, excluded))
