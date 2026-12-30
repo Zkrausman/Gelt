@@ -16,52 +16,11 @@ func main() {
 	if buildinfo.PrintVersion("gelt-qualify") {
 		return
 	}
-	if batch50Requested(os.Args[1:]) {
-		os.Exit(batch50(os.Args[1:]))
-	}
-	if batch49Requested(os.Args[1:]) {
-		os.Exit(batch49(os.Args[1:]))
-	}
-	if batch48Requested(os.Args[1:]) {
-		os.Exit(batch48(os.Args[1:]))
-	}
-	if batch46Requested(os.Args[1:]) {
-		os.Exit(batch46(os.Args[1:]))
-	}
-	if batch45Requested(os.Args[1:]) {
-		os.Exit(batch45(os.Args[1:]))
-	}
-	if sizingRequested(os.Args[1:]) {
-		os.Exit(cryptoSizing(os.Args[1:]))
-	}
-	if vetoCrisisRequested(os.Args[1:]) {
-		os.Exit(vetoCrisisScreen(os.Args[1:]))
-	}
-	if compressionRequested(os.Args[1:]) {
-		os.Exit(cryptoCompression(os.Args[1:]))
-	}
-	if weeklyRequested(os.Args[1:]) {
-		os.Exit(weeklyCadence(os.Args[1:]))
-	}
-	if shyRequested(os.Args[1:]) {
-		os.Exit(shyCarryScreen(os.Args[1:]))
-	}
-	if overlayRequested(os.Args[1:]) {
-		os.Exit(combinedOverlay(os.Args[1:]))
-	}
-	if crisisRequested(os.Args[1:]) {
-		os.Exit(crisisScreen(os.Args[1:]))
+	if code, handled := dispatchLegacy(os.Args[1:]); handled {
+		os.Exit(code)
 	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
-		case "-crypto-washout-screen":
-			os.Exit(washoutScreen(os.Args[2:]))
-		case "-capped-core-ablation":
-			os.Exit(cappedCoreAblation(os.Args[2:]))
-		case "-voltarget-stress":
-			os.Exit(volTargetStress(os.Args[2:]))
-		case "-plateau-120d", "-plateau-signedvar", "-plateau-conjunction":
-			os.Exit(plateau(os.Args[1], os.Args[2:]))
 		case "-dossier":
 			os.Exit(dossier(os.Args[2:]))
 		case "-barbell-manifest", "-etf-tape", "-crypto-tape", "-out":

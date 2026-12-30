@@ -1,3 +1,5 @@
+//go:build legacy_batches
+
 package main
 
 import (
@@ -65,29 +67,6 @@ func TestPlateauCLI(t *testing.T) {
 	e.Source = "macro"
 	writeFixture(t, ep, e)
 	runManifest(t, 2, args...)
-}
-
-func TestSignedCLI(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
-	writeFixture(t, ep, manifestFixture(false))
-	writeFixture(t, cp, manifestFixture(true))
-	for _, id := range []string{"barbell500-120d-signedvar-invvol", "barbell500-lowvol-signedvar-invvol",
-		"barbell500-120d-signedvar-volcap-invvol", "barbell500-lowvol-signedvar-volcap-invvol"} {
-		raw := runManifest(t, 0, "-barbell-manifest", filepath.Join("testdata/manifests", id+".json"), "-etf-tape", ep, "-crypto-tape", cp)
-		var report barbell500.ManifestReport
-		if err := json.Unmarshal(raw, &report); err != nil || report.Candidate != id || !report.Gates.Passed ||
-			report.Qualification != "NOT_QUALIFIED" || !report.Tier3Locked || report.Route != barbell500.Route {
-			t.Fatalf("%s: %v", id, err)
-		}
-		checkManifestYears(t, report)
-		for _, r := range report.Runs {
-			if r.Sides[1] != 2 {
-				t.Fatal("flat BTC variance admitted second breakout")
-			}
-		}
-	}
 }
 
 func TestSignedPlateauCLI(t *testing.T) {

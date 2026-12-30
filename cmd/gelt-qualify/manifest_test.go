@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 }
 
 // Build lazily so TestQualifyMain helper processes never rebuild the CLI.
+// Rebuild the child CLI with the same explicit batch selection as this test.
 // Exclude inherited GOFLAGS (including -race) and disable module downloads.
 var manifestBinary = sync.OnceValues(func() (string, error) {
 	dir, err := os.MkdirTemp("", "gelt-qualify-*")
@@ -49,7 +50,7 @@ var manifestBinary = sync.OnceValues(func() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	build := exec.CommandContext(ctx, "go", "build",
-		"-p", "2", "-buildvcs=false", "-mod=readonly", "-o", bin, ".") // #nosec G204 -- local toolchain and fixed package.
+		"-p", "2", "-tags="+legacyBatchTags, "-buildvcs=false", "-mod=readonly", "-o", bin, ".") // #nosec G204 -- local toolchain and fixed package.
 	build.Env = []string{"GOENV=off", "GOPROXY=off", "GONOPROXY=none", "GOWORK=off", "GOTOOLCHAIN=local", "GOMAXPROCS=2"}
 	for _, key := range []string{"PATH", "HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "GOTMPDIR"} {
 		if value := os.Getenv(key); value != "" {
@@ -414,5 +415,28 @@ func TestBatch30ManifestCLI(t *testing.T) {
 			}
 			checkManifestYears(t, got)
 		})
+	}
+}
+
+func TestSignedCLI(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ep, cp := filepath.Join(dir, "etf"), filepath.Join(dir, "crypto")
+	writeFixture(t, ep, manifestFixture(false))
+	writeFixture(t, cp, manifestFixture(true))
+	for _, id := range []string{"barbell500-120d-signedvar-invvol", "barbell500-lowvol-signedvar-invvol",
+		"barbell500-120d-signedvar-volcap-invvol", "barbell500-lowvol-signedvar-volcap-invvol"} {
+		raw := runManifest(t, 0, "-barbell-manifest", filepath.Join("testdata/manifests", id+".json"), "-etf-tape", ep, "-crypto-tape", cp)
+		var report barbell500.ManifestReport
+		if err := json.Unmarshal(raw, &report); err != nil || report.Candidate != id || !report.Gates.Passed ||
+			report.Qualification != "NOT_QUALIFIED" || !report.Tier3Locked || report.Route != barbell500.Route {
+			t.Fatalf("%s: %v", id, err)
+		}
+		checkManifestYears(t, report)
+		for _, r := range report.Runs {
+			if r.Sides[1] != 2 {
+				t.Fatal("flat BTC variance admitted second breakout")
+			}
+		}
 	}
 }
