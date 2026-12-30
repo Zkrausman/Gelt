@@ -233,3 +233,20 @@ func TestSleeveFlagLikeFilename(t *testing.T) {
 		}
 	}
 }
+
+func TestCollarReplayDispatchIsolation(t *testing.T) {
+	path := fixture(t, quoteDir(t), "bundle.json", replayBundleJSON(t))
+	for _, args := range [][]string{
+		{"--audit-collar-replay"}, {"--audit-collar-replay=" + path},
+		{"--audit-collar-replay", path, "--fetch-snapshot"},
+		{"--fetch-snapshot", "--audit-collar-replay", path},
+		{"--audit-collar-replay", path, "--dry-run=false"},
+		{"--audit-collar-replay", path, "--mock-journal", path},
+		{"--audit-collar-replay", path, "--audit-collar-replay", path},
+	} {
+		var out bytes.Buffer
+		if err := quoteRun(t, &out, args...); err == nil || out.Len() != 0 {
+			t.Fatal(args, err, out.String())
+		}
+	}
+}
