@@ -99,6 +99,8 @@ func TestTier3FeeAuditRejectsInvalidSchedule(t *testing.T) {
 	for _, change := range []func(*FeeProfile){
 		func(p *FeeProfile) { p.ID = "x|y" },
 		func(p *FeeProfile) { p.Asset = "unknown" },
+		func(p *FeeProfile) { p.Asset = "etf"; p.MakerBPS = "0" },
+		func(p *FeeProfile) { p.Asset = "etf"; p.TakerBPS = "0" },
 		func(p *FeeProfile) { p.MinimumUSD = "9.99" },
 		func(p *FeeProfile) { p.UnitUSD = "0" },
 		func(p *FeeProfile) { p.LotStep = "0" },

@@ -93,6 +93,7 @@ func TestTier3FeeAuditCLIRefusals(t *testing.T) {
 		{`"vertical-example"`, `"vertical-example","tier3_locked":false`},
 		{`"vertical-example"`, `"vertical-example","id":"private-marker"`},
 		{`"vertical-example"`, `"zero-etf-example"`},
+		{`"maker_bps":"0","taker_bps":"0"`, `"maker_bps":"10","taker_bps":"20"`},
 		{`"taker_bps":"25"`, `"taker_bps":25`},
 		{`"maker_bps":"10",`, ""},
 		{`"contracts_per_unit":2`, `"contracts_per_unit":null`},

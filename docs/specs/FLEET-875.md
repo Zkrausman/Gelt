@@ -49,7 +49,7 @@ match `[a-z0-9][a-z0-9_-]{0,47}` and be unique.
 | `asset` | `crypto`, `etf` or `defined_risk` |
 | `unit_usd`, `lot_step` | Positive price per unit and quantity increment. An options unit is one debit package with multiplier included. Its step must be integral. |
 | `minimum_usd` | Minimum rounded gross notional. Crypto profiles must specify at least $10. |
-| `maker_bps`, `taker_bps` | Per-side fee rates, each below 10,000 bps |
+| `maker_bps`, `taker_bps` | Per-side fee rates, each below 10,000 bps. The zero-commission `etf` profile requires both to be zero. Its spread can be nonzero. |
 | `spread_bps` | Full round-trip spread charge below 10,000 bps |
 | `contracts_per_unit` | Integer count across all legs per package per side, 1–100 for options, zero otherwise |
 | `contract_fee_usd` | Fee per contract per side, zero for crypto and ETFs |
@@ -102,5 +102,5 @@ or $220 plus $5 dust. Maker costs $0.528 and breaks even at
 
 On Linux with Go 1.26.12 and GOMAXPROCS=2,
 `go test -p 2 -count=1 -race -run '^TestTier3FeeAudit' -v ./internal/execsim/... ./cmd/gelt-execsim/...`
-passed all five tests. The package output was
+passed all five tests before the ETF validation correction. The package output was
 `ok gelt/internal/execsim 1.047s` and `ok gelt/cmd/gelt-execsim 1.073s`.

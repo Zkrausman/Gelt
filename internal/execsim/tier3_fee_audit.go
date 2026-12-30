@@ -100,6 +100,10 @@ func (p FeeProfile) terms() (feeTerms, error) {
 		if p.ContractsPerUnit != 0 || !f.perUnit.IsZero() || p.Asset == "crypto" && f.minimum.Cmp(money.Int(10)) < 0 {
 			return f, errFeeSchedule
 		}
+		// The ETF fixture is zero commission. Its spread remains a cost.
+		if p.Asset == "etf" && (!f.maker.IsZero() || !f.taker.IsZero()) {
+			return f, errFeeSchedule
+		}
 	case "defined_risk":
 		if p.ContractsPerUnit < 1 || p.ContractsPerUnit > 100 || strings.Contains(f.step.String(), ".") {
 			return f, errFeeSchedule
