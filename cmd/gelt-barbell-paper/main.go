@@ -114,6 +114,9 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 	if len(args) > 0 && (args[0] == "-reconcile-fills" || args[0] == "--reconcile-fills") {
 		return reconcileFills(ctx, args, out)
 	}
+	if len(args) == 4 && args[0] == "--audit-paper-drift" && args[2] == "--confirmed-cycle" {
+		return auditConfirmedCycle(ctx, args[1], args[3], enc)
+	}
 	if len(args) == 3 && args[0] == "--audit-paper-drift" {
 		shadow, a, err := read(args[1], ".jsonl")
 		if err != nil {

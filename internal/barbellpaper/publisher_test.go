@@ -61,6 +61,9 @@ func TestPublishInterrupted(t *testing.T) {
 			if _, err := publishFills(t.Context(), root, failAt(step)); err == nil {
 				t.Fatal("missed interruption")
 			}
+			if _, err := AuditConfirmedCycle(t.Context(), root); err == nil {
+				t.Fatal("audited interrupted settlement")
+			}
 			publicationBytes(t, root, "crypto-buy.json")
 			committed := publicationBytes(t, root, budgetFile)
 			if bytes.Equal(old, committed) != (step == "before-rename") {
@@ -87,6 +90,11 @@ func TestPublishInterrupted(t *testing.T) {
 				if err != nil || p.FeesPaidUSD != "0.5625" || p.VirtualCash != "275.00" ||
 					p.VirtualEquity != "499.4375" || p.CostBasisUSD != "224.4375" || !p.Locked {
 					t.Fatal(p, err)
+				}
+				audit, err := AuditConfirmedCycle(t.Context(), root)
+				if err != nil || audit.Exposure != (Exposure{"225.00", "225.00", "0.00", "10000.00", "0.00"}) ||
+					!bytes.Equal(audit.Paper, publicationBytes(t, root, driftFile)) {
+					t.Fatal(audit, err)
 				}
 				if first != nil && !bytes.Equal(first, encoded(t, p)) {
 					t.Fatal("unstable summary")
@@ -188,6 +196,10 @@ func TestPublishZeroFillAndBrokerCollision(t *testing.T) {
 		if err != nil || got.Fills != 0 || got.Orders != 2 || got.VirtualCash != "500.00" {
 			t.Fatal(got, err)
 		}
+		audit, err := AuditConfirmedCycle(t.Context(), root)
+		if err != nil || len(audit.Paper) != 0 || audit.Exposure != (Exposure{"450.00", "0.00", "450.00", "0.00", "10000.00"}) {
+			t.Fatal(audit, err)
+		}
 		if _, err := root.Lstat(driftFile); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("invented fill")
 		}
@@ -274,5 +286,51 @@ func TestPublishEquivalentFee(t *testing.T) {
 	c := cycle{Orders: []tracked{{Order: o, Last: &prev}}}
 	if err := terminalLookups(t.Context(), &c, script{r}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPublishExposureBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		qty, cash, held string
+		overfill        bool
+	}{
+		{"0.002249999999999999", "99755.0000000000001", "0.002457246999999999", false},
+		{"0.002250000000000001", "99754.9999999999999", "0.002457247000000001", true},
+	} {
+		root, after, o := stageBTC(t)
+		after.Cash = tc.cash
+		after.Positions[0].Qty, after.Positions[0].Available = tc.held, tc.held
+		putPublication(t, root, "post.json", after)
+		putPublication(t, root, "terminal.json", script{report(t, o, "filled", tc.qty, "100000", "0")})
+		old := publicationBytes(t, root, budgetFile)
+		got, err := PublishFills(t.Context(), root)
+		if tc.overfill {
+			if !errors.Is(err, errHold) || got != (Publication{}) || !bytes.Equal(old, publicationBytes(t, root, budgetFile)) {
+				t.Fatal("overfill settled", got, err)
+			}
+			publicationBytes(t, root, "crypto-buy.json")
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		audit, err := AuditConfirmedCycle(t.Context(), root)
+		if err != nil || audit.UnfinishedNotionalUSD != "0.0000000000001" || audit.FilledNotionalUSD != "224.9999999999999" {
+			t.Fatal(audit, err)
+		}
+	}
+}
+
+func TestLimitExposureUsesFrozenPrice(t *testing.T) {
+	f, s := sample(t, openTime)
+	px := prices(t, touch("GLD", "99.9", "100"))
+	o := *priced(t, px, f, s).Intents[0].Order
+	var a observation
+	if !canonical(report(t, o, "canceled", "2.24", "99", "0").Body, &a) || !a.valid(o) {
+		t.Fatal("invalid limit fixture")
+	}
+	got, err := cycleExposure(cycle{Before: s, Orders: []tracked{{Order: o, Last: &a}}})
+	if err != nil || got != (Exposure{"225.00", "224.00", "1.00", "9955.56", "44.44"}) {
+		t.Fatal(got, err)
 	}
 }
