@@ -215,6 +215,56 @@ class Ingest(unittest.TestCase):
         self.assertEqual(proc.stdout, b"")
         self.assertNotIn(str(self.root).encode(), proc.stderr)
 
+    def test_sign_reversal_rejected_before_normalization(self):
+        # Each contract starts with zero net positions in the prior report.
+        standard = tff_rows()
+        micro = [dict(r, CFTC_Contract_Market_Code="133742",
+                      Market_and_Exchange_Names="MICRO BITCOIN - CHICAGO MERCANTILE EXCHANGE",
+                      Open_Interest_All="1000") for r in standard]
+        for rows, longs, shorts in ((standard, (20, 10), (20, 30)), (micro, (100, 500), (100, 100))):
+            for row, long, short in zip(rows, longs, shorts, strict=True):
+                row[tff.COUNTS["long"]] = str(long)
+                row[tff.COUNTS["short"]] = str(short)
+
+        def delta(*series):
+            def share(rows):
+                def total(key):
+                    return sum(int(row[tff.COUNTS[key]]) for row in rows)
+                return Fraction(total("long")-total("short"), total("open_interest"))
+            prior, latest = map(share, zip(*series, strict=True))
+            return latest-prior
+
+        self.assertEqual(delta(standard), Fraction(-20, 100))
+        self.assertEqual(delta(micro), Fraction(40, 100))
+        self.assertEqual(delta(standard, micro), Fraction(19, 55))
+        reports = weekly()
+        reports[0].update(short=20)
+        reports[1].update(long=10, short=30)
+        negative = ingest.standard_reports(csv_bytes(standard), reports)
+        scored = batch.evaluate(dict(prices(), cftc=negative, cpi=[], cutoff_utc=ingest.CUTOFF,
+                                     holdout_materialized=False))
+        self.assertEqual(scored["btc"]["trades"], [])
+        for rows in (standard+micro, micro+standard, micro, [standard[0], micro[1]],
+                     standard+[dict(micro[0], CFTC_Contract_Market_Code="133741")]):
+            with patch.object(tff, "normalize") as normalize, self.assertRaisesRegex(ValueError, "standard"):
+                ingest.standard_reports(csv_bytes(rows), reports)
+            normalize.assert_not_called()
+        self.cftc.write_bytes(csv_bytes(standard+micro))
+        self.manifest.update(cftc_sha256=digest(self.cftc.read_bytes()), cftc_reports=reports)
+        self.ledger.write_bytes(encode(self.manifest))
+        self.cli(success=False)
+        self.assertFalse(self.out.exists())
+
+    def test_manifest_boundary_is_exact(self):
+        for change in (dict(cutoff_utc="2025-09-11"), dict(cutoff_utc="2025-09-10T00:00:00Z"),
+                       dict(holdout_materialized=0), dict(holdout_materialized="false")):
+            original = self.manifest
+            self.manifest = dict(original, **change)
+            self.ledger.write_bytes(encode(self.manifest))
+            self.cli(success=False)
+            self.assertFalse(self.out.exists())
+            self.manifest = original
+
     def test_direct_batch21_stdin(self):
         receipt = self.cli("--opens", self.opens, "--opens-sha256", digest(self.opens.read_bytes()))
         raw = (self.out/"normalized.json").read_bytes()
@@ -230,7 +280,12 @@ class Ingest(unittest.TestCase):
         proc = subprocess.run([sys.executable, "-B", "-m", batch.__name__, "--stdin"],
                               input=raw, check=True, capture_output=True)
         result = decode(proc.stdout)
-        self.assertEqual(result, batch.evaluate(decode(raw)))
+        normalized = decode(raw)
+        self.assertEqual(normalized["cutoff_utc"], "2025-09-11T00:00:00Z")
+        self.assertIs(normalized["holdout_materialized"], False)
+        self.assertEqual([(r["contract_code"], r["contract_size_btc"]) for r in normalized["cftc"]],
+                         [("133741", "5")]*2)
+        self.assertEqual(result, batch.evaluate(normalized))
         self.assertEqual(result["evidence"], "SUPPLIED_UNVERIFIED")
         self.assertEqual(result["status"], "NOT_QUALIFIED")
         for book in [result["btc"], *result["etf"]]:
@@ -291,7 +346,7 @@ class Ingest(unittest.TestCase):
         initial = self.cli()
         self.assertFalse(initial["includes_opens"])
         raw = (self.out/"normalized.json").read_bytes()
-        self.assertEqual(set(decode(raw)), {"cftc", "cpi"})
+        self.assertEqual(set(decode(raw)), {"cutoff_utc", "holdout_materialized", "cftc", "cpi"})
         self.cli(success=False)
         self.assertEqual(raw, (self.out/"normalized.json").read_bytes())
         self.out = self.root/"second"

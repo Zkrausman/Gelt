@@ -11,6 +11,8 @@ from research.datalake import vintage_cftc as cftc
 require = cftc.require
 POLICY = dict(status="NOT_QUALIFIED", route="ROUTE_SHADOW_ONLY", tier3_locked=True,
               scope="Train+Val", end_exclusive="2025-09-11T00:00:00Z")
+STANDARD_CODE = "133741"
+STANDARD_SIZE = "5"
 BTC = ("BTC",)
 ETF = ("GLD", "XLE")
 CAP = F(225)
@@ -191,18 +193,67 @@ def simulate(records, targets, symbols, side_bp):
                 trips=len(trades)//2, max_turnover_365d=max_turnover, trades=trades)
 
 
-def evaluate(bundle):
-    """Caller supplies a normalized pre-cutoff bundle. No paths or provider clients."""
-    require(type(bundle) is dict and bundle.keys() == {"cftc", "cpi", "btc_opens", "etf_opens"}
-            and all(type(rows) is list for rows in bundle.values()), "bundle")
-    positions = cftc.parse(bundle["cftc"])
+def validated(bundle):
+    """Check the entire bundle before computing shares or omitting any quarter."""
+    arrays = {"cftc", "cpi", "btc_opens", "etf_opens"}
+    require(type(bundle) is dict and bundle.keys() == arrays | {"cutoff_utc", "holdout_materialized"}
+            and bundle["cutoff_utc"] == POLICY["end_exclusive"]
+            and bundle["holdout_materialized"] is False
+            and all(type(bundle[k]) is list for k in arrays), "bundle")
+    for row in bundle["cftc"]:
+        require(type(row) is dict and row.keys() == cftc.FIELDS | {"contract_code", "contract_size_btc"}
+                and row["contract_code"] == STANDARD_CODE and row["contract_size_btc"] == STANDARD_SIZE
+                and row["market"] == "BTC", "standard CME Bitcoin only")
+    positions = cftc.parse({k: row[k] for k in cftc.FIELDS} for row in bundle["cftc"])
     prints = cpi.parse(bundle["cpi"])
-    btc = opens(bundle["btc_opens"], BTC)
-    etf = opens(bundle["etf_opens"], ETF)
-    btc_targets = exposure(btc, positions, BTC)
-    etf_targets = exposure(etf, prints, ETF)
-    return dict(**POLICY, evidence="SUPPLIED_UNVERIFIED", btc=simulate(btc, btc_targets, BTC, 50),
-                etf=[simulate(etf, etf_targets, ETF, f) for f in (10, 20, 30)])
+    return opens(bundle["btc_opens"], BTC), positions, opens(bundle["etf_opens"], ETF), prints
+
+
+def quarter(day):
+    return f"{day.year:04d}-Q{(day.month-1)//3+1}"
+
+
+def panel(records, releases, symbols, omitted):
+    if omitted is None:
+        return records, exposure(records, releases, symbols)
+    # Purge both reference periods and publication clocks from the omitted quarter.
+    if symbols == BTC:
+        releases = cftc.Positioning(tuple(
+            r for r in releases.releases
+            if omitted not in (quarter(r.report_date), quarter(r.published_utc))))
+    else:
+        releases = cpi.Vintages(tuple(
+            r for r in releases.observations
+            if omitted not in (quarter(date(r.period//12, r.period%12+1, 1)), quarter(r.realtime_start))))
+    before = [r for r in records if quarter(r.at) < omitted]
+    after = [r for r in records if quarter(r.at) > omitted]
+    require(len(before)+len(after) >= 2, "insufficient retained opens")
+    targets = exposure(before, releases, symbols)
+    if before:
+        targets[-1] = False  # Liquidate before the gap. Preserve cash and rolling limits.
+    return before+after, targets+exposure(after, releases, symbols)
+
+
+def scores(btc, positions, etf, prints, omitted=None, tiers=(1, 2, 3)):
+    btc, btc_targets = panel(btc, positions, BTC, omitted)
+    etf, etf_targets = panel(etf, prints, ETF, omitted)
+    return {f"{m}x": dict(btc=simulate(btc, btc_targets, BTC, 25*m),
+                          etf=[simulate(etf, etf_targets, ETF, f*m) for f in (5, 10, 15)])
+            for m in tiers}
+
+
+def evaluate(bundle, *, stress=False):
+    """Default to the original 2x report. Stress every common calendar quarter on request."""
+    btc, positions, etf, prints = validated(bundle)
+    report = dict(**POLICY, evidence="SUPPLIED_UNVERIFIED", cutoff_utc=POLICY["end_exclusive"],
+                  holdout_materialized=False, contract_code=STANDARD_CODE, contract_size_btc=STANDARD_SIZE)
+    if not stress:
+        return dict(**report, **scores(btc, positions, etf, prints, tiers=(2,))["2x"])
+    quarters = {quarter(r.at) for r in btc}
+    require(len(quarters) >= 2 and quarters == {quarter(r.at) for r in etf}, "quarter coverage")
+    return dict(**report, full=scores(btc, positions, etf, prints),
+                leave_one_quarter_out={q: scores(btc, positions, etf, prints, q)
+                                       for q in sorted(quarters)})
 
 
 def unique(pairs):
@@ -224,15 +275,16 @@ def main():
     sys.addaudithook(offline)
     try:
         args = sys.argv[1:]
-        require(args in ([], ["--markdown"], ["--stdin"]), "unknown argument")
+        require(args in ([], ["--markdown"], ["--stdin"], ["--stress-stdin"]), "unknown argument")
         if args == ["--markdown"]:
             print(markdown(readiness()), end="")
             return
-        if args == ["--stdin"]:
+        if args in (["--stdin"], ["--stress-stdin"]):
             data = sys.stdin.buffer.read(MAX_BYTES+1)
             require(len(data) <= MAX_BYTES, "oversized bundle")
-            result = evaluate(json.loads(data.decode("utf-8"), object_pairs_hook=unique,
-                                         parse_float=reject_number, parse_constant=reject_number))
+            bundle = json.loads(data.decode("utf-8"), object_pairs_hook=unique,
+                                parse_float=reject_number, parse_constant=reject_number)
+            result = evaluate(bundle, stress=args == ["--stress-stdin"])
         else:
             result = readiness()
         print(json.dumps(result, sort_keys=True, allow_nan=False, indent=2))
