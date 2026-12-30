@@ -107,8 +107,10 @@ def rollback(files, path, pin):
     files.directory(path.parent)
     with stage.health.publication_directory(path.parent) as fd:
         info = os.stat(path.name, dir_fd=fd, follow_symlinks=False)
-        require(info.st_uid == os.geteuid() and info.st_mode == stat.S_IFREG | 0o700
+        require(info.st_uid == os.geteuid() and stat.S_ISREG(info.st_mode)
                 and info.st_nlink == 1 and 0 < info.st_size <= 128 << 20)
+        unsafe = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX | stat.S_IWGRP | stat.S_IWOTH
+        require(info.st_mode & stat.S_IXUSR and not info.st_mode & unsafe)
         files.remember(path, info)
         if pin is None:
             return "unverified"

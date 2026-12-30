@@ -221,6 +221,17 @@ class ReleaseCheck(unittest.TestCase):
         backup.unlink()
         self.cli(*verified, rejected=True)
 
+    def test_rollback_owner_execute_allows_0755_but_refuses_unsafe_modes(self):
+        backup = self.root / "previous"
+        backup.write_bytes(b"synthetic-rollback")
+        args = ("--rollback-bin", backup, "--rollback-sha256", hashlib.sha256(b"synthetic-rollback").hexdigest())
+        for mode in (0o755, 0o500):
+            backup.chmod(mode)
+            self.assertEqual(self.cli(*args)["rollback"], "verified")
+        for mode in (0o655, 0o775, 0o757, 0o4755, 0o2755, 0o1755):
+            backup.chmod(mode)
+            self.cli(*args, rejected=True)
+
     def test_external_rollback_requires_private_non_sensitive_path(self):
         backup = self.base / "old"
         backup.write_bytes(b"fixture")

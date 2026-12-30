@@ -31,7 +31,7 @@ from pathlib import Path
 import sys
 publish(Path(sys.argv[1]))' "$root"
 printf 'synthetic-rollback' > "$root/previous"
-chmod 700 "$root/previous"
+chmod 755 "$root/previous"
 python3 -IS ops/fleet/shadow_release_check.py --state-dir "$root" \
   --expected-version v1.2.3-rc.2+linux@abc123def456 \
   --as-of-utc 2025-07-06T12:00:00Z --rollback-bin "$root/previous" \
@@ -82,8 +82,10 @@ Keep fixtures separate from host state, credentials and sealed data.
   sorted by time with a final LF. This checks the binding to that clock.
   It cannot authenticate the export, verify the underlying audit digest
   or reprice snapshots without the source material.
-- Optional `--rollback-bin` names a nonempty, owner-only 0700 single-link
-  regular file up to 128 MiB in the same or another private directory.
+- Optional `--rollback-bin` names a nonempty single-link regular file up to
+  128 MiB in the same or another private directory. The caller must own
+  the file and have owner execute permission. Modes 0700 and 0755 qualify.
+  Special bits and group or world write permission fail the check.
   Without an independent `--rollback-sha256` the reader checks metadata,
   reports `unverified` and fails. Supply the prior artifact's trusted
   64-character lowercase hexadecimal SHA-256 to compare bytes. A digest
@@ -99,7 +101,7 @@ Exit 1 covers failed or unverified comparisons. Invalid evidence exits 1
 and usage errors exit 2 with a generic diagnostic and no partial report.
 
 Only `ops/fleet/shadow_release_check.py`, `ops/fleet/test_shadow_release_check.py`
-and `docs/specs/FLEET-898.md` change. All 41 tests passed on synthetic
+and `docs/specs/FLEET-898.md` change. All 42 tests passed on synthetic
 fixtures. The isolated CLI returned 0 with matching pins and 1 for both
 the wrong and missing revision. The fixture suite covers exact stamp
 drift, missing pins, contradictory health, lock types, changed publications,
