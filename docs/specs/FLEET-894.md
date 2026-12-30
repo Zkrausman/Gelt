@@ -89,3 +89,8 @@ or $150 crypto entry size. Unsupported order shapes fail as invalid input.
   before other modes. `presubmit_audit_cmd_test.go` checks canonical output,
   failure status, private input, mode isolation and transport and clock traps.
 - `docs/specs/FLEET-894.md` records this contract and synthetic evidence.
+
+On Go 1.26.12, the seven focused synthetic tests passed with package
+times of 0.014 s for the auditor and 0.008 s for the CLI. The new-findings
+lint check passed after limiting quote refusal mapping to the known input
+error and propagating unexpected failures.

@@ -1,6 +1,7 @@
 package barbellpaper
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -159,8 +160,12 @@ func (b presubmitBatch) checkOrders(book map[string]holding, deltas map[string]m
 	// Every non-priority batch needs a fresh book, even its inactive rows.
 	if len(exits) != len(b.Orders) {
 		pricing := Pricing{StrictQuotes: true}
-		if pricing.checkBook(&b.Book, Plan{At: b.At}) != nil {
+		err := pricing.checkBook(&b.Book, Plan{At: b.At})
+		if errors.Is(err, errInput) {
 			return StaleQuote, nil
+		}
+		if err != nil {
+			return "", err
 		}
 	}
 	wide, entryTooSmall := false, false
