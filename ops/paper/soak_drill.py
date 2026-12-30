@@ -126,6 +126,14 @@ def forward(day, cap):
                 etf_bars_processed=sum(packet.stage.audit.session_day(first+timedelta(i)) for i in range(n)))
 
 
+def session_decode(raw):
+    # Keep invocation, I/O and field checks outside the decoder's exception boundary.
+    try:
+        return decode(raw)
+    except ValueError:
+        raise gate.Refusal("SESSION_DECODE") from None
+
+
 def stage(folder, receipt, opening, source, units, mark, first):
     # The Go publisher's summary belongs to the last close. Validate it
     # there, then project only the accounting inputs for Python's seed reader.
@@ -133,7 +141,7 @@ def stage(folder, receipt, opening, source, units, mark, first):
     check(raw == encode(ledger(units, not first)), "PUBLISHED_BUDGET")
     # Freeze the actual opening publisher bytes before the first mock fill or replay.
     put(folder/"publisher.json", raw, NOW)
-    seed = decode(raw)
+    seed = session_decode(raw)
     if not first:
         del seed["virtual_cash"], seed["virtual_equity"]
         for lot in seed["positions"]:
@@ -200,15 +208,17 @@ def claims(journal, order):
 
 def crash_before_rename(paper, root, journal, expected):
     before = inventory(journal)
-    old = decode(before.pop(HISTORY))["Entries"]
+    old = session_decode(before.pop(HISTORY))["Entries"]
     invoke(paper, root, "-reconcile-fills", journal, crash=True)
     after = inventory(journal)
-    history = decode(after.pop(HISTORY))
+    history = session_decode(after.pop(HISTORY))
     entries = history["Entries"]
     check(entries[:-1] == old and history["Digest"] == digest(encode(entries))
           and entries[-1]["Summary"] == expected, "INTENT")
-    temp, = [k for k in after if k.startswith(".budget-")]
-    pending = after.pop(temp)
+    temps = [k for k in after if k.startswith(".budget-")]
+    check(temps, "CRASH_TEMP_NONE")
+    check(len(temps) == 1, "CRASH_TEMP_MULTI")
+    pending = after.pop(temps[0])
     check(before == after and "etf-buy.json" in after, "TORN_COMMIT")
     return pending, history
 
@@ -230,15 +240,15 @@ def publish(paper, root, journal, closing, terminal, units, stop, partial):
         pending, intent = crash_before_rename(paper, root, journal, expected)
         check(pending == encode(ledger(units)) and read(journal/BUDGET) != pending, "CRASH")
     raw = replay(paper, root, journal)
-    check(encode(decode(raw)) == encode(expected), "PUBLICATION")
+    check(encode(session_decode(raw)) == encode(expected), "PUBLICATION")
     committed = inventory(journal)
     check(committed["post.json"] == encode(closing) and committed["terminal.json"] == encode(terminal),
           "SETTLEMENT_INPUTS")
     check(committed[BUDGET] == encode(ledger(units)) and
-          decode(committed["cycle.json"])["cycle"]["confirmed_at"] == closing["at"] and
+          session_decode(committed["cycle.json"])["cycle"]["confirmed_at"] == closing["at"] and
           not any(k.endswith("-buy.json") for k in committed), "RELEASE")
     if partial:
-        check(decode(committed[HISTORY]) == intent and committed[BUDGET] == pending, "RECOVERY")
+        check(session_decode(committed[HISTORY]) == intent and committed[BUDGET] == pending, "RECOVERY")
     check(replay(paper, root, journal) == raw and inventory(journal) == committed, "REPLAY")
 
 
@@ -253,9 +263,12 @@ def health(paper, root, state, pin, at, held, shadow, fill, stop):
         hashes[name] = put(copies/name, raw, now)
     for name, raw in (("shadow", shadow), ("paper", fill)):
         put(folder/(name+".jsonl"), raw, now)
-    report = decode(invoke(paper, root, "--audit-paper-drift", folder/"shadow.jsonl",
-                           folder/"paper.jsonl").stdout)
-    row, = report["fills"]
+    report = session_decode(invoke(paper, root, "--audit-paper-drift", folder/"shadow.jsonl",
+                                   folder/"paper.jsonl").stdout)
+    try:
+        row, = report["fills"]
+    except ValueError:
+        raise gate.Refusal("DRIFT_FILL_COUNT") from None
     check(row.pop("strategy_id") == gate.CAPPED and row.pop("bar_utc") == at[:10]+"T00:00:00Z", "DRIFT_ID")
     text = "".join(f"{name} {hashes[name]}\n" for name in sorted(hashes))
     meta = dict(heartbeat_utc=at, claims_utc=at, drift_utc=at, journal_sha256=digest(text.encode()),
@@ -308,7 +321,7 @@ def sessions(root, paper, adverse):
         args = ("--forward", state/"receipt.json", "--snapshot", state/"snapshot.json",
                 "--sleeve-budget", journal/BUDGET, "--dry-run=false", "--mock-journal", journal,
                 "--mock-replies", folder/"start.json")
-        result = decode(invoke(paper, root, *args).stdout)
+        result = session_decode(invoke(paper, root, *args).stdout)
         plan = result["plan"]
         check(plan["origin"] == gate.ORIGIN and plan["tier3_locked"] is True and plan["at"] == at
               and plan["bar_utc"] == receipt["as_of"] and plan["breaker"] is stop

@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from ops.paper import soak_drill as drill
+from ops.paper import stage2_assemble as assembler
 
 
 def build_binaries(base):
@@ -24,6 +26,87 @@ def build_binaries(base):
     for path in bins.iterdir():
         path.chmod(0o700)
     return bins
+
+
+class SessionRefusals(unittest.TestCase):
+    def test_crash_temp_count_after_kill_and_intent_checks(self):
+        expected = {"fills": 1}
+        entries = [{"Summary": expected}]
+        history = dict(Entries=entries, Digest=drill.digest(drill.encode(entries)))
+        marker = {"etf-buy.json": b"private-canary"}
+        trace = b'private-canary "sleeve-budget.json"'
+        for count, status, code in (
+            (0, 1, "CRASH"),
+            (0, -signal.SIGKILL, "CRASH_TEMP_NONE"),
+            (2, -signal.SIGKILL, "CRASH_TEMP_MULTI"),
+            (1, -signal.SIGKILL, None),
+        ):
+            before = {**marker, drill.HISTORY: drill.encode(dict(Entries=[]))}
+            after = {**marker, drill.HISTORY: drill.encode(history)}
+            after.update({f".budget-private-canary-{i}": b"pending" for i in range(count)})
+            result = subprocess.CompletedProcess([], status, b"", trace)
+            with self.subTest(count=count, status=status), redirect_stdout(io.StringIO()) as out, \
+                    redirect_stderr(io.StringIO()) as err, patch.object(subprocess, "run", return_value=result) as run, \
+                    patch.object(drill, "inventory", side_effect=[before, after]) as inventory:
+                args = (None, Path("/synthetic"), Path("publisher"), expected)
+                if code:
+                    with self.assertRaises(drill.gate.Refusal) as caught:
+                        drill.crash_before_rename(*args)
+                    self.assertEqual(caught.exception.args, (code,))
+                else:
+                    self.assertEqual(drill.crash_before_rename(*args), (b"pending", history))
+                self.assertEqual(inventory.call_count, 1 if code == "CRASH" else 2)
+                self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+                run.assert_called_once()
+                self.assertIn("inject=renameat:error=EIO:signal=SIGKILL:when=2", run.call_args.args[0])
+
+    def test_drift_count_and_decode_are_distinct(self):
+        for raw, code in (
+            (b'{"fills":[]}', "DRIFT_FILL_COUNT"),
+            (b'{"fills":[{},{"private-canary":1}]}', "DRIFT_FILL_COUNT"),
+            (b'{"fills":[{"strategy_id":"wrong"}]}', "DRIFT_ID"),
+            (b'{"fills":private-canary', "SESSION_DECODE"),
+            (b'{"fills":[],"fills":[]}', "INVALID_INPUT"),
+        ):
+            result = subprocess.CompletedProcess([], 0, raw, b"")
+            with self.subTest(code=code), tempfile.TemporaryDirectory(dir="/tmp") as tmp, \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err, \
+                    patch.object(drill, "invoke", return_value=result) as invoke:
+                root = Path(tmp)
+                state = drill.directory(root/"state")
+                with self.assertRaises(drill.gate.Refusal) as caught:
+                    drill.health(None, root, state, "pin", drill.demo.OPEN, {}, b"", b"", False)
+                self.assertEqual(caught.exception.args, (code,))
+                self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+                invoke.assert_called_once()
+
+    def test_session_diagnostics_are_exact_and_opt_in(self):
+        for failure, code in (
+            (drill.gate.Refusal("CRASH_TEMP_NONE"), "CRASH_TEMP_NONE"),
+            (drill.gate.Refusal("CRASH_TEMP_MULTI"), "CRASH_TEMP_MULTI"),
+            (drill.gate.Refusal("DRIFT_FILL_COUNT"), "DRIFT_FILL_COUNT"),
+            (None, "SESSION_DECODE"),  # Decode the malformed child result.
+            (ValueError("private-canary"), "EXC_VALUE_ERROR"),  # Invocation failed before decode.
+            (drill.gate.Refusal("SESSION_DECODE\nprivate-canary"), "EXC_REFUSAL_OTHER"),
+        ):
+            for enabled in (False, True):
+                with self.subTest(code=code, enabled=enabled), tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+                    bins = drill.directory(Path(tmp)/"bin")
+                    for name in ("gelt-barbell-paper", "gelt-execsim"):
+                        (bins/name).touch(mode=0o700)
+                    root = Path(tmp)/"private-canary"
+                    child = subprocess.CompletedProcess([], 0, b"/private-canary", b"")
+                    flags = ["--diagnostic-reason"] if enabled else []
+                    with patch.object(assembler.drill, "invoke", side_effect=failure, return_value=child) as invoke, \
+                            patch.object(assembler.gate.morning, "revision", return_value="1"*40), \
+                            redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                        status = assembler.main(["--bin-dir", str(bins), "--out-dir", str(root), *flags])
+                    invoke.assert_called_once()
+                    expected = "Synthetic Stage 2 assembly refused\n"
+                    if enabled:
+                        expected += f"stage=soak_adverse_sessions reason={code}\n"
+                    self.assertEqual((status, out.getvalue(), err.getvalue()), (1, "", expected))
+                    self.assertFalse((root/assembler.MANIFEST).exists())
 
 
 class KPIRefusals(unittest.TestCase):
