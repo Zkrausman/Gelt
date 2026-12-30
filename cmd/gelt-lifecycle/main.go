@@ -23,7 +23,7 @@ func run(args []string) (int, error) {
 
 func execute(args []string, out io.Writer) (int, error) {
 	if sequenceArgs(args) {
-		return 0, sequenceAudit(args, out)
+		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
 	flags.Bool("sequence-audit", false, "audit synthetic sequences (standalone, optional --seed 849 --count 1000)")
@@ -92,7 +92,14 @@ func execute(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		return 0, json.NewEncoder(out).Encode(report)
+		audit, err := router.AuditExecution(0, 4)
+		if err != nil {
+			return 0, err
+		}
+		return 0, json.NewEncoder(out).Encode(struct {
+			router.IsolationReport
+			Execution router.ExecutionAudit `json:"execution_audit"`
+		}{report, audit})
 	}
 	at, err := time.Parse(time.RFC3339, *asof)
 	if *digest {

@@ -224,3 +224,66 @@ func TestMultiRefusals(t *testing.T) {
 	check(string(encodeMulti(t, in)), false)
 	check(string(bytes.Repeat([]byte(" "), MultiSleeveLimit+1)), false)
 }
+
+func TestMultiExecutionIsolation(t *testing.T) {
+	wide := &lifecycle.ExecutionObservation{WideSpreadDeferred: true}
+	low := &lifecycle.ExecutionObservation{Intended: "150", Unfinished: "30.0000000000000000001", Completion: "8000.00"}
+	ok := &lifecycle.ExecutionObservation{Intended: "150", Unfinished: "30", Completion: "8000"}
+	in := multiFixture()
+	in.Bars = []multiBar{
+		{ETF: "100", BTC: "75000", LeadExecution: wide},
+		{ETF: "100", BTC: "75000", LeadExecution: low, BenchExecution: wide},
+		{ETF: "100", BTC: "75000", LeadExecution: ok, BenchExecution: ok},
+		{ETF: "100", BTC: "75000", LeadExecution: ok, BenchExecution: wide},
+		{ETF: "100", BTC: "75000", BenchExecution: wide},
+	}
+	r := replayMulti(t, in)
+	first := r.Bars[1]
+	if len(r.Bars[0].Exits) != 0 || first.LeadExecution.Reason != lifecycle.ExecutionStarvation ||
+		!slices.Equal(first.Exits, []multiExit{{leadBarbell, "FLATTEN_TO_ZERO", lifecycle.ExecutionStarvation}}) ||
+		first.LeadBTC != "0" || first.ETFUnits != "0" || first.BenchBTC != r.Opening.BenchBTC ||
+		first.Cash != "350" || first.Inventory != "0.002207247" {
+		t.Fatal(r)
+	}
+	if r.Bars[2].LeadExecution.Reason != "COOLDOWN" || r.Bars[3].LeadExecution.Reason != "COOLDOWN_COMPLETE" ||
+		r.Bars[3].LeadBTC != "0" || len(r.Bars[3].Exits) > 0 || r.Bars[4].Inventory != OwnerBTCFloor ||
+		!slices.Equal(r.Bars[4].Exits, []multiExit{{orthogonalBench, "FLATTEN_TO_ZERO", lifecycle.ExecutionStarvation}}) {
+		t.Fatal(r)
+	}
+}
+
+func TestMultiExecutionSafetyPriority(t *testing.T) {
+	wide := &lifecycle.ExecutionObservation{WideSpreadDeferred: true}
+	for _, tc := range []struct{ price, reason, want string }{
+		{"75000", "FAST_BREAK", "FAST_BREAK"},
+		{"75000", "SLIPPAGE_DRIFT", "SLIPPAGE_DRIFT"},
+		{"56250", "DRAWDOWN_BREACH", "ACCOUNT_BREAKER"},
+	} {
+		in := multiFixture()
+		in.Bars = []multiBar{
+			{ETF: "100", BTC: "75000", LeadExecution: wide, BenchExecution: wide},
+			{ETF: "100", BTC: tc.price, LeadReason: tc.reason, LeadExecution: wide, BenchExecution: wide},
+		}
+		c := replayMulti(t, in).Bars[1]
+		if len(c.Exits) != 2 || c.Exits[0].Reason != tc.want || c.LeadExecution.Reason != tc.want || c.Inventory != OwnerBTCFloor ||
+			c.Halted != (tc.want == "ACCOUNT_BREAKER") || c.Halted && (c.Cash != "425" || c.Exits[1].Reason != tc.want) {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestMultiExecutionRefusal(t *testing.T) {
+	in := multiFixture()
+	in.Benches = []benchInput{}
+	for _, bar := range []multiBar{
+		{LeadReason: lifecycle.ExecutionStarvation},
+		{BenchExecution: &lifecycle.ExecutionObservation{WideSpreadDeferred: true}},
+		{LeadExecution: &lifecycle.ExecutionObservation{Intended: "100", Unfinished: "90", Completion: "10000"}},
+	} {
+		bar.ETF, bar.BTC = "100", "75000"
+		in.Bars = []multiBar{{ETF: "100", BTC: "75000"}, bar}
+		if report, err := RouteMultiSleeve(encodeMulti(t, in)); err == nil || report.Bars != nil || !report.Locked {
+			t.Fatal(report, err)
+		}
+	}
+}

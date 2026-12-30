@@ -164,7 +164,8 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		pending, enrolled := pin.PendingDecay[s.ID]
 		reset := prior.Key != "" && pin.CooldownResets[s.ID] == prior.Key
 		resetAge := prior.Key != "" && pin.PaperAgeResets[s.ID] == prior.Key
-		if reset || resetAge || enrolled {
+		resetExecution := prior.Key != "" && pin.ExecutionResets[s.ID] == prior.Key
+		if reset || resetAge || resetExecution || enrolled {
 			prior.Metrics = maps.Clone(prior.Metrics)
 		}
 		if enrolled && prior.Metrics["decay_prefix"] == "" {
@@ -179,6 +180,10 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 		if resetAge {
 			delete(prior.Metrics, "paper_days")
 			delete(prior.Metrics, "paper_age_met")
+		}
+		if resetExecution {
+			// Keep the strategy enrolled without carrying over revoked credit.
+			prior.Metrics["execution_streak"] = "0"
 		}
 		r, err := decide(s, e, prior, now, f.Expected, p)
 		if err != nil {
@@ -209,6 +214,14 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 					Receipt: prior.Key, Prefix: r.Metrics["decay_prefix"], Days: r.Metrics["decay_days"],
 				}
 			}
+			// Once interrupted, this receipt's streak stays broken even if a
+			// later retry of the same bar supplies valid execution evidence.
+			if streak := prior.Metrics["execution_streak"]; streak != "" && streak != "0" && (stale || e.Execution == nil) {
+				if pin.ExecutionResets == nil {
+					pin.ExecutionResets = make(map[string]string)
+				}
+				pin.ExecutionResets[s.ID] = prior.Key
+			}
 			// A dirty re-observation cannot append a second demoted receipt
 			// with the same key. Revoke its credit in the durable checkpoint.
 			if prior.To == demoted && prior.Metrics["clean_bars"] != "" && r.Metrics["clean_bars"] == "" {
@@ -225,6 +238,7 @@ func (h *history) evaluate(f export, rows map[string]evidence, p policy, now tim
 			continue
 		}
 		delete(pin.CooldownResets, s.ID)
+		delete(pin.ExecutionResets, s.ID)
 		delete(pin.PaperAgeResets, s.ID)
 		delete(pin.PendingDecay, s.ID)
 		if h.keys[r.Key] {
@@ -288,6 +302,8 @@ type checkpoint struct {
 	PendingDecay   map[string]decayEnrollment `json:",omitempty"`
 	Enrolled       map[string]time.Time
 	Gaps           map[string]bool
+
+	ExecutionResets map[string]string `json:",omitempty"`
 }
 
 func verify(dir, binding string, data []byte, missing bool, pin *checkpoint) error {
@@ -378,6 +394,7 @@ func (c *ReplayHistory) Run(dir string, policyJSON, fleetJSON, extra []byte, at 
 	before := pin
 	before.Gaps = maps.Clone(pin.Gaps)
 	before.CooldownResets = maps.Clone(pin.CooldownResets)
+	before.ExecutionResets = maps.Clone(pin.ExecutionResets)
 	before.CoreExits = maps.Clone(pin.CoreExits)
 	before.CoreResets = maps.Clone(pin.CoreResets)
 	before.PaperAgeResets = maps.Clone(pin.PaperAgeResets)

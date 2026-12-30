@@ -111,3 +111,45 @@ func TestMultiRouteMain(t *testing.T) {
 		t.Fatal(err, string(raw))
 	}
 }
+
+func TestExecutionCLI(t *testing.T) {
+	const sample = `{"etf_usd":"100","btc_usd":"75000","lead_execution":{"wide_spread_deferred":true}}`
+	const completion = `{"etf_usd":"100","btc_usd":"75000","lead_execution":{"intended_notional_usd":"100","unfinished_notional_usd":"21","exposure_completion_bps":"7900"}}`
+	input := multiJSON[:strings.Index(multiJSON, `"bars"`)] + `"bars":[` + sample + "," + completion + "]}"
+	path := multiFile(t, input)
+	var out bytes.Buffer
+	if _, err := execute([]string{"-route-multi-sleeve", path}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var report router.MultiSleeveReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Bars) != 2 || len(report.Bars[1].Exits) != 1 ||
+		report.Bars[1].Exits[0].Reason != lifecycle.ExecutionStarvation || strings.Contains(out.String(), "SLIPPAGE_DRIFT") {
+		t.Fatal(err, out.String())
+	}
+	for _, bad := range []string{
+		strings.Replace(input, "7900", "8000", 1),
+		strings.Replace(input, `"wide_spread_deferred":true`, `"wide_spread_deferred":true,"cooldown":false`, 1),
+		strings.Replace(input, `"lead_execution"`, `"lead_reason":"EXECUTION_STARVATION","lead_execution"`, 1),
+	} {
+		out.Reset()
+		if _, err := execute([]string{"-route-multi-sleeve", multiFile(t, bad)}, &out); err == nil || out.Len() != 0 {
+			t.Fatal(err, out.String())
+		}
+	}
+}
+
+func TestExecutionAuditCLI(t *testing.T) {
+	for _, args := range [][]string{{"-verify-multi-sleeve"}, {"-sequence-audit", "--seed=849", "--count=4"}} {
+		var out bytes.Buffer
+		if _, err := execute(args, &out); err != nil {
+			t.Fatal(err)
+		}
+		var report struct {
+			Audit  router.ExecutionAudit `json:"execution_audit"`
+			Locked bool                  `json:"tier3_locked"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &report); err != nil || !report.Locked || report.Audit != (router.ExecutionAudit{Reason: lifecycle.ExecutionStarvation, Trips: 4, Recoveries: 2, Breakers: 2, Risk: 2}) {
+			t.Fatal(err, out.String())
+		}
+	}
+}

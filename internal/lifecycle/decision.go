@@ -184,6 +184,16 @@ func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.T
 	if failure == "" || (failure == "QUALIFICATION_FAILED" || failure == "INSUFFICIENT_EVIDENCE") && signal != "" && signal != "INSUFFICIENT_EVIDENCE" {
 		failure = signal
 	}
+	execution, err := executionSignal(e.Execution, prior, s.Last, m)
+	if err != nil {
+		return Receipt{}, err
+	}
+	// A single impaired session is a watch, never a funded exit. Do not
+	// override a risk breach, explicit safety request or actual price drift.
+	if execution == ExecutionStarvation && e.Target == "" && (failure == "" || failure == "INSUFFICIENT_EVIDENCE") ||
+		execution == "INSUFFICIENT_EVIDENCE" && failure == "" {
+		failure = execution
+	}
 	failure = forwardGate(s, e, prior, from, m, p, failure)
 	r := Receipt{Schema: receiptSchema, At: now, ID: s.ID, From: from, To: from, Digest: s.Config, Mode: s.Mode, Metrics: m, Policy: p.Schema, Reason: "HOLD"}
 	allocated := from == paper || from == live
@@ -203,10 +213,15 @@ func decide(s shadowfleet.State, e evidence, prior Receipt, now, expected time.T
 		r.Reason = frozen
 	case failure != "":
 		r.Reason = failure
+	case execution == executionWatch:
+		r.Reason = executionWatch
 	case from == demoted && (m["loss_watch"] == "1" || m["slippage_watch"] == "1"):
 		r.Reason = "WATCH"
 	case from == demoted:
 		count, _ := strconv.Atoi(prior.Metrics["clean_bars"])
+		if last, _ := prior.bar(); m["execution_streak"] != "" && !s.Last.Equal(last.AddDate(0, 0, 1)) {
+			count = 0
+		}
 		count++
 		m["clean_bars"] = strconv.Itoa(count)
 		r.Reason = "COOLDOWN"

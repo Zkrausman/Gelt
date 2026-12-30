@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -43,6 +44,9 @@ type multiBar struct {
 	BTC         string `json:"btc_usd"`
 	LeadReason  string `json:"lead_reason,omitempty"`
 	BenchReason string `json:"bench_reason,omitempty"`
+
+	LeadExecution  *lifecycle.ExecutionObservation `json:"lead_execution,omitempty"`
+	BenchExecution *lifecycle.ExecutionObservation `json:"bench_execution,omitempty"`
 }
 
 type multiAllocation struct {
@@ -68,6 +72,9 @@ type multiClose struct {
 	Halted      bool            `json:"account_halted"`
 	Exits       []multiExit     `json:"actions"`
 	Dust        []string        `json:"attribution_only"`
+
+	LeadExecution  *lifecycle.ExecutionState `json:"lead_execution,omitempty"`
+	BenchExecution *lifecycle.ExecutionState `json:"bench_execution,omitempty"`
 }
 
 // MultiSleeveReport is a private simulation projection, never an entry grant.
@@ -169,17 +176,19 @@ func RouteMultiSleeve(raw []byte) (MultiSleeveReport, error) {
 	if decision == "ADMITTED" {
 		book.sleeves[orthogonalBench] = paperSleeve{Symbol: "BTC/USD"}
 	}
-	report.Opening, err = book.routeBar(profile, multiBar{ETF: "100", BTC: "75000"})
+	report.Opening, err = book.routeBar(profile, multiBar{ETF: "100", BTC: "75000"}, multiClose{})
 	if err != nil {
 		return locked, err
 	}
 	report.Bars = make([]multiClose, 0, len(in.Bars))
+	previous := report.Opening
 	for _, bar := range in.Bars {
-		close, err := book.routeBar(profile, bar)
+		close, err := book.routeBar(profile, bar, previous)
 		if err != nil {
 			return locked, err
 		}
 		report.Bars = append(report.Bars, close)
+		previous = close
 	}
 	return report, nil
 }
@@ -192,10 +201,35 @@ func validBreach(reason string) bool {
 	return false
 }
 
+// The reason is derived from consecutive observations, never supplied as
+// a caller-asserted starvation trip. Risk reasons outrank execution health.
+func executionStep(previous *lifecycle.ExecutionState, observation *lifecycle.ExecutionObservation, risk string, halted bool) (*lifecycle.ExecutionState, string, error) {
+	if previous == nil && observation == nil {
+		return nil, risk, nil
+	}
+	var state lifecycle.ExecutionState
+	if previous != nil {
+		state = *previous
+	}
+	next, err := state.Observe(observation)
+	if err != nil {
+		return nil, "", errMulti
+	}
+	switch {
+	case halted:
+		next = lifecycle.ExecutionState{Reason: "ACCOUNT_BREAKER"}
+	case risk != "":
+		next = lifecycle.ExecutionState{Reason: risk}
+	case next.Reason == lifecycle.ExecutionStarvation:
+		risk = next.Reason
+	}
+	return &next, risk, nil
+}
+
 // The two lead legs share a lifecycle decision. Concentrated ranks whole
 // strategies, so use PaperBook's block, risk and settlement primitives here
 // without treating the lead's second instrument as a third strategy.
-func (book *PaperBook) routeBar(profile lifecycle.CapitalProfile, bar multiBar) (multiClose, error) {
+func (book *PaperBook) routeBar(profile lifecycle.CapitalProfile, bar multiBar, previous multiClose) (multiClose, error) {
 	etf, err := multiDecimal(bar.ETF)
 	btc, btcErr := multiDecimal(bar.BTC)
 	if err != nil || btcErr != nil || etf.Sign() <= 0 || btc.Sign() <= 0 ||
@@ -205,7 +239,7 @@ func (book *PaperBook) routeBar(profile lifecycle.CapitalProfile, bar multiBar) 
 	ids := []string{leadETF, leadCrypto}
 	if _, ok := book.sleeves[orthogonalBench]; ok {
 		ids = append(ids, orthogonalBench)
-	} else if bar.BenchReason != "" {
+	} else if bar.BenchReason != "" || bar.BenchExecution != nil {
 		return multiClose{}, errMulti
 	}
 	opening := book.seq == 0
@@ -231,6 +265,14 @@ func (book *PaperBook) routeBar(profile lifecycle.CapitalProfile, bar multiBar) 
 	}
 	before := risk.Equity
 	out := multiClose{Exits: []multiExit{}, Dust: []string{}}
+	out.LeadExecution, bar.LeadReason, err = executionStep(previous.LeadExecution, bar.LeadExecution, bar.LeadReason, risk.Halted)
+	if err != nil {
+		return multiClose{}, err
+	}
+	out.BenchExecution, bar.BenchReason, err = executionStep(previous.BenchExecution, bar.BenchExecution, bar.BenchReason, risk.Halted)
+	if err != nil {
+		return multiClose{}, err
+	}
 	for _, id := range ids {
 		p := targets[id]
 		reason, sleeve := bar.LeadReason, leadBarbell
@@ -313,4 +355,107 @@ func settleMultiLeg(p *paperTarget, inventory units) (bool, error) {
 		return false, errMulti
 	}
 	return false, nil
+}
+
+type ExecutionAudit struct {
+	Reason     string `json:"reason_code"`
+	Trips      int    `json:"starvation_exits"`
+	Recoveries int    `json:"cooldowns_completed"`
+	Breakers   int    `json:"breaker_exits"`
+	Risk       int    `json:"risk_exits"`
+}
+
+// AuditExecution maps each seed to one of four fixed paths. Validate each
+// distinct replay once per invocation, then count it for each matching seed.
+func AuditExecution(seed uint64, count int) (ExecutionAudit, error) {
+	if count < 1 || count > MaxAuditSequences || seed > ^uint64(0)-uint64(count-1) {
+		return ExecutionAudit{}, errors.New("invalid execution audit range")
+	}
+	a := ExecutionAudit{Reason: lifecycle.ExecutionStarvation}
+	var verified [4]bool
+	for i := range count {
+		key := (seed + uint64(i)) % 4
+		breaker := key >= 2
+		if !verified[key] {
+			if err := checkExecutionPath(key%2 == 0, breaker); err != nil {
+				return ExecutionAudit{}, fmt.Errorf("execution audit seed %d: %w", seed+uint64(i), err)
+			}
+			verified[key] = true
+		}
+		a.Trips++
+		if breaker {
+			a.Breakers++
+		} else {
+			a.Risk++
+			a.Recoveries++
+		}
+	}
+	return a, nil
+}
+
+func checkExecutionPath(lead, breaker bool) error {
+	victim, other := leadBarbell, orthogonalBench
+	if !lead {
+		victim, other = other, victim
+	}
+	clean := &lifecycle.ExecutionObservation{Intended: "100", Unfinished: "0", Completion: "10000"}
+	path := multiInput{Schema: multiSchema, Locked: true, Route: ShadowOnly, Lead: cappedLead, Stage: "shadow_active",
+		Benches: []benchInput{{orthogonalBench, "QUALIFIED", "0.3", "shadow_active"}}}
+	for _, observation := range []*lifecycle.ExecutionObservation{
+		{WideSpreadDeferred: true}, {Intended: "100", Unfinished: "21", Completion: "7900"}, clean, clean,
+	} {
+		bar := multiBar{ETF: "100", BTC: "75000"}
+		if lead {
+			bar.LeadExecution = observation
+		} else {
+			bar.BenchExecution = observation
+		}
+		path.Bars = append(path.Bars, bar)
+	}
+	exit := "FAST_BREAK"
+	switch {
+	case breaker:
+		// The survivor holds 0.002 BTC. A $37500 drop costs exactly $75.
+		path.Bars[2].BTC, exit = "37500", "ACCOUNT_BREAKER"
+	case lead:
+		path.Bars[2].BenchReason = exit
+	default:
+		path.Bars[2].LeadReason = exit
+	}
+	raw, err := json.Marshal(path)
+	if err != nil {
+		return err
+	}
+	r, err := RouteMultiSleeve(raw)
+	if err != nil {
+		return err
+	}
+	b := r.Bars
+	fail := errors.New("invalid starvation transition or safety exit")
+	if len(b) != 4 || !r.Locked || r.Floor != OwnerBTCFloor || r.Reserve != "50.00" ||
+		len(b[0].Exits) != 0 || len(b[1].Exits) != 1 || len(b[2].Exits) != 1 || len(b[3].Exits) != 0 {
+		return fail
+	}
+	first, second := b[1].Exits[0], b[2].Exits[0]
+	if first.Sleeve != victim || first.Action != "FLATTEN_TO_ZERO" || first.Reason != lifecycle.ExecutionStarvation ||
+		second.Sleeve != other || second.Action != "FLATTEN_TO_ZERO" || second.Reason != exit {
+		return fail
+	}
+	for i := 2; i < 4; i++ {
+		if b[i].Halted != breaker || b[i].Inventory != r.Floor || b[i].ETFUnits != "0" || b[i].Cash != b[i].Equity {
+			return fail
+		}
+	}
+	trip, recovery, last := b[1].LeadExecution, b[2].LeadExecution, b[3].LeadExecution
+	if !lead {
+		trip, recovery, last = b[1].BenchExecution, b[2].BenchExecution, b[3].BenchExecution
+	}
+	if trip == nil || !trip.Cooldown || recovery == nil || last == nil {
+		return fail
+	}
+	if breaker && (last.Reason != "ACCOUNT_BREAKER" || b[3].Cash != "425") ||
+		!breaker && (!recovery.Cooldown || recovery.Reason != "COOLDOWN" || last.Cooldown || last.Reason != "COOLDOWN_COMPLETE" || b[3].Cash != "500") {
+		return fail
+	}
+	return nil
 }
