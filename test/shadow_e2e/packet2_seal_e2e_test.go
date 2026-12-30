@@ -22,6 +22,7 @@ var assemblyDiagnostic = regexp.MustCompile("^Synthetic Stage 2 assembly refused
 	"audit_adverse|audit_healthy|retain|healthcheck|recovery|gate|verify|manifest|publication) " +
 	"reason=(?:TIMEOUT|CHILD_FAILED|ALREADY_EXISTS|IO_ERROR|UNSAFE_PATH|UNSAFE_BINARY|NO_SECCOMP|" +
 	"COMPILED_GATE|CRASH|INTENT|TORN_COMMIT|RECOVERY|REPLAY|PREFLIGHT|PACKET_BYTES|PACKET|MORNING|" +
+	"CRASH_TEMP_NONE|CRASH_TEMP_MULTI|DRIFT_FILL_COUNT|SESSION_DECODE|" +
 	"PLAN|OFF_HOURS|KPI|KPI_EXIT|KPI_EXIT_EMPTY|KPI_EMPTY|KPI_STDERR|KPI_DECODE|KPI_SCHEMA|DRAG|TRIP|" +
 	"DRAG_REPLAY|PLANNER_FAILED|PLAN_MISMATCH|PLANNER_MODIFIED_FIXTURES|MISSING_BUDGET_ACCEPTED|" +
 	"UNEXPECTED_PREFLIGHT|UNEXPECTED_HEALTH|LOSS_MISMATCH|OWNER_FLOOR|UNITS|BALANCE|CONSERVATION|" +
@@ -42,7 +43,8 @@ func TestAssemblyDiagnostic(t *testing.T) {
 		for _, suffix := range []string{"", "_setup", "_sessions", "_reports", "_packet"} {
 			for _, code := range []string{"INVENTORY", "EXC_VALUE_ERROR", "EXC_KEY_ERROR", "EXC_TYPE_ERROR",
 				"EXC_RUNTIME_ERROR", "EXC_SUBPROCESS_ERROR", "EXC_ARITHMETIC_ERROR", "EXC_LOOKUP_ERROR",
-				"EXC_HOLD", "EXC_REFUSAL_OTHER", "CHECK_FAILED"} {
+				"EXC_HOLD", "EXC_REFUSAL_OTHER", "CHECK_FAILED",
+				"CRASH_TEMP_NONE", "CRASH_TEMP_MULTI", "DRIFT_FILL_COUNT", "SESSION_DECODE"} {
 				line := "stage=" + track + suffix + " reason=" + code
 				match := assemblyDiagnostic.FindStringSubmatch(prefix + line + "\n")
 				require(t, len(match) == 2 && match[1] == line, "missing fixed diagnostic", line)
@@ -50,6 +52,9 @@ func TestAssemblyDiagnostic(t *testing.T) {
 		}
 	}
 	for _, extra := range []string{valid + "extra\n", "stage=/tmp/example reason=CRASH\n",
+		"stage=soak_adverse_sessions reason=CRASH_TEMP_NONE /tmp/private-canary\n",
+		"stage=soak_adverse_sessions reason=CRASH_TEMP_UNKNOWN\n",
+		"stage=soak_adverse_sessions reason=SESSION_DECODE\nchild stderr\n",
 		"stage=soak_adverse_reports reason=EXC_VALUE_ERROR /tmp/example\n",
 		"stage=soak_healthy_packet reason=EXC_HOLD\nchild stderr\n",
 		"stage=soak_healthy_sessions reason=EXC_UNKNOWN\n",

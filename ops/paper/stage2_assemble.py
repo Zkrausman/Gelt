@@ -73,6 +73,7 @@ def reason(error, *, soak=False):
         # Never print the exception, child streams, argv or an arbitrary code.
         for code in ("UNSAFE_PATH", "UNSAFE_BINARY", "NO_SECCOMP", "COMPILED_GATE",
                      "CRASH", "INTENT", "TORN_COMMIT", "RECOVERY", "REPLAY", "PREFLIGHT",
+                     "CRASH_TEMP_NONE", "CRASH_TEMP_MULTI", "DRIFT_FILL_COUNT", "SESSION_DECODE",
                      "PACKET_BYTES", "PACKET", "MORNING", "CHANGED_INPUT", "CHANGED_EVIDENCE",
                      "PLAN", "OFF_HOURS", "KPI", "KPI_EXIT", "KPI_EXIT_EMPTY", "KPI_EMPTY",
                      "KPI_STDERR", "KPI_DECODE", "KPI_SCHEMA", "DRAG",
