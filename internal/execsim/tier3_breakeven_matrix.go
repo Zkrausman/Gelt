@@ -128,7 +128,7 @@ func (p BreakevenProfile) row() (BreakevenRow, error) {
 // partial or ambiguous venue comparison cannot produce a matrix receipt.
 func Tier3BreakevenMatrix(f BreakevenFixture) (BreakevenMatrix, error) {
 	if !f.Synthetic || !f.Tier3Locked || !f.ShadowOnly || f.OptionsLiveUnlockUSD != "2500.00" ||
-		len(f.Profiles) < 4 || len(f.Profiles) > 32 {
+		len(f.Profiles) < 5 || len(f.Profiles) > 32 {
 		return BreakevenMatrix{}, errFeeSchedule
 	}
 	r := BreakevenMatrix{
@@ -136,16 +136,17 @@ func Tier3BreakevenMatrix(f BreakevenFixture) (BreakevenMatrix, error) {
 		ShadowOnly: true, OptionsLiveUnlockUSD: "2500.00", LiveAllocated: "0.00",
 		Route: "ROUTE_SHADOW_ONLY", Status: "NOT_QUALIFIED",
 	}
-	ids, markets := map[string]bool{}, map[string]bool{}
+	ids, markets := map[string]bool{}, map[string]int{}
 	for _, p := range f.Profiles {
 		row, err := p.row()
 		if err != nil || ids[p.ID] {
 			return BreakevenMatrix{}, errFeeSchedule
 		}
-		ids[p.ID], markets[p.Market] = true, true
+		ids[p.ID] = true
+		markets[p.Market]++
 		r.Rows = append(r.Rows, row)
 	}
-	if len(markets) != 4 {
+	if len(markets) != 4 || markets["coinbase_advanced"] < 2 {
 		return BreakevenMatrix{}, errFeeSchedule
 	}
 	slices.SortFunc(r.Rows, func(a, b BreakevenRow) int { return cmp.Compare(a.Profile.ID, b.Profile.ID) })

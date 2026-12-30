@@ -41,7 +41,8 @@ Every field is required exactly once with the spelling shown. Unknown
 fields, nulls, duplicate keys, extra documents, a missing lock or a change
 to the exact unlock string fail without emitting a partial report.
 
-Supply 4–32 profiles covering all four markets. Use a unique
+Supply 5–32 profiles covering all four markets, including at least two
+Coinbase Advanced tiers. Use a unique
 `[a-z0-9][a-z0-9_-]{0,47}` ID for each tier. Monetary values and rates
 are unsigned decimal strings with up to nine integer and twelve fractional
 digits. Use no exponents, fractions or redundant leading zeros.

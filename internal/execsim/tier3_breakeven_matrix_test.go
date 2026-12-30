@@ -96,6 +96,9 @@ func TestTier3BreakevenMatrixRefusals(t *testing.T) {
 		func(f *BreakevenFixture) { f.ShadowOnly = false },
 		func(f *BreakevenFixture) { f.OptionsLiveUnlockUSD = "2500" },
 		func(f *BreakevenFixture) { f.Profiles = f.Profiles[1:] },
+		func(f *BreakevenFixture) { f.Profiles = slices.Delete(f.Profiles, 3, 4) }, // only one Coinbase tier
+		func(f *BreakevenFixture) { f.Profiles[3].Market = "alpaca_crypto" },       // five rows, still one tier
+		func(f *BreakevenFixture) { f.Profiles[0].Market = "alpaca_crypto" },       // no ETF
 		func(f *BreakevenFixture) { f.Profiles = make([]BreakevenProfile, 33) },
 		func(f *BreakevenFixture) { f.Profiles[4].ID = f.Profiles[0].ID },
 		func(f *BreakevenFixture) { f.Profiles[0].ID = "bad id" },
