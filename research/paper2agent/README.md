@@ -52,7 +52,7 @@ Output contains ticker order, raw weights, variance in the input's unknown units
 covariance scaling and normalized KKT/duality-gap diagnostics,
 budget/bound residuals, solver status/version/options/iterations, non-market
 classification, and promotion_allowed=false. Actual stdio discovery negotiates
-MCP2026-07-28 with installed FastMCP4.0.3 and Pydantic2.13.5. Validation occurs
+MCP 2026-07-28 with installed FastMCP 4.1.2 and Pydantic 2.13.5. Validation occurs
 explicitly on the raw dict: FastMCP's typed-parameter coercion would otherwise
 coerce boolean covariance values before strict model validation.
 
@@ -63,6 +63,11 @@ actual MCP weights too. Source hashes in tests pin the reviewed installed source
 files to the official1.6.0 git commit. The fixture is from that same commit.
 
 ## Evidence import contract
+
+The three files in `artifacts/` preserve the original FastMCP 4.0.3 run and
+its dependency record. The browser import test pins the exact evidence bytes.
+Run `verify.py` in a fresh output directory to record the current lock digest,
+package versions, MCP handshake and numerical comparisons.
 
 artifacts/evidence.json matches `gelt.research-evidence.v1`, <=65,536 bytes.
 It is self-contained: fixture numbers/order, raw result JSON, comparisons,
@@ -89,7 +94,8 @@ The delivery boundary is a deterministic source ZIP: adapter/server/oracle/
 verification and delivery/parity code, tests, project and frozen lock, existing
 fixed reference artifacts, README/NOTICE and all four retained license texts.
 Dependencies are separate distributions resolved through uv.lock, not vendored.
-The immutable adapter/server/oracle/verify/lock/evidence hashes are unchanged.
+`delivery.py` pins the current lock and the historical evidence separately,
+along with the adapter, server, oracle and verification source hashes.
 No new paper, strategy, model campaign or trading permission is selected.
 
 `delivery.py build /absolute/fresh/output --source-commit <checked-out-40-hex-sha>`
