@@ -207,44 +207,57 @@ below $425 or any breaker latch. Never clear a latch on a rebound.
    owner BTC, route real money, trade live options below $2,500 or treat
    reaching that amount as permission. All live activity remains locked.
 
-## Offline Stage 2 reference drill before Packet #2 review
+## Assemble unsigned Stage 2 Packet #2 offline
 
-Run only against fresh synthetic inputs and trusted offline builds of
-`gelt-barbell-paper` and `gelt-execsim` from the same clean revision.
-Set `bin` to their absolute private directory (0700, binaries 0700).
-No service, broker, credentials, historical feed or supervised window
-is involved. Keep the output generation frozen. Use a new destination
-for each attempt and discard interrupted generations.
+Use a clean Linux checkout and trusted offline builds of `gelt-barbell-paper`
+and `gelt-execsim` from its HEAD. Set `bin` to their absolute private directory
+(0700, binaries 0700). Use a fresh private parent outside the checkout.
+The drill needs strace, setpriv with Landlock and seccomp, and libseccomp.
+It uses synthetic fixtures only, with no broker, credentials, historical
+feed, holdout, service or supervised window.
 
 ```bash
 set -euo pipefail
 umask 077
-rev=$(git rev-parse --verify HEAD)
 work=$(mktemp -d /tmp/gelt-stage2-XXXXXXXX)
-evidence="$work/evidence"
-python3 -IS ops/paper/soak_drill.py --bin-dir "$bin" --git-rev "$rev" \
-  --out-dir "$evidence" > "$work/soak.stdout"
-cmp "$work/soak.stdout" "$evidence/soak.json"
-stage2_pin() { sha256sum -- "$1" | cut -d' ' -f1; }
-morning_pin=$(stage2_pin "$evidence/morning/morning.json")
-soak_pin=$(stage2_pin "$evidence/soak.json")
-manifest_pin=$(stage2_pin "$evidence/sessions/healthy/2025-07-02/manifest.json")
-python3 -IS ops/paper/healthcheck.py --stage2-summary --git-rev "$rev" \
-  --morning-sha256 "$morning_pin" --soak-sha256 "$soak_pin" \
-  --manifest-sha256 "$manifest_pin" --out "$evidence/healthcheck.json"
-healthcheck_pin=$(stage2_pin "$evidence/healthcheck.json")
-python3 -IS ops/paper/stage2_gate.py --evidence-dir "$evidence" \
-  --morning-sha256 "$morning_pin" --soak-sha256 "$soak_pin" \
-  --healthcheck-sha256 "$healthcheck_pin" --out-dir "$work/review"
+python3 -IS ops/paper/stage2_assemble.py --bin-dir "$bin" --out-dir "$work/packet" > "$work/manifest.stdout"
 ```
 
-The drill runs `ops/fleet/morning_pipeline.py --git-rev "$rev"` internally
+### Verification checklist
+
+1. Require exit 0 and `cmp "$work/manifest.stdout" "$work/packet/packet2-manifest.json"`.
+   Save the manifest digest and the three source pins independently at creation.
+   On failure, discard the interrupted generation and start with a fresh path.
+2. Compare `git_rev` to the trusted build revision. Check every relative SHA-256
+   against the frozen bytes and reject extra files. For example, with jq,
+   run the following from the original shell after authenticating the manifest.
+
+   ```bash
+   (
+     cd "$work/packet"
+     diff -u <(jq -r '.sha256 | keys[]' packet2-manifest.json) \
+       <(find . ! -type d ! -path ./packet2-manifest.json -printf '%P\n' | LC_ALL=C sort)
+     jq -r '.sha256 | to_entries[] | "\(.value)  \(.key)"' packet2-manifest.json | sha256sum --check --strict
+   )
+   ```
+
+3. Inspect both files in `review/` for all 12 checks, the original pins and
+   `READY_FOR_OWNER_REVIEW`. Require adverse HOLD and healthy PASS in
+   `evidence/soak.json`. Check `recovery.json` for eight closes, eight refusals,
+   two dust deferrals, zero drift and `NOT_QUALIFIED`. The selector labels
+   in-process mock lookups only.
+4. Require `signoff: "UNSIGNED"`, `activation: false` and `tier3_locked: true`.
+   Keep the entire generation frozen. A new run can have different source
+   identities and hashes. Never replace the pins on received evidence.
+
+### Evidence behind the manifest
+
+The assembler passes checkout HEAD to the drill and health summary.
+The drill runs `ops/fleet/morning_pipeline.py` internally
 on the original healthy shadow tree and pinned Packet #2 before cleanup.
-It retains the exact healthy inputs under `morning/packet2/`, the adverse
+Inside `evidence/` it retains healthy inputs under `morning/packet2/`, adverse
 inputs under `adverse/`, and five opening files for each day and track
-under `sessions/`. Only the source revision defaults to checkout HEAD
-when omitted on morning or soak. Without `--out-dir`, soak retains no
-evidence. A standalone morning PASS alone cannot qualify a generation.
+under `sessions/`. A morning PASS alone cannot qualify a generation.
 Its locks describe the review policy. The summary and gate also check
 the raw fixed and inverse receipts for $225 per sleeve and $50 reserve.
 
@@ -253,9 +266,8 @@ creating a new 0600 file. The expected adverse partial fill, crash replay,
 $425 trip and persistent breaker HOLD must remain visible. Healthy must
 pass independently. The ordinary single-cycle health CLI is unchanged.
 
-Keep the three pins independently for later verification. Never repin
-received or modified evidence to clear a failure. The [Stage 2 gate](../../docs/specs/FLEET-855.md)
+The [Stage 2 gate](../../docs/specs/FLEET-855.md)
 requires all 12 checks to pass for exit 0, `READY_FOR_OWNER_REVIEW`.
-Exit 1 means HOLD. Read `stage2-gate.md` and the final `stage2-gate.json`
-seal together. Both outcomes remain unsigned with activation false and
-grant no approval, spending or trading authority.
+Gate exit 1 means HOLD. Read `stage2-gate.md` and `stage2-gate.json`
+together in `review/`. Both outcomes remain unsigned with activation false
+and grant no approval, spending or trading authority.
