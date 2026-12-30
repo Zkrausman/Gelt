@@ -61,6 +61,8 @@ type export struct {
 
 // Evidence is supplied per observed bar. Nil observations are never zeroes.
 type evidence struct {
+	Execution *ExecutionObservation `json:"execution,omitempty"`
+
 	ShadowDays   *int           `json:"shadow_forward_days,omitempty"`
 	ShadowTrades *int           `json:"shadow_trades,omitempty"`
 	ID           string         `json:"strategy_id"`
@@ -85,6 +87,12 @@ func checkValue(d *json.Decoder, field, origin string) error {
 	token, err := d.Token()
 	if err != nil {
 		return err
+	}
+	if origin == "initial_stage" && (token == nil || token == "") {
+		switch field {
+		case "execution", "wide_spread_deferred", "intended_notional_usd", "unfinished_notional_usd", "exposure_completion_bps":
+			return errExecution
+		}
 	}
 	if field == "tier3_locked" && token != true {
 		return ErrTier3
@@ -253,6 +261,14 @@ func parseInputs(raw, extra []byte) (export, map[string]evidence, error) {
 		s, ok := states[e.ID]
 		if !ok || result[e.ID].ID != "" || e.Mode != mode || e.Config != s.Config || !s.Last.Equal(e.Bar) {
 			return f, nil, errors.New("unbound or duplicate evidence")
+		}
+		if e.Execution != nil {
+			if !replay || !decayMidnight(e.Bar) {
+				return f, nil, errExecution
+			}
+			if _, err := e.Execution.impaired(nil); err != nil {
+				return f, nil, err
+			}
 		}
 		if e.ShadowDays != nil && *e.ShadowDays < 0 || e.ShadowTrades != nil && *e.ShadowTrades < 0 || e.Days != nil && *e.Days < 0 || e.Trades != nil && *e.Trades < 0 || e.Correlation != nil && e.Correlation.Abs().Cmp(one) > 0 || e.Vol != nil && e.Vol.Sign() < 0 {
 			return f, nil, errors.New("invalid evidence bounds")
