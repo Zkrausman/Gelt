@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/buildinfo"
 	"gelt/internal/shadowfleet"
 	"gelt/internal/wiring"
 )
@@ -54,6 +55,9 @@ func watchedOptions(args []string, out io.Writer, tr http.RoundTripper, now time
 }
 
 func main() {
+	if buildinfo.PrintVersion("gelt-shadow-fleet") {
+		return
+	}
 	watch := watchRequested(os.Args[1:])
 	journal := journalRequested(os.Args[1:])
 	if journal || watch || operatorRequested(os.Args[1:]) {

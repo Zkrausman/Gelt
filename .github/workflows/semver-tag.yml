@@ -1,0 +1,69 @@
+name: Tag master with SemVer
+
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: semver-tag-master
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Annotate the pushed commit
+        shell: python3 {0}
+        env:
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          import re
+          import subprocess
+          import sys
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True, errors="replace").rstrip("\n")
+
+          if git("tag", "--points-at", "HEAD", "--list", "v*"):
+              sys.exit(0)
+
+          release = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+          # Concurrency serializes jobs but does not guarantee push order.
+          # A tagged descendant already includes this older event's changes.
+          descendants = git("tag", "--contains", "HEAD", "--list", "v*")
+          if any(map(release.fullmatch, descendants.splitlines())):
+              sys.exit(0)
+
+          tags = git("tag", "--merged", "HEAD", "--sort=-version:refname", "--list", "v*")
+          last = next(filter(release.fullmatch, tags.splitlines()), None)
+          major, minor, patch = map(int, (last or "v0.1.0")[1:].split("."))
+          if major != 0:
+              sys.exit("Automatic tagging is reserved for pre-1.0 builds")
+
+          # Include all commits since the last reachable release, even on batched pushes.
+          span = f"{last}..HEAD" if last else "HEAD"
+          subjects = git("log", "--format=%s", span).split("\n")
+          conventional = re.compile(r"^(?:FLEET-\d+:?\s+)?(feat|fix|perf|refactor|test|chore|docs)(?:\([^)]+\))?(!)?:")
+          breaking = re.search(r"^BREAKING CHANGE:", git("log", "--format=%b", span), re.M)
+
+          def bumps_minor(subject):
+              m = conventional.match(subject)
+              message = subject[m.end():].lstrip() if m else subject
+              return re.match(r"BREAKING CHANGE(?::|$)", message) or (m and (m[1] == "feat" or m[2]))
+
+          if breaking or any(map(bumps_minor, subjects)):
+              minor, patch = minor + 1, 0
+          else:
+              patch += 1
+
+          # Subject and PR number are data, never interpolated into a shell.
+          tag = f"v0.{minor}.{patch}"
+          git("tag", "-a", tag, "-m", f"{tag}: {subjects[0]}", "HEAD")
+          git("push", "origin", f"refs/tags/{tag}")

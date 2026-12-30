@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gelt/internal/buildinfo"
 )
 
 const (
@@ -157,6 +159,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer, rt http.Round
 }
 
 func main() {
+	if buildinfo.PrintVersion("gelt-openai-costs") {
+		return
+	}
 	// Only a pipe can supply a key. Do not read a terminal or regular file.
 	if len(os.Args) == 2 && os.Args[1] == "--read-mtd" {
 		// On Linux these variables can replace Go's system CA paths.

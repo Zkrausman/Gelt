@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"gelt/internal/buildinfo"
 	"gelt/pkg/broker"
 	"golang.org/x/sys/unix"
 )
@@ -287,6 +288,9 @@ running:
 	}
 }
 func main() {
+	if buildinfo.PrintVersion("gelt-attended") {
+		return
+	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	// The supervisor owns all terminal reporting within its deadline.
 	// Never retry stdout on failure, including when the handler is blocked.

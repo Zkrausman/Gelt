@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"gelt/internal/barbellpaper"
+	"gelt/internal/buildinfo"
 	"gelt/internal/money"
 	"gelt/internal/observer"
 )
@@ -212,6 +213,9 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 }
 
 func main() {
+	if buildinfo.PrintVersion("gelt-barbell-paper") {
+		return
+	}
 	if err := run(context.Background(), os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

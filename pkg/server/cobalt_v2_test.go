@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"gelt/internal/buildinfo"
 	"gelt/internal/money"
 )
 
@@ -59,8 +60,9 @@ func TestCobaltOps(t *testing.T) {
 	}
 	opsRequest(t, h, "GET", "/api/stop", 404)
 	body := opsRequest(t, h, "GET", "/api/state?path=private", 200)
-	if !json.Valid([]byte(body)) {
-		t.Fatal("invalid JSON")
+	var stamp buildinfo.Metadata
+	if json.Unmarshal([]byte(body), &stamp) != nil || stamp.Version != buildinfo.Version || stamp.Commit != buildinfo.Commit {
+		t.Fatal("invalid Cobalt provenance", stamp)
 	}
 	for _, value := range []string{"-16.67", "333333333333333.67", "REPLAY", `"Unit":"ETH"`, `"Unit":"BTC"`, `"Gaps":0`, "0.18000000", "0.10000000", "paper_allocated", "daily_clock", "strategy_promoted", "0,6 600,82", "-8.33%"} {
 		if !strings.Contains(body, value) {
