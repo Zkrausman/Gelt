@@ -1,4 +1,4 @@
-# Hypothesis ledger · Batches 1–49
+# Hypothesis ledger · Batches 1–50
 
 **NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true**
 
@@ -57,6 +57,7 @@ only descriptive Train+Val evidence. Neither permits activation.
 | [47 · ETF entry efficiency sensitivity](batch47-er20-plateau.md) | rejected | None of four neighbors repeated the center’s 9/9 gains in both net and maximum DD. Joint improvements versus capped core were 3/9 for `er15_020`, 2/9 for `er25_020`, 8/9 for `er20_015` and 6/9 for `er20_022`. No broad plateau established. |
 | [48 · ETF rank buffers and consensus](batch48-rank-buffer.md) | rejected | Both buffers cut ETF rotations in 9/9 cases and consensus in 6/9. All 27 saved ETF fees but lost net and Calmar and deepened drawdown. Top-2 and Top-3 tied in 2022. Consensus kept one bear rotation. Zero breaker trips. |
 | [49 · Crypto minimum hold and deadband](batch49-crypto-deadband.md) | rejected | Five days tied control 6/6. Ten days and the 25% deadband each removed one resize and improved net 6/6 but increased spot fees 6/6. Zero trips. No 2022 crypto coverage. |
+| [50 · BTC washout plateau](batch50-washout-plateau.md) | rejected | Reject a broad plateau around `btc_5`. Only `drop_8_hold_4` lost at 2× and 3×. `drop_6_hold_5`, `drop_10_hold_5`, `drop_8_hold_7`, `low15_drop_8_hold_5` and `low25_drop_8_hold_5` stayed positive on both venues. End daily price-filter screens on this tape. |
 
 **Batches 38–40.** The 2025-09-11 through 2026-12-23 holdout is
 permanently retired. No access, scoring, tuning or reuse. This applies
@@ -602,4 +603,22 @@ reduced maximum DD in three cases while tying DD in three. Both paid
 more spot fees every time. Reject the fee-saving hypothesis. The net
 gains reflect changed exposure and cannot establish crisis resilience.
 The 2022 reference has no crypto history. No selection or qualification.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 50 · BTC washout sensitivity
+
+[Five of six neighbors](batch50-washout-plateau.md) met the descriptive
+screen. The four-bar exit lost 0.052507% on Coinbase and 0.161539% on
+Alpaca at 2×. The 15-close low tied the control throughout. All 18
+neighbor comparisons agreed on the signs of net and its change from
+control across venues. There were no breaker trips in 42 accounts.
+
+At 2×, the nine control trades returned 8.316265% and 8.316847%.
+Removing the April 9–14, 2025 trade left the lowest returns of
+4.397377% and 4.440168%. All 54 single omissions stayed positive,
+including at 3×. This rules out dependence on one trade in this sample.
+The sharp change at four bars and shared trades limit the evidence.
+Control DSR at 2× was only 0.297080 and 0.295567 against six neighbors.
+Cumulative DSR is unknown. Neither venue covers 2022 crypto. No selection,
+activation or further daily price-filter screens on these 921 opens.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.

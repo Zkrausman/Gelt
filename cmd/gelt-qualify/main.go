@@ -16,6 +16,9 @@ func main() {
 	if buildinfo.PrintVersion("gelt-qualify") {
 		return
 	}
+	if batch50Requested(os.Args[1:]) {
+		os.Exit(batch50(os.Args[1:]))
+	}
 	if batch49Requested(os.Args[1:]) {
 		os.Exit(batch49(os.Args[1:]))
 	}
