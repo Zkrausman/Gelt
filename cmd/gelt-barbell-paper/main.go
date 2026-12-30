@@ -167,6 +167,9 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 	}
 	flags.Func("sleeve-budget", "frozen virtual sleeve ledger", local(&budget))
 	flags.Func("quotes", "private local quote book and freshness policy", func(path string) error {
+		if pricing.Quotes != nil {
+			return errArgs
+		}
 		raw, err := readQuotes(path)
 		if err != nil {
 			return err

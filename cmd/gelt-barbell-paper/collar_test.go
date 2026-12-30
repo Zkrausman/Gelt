@@ -44,6 +44,7 @@ func TestCollarCLI(t *testing.T) {
 	}
 	for _, flags := range [][]string{
 		{"--spread-floors", floors}, {"--quotes="}, {"--quotes", q, "--quotes", q},
+		{"--quotes", fixture(t, dir, "malformed.json", "{"), "--quotes", q},
 		{"--quotes", q, "--spread-floors", q}, {"--quotes", floors},
 	} {
 		if invoke(flags...) == nil || out.Len() != 0 {
