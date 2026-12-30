@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
-	"math/big"
-	"os"
 	"strings"
 
 	"gelt/internal/barbell500"
@@ -13,15 +10,8 @@ import (
 
 const batch45Flag = "-batch45-efficiency-veto"
 
-// Intercept malformed invocations before legacy packet dispatch.
 func batch45Requested(args []string) bool {
-	for _, arg := range args {
-		key, _, _ := strings.Cut(arg, "=")
-		if key == batch45Flag || key == "-"+batch45Flag || key == "-plateau" || key == "--plateau" {
-			return true
-		}
-	}
-	return false
+	return dailyRequested(args, batch45Flag, "-plateau")
 }
 
 func batch45(args []string) int {
@@ -35,45 +25,17 @@ func batch45(args []string) int {
 			args = append(args[:i:i], args[i+1:]...)
 		}
 	}
-	markdown := len(args) == 8 && args[7] == "-markdown"
-	if markdown {
-		args = args[:7]
-	}
-	if len(args) != 7 || args[0] != batch45Flag {
-		return 2
-	}
-	var etf, cb, ap string
-	paths := map[string]*string{"-etf-tape": &etf, "-coinbase-crypto-tape": &cb, "-alpaca-crypto-tape": &ap}
-	for k := 1; k < len(args); k += 2 {
-		dst := paths[args[k]]
-		if dst == nil || *dst != "" || args[k+1] == "" {
-			return 2
-		}
-		*dst = args[k+1]
-	}
 	if plateau {
-		report, err := barbell500.EfficiencyPlateauScreen(etf, cb, ap)
-		if err != nil || writePlateau(os.Stdout, report, markdown) != nil {
-			fmt.Fprintln(os.Stderr, "Batch 47 refused input, replay or output")
-			return 2
-		}
-		return 0
+		return runDailyManifest(args, batch45Flag, 47, barbell500.EfficiencyPlateauScreen, writePlateau)
 	}
-	report, err := barbell500.EfficiencyVetoScreen(etf, cb, ap)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "Batch 45 refused input or replay")
-		return 2
-	}
-	if writeBatch45(os.Stdout, report, markdown) != nil {
-		return 2
-	}
-	return 0
+	return runDailyManifest(args, batch45Flag, 45, barbell500.EfficiencyVetoScreen, writeBatch45)
 }
 
 func writeBatch45(w io.Writer, report barbell500.EfficiencyReport, markdown bool) error {
-	if !markdown {
-		return json.NewEncoder(w).Encode(report)
-	}
+	return writeDailyReceipt(w, report, markdown, renderBatch45)
+}
+
+func renderBatch45(w io.Writer, report barbell500.EfficiencyReport) error {
 	var b strings.Builder
 	b.WriteString("# Batch 45 · Does an ER(20) entry veto improve capped core?\n\n")
 	fmt.Fprintf(&b, "**%s · %s · tier3_locked: %t**\n\n", report.Status, report.Route, report.Locked)
@@ -119,19 +81,9 @@ func writeBatch45(w io.Writer, report barbell500.EfficiencyReport, markdown bool
 			name = "2022"
 		}
 		m, d := row.Metrics, row.Delta
-		values := []string{m.Net, d.Net, m.DD, d.DD, m.Fees, d.Fees}
-		if m.Calmar != nil {
-			values = append(values, *m.Calmar)
-		}
-		for i, s := range values {
-			v, ok := new(big.Rat).SetString(s)
-			if !ok {
-				return fmt.Errorf("invalid Batch 45 metric")
-			}
-			values[i] = v.FloatString(6)
-		}
-		if m.Calmar == nil {
-			values = append(values, "—")
+		values, err := dailyMetrics(45, m.Calmar, m.Net, d.Net, m.DD, d.DD, m.Fees, d.Fees)
+		if err != nil {
+			return err
 		}
 		fmt.Fprintf(&b, "| %s | %d× | %s | %s | %s | %s | %s | %s | %d | %d | %s | %s | %d | %d |\n",
 			name, row.Stress, labels[row.ID], values[0], values[1], values[2], values[3], values[6], m.Switches, m.Rotations, values[4], values[5], row.Vetoes, m.Trips)
@@ -141,9 +93,10 @@ func writeBatch45(w io.Writer, report barbell500.EfficiencyReport, markdown bool
 }
 
 func writePlateau(w io.Writer, report barbell500.EfficiencyPlateauReport, markdown bool) error {
-	if !markdown {
-		return json.NewEncoder(w).Encode(report)
-	}
+	return writeDailyReceipt(w, report, markdown, renderPlateau)
+}
+
+func renderPlateau(w io.Writer, report barbell500.EfficiencyPlateauReport) error {
 	var b strings.Builder
 	b.WriteString("# Batch 47 · Does the ER(20) result extend to its four neighbors?\n\n")
 	fmt.Fprintf(&b, "**%s · %s · tier3_locked: %t**\n\n", report.Status, report.Route, report.Locked)
@@ -205,19 +158,9 @@ func writePlateau(w io.Writer, report barbell500.EfficiencyPlateauReport, markdo
 			name = "2022"
 		}
 		m, d, c := row.Metrics, row.Delta, row.Center
-		values := []string{m.Net, m.DD, d.Net, d.DD, c.Net, c.DD, m.Fees}
-		if m.Calmar != nil {
-			values = append(values, *m.Calmar)
-		}
-		for i, s := range values {
-			v, ok := new(big.Rat).SetString(s)
-			if !ok {
-				return fmt.Errorf("invalid Batch 47 metric")
-			}
-			values[i] = v.FloatString(6)
-		}
-		if m.Calmar == nil {
-			values = append(values, "—")
+		values, err := dailyMetrics(47, m.Calmar, m.Net, m.DD, d.Net, d.DD, c.Net, c.DD, m.Fees)
+		if err != nil {
+			return err
 		}
 		fmt.Fprintf(&b, "| %s | %d× | %s | %s | %s | %s | %s | %s | %s | %s | %d | %d | %s | %d | %d |\n",
 			name, row.Stress, row.ID, values[0], values[1], values[7], values[2], values[3], values[4], values[5], m.Switches, m.Rotations, values[6], row.Vetoes, m.Trips)
