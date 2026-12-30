@@ -70,10 +70,11 @@ func TestBarbellCrashRecovery(t *testing.T) {
 
 			first := restartPaper872(t, ctx, paper, raw, account, equity, day > 0)
 			path := filepath.Join(paper, "breaker-latch.json")
-			if day == 0 {
+			switch day {
+			case 0:
 				_, err := os.Stat(path)
 				require(t, errors.Is(err, os.ErrNotExist), "early latch", err)
-			} else if day == 1 {
+			case 1:
 				latch = read872(t, path)
 				var record struct {
 					Trigger struct {
@@ -83,7 +84,7 @@ func TestBarbellCrashRecovery(t *testing.T) {
 					}
 				}
 				check(t, json.Unmarshal(latch, &record))
-				require(t, record.Trigger.At == at && record.Trigger.Equity == "425.00" && record.Trigger.Reason == "account_equity", string(latch))
+				require(t, record.Trigger.At.Location() == time.UTC && record.Trigger.At.Equal(at) && record.Trigger.Equity == "425.00" && record.Trigger.Reason == "account_equity", string(latch))
 			}
 			again := forward872(t, etf, frames[:58+day], end, step.remaining)
 			require(t, bytes.Equal(raw, again), "receipt changed on restart")
@@ -121,7 +122,7 @@ func forward872(t *testing.T, etf etfshadow.Tape, frames []shadowfleet.CoinbaseF
 	}
 	f, err := barbell500.SimulateForward(e, c, true)
 	check(t, err)
-	require(t, f.AsOf == end && f.ETFBarsProcessed == len(dates) && f.BarsProcessed == len(frames) &&
+	require(t, f.AsOf.Location() == time.UTC && f.AsOf.Equal(end) && f.ETFBarsProcessed == len(dates) && f.BarsProcessed == len(frames) &&
 		f.State == "active" && f.BreakerTrips == 0 && f.CryptoHeld == "BTC/USD" && f.ETFHeld == "", f)
 	return fmt.Appendf(nil, `{"schema":"gelt.barbell.forward.v1","crypto_tape_sha256":%q,"etf_tape_sha256":%q,
 		"strategy":"barbell500-volcap-lowvol-invvol","mode":"invvol","state":%q,"as_of":%q,

@@ -60,7 +60,7 @@ must be deferred and every order field absent.
 
 Linux, Go 1.26.12, GOMAXPROCS=2. The focused command
 `go test -race -p 2 -count=3 -v -run '^TestBarbellCrashRecovery$' ./test/shadow_e2e`
-passed all three runs. Elapsed times including fixtures were 1.102 s,
-1.055 s and 1.071 s. The expected `invalid ledger` log comes from the
+passed all three runs. Elapsed times including fixtures were 1.243 s,
+1.136 s and 1.311 s. The expected `invalid ledger` log comes from the
 newline-terminated corruption control. Package output was
-`ok gelt/test/shadow_e2e 4.259s` for all three runs together.
+`ok gelt/test/shadow_e2e 4.719s` for all three runs together.
