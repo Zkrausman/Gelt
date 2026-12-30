@@ -58,3 +58,20 @@ func TestCalibrateCLI(t *testing.T) {
 		t.Fatal(files, err)
 	}
 }
+
+func TestOptionsSpreadDispatch(t *testing.T) {
+	if _, err := mode(nil); err == nil || !strings.Contains(err.Error(), spreadUsage) {
+		t.Fatal("missing spread usage")
+	}
+	path := t.TempDir() + "/spread.json"
+	writeMakerSample(t, path, spreadFixtureJSON)
+	for _, args := range [][]string{nil, {"--fixture"}, {"--fixture", path, "extra"},
+		{"--fixture", path, "--format", "csv"}, {"--fixture", path, "--live"},
+		{"--fixture", path, "--fixture", path}, {"--format", "md", "--format", "json", "--fixture", path}} {
+		var out, diag bytes.Buffer
+		err := run(append([]string{"options-spread-sim"}, args...), nil, &out, &diag)
+		if err == nil || !strings.Contains(err.Error(), spreadUsage) || out.Len() != 0 || diag.Len() != 0 {
+			t.Fatal(args, err)
+		}
+	}
+}
