@@ -51,7 +51,18 @@ def reason(error):
         # Never print the exception, child streams, argv or an arbitrary code.
         for code in ("UNSAFE_PATH", "UNSAFE_BINARY", "NO_SECCOMP", "COMPILED_GATE",
                      "CRASH", "INTENT", "TORN_COMMIT", "RECOVERY", "REPLAY", "PREFLIGHT",
-                     "PACKET_BYTES", "PACKET", "MORNING", "CHANGED_INPUT", "CHANGED_EVIDENCE"):
+                     "PACKET_BYTES", "PACKET", "MORNING", "CHANGED_INPUT", "CHANGED_EVIDENCE",
+                     "PLAN", "OFF_HOURS", "KPI", "KPI_EXIT", "KPI_EXIT_EMPTY", "KPI_EMPTY",
+                     "KPI_STDERR", "KPI_DECODE", "KPI_SCHEMA", "DRAG",
+                     "TRIP", "DRAG_REPLAY", "PLANNER_FAILED",
+                     "PLAN_MISMATCH", "PLANNER_MODIFIED_FIXTURES",
+                     "MISSING_BUDGET_ACCEPTED", "UNEXPECTED_PREFLIGHT",
+                     "UNEXPECTED_HEALTH", "LOSS_MISMATCH", "OWNER_FLOOR",
+                     "UNITS", "BALANCE", "CONSERVATION", "PUBLISHED_BUDGET",
+                     "CLAIM", "PUBLICATION", "SETTLEMENT_INPUTS", "RELEASE",
+                     "DRIFT_ID", "LATCH", "EARLY_LATCH", "SEQUENCE",
+                     "ORDER_MARKERS", "EVIDENCE", "PROJECTION", "DUPLICATE",
+                     "CASH", "FILL_LOG", "INVALID_INPUT"):
             if error.args == (code,):
                 return code
     return "CHECK_FAILED"

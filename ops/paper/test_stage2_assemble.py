@@ -80,6 +80,43 @@ class Diagnostics(unittest.TestCase):
                 self.assertEqual(err.getvalue(), f"Synthetic Stage 2 assembly refused\nstage=soak reason={code}\n")
                 self.assertFalse((root/assembler.MANIFEST).exists())
 
+    def test_adverse_soak_diagnostic_is_opt_in(self):
+        def adverse(*args):
+            with assembler.phase("soak_adverse"):
+                assembler.drill.reports(self.base, None, True, [], 4)
+
+        diagnostic = b"paper soak: partial_or_rejected\n"
+        for i, (rc, data, stderr, code) in enumerate((
+            (2, b"", b"private-canary", "KPI_EXIT_EMPTY"),
+            (0, b"{}", b"", "KPI_EXIT"),
+            (1, b"", diagnostic, "KPI_EMPTY"),
+            (1, b"{}", b"private-canary", "KPI_STDERR"),
+            (1, b"private-canary", diagnostic, "KPI_DECODE"),
+            (1, b"{}", diagnostic, "KPI_SCHEMA"),
+            (1, b'{"tier3_locked":false,"btc_floor_held":true}', diagnostic, "KPI"),
+        )):
+            child = subprocess.CompletedProcess([], rc, data, stderr)
+            for enabled in (False, True):
+                root = self.base/f"adverse-{i}-{enabled}"
+                flags = ["--diagnostic-reason"] if enabled else []
+                with self.subTest(code=code, enabled=enabled), patch.object(assembler, "soak_generation", adverse), \
+                        patch.object(assembler.drill, "invoke", return_value=child), \
+                        patch.object(assembler.gate.morning, "revision", return_value="1"*40), \
+                        redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                    status = assembler.main(["--bin-dir", str(self.bins), "--out-dir", str(root), *flags])
+                    expected = "Synthetic Stage 2 assembly refused\n"
+                    if enabled:
+                        expected += f"stage=soak_adverse reason={code}\n"
+                    self.assertEqual((status, out.getvalue(), err.getvalue()), (1, "", expected))
+                    self.assertFalse((root/assembler.MANIFEST).exists())
+
+    def test_soak_codes_require_exact_typed_refusals(self):
+        for code in ("PLAN", "OFF_HOURS", "DRAG", "TRIP", "PLANNER_FAILED", "PLAN_MISMATCH"):
+            with self.subTest(code=code):
+                self.assertEqual(assembler.reason(assembler.drill.gate.Refusal(code)), code)
+                self.assertEqual(assembler.reason(ValueError(code)), "CHECK_FAILED")
+                self.assertEqual(assembler.reason(assembler.drill.gate.Refusal(code+"\nprivate-canary")), "CHECK_FAILED")
+
 
 class Assembly(unittest.TestCase):
     @classmethod

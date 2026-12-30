@@ -18,6 +18,13 @@ reported exit 1 with only the generic assembler refusal. Packet 2 took
 0.41 seconds and the complete compiled replay reported 445 ms. Those
 measurements do not establish expiration of the five-second deadline.
 
+[Run 52798907404](https://github.com/Zkrausman/Gelt/actions/runs/52798907404)
+on `97c336d1` narrowed the refusal to `stage=soak_adverse reason=CHECK_FAILED`
+at 0.40s, before the first confirmed-cycle audit. Synthetic child results
+reproduced that generic label for several different failures, including
+an unexpected exit with empty stdout, a wrong status with output and a
+report missing required fields. None identifies the historical trigger.
+
 The gate rejects dot-prefixed path components. Private readers also check
 ancestor permissions, so even a private leaf beneath a group-writable
 non-sticky directory can fail. The output publisher creates the destination
@@ -29,6 +36,13 @@ failed.
 
 ## Changed files
 
+- `ops/paper/soak_drill.py` classifies the child status and streams before
+  decoding the KPI report. The healthy child must exit 0 with silent stderr.
+  The adverse child must exit 1 with exactly the expected partial-fill
+  diagnostic. Both must supply a complete matching report. The standalone
+  drill keeps its generic refusal.
+- `ops/paper/test_soak_drill.py` supplies synthetic healthy and adverse
+  process results. Invalid results must stop before the drag simulation.
 - `ops/paper/stage2_assemble.py` keeps the default refusal exactly
   `b"Synthetic Stage 2 assembly refused\n"` with empty stdout and exit 1.
   With `--diagnostic-reason`, a second line identifies the innermost
@@ -54,7 +68,52 @@ failed.
 The gate, preflight, network isolation, seal cleanup, exposure checks and
 unsigned review policy are unchanged. No live or Paper account is needed.
 
-## Verification
+## Diagnostic categories
+
+| First failed check | Fixed reason |
+| --- | --- |
+| Wrong exit status and no output | `KPI_EXIT_EMPTY` |
+| Wrong exit status with output | `KPI_EXIT` |
+| Expected exit status but no output | `KPI_EMPTY` |
+| Unexpected stderr | `KPI_STDERR` |
+| Invalid encoding, JSON or duplicate keys | `KPI_DECODE` |
+| Missing fields or invalid numeric conversion | `KPI_SCHEMA` |
+| Evidence fails a value check | `KPI` |
+
+The assembler and Go filter also recognize existing fixed soak and
+rehearsal codes such as `PLAN`, `OFF_HOURS`, `DRAG`, `TRIP`,
+`PLANNER_FAILED` and `PLAN_MISMATCH`. No free-form text is admitted.
+
+## Verification of the diagnostic extension
+
+`python3 -B -m unittest ops.paper.test_soak_drill.KPIRefusals ops.paper.test_stage2_assemble.Diagnostics`
+passed five tests, including exact default and opt-in output for all seven
+KPI categories. A source comparison against `97c336d1` found all ten
+original KPI conditions unchanged and identical sets of 59 fixed reason
+codes in Python and Go.
+
+The scoped Python runs passed all 39 tests. The assembler and gate
+suites passed 25 tests in 25.991s, including the empty-environment
+success control. The soak suite passed 14 tests in 9.101s.
+
+Both local sequences used the same command under the exclusive builder
+lock. The timed interval includes fixture creation, all four workflows,
+all twelve refusal controls and restoration. Compilation is separate.
+
+```sh
+go test -race -p 2 -count=3 -v -run TestTier3BreakevenReplay ./test/shadow_e2e
+```
+
+| Sequence | Compiled replay times | Outcome |
+| --- | --- | --- |
+| Initial | 5.003716428s, 4.667121604s, 4.562288202s | Exit 1. The first replay exceeded the budget during Packet 2. No assembly code was reported. |
+| One authorized repeat | 4.530084958s, 4.372055696s, 4.189949347s | Exit 0. All three passed in 19.115s including compilation. |
+
+The five-second deadline and all assertions were unchanged. The local
+timing miss does not explain the much earlier hosted refusal.
+`TestAssemblyDiagnostic` also passed independently.
+
+## Original local verification before the diagnostic extension
 
 Local Linux checks used Go 1.26.12, two workers and umask 0022. Compilation
 used disk `GOTMPDIR`. The full package runs used `-exec 'env -u GOTMPDIR'`

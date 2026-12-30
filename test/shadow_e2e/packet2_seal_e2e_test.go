@@ -21,12 +21,21 @@ var assemblyDiagnostic = regexp.MustCompile("^Synthetic Stage 2 assembly refused
 	"audit_adverse|audit_healthy|retain|healthcheck|recovery|gate|verify|manifest|publication) " +
 	"reason=(?:TIMEOUT|CHILD_FAILED|ALREADY_EXISTS|IO_ERROR|UNSAFE_PATH|UNSAFE_BINARY|NO_SECCOMP|" +
 	"COMPILED_GATE|CRASH|INTENT|TORN_COMMIT|RECOVERY|REPLAY|PREFLIGHT|PACKET_BYTES|PACKET|MORNING|" +
+	"PLAN|OFF_HOURS|KPI|KPI_EXIT|KPI_EXIT_EMPTY|KPI_EMPTY|KPI_STDERR|KPI_DECODE|KPI_SCHEMA|DRAG|TRIP|" +
+	"DRAG_REPLAY|PLANNER_FAILED|PLAN_MISMATCH|PLANNER_MODIFIED_FIXTURES|MISSING_BUDGET_ACCEPTED|" +
+	"UNEXPECTED_PREFLIGHT|UNEXPECTED_HEALTH|LOSS_MISMATCH|OWNER_FLOOR|UNITS|BALANCE|CONSERVATION|" +
+	"PUBLISHED_BUDGET|CLAIM|PUBLICATION|SETTLEMENT_INPUTS|RELEASE|DRIFT_ID|LATCH|EARLY_LATCH|" +
+	"SEQUENCE|ORDER_MARKERS|EVIDENCE|PROJECTION|DUPLICATE|CASH|FILL_LOG|INVALID_INPUT|" +
 	"CHANGED_INPUT|CHANGED_EVIDENCE|CHECK_FAILED))\n$")
 
 func TestAssemblyDiagnostic(t *testing.T) {
 	const prefix = "Synthetic Stage 2 assembly refused\n"
 	const valid = "stage=soak_adverse reason=CRASH\n"
 	require(t, assemblyDiagnostic.MatchString(prefix+valid), "missing refusal code")
+	for _, code := range []string{"KPI_EXIT_EMPTY", "KPI_EXIT", "KPI_EMPTY", "KPI_STDERR", "KPI_DECODE",
+		"KPI_SCHEMA", "KPI", "PLAN", "OFF_HOURS", "DRAG", "TRIP", "PLANNER_FAILED", "PLAN_MISMATCH"} {
+		require(t, assemblyDiagnostic.MatchString(prefix+"stage=soak_adverse reason="+code+"\n"), "missing code", code)
+	}
 	for _, extra := range []string{valid + "extra\n", "stage=/tmp/example reason=CRASH\n",
 		"stage=soak reason=UNRECOGNIZED\n", "stage=unknown reason=CRASH\n"} {
 		require(t, !assemblyDiagnostic.MatchString(prefix+extra), "unexpected diagnostic accepted")

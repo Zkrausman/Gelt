@@ -361,19 +361,33 @@ def sessions(root, paper, adverse):
     return rows, len(ids), files, shadows
 
 
+def check_kpi(result, adverse, count):
+    # The adverse fixture requires exit 1 *and* a complete, specific FAIL report.
+    # Classify the process outcome before decoding, without copying child data.
+    check(result.returncode == int(adverse), "KPI_EXIT" if result.stdout else "KPI_EXIT_EMPTY")
+    check(result.stdout, "KPI_EMPTY")
+    diagnostic = b"paper soak: partial_or_rejected\n" if adverse else b""
+    check(result.stderr == diagnostic, "KPI_STDERR")
+    try:
+        kpi = decode(result.stdout)
+    except (gate.Refusal, ValueError, RecursionError):
+        raise gate.Refusal("KPI_DECODE") from None
+    try:
+        check(kpi["tier3_locked"] is kpi["btc_floor_held"] is True
+              and kpi["matched_fills"] == count and kpi["partial_fills"] == int(adverse)
+              and kpi["verdict"] == ("FAIL" if adverse else "PASS")
+              and kpi.get("reason") == ("partial_or_rejected" if adverse else None)
+              and kpi["unmatched_paper"] == kpi["unmatched_shadow"] == kpi["rejected"] == 0
+              and kpi["min_fills"] == count and D(kpi["median_drift_bps"]) == 10, "KPI")
+    except (KeyError, TypeError, ValueError, ArithmeticError):
+        raise gate.Refusal("KPI_SCHEMA") from None
+
+
 def reports(root, sim, adverse, rows, count):
     journal = root/"publisher"
     result = invoke(sim, root, "-paper-soak-kpi", root/"shadow.jsonl", journal/"paper.jsonl",
                     "--min-fills", str(count), "--evidence", journal/"evidence.json")
-    kpi = decode(result.stdout)
-    diagnostic = b"paper soak: partial_or_rejected\n" if adverse else b""
-    check(result.returncode == int(adverse) and result.stderr == diagnostic
-          and kpi["tier3_locked"] is kpi["btc_floor_held"] is True
-          and kpi["matched_fills"] == count and kpi["partial_fills"] == int(adverse)
-          and kpi["verdict"] == ("FAIL" if adverse else "PASS")
-          and kpi.get("reason") == ("partial_or_rejected" if adverse else None)
-          and kpi["unmatched_paper"] == kpi["unmatched_shadow"] == kpi["rejected"] == 0
-          and kpi["min_fills"] == count and D(kpi["median_drift_bps"]) == 10, "KPI")
+    check_kpi(result, adverse, count)
     raw = invoke(sim, root, "-barbell-drag-sim", root/"tape.json").stdout
     drag = packet.decode(raw)
     check(drag["tier3_locked"] is True and drag["owner_btc_floor"] == D(FLOOR)
