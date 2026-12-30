@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Assemble one synthetic, unsigned Stage 2 review generation on Linux."""
 from contextlib import ExitStack
+from decimal import Inexact, localcontext
 import os
 from pathlib import Path
 import stat
@@ -14,6 +15,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import stage2_gate as gate
 import rehearse_100k as demo
+import soak_drill as drill
 
 check, sha, encoded = gate.check, gate.bundle.sha, gate.morning.encoded
 ERRORS = gate.ERRORS + (demo.gate.Refusal, subprocess.SubprocessError)
@@ -60,20 +62,97 @@ def recovery(folder, root):
         return raw
 
 
+def confirmed_cycle(paper, track):
+    # Only the last session's independent quote matches the current confirmed
+    # cycle. The aggregate shadow includes earlier orders, including a partial.
+    shadow = track/gate.DAYS[-1]/"shadow.jsonl"
+    journal = track/"publisher"
+    frozen = gate.stage.Evidence()
+    frozen.read(shadow)
+    with gate.private.root(str(journal)) as folder:
+        names = gate.private.names(folder, 64)
+        check({"cycle.json", "post.json", "terminal.json", "paper.jsonl", drill.HISTORY} <= names)
+        for name in names:
+            frozen.read(journal/name)
+    binary = f"/proc/self/fd/{paper}"
+    with demo.network_filter() as rules:
+        cmd = ["/usr/bin/setpriv", "--no-new-privs", "--seccomp-filter", f"/proc/self/fd/{rules}",
+               "--landlock-access", "fs", "--landlock-rule", "path-beneath:read-dir:/",
+               "--landlock-rule", "path-beneath:read-file:/usr/share/zoneinfo",
+               "--landlock-rule", "path-beneath:read-file,execute:/usr/lib",
+               "--landlock-rule", f"path-beneath:execute,read-file:{binary}",
+               "--landlock-rule", f"path-beneath:read-file:{shadow}",
+               "--landlock-rule", f"path-beneath:read-file:{journal}",
+               "--", binary, "--audit-paper-drift", shadow, "--confirmed-cycle", journal]
+        raw = run(cmd, track, env={"GOMAXPROCS": "1"}, pass_fds=(paper, rules))
+    frozen.verify()
+    return gate.private.decode(raw)
+
+
+def soak_generation(binaries, evidence, revision):
+    # The standalone drill discards its journals on return. Use the same
+    # producers once and retain their private scratch through both audits.
+    with ExitStack() as stack, localcontext() as ctx:
+        ctx.prec = 60
+        ctx.traps[Inexact] = True
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/tmp", prefix="gelt-drill-")))
+        gate.private.private(root.lstat(), True)
+        folder = stack.enter_context(gate.private.root(str(binaries)))
+        handles = {name: stack.enter_context(demo.executable(f"/proc/self/fd/{folder}/{name}"))
+                   for name in ("gelt-barbell-paper", "gelt-execsim")}
+
+        def verify_binaries():
+            with gate.private.root(str(binaries)) as current:
+                check(os.path.samestat(os.fstat(folder), os.fstat(current)))
+                for name, fd in handles.items():
+                    info = os.fstat(fd)
+                    check(os.path.samestat(info, os.stat(name, dir_fd=current, follow_symlinks=False))
+                          and info.st_nlink == 1 and info.st_mode == stat.S_IFREG | 0o700)
+
+        verify_binaries()
+        paper, sim = handles["gelt-barbell-paper"], handles["gelt-execsim"]
+        report = dict(synthetic=True, tier3_locked=True, OwnerBTCFloor=drill.FLOOR, activation=False,
+                      git_rev=revision, locks=gate.morning.LOCKS.copy())
+        audits = {}
+        for track in ("adverse", "healthy"):
+            path = drill.directory(root/track)
+            report[track] = drill.decision(path, paper, sim, track == "adverse", revision)
+            audits[track] = confirmed_cycle(paper, path)
+        verify_binaries()
+        drill.retain(root, report, gate.bundle.Output(stack, evidence))
+        return encoded(report), audits
+
+
+def check_cycles(soak, audits):
+    # Both frozen final orders sell GLD at $150 against a $149.85 shadow.
+    # Require the exact fixture, including unrounded dollars and signed drift.
+    gate.packet.fields(audits, "adverse healthy")
+    ten, zero = "10.000000000000", "0.000000000000"
+    for track, amount in (("adverse", "225.00"), ("healthy", "75.00")):
+        order = soak[track]["sessions"][-1]["intent"]["order"]
+        fill = dict(idempotency_key=order["client_order_id"], strategy_id=gate.private.CAPPED,
+                    symbol="GLD", bar_utc=gate.DAYS[-1]+"T00:00:00Z", side="sell",
+                    fill_bps="-"+ten, abs_fill_bps=ten, fee_bps=zero, abs_fee_bps=zero,
+                    slippage_bps="-"+ten, abs_slippage_bps=ten)
+        gate.exact(audits[track], dict(fail_closed=False, threshold_bps=ten, median_abs_drift_bps=ten,
+                   matched=1, unmatched_shadow=0, fills=[fill], intended_notional_usd=amount,
+                   filled_notional_usd=amount, unfinished_notional_usd="0.00",
+                   exposure_completion_bps="10000.00", exposure_shortfall_bps="0.00"))
+
+
 def producers(binaries, root, revision):
     evidence = root/"evidence"
-    # Soak runs morning exactly once while its original healthy tree still exists.
-    soak = produce("soak_drill.py", root, "--bin-dir", binaries, "--git-rev", revision,
-                   "--out-dir", evidence)
+    soak, audits = soak_generation(binaries, evidence, revision)
     source = gate.Evidence()
     check(source.read(evidence/"soak.json") == soak)
+    check_cycles(gate.packet.decode(soak), audits)
     morning = source.read(evidence/"morning/morning.json")
     last = source.read(evidence/"sessions/healthy"/gate.DAYS[-1]/"manifest.json")
     flags = ["--morning-sha256", sha(morning), "--soak-sha256", sha(soak)]
     health = produce("healthcheck.py", root, "--stage2-summary", "--git-rev", revision,
                      *flags, "--manifest-sha256", sha(last), "--out", evidence/"healthcheck.json")
     check(gate.Evidence().read(evidence/"healthcheck.json") == health)
-    return dict(morning=sha(morning), soak=sha(soak), healthcheck=sha(health))
+    return dict(morning=sha(morning), soak=sha(soak), healthcheck=sha(health)), audits
 
 
 def verify(root, revision, pins, raw):
@@ -95,7 +174,7 @@ def verify(root, revision, pins, raw):
     return frozen, actual
 
 
-def manifest(root, frozen, report):
+def manifest(root, frozen, report, audits):
     hashes = {str(path.relative_to(root)): sha(frozen.read(path))
               for path, info in frozen.seen.items() if stat.S_ISREG(info.st_mode)}
     for name, expected in ((SELECTOR, sha(FIXTURE)), (RECOVERY, RECOVERY_SHA256)):
@@ -103,7 +182,8 @@ def manifest(root, frozen, report):
         check(digest == expected)
         hashes[str(name)] = digest
     soak = gate.packet.decode(frozen.read(root/"evidence/soak.json"))
-    return encoded(dict(schema="gelt.paper.stage2_assembly.v1", synthetic=True,
+    check_cycles(soak, audits)
+    return encoded(dict(schema="gelt.paper.stage2_assembly.v1", synthetic=True, confirmed_cycle=audits,
                         git_rev=report["git_rev"], verdict=report["verdict"],
                         activation=report["activation"], signoff=report["signoff"],
                         tier3_locked=report["locks"]["tier3_locked"], sha256=hashes,
@@ -116,7 +196,7 @@ def assemble(binaries, destination, revision):
         folder = stack.enter_context(gate.private.root(str(binaries)))
         stack.enter_context(gate.private.root(str(destination.parent)))
         out = gate.bundle.Output(stack, destination)
-        pins = producers(binaries, destination, revision)
+        pins, audits = producers(binaries, destination, revision)
         out.write(SELECTOR, FIXTURE)
         raw = recovery(folder, destination)
         check(sha(raw) == RECOVERY_SHA256)
@@ -125,12 +205,12 @@ def assemble(binaries, destination, revision):
         raw = produce("stage2_gate.py", destination, "--evidence-dir", destination/"evidence",
                       *flags, "--out-dir", destination/"review")
         frozen, report = verify(destination, revision, pins, raw)
-        seal = manifest(destination, frozen, report)
+        seal = manifest(destination, frozen, report, audits)
 
         def confirm(name):
             out.check_tree({Path("evidence"), Path("review"), SELECTOR, RECOVERY, name})
             frozen.inventory()
-            check(manifest(destination, frozen, report) == seal)
+            check(manifest(destination, frozen, report, audits) == seal)
 
         try:
             out.write(MANIFEST, seal, before_publish=confirm)

@@ -51,6 +51,19 @@ class Assembly(unittest.TestCase):
             for p in root.rglob("*") if p.is_file() and p != root/assembler.MANIFEST})
         for p in (root, *root.rglob("*")):
             self.assertEqual(p.stat().st_mode & 0o777, 0o700 if p.is_dir() else 0o600)
+        soak = json.loads((root/"evidence/soak.json").read_bytes())
+        self.assertEqual(set(doc["confirmed_cycle"]), {"adverse", "healthy"})
+        for track, amount in (("healthy", "75.00"), ("adverse", "225.00")):
+            audit = doc["confirmed_cycle"][track]
+            order = soak[track]["sessions"][-1]["intent"]["order"]
+            self.assertIs(audit["fail_closed"], False)
+            self.assertEqual((audit["matched"], audit["unmatched_shadow"]), (1, 0))
+            self.assertEqual(audit["fills"][0]["idempotency_key"], order["client_order_id"])
+            self.assertEqual(audit["median_abs_drift_bps"], "10.000000000000")
+            self.assertEqual(audit["fills"][0]["fee_bps"], "0.000000000000")
+            self.assertEqual((audit["intended_notional_usd"], audit["filled_notional_usd"]), (amount, amount))
+            self.assertEqual(audit["exposure_completion_bps"], "10000.00")
+            self.assertEqual(audit["unfinished_notional_usd"], "0.00")
         recovery = json.loads((root/"recovery.json").read_bytes())
         self.assertIs(recovery["tier3_locked"], True)
         self.assertEqual((recovery["route"], recovery["qualification"], recovery["accounting_drift_usd"]),
@@ -63,14 +76,14 @@ class Assembly(unittest.TestCase):
         frozen, report = assembler.verify(root, self.rev, pins, gate)
         self.assertEqual(report["gates"], dict.fromkeys(assembler.gate.GATES, "PASS"))
         for _ in range(2):
-            self.assertEqual(assembler.manifest(root, frozen, report), raw)
+            self.assertEqual(assembler.manifest(root, frozen, report, doc["confirmed_cycle"]), raw)
         return doc
 
     def test_frozen_bytes_and_fresh_generations(self):
         other = self.base/"second"
         first = self.check_generation(self.original, self.raw)
         second = self.check_generation(other, command(self.bins, other))
-        for key in ("verdict", "packet2", "git_rev", "activation", "tier3_locked", "signoff"):
+        for key in ("verdict", "packet2", "git_rev", "activation", "tier3_locked", "signoff", "confirmed_cycle"):
             self.assertEqual(first[key], second[key])
         self.assertEqual((other/"recovery.json").read_bytes(), (self.original/"recovery.json").read_bytes())
 
@@ -90,23 +103,38 @@ class Assembly(unittest.TestCase):
         if reached is None:
             reached = []
 
+        def replay(binaries, evidence, revision):
+            shutil.copytree(self.original/"evidence", evidence, ignore=shutil.ignore_patterns("healthcheck.json"))
+            raw = (evidence/"soak.json").read_bytes()
+            audits = json.loads(self.raw)["confirmed_cycle"]
+            if failure == "soak":
+                reached.append(failure)
+                raise assembler.drill.gate.Refusal("SOAK")
+            if failure == "lost-revision":
+                doc = json.loads(raw)
+                del doc["healthy"]["git_rev"]
+                raw = assembler.encoded(doc)
+                (evidence/"soak.json").write_bytes(raw)
+            elif failure == "missing-audit":
+                del audits["healthy"]
+            elif failure == "residual":
+                audits["adverse"]["unfinished_notional_usd"] = "0.0000000000001"
+            elif failure == "swapped":
+                audits["adverse"] = audits["healthy"]
+            elif failure == "missing-exposure":
+                del audits["healthy"]["exposure_completion_bps"]
+            else:
+                return raw, audits
+            reached.append(failure)
+            return raw, audits
+
         def intercept(cmd, **kwargs):
             script = Path(cmd[2]).name if cmd[0] == sys.executable else "recovery"
-            if script == "soak_drill.py":
-                shutil.copytree(self.original/"evidence", root/"evidence",
-                                ignore=shutil.ignore_patterns("healthcheck.json"))
-                result = subprocess.CompletedProcess(cmd, 0, (root/"evidence/soak.json").read_bytes(), b"")
-            else:
-                result = real(cmd, **kwargs)
-                expected = int(failure == "lost-revision" and script == "healthcheck.py")
-                self.assertEqual(result.returncode, expected, (script, result.stderr))
+            result = real(cmd, **kwargs)
+            expected = int(failure == "lost-revision" and script == "healthcheck.py")
+            self.assertEqual(result.returncode, expected, (script, result.stderr))
             if failure == script:
                 result.returncode = 1  # even complete-looking stdout cannot rescue a failed process
-            elif failure == "lost-revision" and script == "soak_drill.py":
-                doc = json.loads(result.stdout)
-                del doc["healthy"]["git_rev"]
-                result.stdout = assembler.encoded(doc)
-                (root/"evidence/soak.json").write_bytes(result.stdout)
             elif failure == "bad-recovery" and script == "recovery":
                 result.stdout = result.stdout.replace(b'"dust_deferred":2', b'"dust_deferred":1')
             elif failure == "changed-health" and script == "healthcheck.py":
@@ -123,7 +151,8 @@ class Assembly(unittest.TestCase):
             reached.append(failure)
             return result
 
-        with patch.object(subprocess, "run", intercept), self.assertRaises(assembler.ERRORS):
+        with patch.object(assembler, "soak_generation", replay), patch.object(subprocess, "run", intercept), \
+                self.assertRaises(assembler.ERRORS):
             assembler.assemble(self.bins, root, self.rev)
         self.assertEqual(reached, [failure])
         self.assertFalse((root/assembler.MANIFEST).exists())
@@ -142,9 +171,83 @@ class Assembly(unittest.TestCase):
             self.interrupted("publication", reached)
 
     def test_failed_producers_even_with_valid_output(self):
-        for name in ("soak_drill.py", "healthcheck.py", "recovery", "stage2_gate.py"):
+        for name in ("soak", "healthcheck.py", "recovery", "stage2_gate.py"):
             with self.subTest(name=name):
                 self.interrupted(name)
+
+    def test_failed_audit_cannot_publish_even_with_valid_stdout(self):
+        root = self.base/"audit-failure"
+        real = subprocess.run
+        tracks = []
+
+        def intercept(cmd, **kwargs):
+            result = real(cmd, **kwargs)
+            if "--confirmed-cycle" in cmd:
+                journal = cmd[-1]
+                self.assertEqual(cmd[-4:], ["--audit-paper-drift", journal.parent/"2025-07-02/shadow.jsonl",
+                                            "--confirmed-cycle", journal])
+                self.assertEqual(journal.name, "publisher")
+                self.assertEqual(kwargs["env"], {"GOMAXPROCS": "1"})
+                self.assertIn("--seccomp-filter", cmd)
+                self.assertIn(f"path-beneath:read-file:{journal}", cmd)
+                self.assertFalse(any("write-file" in str(arg) for arg in cmd))
+                self.assertEqual(result.returncode, 0)
+                self.assertEqual(json.loads(result.stdout)["unfinished_notional_usd"], "0.00")
+                tracks.append(journal.parent.name)
+                if tracks[-1] == "healthy":
+                    result.returncode = 1
+            return result
+
+        with patch.object(subprocess, "run", intercept), self.assertRaises(assembler.ERRORS):
+            assembler.assemble(self.bins, root, self.rev)
+        self.assertEqual(tracks, ["adverse", "healthy"])
+        self.assertFalse((root/assembler.MANIFEST).exists())
+
+    def test_changed_journal_and_duplicate_audit_fields(self):
+        for failure in ("changed-journal", "duplicate", "empty-journal"):
+            with self.subTest(failure=failure):
+                track = self.base/failure
+                journal = track/"publisher"
+                journal.mkdir(parents=True, mode=0o700)
+                track.chmod(0o700)
+                day = track/"2025-07-02"
+                day.mkdir(mode=0o700)
+                assembler.demo.put(day/"shadow.jsonl", b"{}", 1)
+                if failure != "empty-journal":
+                    for name in ("cycle.json", "post.json", "terminal.json", "paper.jsonl", "publications.json"):
+                        assembler.demo.put(journal/name, b"{}", 1)
+
+                def audit(*args, **kwargs):
+                    if failure == "changed-journal":
+                        (journal/"terminal.json").touch()
+                    if failure == "duplicate":
+                        return b'{"matched":0,"matched":1}'
+                    return b'{"matched":1}'
+
+                with patch.object(assembler, "run", audit), self.assertRaises(assembler.ERRORS):
+                    assembler.confirmed_cycle(0, track)
+
+    def test_unproven_completion_cannot_publish(self):
+        for name in ("missing-audit", "residual", "swapped", "missing-exposure"):
+            with self.subTest(name=name):
+                self.interrupted(name)
+
+    def test_inconsistent_or_excessive_drift_and_completion(self):
+        soak = json.loads((self.original/"evidence/soak.json").read_bytes())
+        for key, bad in (("matched", True), ("matched", 0), ("unmatched_shadow", 1),
+                         ("median_abs_drift_bps", "10.000000000001"), ("fail_closed", True),
+                         ("exposure_completion_bps", "9999.99"), ("unfinished_notional_usd", 0),
+                         ("filled_notional_usd", "74.99"), ("reason", "SLIPPAGE_DRIFT")):
+            audits = json.loads(self.raw)["confirmed_cycle"]
+            audits["healthy"][key] = bad
+            with self.subTest(key=key), self.assertRaises(assembler.ERRORS):
+                assembler.check_cycles(soak, audits)
+        for key, bad in (("fee_bps", "1.000000000000"), ("idempotency_key", "wrong"),
+                         ("bar_utc", "2025-07-01T00:00:00Z"), ("abs_fill_bps", "11.000000000000")):
+            audits = json.loads(self.raw)["confirmed_cycle"]
+            audits["adverse"]["fills"][0][key] = bad
+            with self.subTest(key=key), self.assertRaises(assembler.ERRORS):
+                assembler.check_cycles(soak, audits)
 
     def test_provenance_tampering_and_false_success(self):
         for name in ("lost-revision", "changed-health", "bad-recovery", "hold", "tamper", "changed-selector"):
