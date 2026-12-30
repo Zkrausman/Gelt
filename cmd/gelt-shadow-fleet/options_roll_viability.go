@@ -18,17 +18,92 @@ import (
 const rollViabilityOp = "options-roll-viability"
 
 type rollViabilityReport struct {
-	Schema               string            `json:"schema"`
-	Synthetic            bool              `json:"synthetic"`
-	Tier3Locked          bool              `json:"tier3_locked"`
-	Route                string            `json:"route"`
-	OptionsLiveUnlockUSD string            `json:"options_live_unlock_usd"`
-	Qualification        string            `json:"qualification"`
-	Disclaimer           string            `json:"disclaimer"`
-	Sessions             int               `json:"sessions"`
-	Limits               risk.RollLimits   `json:"limits"`
-	Roots                []risk.RollResult `json:"roots"`
-	Viable               bool              `json:"viable"`
+	Schema               string           `json:"schema"`
+	Synthetic            bool             `json:"synthetic"`
+	Tier3Locked          bool             `json:"tier3_locked"`
+	Route                string           `json:"route"`
+	OptionsLiveUnlockUSD string           `json:"options_live_unlock_usd"`
+	Qualification        string           `json:"qualification"`
+	Disclaimer           string           `json:"disclaimer"`
+	Sessions             int              `json:"sessions"`
+	Limits               rollLimitsJSON   `json:"limits"`
+	Roots                []rollResultJSON `json:"roots"`
+	Viable               bool             `json:"viable"`
+}
+
+// Convert only after all decisions. All monetary amounts here have finite
+// decimal expansions, so preserve every digit without choosing a display scale.
+type rollLimitsJSON struct {
+	CloseDTE int               `json:"close_dte"`
+	Fee      money.WireDecimal `json:"fee_per_leg_contract"`
+	MaxMove  money.WireDecimal `json:"max_move_usd_per_share"`
+	MaxZero  money.WireDecimal `json:"max_zero_bid_ratio"`
+	MaxWide  money.WireDecimal `json:"max_wide_spread_ratio"`
+	Width    money.WireDecimal `json:"max_spread_width"`
+	Percent  money.WireDecimal `json:"max_spread_pct"`
+}
+
+type rollStressJSON struct {
+	Multiplier int               `json:"fee_multiplier"`
+	Fees       money.WireDecimal `json:"fees_usd"`
+	Move       money.WireDecimal `json:"required_move_usd_per_share"`
+	Viable     bool              `json:"viable"`
+}
+
+type rollCycleJSON struct {
+	Entry     string            `json:"entry_date"`
+	Expiry    string            `json:"expiry"`
+	Right     risk.OptionType   `json:"right"`
+	Long      money.WireDecimal `json:"long_strike"`
+	Short     money.WireDecimal `json:"short_strike"`
+	Debit     money.WireDecimal `json:"entry_debit"`
+	Spread    money.WireDecimal `json:"round_trip_spread"`
+	Exit      string            `json:"exit_date"`
+	DTE       int               `json:"exit_dte"`
+	Credit    money.WireDecimal `json:"exit_credit"`
+	Slippage  money.WireDecimal `json:"exit_slippage"`
+	RollDebit money.WireDecimal `json:"roll_debit"`
+}
+
+type rollResultJSON struct {
+	Root      string            `json:"root"`
+	Quotes    int               `json:"quotes"`
+	ZeroBids  int               `json:"zero_bids"`
+	Wide      int               `json:"wide_spreads"`
+	ZeroRatio string            `json:"zero_bid_ratio"`
+	WideRatio string            `json:"wide_spread_ratio"`
+	Cycles    []rollCycleJSON   `json:"cycles"`
+	Friction  money.WireDecimal `json:"friction_usd_per_share"`
+	Stress    [3]rollStressJSON `json:"fee_stress"`
+	Refusal   string            `json:"refusal,omitempty"`
+	Viable    bool              `json:"viable"`
+}
+
+func (r *rollViabilityReport) display(l risk.RollLimits, results []risk.RollResult) error {
+	var err error
+	wire := func(d money.Decimal) money.WireDecimal {
+		if err != nil {
+			return money.WireDecimal{}
+		}
+		var v money.WireDecimal
+		v, err = money.ParseWireDecimal(d.String())
+		return v
+	}
+	r.Limits = rollLimitsJSON{l.CloseDTE, wire(l.Fee), wire(l.MaxMove), wire(l.MaxZero), wire(l.MaxWide), wire(l.Width), wire(l.Percent)}
+	for _, row := range results {
+		out := rollResultJSON{Root: row.Root, Quotes: row.Quotes, ZeroBids: row.ZeroBids, Wide: row.Wide,
+			ZeroRatio: row.ZeroRatio, WideRatio: row.WideRatio, Friction: wire(row.Friction), Refusal: row.Refusal, Viable: row.Viable}
+		for _, x := range row.Cycles {
+			out.Cycles = append(out.Cycles, rollCycleJSON{Entry: x.Entry, Expiry: x.Expiry, Right: x.Right, Long: wire(x.Long),
+				Short: wire(x.Short), Debit: wire(x.Debit), Spread: wire(x.Spread), Exit: x.Exit, DTE: x.DTE,
+				Credit: wire(x.Credit), Slippage: wire(x.Slippage), RollDebit: wire(x.RollDebit)})
+		}
+		for i, s := range row.Stress {
+			out.Stress[i] = rollStressJSON{s.Multiplier, wire(s.Fees), wire(s.Move), s.Viable}
+		}
+		r.Roots = append(r.Roots, out)
+	}
+	return err
 }
 
 func optionsRollViability(args []string, out io.Writer) error {
@@ -165,9 +240,12 @@ func readRollViability(path string) (rollViabilityReport, error) {
 	report = rollViabilityReport{Schema: "gelt.options.roll-viability.v1", Synthetic: true,
 		Tier3Locked: a.Tier3Locked, Route: a.Route, OptionsLiveUnlockUSD: a.OptionsLiveUnlockUSD, Qualification: a.Qualification,
 		Disclaimer: "Synthetic indicative quotes only. Standard terms assumed. No fills or qualification.",
-		Sessions:   len(days), Limits: cfg, Roots: results, Viable: true}
+		Sessions:   len(days), Viable: true}
 	for _, r := range results {
 		report.Viable = report.Viable && r.Viable
+	}
+	if report.display(cfg, results) != nil {
+		return rollViabilityReport{}, errSnapshot
 	}
 	return report, nil
 }

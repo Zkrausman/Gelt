@@ -83,7 +83,10 @@ timestamps together. See `rollFixtureDir` for a complete nine-session case.
   separately. Positive bids are wide above 25% of ask or $0.50 absolute
   width. Compare both ratios exactly before displaying 18 places.
   Equality passes the move and ratio limits. Every root and stress level
-  must pass. All calculations use `money.Decimal`.
+  must pass. All calculations use `money.Decimal`. After those decisions,
+  the CLI converts finite amounts to `money.WireDecimal` strings without
+  rounding. The CLI test decodes fees, friction, credit and move values
+  with the wire reader to catch accidental JSON number output.
 
 ## Changed files and evidence
 

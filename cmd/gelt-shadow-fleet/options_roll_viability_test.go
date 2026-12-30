@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gelt/internal/money"
 )
 
 func rollFixtureDir(t *testing.T, kind string) string {
@@ -125,6 +127,26 @@ func TestRollViabilityCLI(t *testing.T) {
 	dir := rollFixtureDir(t, "")
 	args := []string{"--snapshots-dir", dir}
 	raw := runOperatorCLI(t, 0, rollViabilityOp, "--snapshots-dir", dir)
+	var wire struct {
+		Limits struct {
+			Fee money.WireDecimal `json:"fee_per_leg_contract"`
+		} `json:"limits"`
+		Roots []struct {
+			Friction money.WireDecimal `json:"friction_usd_per_share"`
+			Cycles   []struct {
+				Credit money.WireDecimal `json:"exit_credit"`
+			} `json:"cycles"`
+			Stress []struct {
+				Move money.WireDecimal `json:"required_move_usd_per_share"`
+			} `json:"fee_stress"`
+		} `json:"roots"`
+	}
+	if err := json.Unmarshal(raw, &wire); err != nil || wire.Limits.Fee.String() != "0.655" ||
+		len(wire.Roots) != 3 || wire.Roots[2].Friction.String() != "0.5" || len(wire.Roots[2].Cycles) != 2 ||
+		wire.Roots[2].Cycles[0].Credit.String() != "0.85" || len(wire.Roots[2].Stress) != 3 ||
+		wire.Roots[2].Stress[2].Move.String() != "0.6572" {
+		t.Fatal("invalid decimal wire format", err)
+	}
 	var r rollViabilityReport
 	if err := json.Unmarshal(raw, &r); err != nil || !r.Synthetic || !r.Viable || !r.Tier3Locked || r.Route != "ROUTE_SHADOW_ONLY" ||
 		r.OptionsLiveUnlockUSD != "2500.00" || r.Qualification != "NOT_QUALIFIED" || r.Sessions != 9 || len(r.Roots) != 3 ||
