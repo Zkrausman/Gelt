@@ -1,17 +1,22 @@
 """Stage bounded public Batch 21 releases against independently pinned evidence on stdin."""
 import argparse
+from contextlib import closing
 import csv
 from http.client import HTTPException, HTTPSConnection
 from io import StringIO
 import os
 from pathlib import Path
+import random
 import re
+import signal
 import sys
+import time
 from urllib.parse import urlencode
 
 from research.datalake import alfred_cpi_adapter as cpi
 from research.datalake import cftc_tff_adapter as tff
 from research.datalake import vintage_ingest as ingest
+from research.datalake.alpaca import retry_after, timeout
 from research.datalake.crypto_volume_projection import directory
 from research.datalake.vintage_cftc import require
 from research.factory.ledger import decode, digest, encode
@@ -27,27 +32,76 @@ COLUMNS = {
     "lev_money_positions_short": tff.COUNTS["short"],
 }
 LIMIT = 1 << 20
+TIMEOUT = 12
+REQUEST_BUDGET = 45
+ATTEMPTS = 3
 ERRORS = (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError,
           HTTPException, csv.Error)
+
+
+def _request(endpoint, query):
+    """Bound the complete read, including a peer that only trickles bytes."""
+    require(endpoint in (CFTC, ALFRED), "source")
+    host, path = endpoint
+    require(not signal.getitimer(signal.ITIMER_REAL)[0], "timer already in use")
+    previous = signal.signal(signal.SIGALRM, timeout)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, TIMEOUT)
+        with closing(HTTPSConnection(host, timeout=TIMEOUT)) as connection:
+            connection.request("GET", path + "?" + query)
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    header = response.getheader("Retry-After")
+                    # Never log arbitrary provider text or retry an auth refusal on a body timeout.
+                    try:
+                        short = response.read(128).strip()
+                    except (OSError, HTTPException):
+                        short = b""
+                    safe = (b"Too Many Requests", b"Service Unavailable", b"Forbidden")
+                    return response.status, header, short.decode() if short in safe else None
+                require(response.getheader("Content-Encoding", "identity") == "identity",
+                        "source encoding")
+                length = response.getheader("Content-Length")
+                raw = response.read(LIMIT + 1)
+                require(0 < len(raw) <= LIMIT and (length is None or length == str(len(raw))),
+                        "response length")
+                return 200, None, raw
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 def _get(endpoint, params):
     """Direct TLS only. No redirects, proxy discovery, auth, cookies or alternative feeds."""
     require(endpoint in (CFTC, ALFRED), "source")
-    host, path = endpoint
-    connection = HTTPSConnection(host, timeout=12)
-    try:
-        connection.request("GET", path + "?" + urlencode(params))
-        with connection.getresponse() as response:
-            require(response.status == 200 and response.getheader("Content-Encoding", "identity")
-                    == "identity", "source unavailable")
-            length = response.getheader("Content-Length")
-            raw = response.read(LIMIT + 1)
-            require(0 < len(raw) <= LIMIT and (length is None or length == str(len(raw))),
-                    "response length")
-            return raw
-    finally:
-        connection.close()
+    query = urlencode(params)
+    deadline = time.monotonic() + REQUEST_BUDGET
+    for attempt in range(1, ATTEMPTS+1):
+        status = header = body = None
+        try:
+            status, header, body = _request(endpoint, query)
+        except (TimeoutError, ConnectionResetError, ConnectionAbortedError, BrokenPipeError) as exc:
+            failure, transient = ("timeout" if isinstance(exc, TimeoutError) else "connection"), True
+        except (OSError, HTTPException, ValueError):
+            failure, transient = "refused", False
+        else:
+            if status == 200:
+                require(time.monotonic() <= deadline, "request deadline")
+                return body
+            failure = "http"
+            transient = status in (408, 429, 500, 502, 503, 504)
+        retry = transient and attempt < ATTEMPTS
+        if retry:
+            delay = 2**(attempt-1) + random.random()
+            if status in (429, 503):
+                delay = max(delay, retry_after(header))
+            retry = delay <= deadline - time.monotonic() - TIMEOUT
+        diagnostic = dict(host=endpoint[0], status=status, failure=failure, body=body,
+                          attempt=attempt, retry=retry, exhausted=transient and not retry)
+        print(encode(diagnostic).decode().strip(), file=sys.stderr)
+        require(retry, "public read failed")
+        time.sleep(delay)
+        require(time.monotonic() + TIMEOUT <= deadline, "request deadline")
 
 
 def evidence(raw, pin):

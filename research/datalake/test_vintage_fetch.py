@@ -3,10 +3,11 @@ from http.client import HTTPException
 from io import BytesIO, StringIO
 import os
 from pathlib import Path
+import ssl
 import stat
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
 
 from research.datalake import vintage_fetch as fetch
@@ -42,6 +43,11 @@ class Response(BytesIO):
         self.getheader = headers.get
 
 
+class SlowBody(Response):
+    def read(self, size):
+        raise TimeoutError("private-token")
+
+
 class Fetch(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -50,6 +56,18 @@ class Fetch(unittest.TestCase):
         self.enterContext(patch("socket.socket", side_effect=AssertionError("unexpected network")))
         self.https = self.enterContext(patch.object(fetch, "HTTPSConnection"))
         self.connection = self.https.return_value
+        self.clock = 0
+        self.enterContext(patch.object(fetch.time, "monotonic", side_effect=lambda: self.clock))
+        self.enterContext(patch.object(fetch.time, "time", return_value=0))
+        self.enterContext(patch.object(fetch.random, "random", return_value=0.25))
+        self.enterContext(patch.object(fetch.signal, "getitimer", return_value=(0, 0)))
+        self.enterContext(patch.object(fetch.signal, "setitimer"))
+        self.enterContext(patch.object(fetch.signal, "signal"))
+        self.sleep = self.enterContext(patch.object(fetch.time, "sleep", side_effect=self.advance))
+        self.log = self.enterContext(patch("sys.stderr", new_callable=StringIO))
+
+    def advance(self, seconds):
+        self.clock += seconds
 
     def run_stage(self, *responses, out=None, pin=None):
         self.connection.getresponse.side_effect = responses
@@ -145,16 +163,58 @@ class Fetch(unittest.TestCase):
                 self.run_stage(Response(encode([position()])), Response(bad))
             self.assertFalse(self.out.exists())
 
-    def test_http_failure_is_terminal(self):
+    def test_transient_retries_only_the_same_get(self):
+        unavailable = Response(b"Service Unavailable", 503,
+                               **{"Retry-After": "Thu, 01 Jan 1970 00:00:06 GMT"})
+        limited = Response(b"private-token", 429, **{"Retry-After": "4"})
+        self.run_stage(unavailable, Response(encode([position()])), limited,
+                       SlowBody(b""), Response(JULY))
+        self.assertEqual(self.sleep.call_args_list, [call(6), call(4), call(2.25)])
+        first, second, third, fourth, fifth = self.connection.request.call_args_list
+        self.assertEqual(first, second)
+        self.assertEqual(third, fourth)
+        self.assertEqual(third, fifth)
+        self.assertEqual(self.connection.close.call_count, 5)
+        self.assertNotIn("private-token", self.log.getvalue())
+        events = [decode(line.encode()) for line in self.log.getvalue().splitlines()]
+        self.assertEqual([e["status"] for e in events], [503, 429, None])
+        self.assertEqual([e["body"] for e in events], ["Service Unavailable", None, None])
+        self.assertTrue(all(e["retry"] and not e["exhausted"] for e in events))
+        self.assertTrue((self.out/"releases.json").is_file())
+
+    def test_retry_exhaustion_and_deadline(self):
+        with self.assertRaises(ValueError):
+            self.run_stage(*[Response(b"private-token", 503) for _ in range(3)])
+        self.assertEqual(self.connection.request.call_count, 3)
+        self.assertEqual(self.sleep.call_args_list, [call(1.25), call(2.25)])
+        self.assertTrue(decode(self.log.getvalue().splitlines()[-1].encode())["exhausted"])
+        self.assertNotIn("private-token", self.log.getvalue())
+        self.sleep.reset_mock()
+        self.https.reset_mock()
+        with self.assertRaises(ValueError):
+            self.run_stage(Response(b"rate", 429, **{"Retry-After": "34"}))
+        self.assertEqual(self.connection.request.call_count, 1)
+        self.sleep.assert_not_called()
+        self.https.reset_mock()
+        self.sleep.side_effect = lambda _: self.advance(46)
+        with self.assertRaises(ValueError):
+            self.run_stage(TimeoutError())
+        self.assertEqual(self.connection.request.call_count, 1)
+        self.assertFalse(self.out.exists())
+
+    def test_nontransient_http_failure_is_terminal(self):
         for error in (Response(b"redirect", 302, Location="https://example.invalid/"),
-                      Response(b"auth", 401), Response(b"rate", 429), Response(b"down", 503),
+                      Response(b"auth", 401), Response(b"refused", 403), SlowBody(b"", 403),
+                      Response(b"missing", 404),
                       Response(b"x"*(fetch.LIMIT+1)), Response(JULY, **{"Content-Length": "400"}),
-                      Response(JULY, **{"Content-Encoding": "gzip"}), TimeoutError(), HTTPException()):
+                      Response(JULY, **{"Content-Encoding": "gzip"}),
+                      ssl.SSLCertVerificationError(), HTTPException()):
             self.https.reset_mock()
             with self.subTest(error=error), self.assertRaises(fetch.ERRORS):
                 self.run_stage(Response(encode([position()])), error)
             self.assertEqual(self.https.call_count, 2)
             self.assertEqual(self.connection.close.call_count, 2)
+            self.sleep.assert_not_called()
             self.assertFalse(self.out.exists())
 
     def test_private_new_destination_only(self):

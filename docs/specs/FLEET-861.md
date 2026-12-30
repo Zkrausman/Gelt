@@ -51,8 +51,14 @@ that a supplied source was honest. Missing or mismatching evidence fails closed.
   and is excluded even with a backdated ledger. Date-only CPI is first usable
   on the next UTC day under the existing Batch 21 rule.
 
-The CLI uses direct HTTPS GETs with a 12-second socket timeout, no redirects,
-no credentials, no retries and no user-supplied URL. Limits are 512 reports,
+The CLI uses direct HTTPS GETs with no redirects, credentials or user-supplied
+URL. Each GET has a 45-second budget and at most three 12-second attempts.
+Timeouts, interrupted connections and HTTP 408, 429, 500, 502, 503 or 504
+can retry the same GET with exponential backoff and jitter. For 429 and 503,
+honor a longer `Retry-After` only if the wait and next attempt fit. Otherwise
+stop. Authentication, certificate, redirect and validation failures are terminal.
+Stderr contains failure metadata and only allowlisted short status messages.
+Limits are 512 reports,
 120 months and 1 MiB each for stdin and each response. There is no discovery
 or reading of existing staged data. Use a new destination under an absolute,
 owner-only 0700 parent. Traversal, symlinks, lake/catalog paths and
@@ -90,6 +96,8 @@ for release-only ingestion.
 - `docs/specs/FLEET-861.md` records the contract and evidence.
 
 `python3 -m unittest research/datalake/test_vintage_fetch.py research/datalake/test_vintage_ingest.py research/campaigns/test_batch21_vintage_macro_signals.py`
-passed 38 tests. `python3 -m unittest discover -s research/datalake` passed 73.
+passed 40 tests. `python3 -m unittest discover -s research/datalake` passed 75.
+Mock time and transport cover recovery, exhaustion, both forms of `Retry-After`
+and refusal of an authentication error even when its body times out.
 No vendor requests, data lake access, broker activity or paid calls occurred
 in these tests. Live endpoint behavior and historical coverage remain unknown.
