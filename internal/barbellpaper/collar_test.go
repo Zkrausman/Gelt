@@ -472,3 +472,64 @@ func TestRestingTrimCannotBlockSiblingExit(t *testing.T) {
 		t.Fatal(err, out.String())
 	}
 }
+
+func TestStrictBookPrecedesMockClaims(t *testing.T) {
+	f, s := sample(t, openTime)
+	gld := touch("GLD", "99.9", "100")
+	btc := touch("BTC/USD", "99990", "100000")
+	for _, tc := range []struct {
+		name string
+		px   Pricing
+		post bool
+	}{
+		{"missing second sleeve", prices(t, gld), false},
+		{"stale at post", prices(t, gld, btc), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tc.px.StrictQuotes = true
+			var post []byte
+			if tc.post {
+				later := s
+				later.At = s.At.Add(time.Second + time.Nanosecond)
+				post = encoded(t, later)
+			}
+			var out bytes.Buffer
+			err := tc.px.SimulateWithPost(t.Context(), encoded(t, f), encoded(t, s), post, []byte("[]"), dir, &out)
+			entries, readErr := os.ReadDir(dir)
+			if err != errInput || out.Len() != 0 || readErr != nil || len(entries) != 0 {
+				t.Fatal(err, out.String(), entries, readErr)
+			}
+		})
+	}
+}
+
+func TestStrictWideBookReplay(t *testing.T) {
+	f, s := sample(t, openTime)
+	f.ETFHeld = ""
+	s.Positions = []position{{"BTC/USD", "0.003207247", "0.003207247", "100000.000000000"}}
+	s.Cash = "200.00"
+	px := prices(t, touch("BTC/USD", "99000", "101000"))
+	px.StrictQuotes = true
+	dir := t.TempDir()
+	var out bytes.Buffer
+	if err := px.SimulateWithPost(t.Context(), encoded(t, f), encoded(t, s), nil, []byte("[]"), dir, &out); err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Plan Plan `json:"plan"`
+	}
+	if json.Unmarshal(out.Bytes(), &result) != nil || len(result.Plan.Intents) != 1 ||
+		result.Plan.Intents[0].Deferred != "SPREAD_SPIKE_VETO" || result.Plan.Intents[0].Order != nil {
+		t.Fatal(out.String())
+	}
+	s.Equity = "425.00"
+	s.Cash = "125.00"
+	exit := *plan(t, f, s).Intents[0].Order
+	p := breakerReplay(t, dir, px, f, s, nil, placement(t, exit))
+	if len(p.Intents) != 1 || p.Intents[0].Order == nil || p.Intents[0].Order.ID != exit.ID ||
+		p.Intents[0].Order.Qty.String() != "0.003000000" || p.Intents[0].Order.LimitPrice != nil {
+		t.Fatal(p)
+	}
+	checkLatch(t, journal(t, dir), true)
+}

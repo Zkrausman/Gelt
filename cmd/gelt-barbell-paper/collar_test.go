@@ -14,8 +14,7 @@ import (
 )
 
 func TestCollarCLI(t *testing.T) {
-	t.Parallel()
-	dir, journal := t.TempDir(), t.TempDir()
+	dir, journal := quoteDir(t), t.TempDir()
 	receipt := fmt.Sprintf(`{"schema":"gelt.barbell.forward.v1","crypto_tape_sha256":"%s","etf_tape_sha256":"%s",
 "strategy":"barbell500-lowvol-capped-core-invvol","mode":"invvol","state":"active","as_of":"2025-07-02T00:00:00Z",
 "tier3_locked":true,"route":"ROUTE_SHADOW_ONLY","status":"NOT_QUALIFIED","equity":"500.00","reserve_cash":"50.00",

@@ -166,7 +166,14 @@ func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTri
 		}
 	}
 	flags.Func("sleeve-budget", "frozen virtual sleeve ledger", local(&budget))
-	flags.Func("quotes", "local quote book and freshness policy", local(&pricing.Quotes))
+	flags.Func("quotes", "private local quote book and freshness policy", func(path string) error {
+		raw, err := readQuotes(path)
+		if err != nil {
+			return err
+		}
+		pricing.Quotes, pricing.StrictQuotes = raw, true
+		return nil
+	})
 	flags.Func("spread-floors", "FLEET-795 recommendations (requires quotes)", local(&pricing.Floors))
 	dry := flags.Bool("dry-run", true, "plan only")
 	forward := flags.String("forward", "", "invvol receipt")

@@ -322,6 +322,7 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	if err != nil {
 		return err
 	}
+	openingPlan := p
 	emptyTarget := func(i Intent) bool {
 		return i.Priority && (i.Sleeve == "crypto" && f.CryptoHeld == "" || i.Sleeve == "etf" && f.ETFHeld == "")
 	}
@@ -347,6 +348,14 @@ func (pricing Pricing) SimulateWithPost(ctx context.Context, receipt, account, p
 	prior, err := loadCycle(root)
 	if err != nil || after.At.Before(latch.At) {
 		return errHold
+	}
+	// An explicitly empty book can settle existing claims only when
+	// every new intent is deferred. No quote can authorize a new order.
+	settlementOnly := c != nil && len(c.Quotes) == 0 && len(prior.Orders) > 0 && prior.Confirmed.IsZero() &&
+		!slices.ContainsFunc(p.Intents, func(i Intent) bool { return i.Order != nil })
+	if !p.Breaker && !settlementOnly && (pricing.checkBook(c, openingPlan) != nil ||
+		post != nil && len(p.Intents) != 0 && pricing.checkBook(c, p) != nil) {
+		return errInput
 	}
 	if initial.Budget != nil && before.PendingSource != nil || !last.matchesOpening(prior, p.Sleeve) {
 		return errHold

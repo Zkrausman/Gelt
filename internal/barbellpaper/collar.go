@@ -1,6 +1,7 @@
 package barbellpaper
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 // Pricing is optional. Nil inputs preserve the original market planner.
 type Pricing struct {
 	Quotes, Floors []byte
+	// StrictQuotes checks a supplied CLI snapshot as one book. Historical
+	// plans still reconstruct from their original per-symbol policy.
+	StrictQuotes bool
 }
 
 // Save the opening policy alongside the decision, never reprice an existing
@@ -158,6 +162,34 @@ func (c *collars) market(symbol string, now time.Time) (execsim.Quote, bool) {
 		return q, q.Bid.Cmp(q.Ask) < 0
 	}
 	return execsim.Quote{}, false
+}
+
+// Check every supplied row, even one not selected by the planner. A bad
+// second sleeve must not leave a routine order eligible in the first.
+// Priority market exits do not depend on quotes or reserve any new cash.
+func (pricing Pricing) checkBook(c *collars, p Plan) error {
+	if !pricing.StrictQuotes || p.Breaker {
+		return nil
+	}
+	if len(p.Intents) > 0 && !slices.ContainsFunc(p.Intents, func(i Intent) bool { return !i.Priority }) {
+		return nil
+	}
+	if c == nil || len(c.Quotes) == 0 {
+		return errInput
+	}
+	fresh := make(map[string]bool, len(c.Quotes))
+	for _, row := range c.Quotes {
+		if _, ok := c.market(row.Symbol, p.At); !ok {
+			return errInput
+		}
+		fresh[row.Symbol] = true
+	}
+	for _, intent := range p.Intents {
+		if !intent.Priority && !fresh[intent.Symbol] {
+			return errInput
+		}
+	}
+	return nil
 }
 
 func (c *collars) apply(o *Order, at time.Time, emergency bool) string {
