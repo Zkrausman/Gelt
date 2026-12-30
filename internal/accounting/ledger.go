@@ -1,4 +1,4 @@
-// Package accounting replays a single asset's ordered synthetic USD fills.
+// Package accounting replays ordered synthetic USD fills and audits snapshots.
 // Holding and re-entry tags are informational. They do not change basis.
 package accounting
 
@@ -81,6 +81,27 @@ func valid(values ...money.Decimal) bool {
 	return true
 }
 
+// cashFlow is the signed USD movement for one execution, including its
+// fee exactly once regardless of how many lots the execution touches.
+func (f Fill) cashFlow() (money.Decimal, error) {
+	if !valid(f.Quantity, f.Price, f.Fee) || f.Quantity.Sign() <= 0 || f.Price.Sign() <= 0 || f.Fee.Sign() < 0 {
+		return money.Decimal{}, errFill
+	}
+	gross := f.Quantity.Mul(f.Price)
+	switch f.Side {
+	case "buy":
+		gross = money.Int(0).Sub(gross)
+	case "sell":
+	default:
+		return money.Decimal{}, errFill
+	}
+	net := gross.Sub(f.Fee)
+	if !valid(gross, net) {
+		return money.Decimal{}, errFill
+	}
+	return net, nil
+}
+
 // Reconcile compares the detail rows and reported totals with independent
 // book values at the same USD mark. No display rounding or tolerance applies.
 func (r Report) Reconcile(bookPosition, bookTotalPnL money.Decimal) error {
@@ -121,13 +142,13 @@ func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration
 	pending := 0
 	for _, f := range fills {
 		f.At = f.At.UTC()
-		if f.Asset != asset || f.ID == "" || seen[f.ID] || f.At.IsZero() || f.At.Before(last) || f.At.Year() < 1 || f.At.Year() > 9999 ||
-			!valid(f.Quantity, f.Price, f.Fee) || f.Quantity.Sign() <= 0 || f.Price.Sign() <= 0 || f.Fee.Sign() < 0 {
+		flow, err := f.cashFlow()
+		if err != nil || f.Asset != asset || f.ID == "" || seen[f.ID] || f.At.IsZero() || f.At.Before(last) || f.At.Year() < 1 || f.At.Year() > 9999 {
 			return Report{}, errFill
 		}
 		seen[f.ID] = true
 		last = f.At
-		gross := f.Quantity.Mul(f.Price)
+		cash = cash.Add(flow)
 		before := r.Realized
 		var gains, losses money.Decimal
 		switch f.Side {
@@ -135,13 +156,9 @@ func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration
 			if f.Method != "" || len(f.Selections) != 0 {
 				return Report{}, errFill
 			}
-			basis := gross.Add(f.Fee)
-			if !basis.Valid() {
-				return Report{}, errFill
-			}
+			basis := flow.Abs()
 			r.Open = append(r.Open, Lot{f.ID, f.At, f.Quantity, basis})
 			position = position.Add(f.Quantity)
-			cash = cash.Sub(basis)
 			if window > 0 {
 				for i := pending; i < len(r.Matches); i++ {
 					m := &r.Matches[i]
@@ -196,7 +213,6 @@ func Replay(asset string, fills []Fill, mark money.Decimal, window time.Duration
 				}
 			}
 			position = position.Sub(f.Quantity)
-			cash = cash.Add(gross).Sub(f.Fee)
 		default:
 			return Report{}, errFill
 		}
