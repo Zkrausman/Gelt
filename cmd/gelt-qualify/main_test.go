@@ -152,8 +152,8 @@ func TestDossierCLI(t *testing.T) {
 	}
 	t.Log(d.Markdown)
 	// A dossier directory is a positional argument, even if it looks
-	// like a selector or a path flag from the carry screen.
-	for _, name := range []string{"-tbill-tape", "-tbill-carry-screen"} {
+	// like a selector or a path flag from an offline screen.
+	for _, name := range []string{"-tbill-tape", "-tbill-carry-screen", "-gics11-rotation-screen"} {
 		next := filepath.Join(parent, name)
 		if err := os.Rename(dir, next); err != nil {
 			t.Fatal(err)
