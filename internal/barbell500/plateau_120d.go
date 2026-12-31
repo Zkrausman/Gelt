@@ -1,3 +1,5 @@
+//go:build legacy_batches
+
 package barbell500
 
 import (
@@ -5,24 +7,6 @@ import (
 
 	"gelt/internal/money"
 )
-
-// The common variance denominator cancels in invSplit. Never consult
-// today's open mark when estimating dispersion of the equal-budget books.
-func (p pathPolicy) variance(marks []money.Decimal) money.Decimal {
-	if p.window == 20 {
-		return invVariance(marks)
-	}
-	rows := marks[len(marks)-p.window-1:]
-	var sum, squares money.Decimal
-	for i, value := range rows[1:] {
-		if value != rows[i] {
-			r := value.Quo(rows[i]).Sub(one)
-			sum = sum.Add(r)
-			squares = squares.Add(r.Mul(r))
-		}
-	}
-	return money.Int(int64(p.window)).Mul(squares).Sub(sum.Mul(sum))
-}
 
 type neighborhood struct {
 	Lookback int `json:"lookback"`

@@ -1,3 +1,5 @@
+//go:build legacy_batches
+
 package barbell500
 
 import (
@@ -86,29 +88,6 @@ func (r weeklyRule) target(e panel, sessions []int64, i int, held, winner string
 		return ""
 	}
 	return held
-}
-
-// Check both the opening mark and projected fees before committing a
-// rotation. The full-size lead has two funded books and no bench orders.
-// If costs alone would breach, restore the pre-trade books and settle flat
-// at this same open. The control is never consulted after the halt.
-func weeklyOpen(a *overlayAccount, m overlayMarket, n, j, i int) error {
-	opening := a.lead.equity([2]int{j, i})
-	if opening.Cmp(money.Int(425)) <= 0 || opening.Cmp(a.audit.high.Mul(money.MustParse("0.85"))) <= 0 {
-		a.audit.Halted = true
-	}
-	before := *a
-	left, right := *a.lead[0], *a.lead[1]
-	if err := a.advance(m, n); err != nil {
-		return err
-	}
-	if !before.audit.Halted && a.audit.Halted && (j >= 0 && a.lead[0].held != "" || i >= 0 && a.lead[1].held != "") {
-		*a = before
-		*a.lead[0], *a.lead[1] = left, right
-		a.audit.Halted = true
-		return a.advance(m, n)
-	}
-	return nil
 }
 
 func (r weeklyRule) replay(m overlayMarket, sessions []int64, stress int64) (switchRun, error) {
