@@ -14,7 +14,8 @@ import (
 	"gelt/internal/buildinfo"
 	"gelt/internal/lifecycle"
 	"gelt/internal/router"
-	_ "gelt/pkg/notify" // Bind the default alert dispatcher.
+	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
+	_ "gelt/pkg/robinhood" // Bind the read-only quotes port reached through portfolio.
 )
 
 func run(args []string) (int, error) {
@@ -22,6 +23,10 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	mentionsCarry := carryArgs(args)
+	if mentionsCarry && carryArgs(args[:1]) {
+		return 0, routeCrossSleeve(args, out)
+	}
 	mentionsTier3 := tier3Args(args)
 	if mentionsTier3 && tier3Args(args[:1]) {
 		return 0, auditTier3(args, out)
@@ -37,6 +42,9 @@ func execute(args []string, out io.Writer) (int, error) {
 	// distinguish a mixed command from an existing option's filename.
 	flags.Func("audit-tier3-readiness", "audit a synthetic JSON fixture for owner review only (standalone)", func(string) error {
 		return errTier3Usage
+	})
+	flags.Func("cross-sleeve-carry", "compare synthetic idle cash routes (standalone)", func(string) error {
+		return errCarryUsage
 	})
 	flags.Bool("sequence-audit", false, "audit synthetic sequences (standalone, optional --seed 849 --count 1000)")
 	verify := flags.Bool("verify-multi-sleeve", false, "verify synthetic small500 sleeve isolation and print JSON (standalone)")
@@ -55,7 +63,7 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
-	if mentionsTier3 {
+	if mentionsTier3 || mentionsCarry {
 		flags.SetOutput(io.Discard)
 	}
 	digestArgs, verifyArgs, multiArgs := false, false, false
@@ -75,6 +83,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if mentionsCarry {
+			return 0, errCarryUsage
+		}
 		if mentionsTier3 {
 			return 0, errTier3Usage
 		}
@@ -93,6 +104,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if carryArgs(flags.Args()) {
+		return 0, errCarryUsage
 	}
 	if tier3Args(flags.Args()) {
 		return 0, errTier3Usage
