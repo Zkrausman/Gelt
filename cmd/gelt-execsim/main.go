@@ -60,10 +60,13 @@ func mode(args []string) (string, error) {
 			return args[1], nil
 		}
 	}
-	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M | " + soakUsage + " | " + dragUsage + " | " + parityUsage + " | " + paperParityUsage + " | " + makerUsage + " | " + feeAuditUsage + " | " + matrixUsage + " | " + spreadUsage + " | " + unlockUsage)
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M | " + soakUsage + " | " + dragUsage + " | " + parityUsage + " | " + paperParityUsage + " | " + makerUsage + " | " + feeAuditUsage + " | " + matrixUsage + " | " + spreadUsage + " | " + unlockUsage + " | " + quoteUnitsUsage)
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) > 0 && args[0] == "-normalize-equity-quotes" {
+		return runQuoteUnits(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "-op" {
 		return runUnlockSensitivity(args[1:], out)
 	}
