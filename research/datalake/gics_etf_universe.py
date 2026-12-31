@@ -1,5 +1,6 @@
 """Read-only Train+Val ETF validation and single-stock survivorship gate."""
 from contextlib import ExitStack
+from datetime import datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -38,6 +39,10 @@ def _require(condition):
 
 def _day(value):
     return type(value) is int and 0 < value <= CUTOFF and value % 86400 == 0
+
+
+def _utc(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _identifier(value):
@@ -117,7 +122,9 @@ def _read(directory, name, pin=None):
 def _header(m):
     fields = {"schema", "symbols", "sessions", "total_common_sessions", "end",
               "holdout_materialized", "timeframe", "provenance", "trainval"}
-    _require(fields <= m.keys() <= fields | {"venue", "start", "trainval_sessions"}
+    optional = {"venue", "start", "trainval_sessions", "calendar_sha256", "start_utc",
+                "end_exclusive_utc", "validation", "validation_utc", "holdout_end"}
+    _require(fields <= m.keys() <= fields | optional
              and m.get("venue", "alpaca-etf") == "alpaca-etf"
              and type(m["schema"]) is str and m["schema"] in UNIVERSES
              and m["symbols"] == UNIVERSES[m["schema"]]
@@ -130,6 +137,20 @@ def _header(m):
              and m.get("trainval_sessions", SESSIONS) == SESSIONS
              and all(_day(t) and t < CUTOFF for t in sessions)
              and sessions == sorted(set(sessions)) and m.get("start", sessions[0]) == sessions[0])
+    if "calendar_sha256" in m:
+        _require(type(m["calendar_sha256"]) is str and PIN.fullmatch(m["calendar_sha256"]))
+    if "start_utc" in m:
+        _require(type(m["start_utc"]) is str and m["start_utc"] == _utc(sessions[0]))
+    if "end_exclusive_utc" in m:
+        _require(type(m["end_exclusive_utc"]) is str and m["end_exclusive_utc"] == _utc(CUTOFF))
+    if "validation" in m:
+        _require(_day(m["validation"]) and sessions[0] < m["validation"] < CUTOFF)
+    if "validation_utc" in m:
+        _require("validation" in m and type(m["validation_utc"]) is str
+                 and m["validation_utc"] == _utc(m["validation"]))
+    if "holdout_end" in m:
+        _require(type(m["holdout_end"]) is int and m["holdout_end"] > CUTOFF
+                 and m["holdout_end"] % 86400 == 0)
     origin = m["provenance"]
     expected = {"feed", "adjustment", "timeframe", "splits", "dividends", "total_return"}
     _require(type(origin) is dict and expected <= origin.keys() <= expected | {"source"}
