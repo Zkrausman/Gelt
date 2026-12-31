@@ -256,11 +256,14 @@ func (b rotationBasket) rotate(i int, c rotationChoice, r rotationRule) (rotatio
 	if b[0].held != "" && b[0].held != "BIL" && c[0].symbol != "" && c[0].symbol != "BIL" && i-b[0].entered < r.hold {
 		return b, nil
 	}
-	next := b
-	if err := next.liquidate(i); err != nil {
-		return b, err
+	// Estimate proceeds for sizing without imposing a sale minimum on
+	// lots that may stay in the basket. Only an actual exit needs it.
+	var budget money.Decimal
+	for j := range b {
+		leg := &b[j]
+		gross := leg.value(i).Sub(leg.cash)
+		budget = budget.Add(leg.cash).Add(gross.Mul(one.Sub(leg.sell)))
 	}
-	budget := next[0].cash
 	if budget.Cmp(capUSD) > 0 {
 		budget = capUSD
 	}
@@ -274,6 +277,10 @@ func (b rotationBasket) rotate(i int, c rotationChoice, r rotationRule) (rotatio
 	}
 	if targets == [2]string{b[0].held, b[1].held} || targets == [2]string{b[1].held, b[0].held} {
 		return b, nil
+	}
+	next := b
+	if err := next.liquidate(i); err != nil {
+		return b, err
 	}
 	next[1].cash = sizes[1].Mul(factor)
 	next[0].cash = next[0].cash.Sub(next[1].cash)

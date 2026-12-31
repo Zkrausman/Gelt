@@ -259,3 +259,32 @@ func TestGICS11UniverseAndCutoff(t *testing.T) {
 		}
 	}
 }
+
+func TestGICS11UnsaleableLotWithoutRotation(t *testing.T) {
+	p := rotationFixture()
+	r := rotationRules[2]
+	c := rotationChoice{{symbol: "XLC", variance: one}, {symbol: "XLU", variance: one}}
+	b, err := newRotationBasket(p, 1).rotate(0, c, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.rows["XLC"][1].open = money.Int(5)
+	p.rows["XLU"][1].open = money.Int(200)
+	if b.equity(1).Cmp(money.Int(500)) <= 0 || b[0].value(1).Cmp(money.Int(10)) >= 0 {
+		t.Fatal("fixture must stay funded with a sub-minimum lot")
+	}
+	for _, picks := range []rotationChoice{c, {c[1], c[0]}} {
+		next, err := b.rotate(1, picks, r)
+		if err != nil {
+			t.Fatal("unchanged membership triggered a sale", err)
+		}
+		for j, leg := range next {
+			if leg.held != b[j].held || leg.units != b[j].units || leg.entered != 0 || leg.sides != 1 || leg.fees != b[j].fees || leg.cash != b[j].cash {
+				t.Fatal("lot changed on drift or rank swap", j)
+			}
+		}
+	}
+	if _, err := b.rotate(1, rotationChoice{{symbol: "BIL"}}, r); !errors.Is(err, errInvalid) {
+		t.Fatal("real sale must enforce the $10 minimum", err)
+	}
+}
