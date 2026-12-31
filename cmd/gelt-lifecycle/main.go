@@ -23,6 +23,9 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	if len(args) > 0 && feeSealArgs(args[:1]) {
+		return 0, runFeeSeal(args, out)
+	}
 	if len(args) > 0 && mentionsOp(args[:1]) {
 		return 0, evalVenueFees(args, out)
 	}
@@ -41,6 +44,12 @@ func execute(args []string, out io.Writer) (int, error) {
 		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
+	flags.BoolFunc("seal-tier3-fee-audit", "emit the synthetic Tier 3 fee seal (standalone)", func(string) error {
+		return errFeeSealUsage
+	})
+	flags.Func("verify-tier3-fee-audit", "verify a local synthetic Tier 3 fee seal (standalone)", func(string) error {
+		return errFeeSealUsage
+	})
 	flags.Func("op", "eval-venue-fee-regression -input synthetic.json (standalone, put -op first)", func(string) error {
 		return errVenueUsage
 	})
@@ -69,7 +78,7 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
-	if mentionsTier3 || mentionsCarry || mentionsOp(args) {
+	if mentionsTier3 || mentionsCarry || mentionsOp(args) || feeSealArgs(args) {
 		flags.SetOutput(io.Discard)
 	}
 	digestArgs, verifyArgs, multiArgs := false, false, false
@@ -89,6 +98,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if feeSealArgs(args) {
+			return 0, errFeeSealUsage
+		}
 		if mentionsOp(args) {
 			return 0, errVenueUsage
 		}
@@ -113,6 +125,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if feeSealArgs(flags.Args()) {
+		return 0, errFeeSealUsage
 	}
 	if mentionsOp(flags.Args()) {
 		return 0, errVenueUsage
