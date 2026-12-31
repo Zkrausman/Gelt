@@ -94,7 +94,7 @@ func unlockPath(account, optionsBudget, optionsFees money.Decimal) UnlockPath {
 		CustodyBTC:     btc.Add(money.MustParse(dragFloor)).String(),
 		OptionsFeesUSD: optionsFees.String(),
 		CryptoFeesUSD:  cryptoFees.String(),
-		TotalFeesUSD: total.String(), AccountDragBPS: total.Mul(scale).Quo(account).String(),
+		TotalFeesUSD:   total.String(), AccountDragBPS: total.Mul(scale).Quo(account).String(),
 	}
 }
 
