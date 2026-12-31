@@ -91,6 +91,24 @@ func TestExpandedCLI(t *testing.T) {
 	}
 }
 
+func TestExpandedLegacyFlagValue(t *testing.T) {
+	if out := runOperatorCLI(t, 0, "-state", expandedOp, "-h"); len(out) != 0 {
+		t.Fatal("legacy help wrote a receipt", string(out))
+	}
+	t.Chdir(t.TempDir())
+	if err := os.Mkdir(expandedOp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const pin = "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+	dossier := func(dir string) []byte {
+		return runOperatorCLI(t, 1, "-op", "dossier", "-dir", dir, "-sha256", pin, "--json")
+	}
+	got := dossier(expandedOp)
+	if !bytes.Contains(got, []byte(`"status":"MISSING_EVIDENCE"`)) || !bytes.Equal(got, dossier("./"+expandedOp)) {
+		t.Fatal("subcommand name consumed a dossier path", string(got))
+	}
+}
+
 func TestExpandedCLIClosed(t *testing.T) {
 	dir := collectorScratch(t)
 	path := filepath.Join(dir, "input.json")

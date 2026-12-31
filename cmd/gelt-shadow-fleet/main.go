@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -62,7 +63,7 @@ func main() {
 	roll := len(os.Args) > 1 && os.Args[1] == rollViabilityOp
 	watch := watchRequested(os.Args[1:])
 	journal := journalRequested(os.Args[1:])
-	expanded := expandedRequested(os.Args[1:])
+	expanded := len(os.Args) > 1 && os.Args[1] == expandedOp || requestedOptionsOp(os.Args[1:], expandedOp)
 	if roll || trend || journal || expanded || watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
@@ -131,6 +132,11 @@ func main() {
 	paper := flag.Bool("paper", false, "reserved for mock Paper sleeves with -mode live-forward -spine (activation locked)")
 	summary := flag.Bool("spine-summary", false, "with -spine, print the synthetic replay report instead of the Cobalt view")
 	flag.Parse()
+	// String flags may consume the command name as a legitimate value.
+	// Reject only misplaced positional requests before starting the fleet.
+	if slices.Contains(flag.Args(), expandedOp) {
+		os.Exit(1)
+	}
 	logs := os.Stdout
 	if o.Mode == "replay" || *spine || *summary {
 		logs = os.Stderr

@@ -11,15 +11,6 @@ import (
 
 const expandedOp = "simulate-gics-expanded"
 
-func expandedRequested(args []string) bool {
-	for _, arg := range args {
-		if arg == expandedOp {
-			return true
-		}
-	}
-	return requestedOptionsOp(args, expandedOp)
-}
-
 // Accept just the subcommand (or the operator spelling) and one fixture.
 // A misplaced opt-in must never fall through to the legacy fleet.
 func simulateExpanded(args []string, out io.Writer) error {
