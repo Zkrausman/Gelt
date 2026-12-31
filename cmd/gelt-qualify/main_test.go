@@ -151,6 +151,18 @@ func TestDossierCLI(t *testing.T) {
 		t.Fatal(string(out))
 	}
 	t.Log(d.Markdown)
+	// A dossier directory is a positional argument, even if it looks
+	// like a selector or a path flag from the carry screen.
+	for _, name := range []string{"-tbill-tape", "-tbill-carry-screen"} {
+		next := filepath.Join(parent, name)
+		if err := os.Rename(dir, next); err != nil {
+			t.Fatal(err)
+		}
+		dir = next
+		if !bytes.Equal(out, runAt(parent, 0, nil, "-dossier", name, pin)) {
+			t.Fatal("changed dossier dispatch", name)
+		}
+	}
 	delete(pins, "manifest.json")
 	manifest["Source"] = "invented-fixture"
 	pin = write("manifest.json", marshal(manifest))

@@ -16,6 +16,9 @@ func main() {
 	if buildinfo.PrintVersion("gelt-qualify") {
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == tbillFlag {
+		os.Exit(tbillCarry(os.Args[1:], os.Stdout))
+	}
 	if code, handled := dispatchLegacy(os.Args[1:]); handled {
 		os.Exit(code)
 	}
