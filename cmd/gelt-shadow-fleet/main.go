@@ -62,7 +62,8 @@ func main() {
 	roll := len(os.Args) > 1 && os.Args[1] == rollViabilityOp
 	watch := watchRequested(os.Args[1:])
 	journal := journalRequested(os.Args[1:])
-	if roll || trend || journal || watch || operatorRequested(os.Args[1:]) {
+	expanded := expandedRequested(os.Args[1:])
+	if roll || trend || journal || expanded || watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
@@ -86,6 +87,8 @@ func main() {
 			err = optionsForwardStress(os.Args[1:], os.Stdout)
 		case journal:
 			err = verifyJournal(os.Args[1:], os.Stdout)
+		case expanded:
+			err = simulateExpanded(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], gics11Op):
 			err = simulateGICS11(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], barbellLifecycleOp):
