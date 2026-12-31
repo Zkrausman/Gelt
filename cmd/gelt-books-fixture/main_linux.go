@@ -108,6 +108,13 @@ func main() {
 	if buildinfo.PrintVersion("gelt-books-fixture") {
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "-op" {
+		if err := vintageCausalityCLI(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == compositeVintageFlag {
 		if err := compositeVintageCLI(os.Args[1:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
