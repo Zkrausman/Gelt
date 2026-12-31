@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"os"
+	"os/exec"
 	"testing"
 )
 
@@ -90,6 +92,37 @@ func TestGICS11CLI(t *testing.T) {
 		if !f.Halted || f.Allocated != "0.00" || len(f.Targets) != 0 || len(f.Requested) != 1 || f.Remaining != f.Cash {
 			t.Fatalf("breaker did not stay flat: %+v", f)
 		}
+	}
+}
+
+func TestGICS11JournalRedirect(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	journal, err := root.OpenFile("fixture.jsonl", os.O_CREATE|os.O_EXCL|os.O_WRONLY|os.O_APPEND, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = journal.Close() }()
+	const original = "{}\n"
+	if _, err := journal.WriteString(original); err != nil {
+		t.Fatal(err)
+	}
+	// Mixed operations must retain verify-journal's regular-file stderr guard.
+	cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestReplayCLI$", "--",
+		"-op", "verify-journal", "-journal", "fixture.jsonl", "-op", "simulate-gics11-forward")
+	cmd.Dir = dir
+	cmd.Env = []string{"GELT_FLEET_TEST_CHILD=1"}
+	cmd.Stderr = journal
+	out, err := cmd.Output()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || len(out) != 0 {
+		t.Fatalf("mixed operations: %v %s", err, out)
+	}
+	if info, err := journal.Stat(); err != nil || info.Size() != int64(len(original)) {
+		t.Fatalf("diagnostic appended to journal: %v %v", info, err)
 	}
 }
 
