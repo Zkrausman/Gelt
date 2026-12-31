@@ -166,13 +166,21 @@ func TestSlimmingAudit(t *testing.T) {
 // both default targets selected throughout, including on the clean control.
 func TestSlimmingAuditDeclarationRelocation(t *testing.T) {
 	dir := t.TempDir()
+	fixture, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fixture.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	write := func(name, source string) {
 		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		if err := fixture.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+		if err := fixture.WriteFile(name, []byte(source), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
