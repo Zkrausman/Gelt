@@ -107,6 +107,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func runWith(ctx context.Context, args []string, out io.Writer, rt http.RoundTripper, now func() time.Time) error {
 	// Dispatch only in command position. A later token may name a mock journal.
+	if len(args) > 0 && (args[0] == "--audit-taf-rounding" || args[0] == "-audit-taf-rounding") {
+		return auditTAFRounding(args, out)
+	}
 	if len(args) > 0 && (args[0] == "--audit-dividend-settlement" || args[0] == "-audit-dividend-settlement") {
 		return auditDividendSettlement(args, out)
 	}
