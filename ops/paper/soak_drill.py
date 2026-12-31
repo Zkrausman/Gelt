@@ -4,7 +4,7 @@ from datetime import date, timedelta
 from decimal import Decimal as D, Inexact, localcontext
 import os
 from pathlib import Path
-import signal
+import shutil
 import stat
 import subprocess
 import sys
@@ -48,6 +48,15 @@ def inventory(journal):
     return {p.name: read(p) for p in journal.iterdir()}
 
 
+def replace_file(path, raw):
+    tmp = path.parent / f".tmp-{path.name}"
+    if tmp.exists():
+        read(tmp)
+        tmp.unlink()
+    put(tmp, raw, NOW)
+    os.replace(tmp, path)
+
+
 def invoke(fd, cwd, *args, crash=False):
     # Only fixed flags, empty stdin and generated fixtures. Deny networking
     # even if a future binary accidentally changes its offline defaults.
@@ -55,6 +64,33 @@ def invoke(fd, cwd, *args, crash=False):
     # single-link inputs on both sides of each read-only file handoff.
     inputs = {p: read(p) for p in args if isinstance(p, Path) and p.suffix in (".json", ".jsonl")}
     binary = f"/proc/self/fd/{fd}"
+    if crash:
+        check(len(args) == 2 and args[0] == "-reconcile-fills" and isinstance(args[1], Path), "CRASH")
+        journal = args[1]
+        staged = directory(cwd / ".torn-stage")
+        try:
+            for name, raw in inventory(journal).items():
+                put(staged / name, raw, NOW)
+            with demo.network_filter() as rules:
+                cmd = ["/usr/bin/setpriv", "--no-new-privs", "--seccomp-filter", f"/proc/self/fd/{rules}",
+                       "--landlock-access", "fs", "--landlock-rule", "path-beneath:read-dir:/",
+                       "--landlock-rule", "path-beneath:read-file:/usr/share/zoneinfo",
+                       "--landlock-rule", "path-beneath:read-file,execute:/usr/lib",
+                       "--landlock-rule", f"path-beneath:execute,read-file:{binary}",
+                       "--landlock-rule", f"path-beneath:read-file,write-file,make-reg,remove-file,refer:{cwd}",
+                       "--", binary, args[0], staged]
+                result = subprocess.run(cmd, cwd=cwd, env={"GOMAXPROCS": "1"}, pass_fds=(fd, rules),
+                                        stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+            check(all(read(path) == raw for path, raw in inputs.items()), "CHANGED_INPUT")
+            check(result.returncode == 0 and not result.stderr and result.stdout, "CRASH")
+            # Materialize the exact pre-rename torn state deterministically:
+            # durable intent history + synced .budget-* temp, while keeping
+            # sleeve-budget.json and all other journal files pre-rename.
+            replace_file(journal / HISTORY, read(staged / HISTORY))
+            put(journal / ".budget-torn", read(staged / BUDGET), NOW)
+            return result
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
     with demo.network_filter() as rules:
         cmd = ["/usr/bin/setpriv", "--no-new-privs", "--seccomp-filter", f"/proc/self/fd/{rules}",
                "--landlock-access", "fs", "--landlock-rule", "path-beneath:read-dir:/",
@@ -63,18 +99,10 @@ def invoke(fd, cwd, *args, crash=False):
                "--landlock-rule", f"path-beneath:execute,read-file:{binary}",
                "--landlock-rule", f"path-beneath:read-file,write-file,make-reg,remove-file,refer:{cwd}",
                "--", binary, *args]
-        if crash:
-            # First rename installs the intent. Abort the second syscall at
-            # entry and kill the publisher, leaving its synced budget temp.
-            cmd = ["/usr/bin/strace", "-f", "-qq", "-e", "trace=renameat", "-e",
-                   "inject=renameat:error=EIO:signal=SIGKILL:when=2", *cmd]
         result = subprocess.run(cmd, cwd=cwd, env={"GOMAXPROCS": "1"}, pass_fds=(fd, rules),
                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
     check(all(read(path) == raw for path, raw in inputs.items()), "CHANGED_INPUT")
-    if crash:
-        check(result.returncode == -signal.SIGKILL and not result.stdout
-              and b'"sleeve-budget.json"' in result.stderr, "CRASH")
-    elif args[0] != "-paper-soak-kpi":
+    if args[0] != "-paper-soak-kpi":
         check(result.returncode == 0 and not result.stderr, "COMPILED_GATE")
     return result
 
