@@ -70,6 +70,8 @@ func main() {
 			err = optionsRollViability(os.Args[2:], os.Stdout)
 		case trend:
 			err = optionsCalibrationTrend(os.Args[2:], os.Stdout)
+		case requestedOptionsOp(os.Args[1:], optionsAssignmentOp):
+			err = auditOptionsAssignment(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], optionsPortfolioGuardOp):
 			err = optionsPortfolioGuard(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], optionsVerticalBenchOp):
