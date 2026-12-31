@@ -86,6 +86,8 @@ func main() {
 			err = optionsForwardStress(os.Args[1:], os.Stdout)
 		case journal:
 			err = verifyJournal(os.Args[1:], os.Stdout)
+		case requestedOptionsOp(os.Args[1:], gics11Op):
+			err = simulateGICS11(os.Args[1:], os.Stdout)
 		case requestedOptionsOp(os.Args[1:], barbellLifecycleOp):
 			err = evalBarbellLifecycle(os.Args[1:], os.Stdout, time.Now().UTC())
 		case requestedOptionsOp(os.Args[1:], optionsAuditOp):
