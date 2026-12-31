@@ -161,3 +161,89 @@ func TestSlimmingAudit(t *testing.T) {
 		t.Logf("%s packages=%d source files default=%d legacy=%d", name, before.Packages, before.GoFiles, after.GoFiles)
 	}
 }
+
+// Run the real CLI in a minimal module. Keep all 32 tagged filenames and
+// both default targets selected throughout, including on the clean control.
+func TestSlimmingAuditDeclarationRelocation(t *testing.T) {
+	dir := t.TempDir()
+	fixture, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := fixture.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	write := func(name, source string) {
+		t.Helper()
+		if err := fixture.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := fixture.WriteFile(name, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const script = "ops/fleet/binary_slimming_audit.py"
+	for _, name := range []string{script, "test/archcheck/graph_test.go", "cmd/gelt-qualify/legacy_dispatch_disabled.go"} {
+		src, err := os.ReadFile(filepath.Join("../..", name)) // #nosec G304 -- fixed repository paths.
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(name, string(src))
+	}
+	write("go.mod", "module gelt\n\ngo 1.26.0\n")
+	write("testdata/wiring_debt.txt", "")
+	write("pkg/config/core.go", "package config\n")
+	const command = "package main\nimport _ \"gelt/internal/barbell500\"\nfunc main() {}\n"
+	for root := range roots {
+		write(strings.TrimPrefix(root, "gelt/")+"/core.go", command)
+	}
+	const barbell = "internal/barbell500/"
+	const qualify = "cmd/gelt-qualify/"
+	const tagged = "//go:build legacy_batches\n\n"
+	for pkg, header := range map[string]string{barbell: "package barbell500\n", qualify: "package main\n"} {
+		for _, name := range slimmingDelta(t, "gelt/"+strings.TrimSuffix(pkg, "/")) {
+			write(pkg+name, tagged+header)
+		}
+	}
+	const safe = `package barbell500
+// func CryptoDeadbandScreen() {}
+type unrelated struct{ batch45 string }
+func (unrelated) signedTiers() {}
+func local() { consensus := "type CryptoDeadbandReport struct{}"; _ = consensus }
+`
+	const screen = "func CryptoDeadbandScreen() {}\n"
+	const original = tagged + "package barbell500\n"
+	write(barbell+"crypto_deadband.go", original+screen)
+	write(barbell+"policy.go", "package barbell500\ntype pathPolicy struct{}\ntype alias = pathPolicy\ntype next = alias\n")
+	write(barbell+"core.go", safe)
+	write(qualify+"batch45_cmd.go", tagged+"package main\nvar first, freshTagged = 1, 2\n")
+	run := func(leak bool) {
+		t.Helper()
+		out := t.TempDir()
+		cmd := exec.Command("python3", "-IS", script, "--out-dir", out) // #nosec G204 -- fixed audit, test-owned directory.
+		cmd.Dir = dir
+		data, err := cmd.CombinedOutput()
+		entries, readErr := os.ReadDir(out)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if leak {
+			if err == nil || string(data) != "SYMBOL_LEAK_REFUSED\n" || len(entries) != 0 {
+				t.Fatalf("expected refusal without receipt, got %v %q %v", err, data, entries)
+			}
+		} else if err != nil || len(data) != 0 || len(entries) != 1 {
+			t.Fatalf("clean control: %v %q %v", err, data, entries)
+		}
+	}
+	run(false)
+	write(barbell+"crypto_deadband.go", original)
+	write(barbell+"core.go", safe+screen)
+	run(true) // Real move, no duplicate survives on the tagged side.
+	write(barbell+"core.go", safe+"func (*next) signedTiers() {}\n")
+	run(true) // The receiver aliases pathPolicy through a different default file.
+	write(barbell+"core.go", safe)
+	write("pkg/config/core.go", "package config\nconst (other, freshTagged = 3, 4)\n")
+	run(true) // New tagged name copied into another default package.
+}

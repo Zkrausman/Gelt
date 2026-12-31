@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Seal the local Go build graph without compiling or running a product command."""
+"""Audit selected Go sources without compiling or running a product command."""
 import argparse
 import hashlib
 import json
@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,6 +25,7 @@ ARCH_TAGS = "gelt_btc_paper,gelt_openai_costs"
 ARCH_ROOTS = {*CONTROLS, "gelt/cmd/gelt-attended", "gelt/cmd/gelt-books-fixture",
               "gelt/cmd/gelt-btc-paper", "gelt/cmd/gelt-openai-costs"}
 DISABLED = "legacy_dispatch_disabled.go"
+DISABLED_SHA256 = "9492f06296dd8e9be3013de0d1c4198ffb9aec0f6c72d4c6b6255354855dfabf"
 
 # Independent inventories from FLEET-892 and FLEET-877. Computing these by
 # subtracting the live builds would silently lose a screen if its tag fell off.
@@ -46,6 +48,56 @@ QUARANTINE = {
 }
 
 
+# Pin the original names independently of the live tagged files. A move
+# removes the only evidence from the tagged side of a simple intersection.
+# Methods use the receiver base type, so unrelated compare/replay methods
+# remain legal. Reserve these identities across the whole local default graph.
+REJECTED = frozenset("""
+CombinedOverlay CompressionReport CompressionReport.compare ConjunctionPlateauReport
+ConjunctionPlateauReport.summarize CryptoCompressionScreen CryptoDeadbandReport
+CryptoDeadbandScreen CryptoSizingReport CryptoSizingScreen DDScaleReport DDScaleReport.compare
+DDScaleScreen EfficiencyPlateauReport EfficiencyPlateauReport.compare EfficiencyPlateauScreen
+ErrCompressionParity ErrDDScaleParity ErrRankParity ErrTurnoverParity ErrWeeklyParity
+OverlayReport OverlayReport.compare Plateau120d PlateauConjunction PlateauReport
+PlateauReport.summarize PlateauSignedVar RankBufferReport RankBufferReport.compare
+RankBufferScreen ShyCarryReport ShyCarryReport.compare ShyCarryScreen SignedPlateauReport
+SignedPlateauReport.summarize VetoCrisisOverlay VetoCrisisReport VetoCrisisReport.compare
+WashoutPlateauReport WashoutPlateauReport.compareRebounds WashoutPlateauReport.scoreRebounds
+WashoutPlateauScreen WeeklyCadenceScreen WeeklyReport WeeklyReport.compare batch39Trades
+compressed compressionControl compressionDSR compressionOpen compressionRow compressionRow.display
+compressionRule compressionRule.choose compressionRule.replay compressionRule.score
+compressionRules compressionScreen conjunctionTiers consensus dailyBaseline ddAccount
+ddAccount.advanceDD ddAccount.project ddAccount.replayDD ddRow ddRule ddRules ddScreen dispersion
+dualConfirm ethLeads friWeekly halfETF holdFive holdTen holdTop2 holdTop3 lowVol60 monWeekly
+neighborhood neighborhood.plan neighborhood.tiers newDDAccount newShyAccount newTurnover omission
+overlayAccount.result overlayRow overlayRow.display overlayValues pathPolicy.signedTiers
+plateauPoint plateauPoint.score plateauRow plateauRule plateauRule.admits plateauRule.replay
+plateauRules plateauScreen plateauTier quarterBand rankControl rankDay rankDay.target
+rankDifference rankMetrics rankOpen rankRow rankRule rankRule.replayRanks rankScreen reboundCDF
+reboundCell reboundCell.checkControl reboundDSR reboundDate reboundGrid reboundMoment
+reboundMoments reboundPath reboundRoot reboundRule reboundRule.replay reboundRule.signal
+reboundScreen reboundTrade shyAccount shyAccount.advance shyAccount.breached shyAccount.metrics
+shyAccount.parkUnsafe shyAccount.trade shyRow shyRules signedCenter signedDiagnostics signedPoint
+sizingHigh sizingResize sizingRow sizingRow.crossing sizingRow.display sizingRule
+sizingRule.replay sizingRule.target sizingRules sizingScreen squeezeBreakout trendBreakout
+turnoverAccount turnoverAccount.difference turnoverAccount.projectSpot turnoverAccount.spotOpen
+turnoverControl turnoverMetrics turnoverRow turnoverRule turnoverRule.deferTrade
+turnoverRule.replaySpot turnoverScreen vetoCash vetoDollar vetoFees vetoFees.record vetoGold
+vetoMomentum vetoRow vetoRow.display vetoRow.replay vetoRules vetoTarget wedWeekly weeklyRow
+weeklyRule weeklyRule.replay weeklyRule.scheduled weeklyRule.target weeklyRules weeklyScreen
+weeklyTrade
+batch45 batch45Flag batch45Requested batch46 batch46Flag batch46Requested batch48 batch48Flag
+batch48Requested batch49 batch49Flag batch49Requested batch50 batch50Flag batch50Requested
+cappedCoreAblation combinedOverlay compressionFlag compressionRequested crisisFlag crisisRequested
+crisisScreen cryptoCompression cryptoSizing dailyMetrics dailyRequested dispatchLegacy
+legacyBatchTags overlayOp overlayRequested plateau renderBatch45 renderBatch46 renderBatch48
+renderBatch49 renderBatch50 renderPlateau runDailyManifest shyCarryScreen shyFlag shyRequested
+sizingFlag sizingMarkdown sizingRequested vetoCrisisFlag vetoCrisisMarkdown vetoCrisisRequested
+vetoCrisisScreen volTargetStress washoutScreen weeklyCadence weeklyFlag weeklyRequested
+writeBatch45 writeBatch46 writeBatch48 writeBatch49 writeBatch50 writeDailyReceipt writePlateau
+""".split())
+
+
 def require(ok, reason):
     if not ok:
         raise ValueError(reason)
@@ -59,7 +111,7 @@ def digest(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
-def list_graph(tags):
+def go_env():
     # Do not inherit build tags, overlays, workspace replacements or private
     # module bypasses. Cache misses must fail offline.
     keep = ("PATH", "HOME", "GOPATH", "GOCACHE", "GOMODCACHE", "GOTMPDIR", "TMPDIR")
@@ -67,11 +119,15 @@ def list_graph(tags):
     env.update(GOWORK="off", GOENV="off", GOFLAGS="-buildvcs=false", GOMAXPROCS="2",
                GOPROXY="off", GONOPROXY="none", GOVCS="*:off", GOTOOLCHAIN="local",
                GOSUMDB="off")
-    command = ["go", "list", "-deps", "-mod=readonly", "-json=ImportPath,Name,GoFiles,CgoFiles,Imports"]
+    return env
+
+
+def list_graph(tags):
+    command = ["go", "list", "-deps", "-mod=readonly", "-p", "2", "-json=ImportPath,Name,GoFiles,CgoFiles,Imports"]
     if tags:
         command.append("-tags=" + tags)
     command.extend(("./cmd/...", "./internal/...", "./pkg/..."))
-    result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, check=True, timeout=10)
+    result = subprocess.run(command, cwd=ROOT, env=go_env(), capture_output=True, check=True, timeout=10)
     return decode_graph(result.stdout.decode("utf-8"))
 
 
@@ -93,6 +149,148 @@ def decode_graph(raw):
         graph[name] = dict(main=package["Name"] == "main", files=sorted(files),
                            imports=sorted(dep for dep in package.get("Imports", []) if dep.startswith("gelt/")))
     return graph
+
+
+# Only this standard-library parser runs. Product paths are JSON data, never
+# Go command arguments or inputs to the compiler.
+DECLARATIONS_GO = r"""
+package main
+
+import (
+    "encoding/json"
+    "go/ast"
+    "go/parser"
+    "go/token"
+    "os"
+    "path/filepath"
+    "strings"
+)
+
+func baseName(expr ast.Expr) string {
+    switch r := ast.Unparen(expr).(type) {
+    case *ast.Ident:
+        return r.Name
+    case *ast.StarExpr:
+        return baseName(r.X)
+    case *ast.IndexExpr:
+        return baseName(r.X)
+    case *ast.IndexListExpr:
+        return baseName(r.X)
+    }
+    return ""
+}
+
+func declarations(path string, aliases map[string]string) []string {
+    file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+    if err != nil {
+        panic(err)
+    }
+    names := []string{}
+    for _, decl := range file.Decls {
+        switch d := decl.(type) {
+        case *ast.FuncDecl:
+            name := d.Name.Name
+            if d.Recv != nil {
+                recv := baseName(d.Recv.List[0].Type)
+                if recv == "" {
+                    panic("invalid receiver")
+                }
+                name = recv + "." + name
+            }
+            names = append(names, name)
+        case *ast.GenDecl:
+            for _, spec := range d.Specs {
+                switch s := spec.(type) {
+                case *ast.TypeSpec:
+                    names = append(names, s.Name.Name)
+                    if s.Assign.IsValid() {
+                        aliases[s.Name.Name] = baseName(s.Type)
+                    }
+                case *ast.ValueSpec:
+                    for _, id := range s.Names {
+                        names = append(names, id.Name)
+                    }
+                }
+            }
+        }
+    }
+    return names
+}
+
+func main() {
+    var paths []string
+    if err := json.NewDecoder(os.Stdin).Decode(&paths); err != nil {
+        panic(err)
+    }
+    result := make(map[string][]string)
+    packages := make(map[string]map[string]string)
+    for _, path := range paths {
+        dir := filepath.Dir(path)
+        if packages[dir] == nil {
+            packages[dir] = make(map[string]string)
+        }
+        result[path] = declarations(path, packages[dir])
+    }
+    // An alias can be declared in another file of the same package. Keep
+    // the written receiver and every local alias target, including chains.
+    for path, names := range result {
+        aliases := packages[filepath.Dir(path)]
+        for _, name := range names {
+            recv, method, ok := strings.Cut(name, ".")
+            if !ok {
+                continue
+            }
+            for depth := 0; aliases[recv] != ""; depth++ {
+                if depth >= len(aliases) {
+                    panic("cyclic receiver alias")
+                }
+                recv = aliases[recv]
+                result[path] = append(result[path], recv+"."+method)
+            }
+        }
+    }
+    if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+        panic(err)
+    }
+}
+"""
+
+
+def declarations(paths):
+    with tempfile.TemporaryDirectory() as folder:
+        helper = Path(folder) / "declarations.go"
+        helper.write_text(DECLARATIONS_GO, encoding="utf-8")
+        result = subprocess.run(["go", "run", "-p", "2", helper.name], cwd=folder,
+                                env=dict(go_env(), GO111MODULE="off"), input=canonical(sorted(paths)),
+                                capture_output=True, check=True, timeout=60)
+    parsed = json.loads(result.stdout)
+    require(isinstance(parsed, dict) and parsed.keys() == paths and
+            all(isinstance(names, list) and all(isinstance(n, str) and n for n in names)
+                for names in parsed.values()), "incomplete declaration scan")
+    return parsed
+
+
+class SymbolLeak(ValueError):
+    """A reserved declaration escaped the legacy build."""
+
+
+def check_symbols(default, legacy):
+    def path(pkg, filename):
+        return str(ROOT / pkg.removeprefix("gelt/") / filename)
+
+    selected = {path(pkg, f) for pkg, node in default.items() for f in node["files"]}
+    tagged = {path(pkg, f) for pkg in QUARANTINE
+              for f in set(legacy[pkg]["files"]) - set(default[pkg]["files"])}
+    parsed = declarations(selected | tagged)
+    rejected = REJECTED.union(*(parsed[f] for f in tagged))
+    disabled = path(QUALIFY, DISABLED)
+    # Both dispatchers declare dispatchLegacy and legacyBatchTags. Limit the
+    # exception to the exact refusal stub, even if its body is swapped in place.
+    if hashlib.sha256(Path(disabled).read_bytes()).hexdigest() != DISABLED_SHA256:
+        raise SymbolLeak("SYMBOL_LEAK_REFUSED")
+    for filename in selected - {disabled}:
+        if not rejected.isdisjoint(parsed[filename]):
+            raise SymbolLeak("SYMBOL_LEAK_REFUSED")
 
 
 def layer_policy():
@@ -159,8 +357,11 @@ def audit():
     for name, inventory in QUARANTINE.items():
         before = set(default[name]["files"])
         after = set(legacy[name]["files"])
+        if before & inventory:
+            raise SymbolLeak("SYMBOL_LEAK_REFUSED")
         require(after - before == inventory and before - after == ({DISABLED} if name == QUALIFY else set()),
                 "unexpected source delta")
+    check_symbols(default, legacy)
     reached = reachable(architecture, ARCH_ROOTS)
     islands = sorted(architecture.keys() - reached)
     return dict(schema=SCHEMA, tier3_locked=True, wiring_debt_rows=0, layer_inversions=0,
@@ -249,6 +450,9 @@ def main(argv=None):
         else:
             require(args.out_dir, "missing output directory")
             publish(args.out_dir, raw)
+    except SymbolLeak as err:
+        print(err, file=sys.stderr)
+        return 1
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print("Binary slimming audit failed", file=sys.stderr)
         return 1
