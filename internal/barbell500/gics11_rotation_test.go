@@ -288,3 +288,43 @@ func TestGICS11UnsaleableLotWithoutRotation(t *testing.T) {
 		t.Fatal("real sale must enforce the $10 minimum", err)
 	}
 }
+
+func TestGICS11VarianceDriftPreservesSelectedLots(t *testing.T) {
+	p := rotationFixture()
+	entry := rotationChoice{{symbol: "XLC", variance: one}, {symbol: "XLU", variance: one}}
+	drift := entry
+	drift[1].variance = money.Int(4)
+	for _, rule := range rotationRules[2:] {
+		initial := newRotationBasket(p, 1)
+		b, err := initial.rotate(0, entry, rule)
+		if err != nil || b[0].held != "XLC" || b[1].held != "XLU" {
+			t.Fatal(rule.id, "expected two entries", err)
+		}
+		// Same $100 opens. Test after any minimum hold has expired.
+		i := max(1, rule.hold)
+		for _, picks := range []rotationChoice{drift, {drift[1], drift[0]}} {
+			next, err := b.rotate(i, picks, rule)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for j, leg := range next {
+				old := b[j]
+				if leg.held != old.held || leg.units != old.units || leg.entered != 0 || leg.sides != 1 || leg.cash != old.cash || leg.fees != old.fees {
+					t.Fatalf("%s variance drift changed lot %d, sides %d/%d", rule.id, j, next[0].sides, next[1].sides)
+				}
+			}
+		}
+		// A new account must still apply the floor and buy only XLC.
+		fresh, err := initial.rotate(i, drift, rule)
+		if err != nil || fresh[0].held != "XLC" || fresh[1].held != "" || fresh[1].sides != 0 {
+			t.Fatal(rule.id, "fresh allocation ignored entry floor", err)
+		}
+		// A change of membership still sells both lots and sizes anew.
+		changed := drift
+		changed[1].symbol = "XLP"
+		next, err := b.rotate(i, changed, rule)
+		if err != nil || next[0].held != "XLC" || next[1].held != "" || next[0].sides != 3 || next[1].sides != 2 {
+			t.Fatal(rule.id, "actual change did not apply the floor", err)
+		}
+	}
+}

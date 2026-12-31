@@ -246,11 +246,21 @@ func (b *rotationBasket) liquidate(i int) error {
 	return nil
 }
 
+func (b rotationBasket) holds(symbols [2]string) bool {
+	return symbols == [2]string{b[0].held, b[1].held} || symbols == [2]string{b[1].held, b[0].held}
+}
+
 // A basket is filled together. Keep its lots through rank swaps and
 // weight drift. A change of membership closes and reopens the basket,
 // charging both sides even for a retained constituent.
 func (b rotationBasket) rotate(i int, c rotationChoice, r rotationRule) (rotationBasket, error) {
-	if r.k == 1 && b[0].held == c[0].symbol {
+	// The $100 floor governs new purchases. A change in variance alone
+	// cannot evict a constituent already held by the selected basket.
+	selected := [2]string{c[0].symbol}
+	if r.k == 2 {
+		selected[1] = c[1].symbol
+	}
+	if b.holds(selected) {
 		return b, nil
 	}
 	if b[0].held != "" && b[0].held != "BIL" && c[0].symbol != "" && c[0].symbol != "BIL" && i-b[0].entered < r.hold {
@@ -275,7 +285,8 @@ func (b rotationBasket) rotate(i int, c rotationChoice, r rotationRule) (rotatio
 			targets[j] = c[j].symbol
 		}
 	}
-	if targets == [2]string{b[0].held, b[1].held} || targets == [2]string{b[1].held, b[0].held} {
+	// A fresh split can also fall back to the incumbent single fund.
+	if b.holds(targets) {
 		return b, nil
 	}
 	next := b
