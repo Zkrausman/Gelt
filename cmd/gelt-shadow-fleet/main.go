@@ -66,6 +66,8 @@ func main() {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case requestedOptionsOp(os.Args[1:], gics11Op):
+			err = simulateGICS11(os.Args[1:], os.Stdout)
 		case roll:
 			err = optionsRollViability(os.Args[2:], os.Stdout)
 		case trend:
