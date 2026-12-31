@@ -23,6 +23,9 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	if len(args) > 0 && mentionsOp(args[:1]) {
+		return 0, evalVenueFees(args, out)
+	}
 	mentionsCarry := carryArgs(args)
 	if mentionsCarry && carryArgs(args[:1]) {
 		return 0, routeCrossSleeve(args, out)
@@ -38,6 +41,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
+	flags.Func("op", "eval-venue-fee-regression -input synthetic.json (standalone, put -op first)", func(string) error {
+		return errVenueUsage
+	})
 	// Only a leading audit flag can run the diagnostic. Let flag.Parse
 	// distinguish a mixed command from an existing option's filename.
 	flags.Func("audit-tier3-readiness", "audit a synthetic JSON fixture for owner review only (standalone)", func(string) error {
@@ -63,7 +69,7 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
-	if mentionsTier3 || mentionsCarry {
+	if mentionsTier3 || mentionsCarry || mentionsOp(args) {
 		flags.SetOutput(io.Discard)
 	}
 	digestArgs, verifyArgs, multiArgs := false, false, false
@@ -83,6 +89,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if mentionsOp(args) {
+			return 0, errVenueUsage
+		}
 		if mentionsCarry {
 			return 0, errCarryUsage
 		}
@@ -104,6 +113,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if mentionsOp(flags.Args()) {
+		return 0, errVenueUsage
 	}
 	if carryArgs(flags.Args()) {
 		return 0, errCarryUsage
@@ -199,6 +211,10 @@ func main() {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	_, err := run(os.Args[1:])
+	if errors.Is(err, errVenueHold) {
+		// The checklist already emitted the single JSON decision.
+		os.Exit(1)
+	}
 	if err != nil {
 		log.Error("offline lifecycle failed", "error", err)
 		os.Exit(1)
