@@ -21,21 +21,22 @@ var errCarry = errors.New("invalid synthetic cross-sleeve carry fixture")
 // CarryReceipt compares the three target books at the same synthetic mark.
 // The owner inventory is outside every USD book, even on a breaker bar.
 type CarryReceipt struct {
-	Tier3Locked   bool         `json:"tier3_locked"`
-	OwnerBTCFloor string       `json:"owner_btc_floor"`
-	Segregated    bool         `json:"owner_btc_floor_segregated"`
-	Equity        string       `json:"total_equity_usd"`
-	Reserve       string       `json:"reserve_usd"`
-	Options       string       `json:"options_usd"`
-	Halted        bool         `json:"account_halted"`
-	Conserved     bool         `json:"conservation_ok"`
-	APY           string       `json:"sweep_apy_pct"`
-	Available     string       `json:"opening_settled_idle_usd"`
-	Required      string       `json:"crypto_entry_required_usd"`
-	Reclaim       string       `json:"scheduled_reclaim_usd"`
-	Latency       int          `json:"reclaim_latency_bars"`
-	Selected      CarryRoute   `json:"selected"`
-	Comparison    []CarryRoute `json:"mode_comparison"`
+	Tier3Locked     bool         `json:"tier3_locked"`
+	OwnerBTCFloor   string       `json:"owner_btc_floor"`
+	Segregated      bool         `json:"owner_btc_floor_segregated"`
+	Equity          string       `json:"total_equity_usd"`
+	Reserve         string       `json:"reserve_usd"`
+	Options         string       `json:"options_usd"`
+	Halted          bool         `json:"account_halted"`
+	Conserved       bool         `json:"conservation_ok"`
+	APY             string       `json:"sweep_apy_pct"`
+	Available       string       `json:"opening_settled_idle_usd"`
+	CryptoAvailable string       `json:"settled_crypto_idle_usd"`
+	Required        string       `json:"crypto_entry_required_usd"`
+	Reclaim         string       `json:"scheduled_reclaim_usd"`
+	Latency         int          `json:"reclaim_latency_bars"`
+	Selected        CarryRoute   `json:"selected"`
+	Comparison      []CarryRoute `json:"mode_comparison"`
 }
 
 // CarryRoute uses gross capital budgets, not executions. Pending is a
@@ -130,6 +131,25 @@ func decodeCarryField(dec *json.Decoder, dst any) bool {
 	return dec.Decode(&raw) == nil && string(raw) != "null" && json.Unmarshal(raw, dst) == nil
 }
 
+// Split deployable capital equally after reserve and existing options.
+func (in carryInput) cryptoCap() money.Decimal {
+	return in.equity.Sub(in.book.reserve).Sub(in.book.options).Quo(money.Int(2))
+}
+
+// If the core is partly in cash, protect its unused share before sizing
+// any crypto-sleeve move. Pending USD cannot cover that liquid buffer.
+func (in carryInput) cryptoIdle() money.Decimal {
+	b := in.book
+	unused := in.cryptoCap().Sub(b.core)
+	if unused.Sign() <= 0 {
+		return b.settled()
+	}
+	if unused.Cmp(b.settled()) >= 0 {
+		return money.Decimal{}
+	}
+	return b.settled().Sub(unused)
+}
+
 func (in carryInput) valid() bool {
 	b := in.book
 	if !b.conserved(in.equity) || in.equity.Cmp(money.Int(50)) >= 0 && b.reserve != money.Int(50) ||
@@ -161,8 +181,11 @@ func (in carryInput) valid() bool {
 		return true
 	}
 	// Sector diversion requires the remainder to be liquid, never parked.
-	return b.diverted.IsZero() || b.parked.IsZero() &&
-		b.diverted.Cmp(b.settled().Add(b.diverted).Mul(in.ratio)) <= 0
+	if b.diverted.IsZero() {
+		return b.parked.Cmp(in.cryptoCap()) <= 0
+	}
+	return b.parked.IsZero() &&
+		b.diverted.Cmp(in.cryptoIdle().Add(b.diverted).Mul(in.ratio)) <= 0
 }
 
 func (in carryInput) halted() bool { return in.equity.Cmp(money.Int(425)) <= 0 }
@@ -181,14 +204,15 @@ func (in carryInput) target(mode string, required money.Decimal) (carryBook, str
 		b.core, b.options, b.diverted, b.parked = money.Decimal{}, money.Decimal{}, money.Decimal{}, money.Decimal{}
 		return b, "FLATTEN_TO_ZERO"
 	}
+	idle := in.cryptoIdle()
 	if in.active {
 		b.release(b.diverted.Add(b.parked))
 		b.diverted, b.parked = money.Decimal{}, money.Decimal{}
-		if b.settled().Cmp(required) < 0 {
+		if idle.Cmp(required) < 0 {
 			return b, "DEFER_CRYPTO"
 		}
-		b.crypto = b.settled()
-		b.free = b.pending
+		b.crypto = idle
+		b.free = b.free.Sub(idle)
 		return b, "BUDGET_CRYPTO"
 	}
 	// Close incompatible legs before any fresh entry. A voluntary bill
@@ -212,16 +236,16 @@ func (in carryInput) target(mode string, required money.Decimal) (carryBook, str
 		if !b.parked.IsZero() {
 			return b, "HOLD_TBILL"
 		}
-		if b.settled().Cmp(money.Int(100)) >= 0 {
-			b.parked = b.settled()
-			b.free = b.pending
+		if idle.Cmp(money.Int(100)) >= 0 {
+			b.parked = idle
+			b.free = b.free.Sub(idle)
 			return b, "PARK_TBILL"
 		}
 	case sectorMode:
 		if !b.diverted.IsZero() {
 			return b, "HOLD_SECTOR"
 		}
-		capacity := b.settled().Mul(in.ratio)
+		capacity := idle.Mul(in.ratio)
 		if in.eligible && capacity.Cmp(money.Int(100)) >= 0 {
 			b.diverted = capacity
 			b.free = b.free.Sub(capacity)
@@ -282,7 +306,7 @@ func RouteCrossSleeveCarry(raw []byte) (CarryReceipt, error) {
 		Tier3Locked: true, OwnerBTCFloor: "0.000207247", Segregated: true,
 		Equity: carryUSD(in.equity), Reserve: carryUSD(in.book.reserve), Options: carryUSD(in.book.options),
 		Halted: in.halted(), APY: in.apy.Fixed(2), Available: carryUSD(in.book.settled()),
-		Required: carryUSD(required), Reclaim: "0.00",
+		CryptoAvailable: carryUSD(in.cryptoIdle()), Required: carryUSD(required), Reclaim: "0.00",
 	}
 	if in.active && !r.Halted {
 		reclaim := in.book.diverted.Add(in.book.parked)

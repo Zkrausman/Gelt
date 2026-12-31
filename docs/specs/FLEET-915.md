@@ -43,6 +43,10 @@ produces no comparison.
 ## Accounting and routing
 
 Opening core and options are existing allocations outside the idle sleeve.
+After reserve and existing options, half the capital belongs to each sleeve.
+Any unallocated core share stays liquid in sweep. Only settled cash beyond
+that share can fund crypto, bill parking or diversion. At $500 with the
+entire $450 in cash, crypto can use $225 and diversion at most $112.50.
 The model includes any new crypto budget in allocated capital. Every book
 must satisfy the exact identity
 `allocated + diverted + tbill_parked + reserve + free_cash = total_equity`.

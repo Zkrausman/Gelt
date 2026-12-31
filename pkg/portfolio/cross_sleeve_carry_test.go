@@ -132,7 +132,7 @@ func TestCrossSleeveDiversion(t *testing.T) {
 	}
 	f["total_equity_usd"], f["free_cash_usd"], f["max_diversion_ratio"] = "2500", "2200", "0.333333"
 	f["core_usd"] = "250"
-	if got := f.route(t).Selected; got.Diverted != "724.999275" || got.Sweep != "1450.000725" {
+	if got := f.route(t).Selected; got.Diverted != "399.9996" || got.Sweep != "1775.0004" {
 		t.Fatal(got)
 	}
 }
@@ -247,5 +247,41 @@ func TestCrossSleeveRefuse(t *testing.T) {
 		if _, err := RouteCrossSleeveCarry([]byte(input)); err == nil {
 			t.Fatal("malformed input accepted")
 		}
+	}
+}
+
+func TestCrossSleeveProtectsUnusedCore(t *testing.T) {
+	f := carrySample()
+	f["mode"], f["core_usd"], f["free_cash_usd"] = sectorMode, "0", "450"
+	r := f.route(t)
+	if r.Available != "450.00" || r.CryptoAvailable != "225.00" ||
+		r.Selected.Diverted != "112.50" || r.Selected.Sweep != "337.50" ||
+		r.Comparison[1].Parked != "225.00" || r.Comparison[1].Sweep != "225.00" {
+		t.Fatal(r)
+	}
+	f["crypto_active"] = true
+	for _, row := range f.route(t).Comparison {
+		if row.Crypto != "225.00" || row.Sweep != "225.00" || row.Free != "225.00" {
+			t.Fatal(row)
+		}
+	}
+	f["crypto_active"], f["tbill_parked_usd"], f["free_cash_usd"] = false, "225.01", "224.99"
+	if _, err := RouteCrossSleeveCarry(f.raw(t)); err == nil {
+		t.Fatal("prior bill holding consumed core cash")
+	}
+	f["crypto_active"], f["tbill_parked_usd"] = true, "0"
+	// A partially funded core still owns its unallocated cash through reclaim.
+	f["core_usd"], f["free_cash_usd"], f["diverted_usd"] = "100", "237.50", "112.50"
+	r = f.route(t)
+	if r.Selected.Action != "DEFER_CRYPTO" || r.CryptoAvailable != "112.50" || r.Selected.Pending != "112.50" {
+		t.Fatal(r)
+	}
+	f["free_cash_usd"], f["diverted_usd"], f["unsettled_usd"] = r.Selected.Free, "0", r.Selected.Pending
+	if got := f.route(t); got.CryptoAvailable != "112.50" || got.Selected.Action != "DEFER_CRYPTO" {
+		t.Fatal(got)
+	}
+	f["crypto_active"], f["unsettled_usd"], f["free_cash_usd"], f["diverted_usd"] = false, "0", "237.49", "112.51"
+	if _, err := RouteCrossSleeveCarry(f.raw(t)); err == nil {
+		t.Fatal("sibling cash masked excess prior diversion")
 	}
 }
