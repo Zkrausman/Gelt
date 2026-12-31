@@ -12,16 +12,6 @@ import (
 
 const tbillFlag = "-tbill-carry-screen"
 
-func tbillRequested(args []string) bool {
-	for _, arg := range args {
-		key, _, _ := strings.Cut(arg, "=")
-		if key == tbillFlag || key == "-"+tbillFlag || key == "-tbill-tape" || key == "--tbill-tape" {
-			return true
-		}
-	}
-	return false
-}
-
 func tbillCarry(args []string, w io.Writer) int {
 	if len(args) == 0 || args[0] != tbillFlag {
 		return 2

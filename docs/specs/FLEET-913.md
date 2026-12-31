@@ -72,8 +72,10 @@ orders, holdout reads, paid calls or activation.
 
 - `internal/barbell500/tbill_carry.go` and `tbill_carry_test.go` cover
   the reader, accounting and four rules.
-- `cmd/gelt-qualify/main.go`, `tbill_carry_cmd.go` and
+- `cmd/gelt-qualify/main.go`, `main_test.go`, `tbill_carry_cmd.go` and
   `tbill_carry_cmd_test.go` cover dispatch, receipts and CLI tests.
+  Only the first argument selects the carry screen. Dossier directories
+  named `-tbill-tape` or `-tbill-carry-screen` remain valid.
 - This spec, [table](../research/batch51-tbill-carry.md),
   [JSON](../research/batch51-tbill-carry.json) and
   [ledger](../research/HYPOTHESIS_LEDGER.md) record the experiment.
