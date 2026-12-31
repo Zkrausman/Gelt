@@ -216,6 +216,7 @@ func local() { consensus := "type CryptoDeadbandReport struct{}"; _ = consensus 
 	const screen = "func CryptoDeadbandScreen() {}\n"
 	const original = tagged + "package barbell500\n"
 	write(barbell+"crypto_deadband.go", original+screen)
+	write(barbell+"policy.go", "package barbell500\ntype pathPolicy struct{}\ntype alias = pathPolicy\ntype next = alias\n")
 	write(barbell+"core.go", safe)
 	write(qualify+"batch45_cmd.go", tagged+"package main\nvar first, freshTagged = 1, 2\n")
 	run := func(leak bool) {
@@ -240,6 +241,8 @@ func local() { consensus := "type CryptoDeadbandReport struct{}"; _ = consensus 
 	write(barbell+"crypto_deadband.go", original)
 	write(barbell+"core.go", safe+screen)
 	run(true) // Real move, no duplicate survives on the tagged side.
+	write(barbell+"core.go", safe+"func (*next) signedTiers() {}\n")
+	run(true) // The receiver aliases pathPolicy through a different default file.
 	write(barbell+"core.go", safe)
 	write("pkg/config/core.go", "package config\nconst (other, freshTagged = 3, 4)\n")
 	run(true) // New tagged name copied into another default package.

@@ -162,23 +162,25 @@ import (
     "go/parser"
     "go/token"
     "os"
+    "path/filepath"
+    "strings"
 )
 
-func receiver(expr ast.Expr) string {
+func baseName(expr ast.Expr) string {
     switch r := ast.Unparen(expr).(type) {
     case *ast.Ident:
         return r.Name
     case *ast.StarExpr:
-        return receiver(r.X)
+        return baseName(r.X)
     case *ast.IndexExpr:
-        return receiver(r.X)
+        return baseName(r.X)
     case *ast.IndexListExpr:
-        return receiver(r.X)
+        return baseName(r.X)
     }
-    panic("invalid receiver")
+    return ""
 }
 
-func declarations(path string) []string {
+func declarations(path string, aliases map[string]string) []string {
     file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
     if err != nil {
         panic(err)
@@ -189,7 +191,11 @@ func declarations(path string) []string {
         case *ast.FuncDecl:
             name := d.Name.Name
             if d.Recv != nil {
-                name = receiver(d.Recv.List[0].Type) + "." + name
+                recv := baseName(d.Recv.List[0].Type)
+                if recv == "" {
+                    panic("invalid receiver")
+                }
+                name = recv + "." + name
             }
             names = append(names, name)
         case *ast.GenDecl:
@@ -197,6 +203,9 @@ func declarations(path string) []string {
                 switch s := spec.(type) {
                 case *ast.TypeSpec:
                     names = append(names, s.Name.Name)
+                    if s.Assign.IsValid() {
+                        aliases[s.Name.Name] = baseName(s.Type)
+                    }
                 case *ast.ValueSpec:
                     for _, id := range s.Names {
                         names = append(names, id.Name)
@@ -214,8 +223,31 @@ func main() {
         panic(err)
     }
     result := make(map[string][]string)
+    packages := make(map[string]map[string]string)
     for _, path := range paths {
-        result[path] = declarations(path)
+        dir := filepath.Dir(path)
+        if packages[dir] == nil {
+            packages[dir] = make(map[string]string)
+        }
+        result[path] = declarations(path, packages[dir])
+    }
+    // An alias can be declared in another file of the same package. Keep
+    // the written receiver and every local alias target, including chains.
+    for path, names := range result {
+        aliases := packages[filepath.Dir(path)]
+        for _, name := range names {
+            recv, method, ok := strings.Cut(name, ".")
+            if !ok {
+                continue
+            }
+            for depth := 0; aliases[recv] != ""; depth++ {
+                if depth >= len(aliases) {
+                    panic("cyclic receiver alias")
+                }
+                recv = aliases[recv]
+                result[path] = append(result[path], recv+"."+method)
+            }
+        }
     }
     if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
         panic(err)
