@@ -88,6 +88,55 @@ func TestTBillHoldAndEmergency(t *testing.T) {
 	}
 }
 
+func TestTBillFrozenControlGapAndRebound(t *testing.T) {
+	m := billFixture()
+	for i, open := range []int64{25, 15, 20, 25} {
+		m.e.rows["GLD"][i].open = money.Int(open)
+		m.policy.defense.symbols[i] = "GLD"
+	}
+	fee := money.MustParse("0.0005")
+	units := money.Int(225).Quo(one.Add(fee)).Quo(money.Int(25))
+	gap := money.Int(275).Add(units.Mul(money.Int(15)))
+	liquidated := func(open int64) money.Decimal {
+		return money.Int(275).Add(units.Mul(money.Int(open)).Mul(one.Sub(fee)))
+	}
+	for _, rule := range billRules {
+		t.Run(rule.id, func(t *testing.T) {
+			a := newBillAccount(m, 1, rule)
+			step := func(n int) {
+				t.Helper()
+				if err := a.advance(m, n, len(m.dates)-1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			step(0)
+			if a.books[0].units != units || a.audit.Halted {
+				t.Fatal("expected a funded GLD position")
+			}
+			step(1)
+			if !a.audit.Halted || !a.audit.hard || !a.audit.peak {
+				t.Fatal("gap failed to latch both thresholds")
+			}
+			want := liquidated(15)
+			if rule.id == "idle_cash_0pct" {
+				if a.books[0].held != "GLD" || a.books[0].units != units || a.audit.Final != gap ||
+					a.audit.MaxDD != one.Sub(gap.Quo(money.Int(500))) {
+					t.Fatal("control must record the gap before liquidation", a.audit.Final)
+				}
+				want = liquidated(20)
+			} else if a.books[0].held != "" || a.audit.Final != want {
+				t.Fatal("carry arm must liquidate at the gap", a.audit.Final)
+			}
+			for _, n := range []int{2, 3} {
+				step(n)
+				if !a.audit.Halted || a.books[0].held != "" || a.books[0].sides != 2 || a.audit.Final != want {
+					t.Fatal("incorrect exit or reentry after recovery", n, a.audit.Final, want)
+				}
+			}
+		})
+	}
+}
+
 func TestTBillLimits(t *testing.T) {
 	m := billFixture()
 	a := newBillAccount(m, 1, billRules[1])

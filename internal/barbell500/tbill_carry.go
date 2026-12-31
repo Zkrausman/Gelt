@@ -270,8 +270,8 @@ func (a *billAccount) breached(v money.Decimal) bool {
 	return v.Cmp(money.Int(425)) <= 0 || v.Cmp(a.audit.high.Mul(money.MustParse("0.85"))) <= 0
 }
 
-// Execute on copies. An opening gap or projected fee breach preempts
-// every planned trade and liquidates the original positions instead.
+// In the carry arms a projected fee breach preempts the proposed trades.
+// The frozen cash control records the post-cost mark before latching.
 func (a *billAccount) trade(index [2]int, targets [2]string, resize bool) error {
 	left, right := *a.books[0], *a.books[1]
 	next := invBooks{&left, &right}
@@ -285,7 +285,7 @@ func (a *billAccount) trade(index [2]int, targets [2]string, resize bool) error 
 		if err := next.execute(index, targets, limits, resize); err != nil {
 			return err
 		}
-		a.audit.Halted = a.breached(next.equity(index))
+		a.audit.Halted = a.rule.symbol != "" && a.breached(next.equity(index))
 	}
 	if a.audit.Halted {
 		left, right = *a.books[0], *a.books[1]
@@ -330,7 +330,9 @@ func (a *billAccount) advance(m overlayMarket, n, last int) error {
 	}
 	index := [2]int{j, i}
 	before := a.books.equity(index)
-	a.audit.Halted = a.audit.Halted || a.breached(before)
+	if a.rule.symbol != "" && a.breached(before) {
+		a.audit.Halted = true
+	}
 	var targets [2]string
 	var resize bool
 	if !a.audit.Halted && n < len(m.dates)-1 {
@@ -359,6 +361,9 @@ func (a *billAccount) advance(m overlayMarket, n, last int) error {
 	if err := a.audit.record(ts, value); err != nil {
 		return err
 	}
+	// FLEET-810: the control sells on the next tradable open, even if
+	// equity has recovered. Never clear a latch on a later mark.
+	a.audit.Halted = a.audit.Halted || a.audit.hard || a.audit.peak
 	a.cashSum = a.cashSum.Add(money.Int(50)).Add(a.books[0].cash).Add(a.books[1].cash)
 	a.equitySum = a.equitySum.Add(value)
 	return nil

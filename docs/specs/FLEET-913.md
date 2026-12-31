@@ -33,12 +33,17 @@ complete a new hold by the terminal liquidation. Charge ETF and crypto
 sides 5 and 25 bp multiplied by 1, 2 or 3. Gross buys must meet $100
 and $150 respectively. Use adjusted bill opens without additional yield.
 
-Latch on opening or projected post-fee equity at or below $425 or 85%
-of peak. Discard proposed trades and liquidate without waiting for a
-hold. A closed market flattens at reopening. Count one trip per full
-bill exit per book. Report account drawdown as a positive depth, net
-change against the matched control in percentage points, and idle cash
-including reserve divided by equity using sums of post-fee marks.
+All four rules latch at or below $425 or 85% of peak. The frozen cash
+control records the post-cost mark and liquidates on the next available
+open, even after a rebound. The three carry arms check opening and
+projected post-fee equity, discard proposed trades on a breach and
+liquidate immediately, overriding any hold. A closed market flattens
+at reopening. The $10 minimum sale still applies.
+
+Count one trip per full bill exit per book. Report account drawdown as
+a positive depth, net change against the matched control in percentage
+points, and idle cash including reserve divided by equity using sums of
+post-fee marks.
 Calmar uses one year or 921/365 years and the existing 30-place annual
 growth calculation. Zero drawdown gives null. Decimal displays use
 18 places in JSON and six in Markdown. The exact map preserves numerator
@@ -89,3 +94,11 @@ controls exactly for net, drawdown and idle percentage and checked every
 paired net change. Decimal annualizations at precision 100 agreed with
 all reported Calmar ratios within 1e-18. These are historical Train+Val
 and stress results only. No new strategy passed qualification.
+
+None of the nine historical controls tripped a breaker. To distinguish
+the two exit rules, `TestTBillFrozenControlGapAndRebound` buys GLD at
+$25 with a $225 budget and 5 bp per side. At the $15 open the control
+marks the loss and stays invested. It exits at the $20 rebound for
+$454.82 in account equity. Each carry arm exits at $15 for $409.87.
+The test compares exact equity before rounding and checks that the
+following $25 open cannot restart trading.
