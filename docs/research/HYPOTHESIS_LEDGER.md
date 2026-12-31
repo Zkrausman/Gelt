@@ -650,8 +650,8 @@ here leaves the crypto budget idle. Different feeds and selection rules
 limit attribution to the expanded universe.
 
 At 2× in Train+Val, a ten-session hold reduced top-two turnover from
-534 to 170 sides and fees from $82.17 to $26.49. Net rose from 2.166135%
-to 17.421717%, still behind the control's 28.384121%. The hold reduced
+446 to 166 sides and fees from $67.06 to $25.12. Net rose from 3.005053%
+to 13.590272%, still behind the control's 28.384121%. The hold reduced
 drawdown to 4.376571% versus 6.460280% for the control, but in 2022 it
 lost 3.449506% while the control gained 6.989201%. Overlapping holdings
 incur both sides on basket changes. No breaker tripped in 24 accounts.

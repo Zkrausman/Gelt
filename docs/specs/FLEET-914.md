@@ -102,10 +102,17 @@ Commit `b771869ca744017243785e25042f649a525c6fcc` froze all four rules,
 tests and CLI before replay. The focused synthetic engine and CLI checks
 passed in 0.316 and 0.779 seconds respectively, including the dossier
 regression in the latter. The compiled CLI emitted 24 accounts. The
-9,103-byte JSON receipt including LF has SHA-256
-`220d3dc079d15478edd4366889d691e9df9b956eeef569f403fa575a8fa26111`.
+9,099-byte corrected JSON receipt including LF has SHA-256
+`b1c5083cc95e799fe8743e5977883f424e96f2d657bf10fd9dc4804c240d2a8d`.
 Each Markdown row matched the JSON. Decimal annualization at precision
 100 reproduced every Calmar within 2e-18 using the displayed inputs.
+
+The variance-drift regression reproduced three XLC sides and two XLU
+sides on `feb87aec` when only XLU variance quadrupled. With the same
+two funds selected, `f6c7f826` preserves one side apiece in either rank
+order. A fresh entry or changed basket still applies the $100 floor.
+Nine top-two rows changed. All six control and six top-one rows matched
+the prior receipt exactly.
 
 All three 2022 controls matched Batch 51 on net, maximum drawdown,
 Calmar, breaker count and idle cash to the reported precision. Train+Val
