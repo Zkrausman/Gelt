@@ -4,7 +4,6 @@ import io
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import tempfile
@@ -34,19 +33,20 @@ class SessionRefusals(unittest.TestCase):
         entries = [{"Summary": expected}]
         history = dict(Entries=entries, Digest=drill.digest(drill.encode(entries)))
         marker = {"etf-buy.json": b"private-canary"}
-        trace = b'private-canary "sleeve-budget.json"'
-        for count, status, code in (
-            (0, 1, "CRASH"),
-            (0, -signal.SIGKILL, "CRASH_TEMP_NONE"),
-            (2, -signal.SIGKILL, "CRASH_TEMP_MULTI"),
-            (1, -signal.SIGKILL, None),
+        for count, fail_invoke, code in (
+            (0, True, "CRASH"),
+            (0, False, "CRASH_TEMP_NONE"),
+            (2, False, "CRASH_TEMP_MULTI"),
+            (1, False, None),
         ):
             before = {**marker, drill.HISTORY: drill.encode(dict(Entries=[]))}
             after = {**marker, drill.HISTORY: drill.encode(history)}
             after.update({f".budget-private-canary-{i}": b"pending" for i in range(count)})
-            result = subprocess.CompletedProcess([], status, b"", trace)
-            with self.subTest(count=count, status=status), redirect_stdout(io.StringIO()) as out, \
-                    redirect_stderr(io.StringIO()) as err, patch.object(subprocess, "run", return_value=result) as run, \
+            side_effect = drill.gate.Refusal("CRASH") if fail_invoke else subprocess.CompletedProcess([], 0, b"{}", b"")
+            with self.subTest(count=count, fail_invoke=fail_invoke), redirect_stdout(io.StringIO()) as out, \
+                    redirect_stderr(io.StringIO()) as err, \
+                    patch.object(drill, "invoke", side_effect=side_effect if fail_invoke else None,
+                                 return_value=None if fail_invoke else side_effect) as invoke, \
                     patch.object(drill, "inventory", side_effect=[before, after]) as inventory:
                 args = (None, Path("/synthetic"), Path("publisher"), expected)
                 if code:
@@ -57,8 +57,47 @@ class SessionRefusals(unittest.TestCase):
                     self.assertEqual(drill.crash_before_rename(*args), (b"pending", history))
                 self.assertEqual(inventory.call_count, 1 if code == "CRASH" else 2)
                 self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
-                run.assert_called_once()
-                self.assertIn("inject=renameat:error=EIO:signal=SIGKILL:when=2", run.call_args.args[0])
+                invoke.assert_called_once()
+                self.assertTrue(invoke.call_args.kwargs.get("crash"))
+
+    def test_invoke_crash_never_uses_strace_and_fails_closed(self):
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            cwd = Path(tmp)
+            journal = drill.directory(cwd/"publisher")
+            drill.put(journal/drill.HISTORY, b'{"Entries":[]}', drill.NOW)
+            drill.put(journal/drill.BUDGET, b'{"old":1}', drill.NOW)
+            drill.put(journal/"etf-buy.json", b'{"order":1}', drill.NOW)
+
+            def fail_run(cmd, **kwargs):
+                self.assertFalse(any("strace" in str(part) for part in cmd))
+                return subprocess.CompletedProcess(cmd, 1, b"", b"boom")
+
+            with patch.object(subprocess, "run", side_effect=fail_run) as run:
+                with self.assertRaises(drill.gate.Refusal) as caught:
+                    drill.invoke(0, cwd, "-reconcile-fills", journal, crash=True)
+            self.assertEqual(caught.exception.args, ("CRASH",))
+            run.assert_called_once()
+            self.assertFalse((cwd/".torn-stage").exists())
+            self.assertEqual(drill.read(journal/drill.HISTORY), b'{"Entries":[]}')
+            self.assertEqual(drill.read(journal/drill.BUDGET), b'{"old":1}')
+            self.assertNotIn(".budget-torn", drill.inventory(journal))
+
+            def ok_run(cmd, **kwargs):
+                self.assertFalse(any("strace" in str(part) for part in cmd))
+                staged = Path(cmd[-1])
+                drill.replace_file(staged/drill.HISTORY, b'{"Entries":[{"new":1}]}')
+                drill.replace_file(staged/drill.BUDGET, b'{"new":2}')
+                return subprocess.CompletedProcess(cmd, 0, b'{"ok":true}', b"")
+
+            with patch.object(subprocess, "run", side_effect=ok_run) as run:
+                res = drill.invoke(0, cwd, "-reconcile-fills", journal, crash=True)
+            self.assertEqual(res.stdout, b'{"ok":true}')
+            run.assert_called_once()
+            self.assertFalse((cwd/".torn-stage").exists())
+            self.assertEqual(drill.read(journal/drill.HISTORY), b'{"Entries":[{"new":1}]}')
+            self.assertEqual(drill.read(journal/drill.BUDGET), b'{"old":1}')
+            self.assertEqual(drill.read(journal/".budget-torn"), b'{"new":2}')
+            self.assertEqual(drill.read(journal/"etf-buy.json"), b'{"order":1}')
 
     def test_drift_count_and_decode_are_distinct(self):
         for raw, code in (
