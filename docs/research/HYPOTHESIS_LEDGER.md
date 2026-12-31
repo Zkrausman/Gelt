@@ -639,3 +639,21 @@ matched cash exactly. No breaker trips in 36 accounts. The shared ETF
 history and single Train+Val trade limit inference. Cumulative DSR is
 unknown. Retain cash. No selection, qualification or activation.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 52 · Eleven sectors and defensive ETFs
+
+[Four ETF rules](batch52-gics11-rotation.md) ran at three side costs.
+The six-fund IEX control had higher net returns than every SIP sector
+rule in both windows at every tier. All three 2022 controls matched the
+Batch 51 cash control on net, drawdown, Calmar and idle cash. Train+Val
+here leaves the crypto budget idle. Different feeds and selection rules
+limit attribution to the expanded universe.
+
+At 2× in Train+Val, a ten-session hold reduced top-two turnover from
+534 to 170 sides and fees from $82.17 to $26.49. Net rose from 2.166135%
+to 17.421717%, still behind the control's 28.384121%. The hold reduced
+drawdown to 4.376571% versus 6.460280% for the control, but in 2022 it
+lost 3.449506% while the control gained 6.989201%. Overlapping holdings
+incur both sides on basket changes. No breaker tripped in 24 accounts.
+Cumulative DSR is unknown. No selection, qualification or activation.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.

@@ -89,11 +89,27 @@ Markdown. Cumulative DSR remains unknown.
 - `cmd/gelt-qualify/main.go`, `main_test.go`, `gics11_rotation_cmd.go`
   and `gics11_rotation_cmd_test.go` cover direct dispatch, output,
   refusal codes and existing dossier compatibility.
-- This spec freezes the four rules before historical replay. The planned
-  outputs are `docs/research/batch52-gics11-rotation.{json,md}` and
-  `docs/research/HYPOTHESIS_LEDGER.md`.
+- This spec, [table](../research/batch52-gics11-rotation.md),
+  [receipt](../research/batch52-gics11-rotation.json) and
+  [ledger](../research/HYPOTHESIS_LEDGER.md) record the results.
 
 Preflight verified both nested digests, all 22 content hashes, symbol
 identities, provenance and all session timestamps. Both calendars hash
 to `e23a50e1dacba71c99d59689fa6a3b4a2072da4dc29ab6d1eddeba37f3a15bbd`
 under the macro encoding. The last timestamp is 1757462400.
+
+Commit `b771869ca744017243785e25042f649a525c6fcc` froze all four rules,
+tests and CLI before replay. The focused synthetic engine and CLI checks
+passed in 0.316 and 0.779 seconds respectively, including the dossier
+regression in the latter. The compiled CLI emitted 24 accounts. The
+9,103-byte JSON receipt including LF has SHA-256
+`220d3dc079d15478edd4366889d691e9df9b956eeef569f403fa575a8fa26111`.
+Each Markdown row matched the JSON. Decimal annualization at precision
+100 reproduced every Calmar within 2e-18 using the displayed inputs.
+
+All three 2022 controls matched Batch 51 on net, maximum drawdown,
+Calmar, breaker count and idle cash to the reported precision. Train+Val
+uses the ETF sleeve alone and cannot be compared directly with the
+two-asset Batch 51 accounts. The six-fund control led on net in all
+six comparisons of window and cost. No breaker tripped and no rule
+was promoted. No credentials, orders, paid calls or holdout data.
