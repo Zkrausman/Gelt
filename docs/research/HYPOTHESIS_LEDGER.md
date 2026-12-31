@@ -622,3 +622,20 @@ Control DSR at 2× was only 0.297080 and 0.295567 against six neighbors.
 Cumulative DSR is unknown. Neither venue covers 2022 crypto. No selection,
 activation or further daily price-filter screens on these 921 opens.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 51 · BIL and SGOV during idle spells
+
+[Four registered rules](batch51-tbill-carry.md) faced three cost tiers.
+In 2022 the five-session rules improved net by 1.780583 to 2.316913
+points when both the ETF and unused crypto budgets could park. Slower
+BIL lost 0.198037 to 0.557282 points despite one fewer round trip.
+
+In Train+Val only the ETF budget could park. Both five-session rules
+made one round trip per account and lagged cash by 3.590183 to 3.712609
+points across both venues and all costs. At 2× the BIL position cost
+$0.443397 in fees, well below the $18.19 account shortfall. A minimum
+hold can delay reentry into the core. Slower BIL never entered and
+matched cash exactly. No breaker trips in 36 accounts. The shared ETF
+history and single Train+Val trade limit inference. Cumulative DSR is
+unknown. Retain cash. No selection, qualification or activation.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
