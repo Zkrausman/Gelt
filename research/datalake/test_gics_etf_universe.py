@@ -275,6 +275,49 @@ class StockTest(unittest.TestCase):
             del m["membership_intervals"][0][key]
             self.unproven(m)
 
+    def test_optional_canonical_manifest_metadata(self):
+        m = {
+            "schema": "gelt.tbill-etf-train-val.v1",
+            "symbols": ["BIL", "SGOV"],
+            "sessions": DATES,
+            "total_common_sessions": len(DATES),
+            "trainval_sessions": len(DATES),
+            "start": DATES[0],
+            "start_utc": gate._utc(DATES[0]),
+            "end": END,
+            "end_exclusive_utc": gate._utc(END),
+            "validation": DATES[100],
+            "validation_utc": gate._utc(DATES[100]),
+            "holdout_end": END + 86400,
+            "holdout_materialized": False,
+            "calendar_sha256": "a" * 64,
+            "timeframe": "1d",
+            "venue": "alpaca-etf",
+            "provenance": {
+                "source": "alpaca:stocks", "feed": "sip", "adjustment": "all",
+                "timeframe": "1d", "splits": True, "dividends": True, "total_return": True,
+            },
+            "trainval": {"BIL": "1" * 64, "SGOV": "2" * 64},
+        }
+        gate._header(m)
+        for bad in (
+            {"calendar_sha256": "not-hex"},
+            {"start_utc": "2020-01-01T00:00:00Z"},
+            {"end_exclusive_utc": "2025-09-12T00:00:00Z"},
+            {"validation": END},
+            {"validation": DATES[0]},
+            {"validation_utc": "2024-01-01T00:00:00Z"},
+            {"holdout_end": END},
+            {"holdout_end": END + 3600},
+            {"unexpected_key": True},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(ValueError, gate.INVALID):
+                    gate._header(dict(m, **bad))
+        without_validation = {k: v for k, v in m.items() if k != "validation"}
+        with self.assertRaisesRegex(ValueError, gate.INVALID):
+            gate._header(without_validation)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -181,10 +181,28 @@ class AuditTest(unittest.TestCase):
             (dict(sessions=DATES[:-1] + [DATES[-2]]), "INVALID_MANIFEST"),
             (dict(provenance=dict(m["provenance"], feed="unknown")), "INVALID_MANIFEST"),
             (dict(trainval=dict(m["trainval"], BIL="../private")), "INVALID_MANIFEST"),
+            (dict(calendar_sha256="bad"), "INVALID_MANIFEST"),
+            (dict(end_exclusive_utc="2025-09-12T00:00:00Z"), "INVALID_MANIFEST"),
+            (dict(holdout_end=END), "INVALID_MANIFEST"),
+            (dict(validation_utc="2024-05-29T00:00:00Z"), "INVALID_MANIFEST"),
         ):
             with self.subTest(key=next(iter(changes))):
                 seal(self.folder, dict(m, **changes))
                 self.refused(code)
+
+        enriched = dict(
+            m,
+            calendar_sha256="a" * 64,
+            start_utc=audit.gate._utc(DATES[0]),
+            end_exclusive_utc=audit.gate._utc(END),
+            validation=DATES[100],
+            validation_utc=audit.gate._utc(DATES[100]),
+            holdout_end=END + 86400,
+        )
+        seal(self.folder, enriched)
+        report = audit.audit(self.lake)
+        self.assertIs(report["healthy"], True)
+        self.assertIs(report["datasets"][BILLS]["healthy"], True)
 
     def test_recheck_earlier_files_after_last_symbol(self):
         dataset(self.folder)
