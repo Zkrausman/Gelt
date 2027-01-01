@@ -64,6 +64,9 @@ func mode(args []string) (string, error) {
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) > 0 && args[0] == "t1-gfv-audit" {
+		return runT1Audit(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "carry-drift" {
 		return runCarryDrift(args[1:], out)
 	}
