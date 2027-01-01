@@ -1,6 +1,7 @@
 package barbellpaper
 
 import (
+	"bytes"
 	"encoding/json"
 	"regexp"
 	"strings"
@@ -69,8 +70,15 @@ func splitUSD(d money.Decimal) string {
 // AdjustSplitCommitment applies one evidenced split to a synthetic open
 // order. Only a subsequent fill in new units can reduce the open notional.
 func AdjustSplitCommitment(raw []byte) (SplitCommitment, error) {
+	if len(raw) > 4<<20 || !json.Valid(raw) {
+		return SplitCommitment{}, errInput
+	}
+	// Marshal HTML-escapes even a nested RawMessage. Match that encoding
+	// after syntax validation so malformed evidence reaches the HOLD path.
+	var envelope bytes.Buffer
+	json.HTMLEscape(&envelope, raw)
 	var f splitFixture
-	if len(raw) > 4<<20 || !canonical(raw, &f) || !f.Locked || f.Schema != "gelt.synthetic.split_commitment.v1" {
+	if !canonical(envelope.Bytes(), &f) || !f.Locked || f.Schema != "gelt.synthetic.split_commitment.v1" {
 		return SplitCommitment{}, errInput
 	}
 	o := f.Order

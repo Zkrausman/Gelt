@@ -53,6 +53,8 @@ func TestSplitCommitmentHoldPreservesOriginal(t *testing.T) {
 	want.Status = "HOLD"
 	for _, tc := range [][2]string{
 		{`,"evidence_id":"notice-1"`, ""}, {"notice-1", ""}, {"notice-1", " "},
+		{"notice-1", "&"}, {"notice-1", "<"}, {"notice-1", ">"},
+		{"notice-1", "\u2028"}, {"notice-1", "\u2029"},
 		{`"evidence_id":`, `"evidence_id":"","evidence_id":`},
 		{`"numerator":2`, `"numerator":0`}, {`"numerator":2`, `"numerator":-2`},
 		{`"denominator":1`, `"denominator":0`}, {`"denominator":1`, `"denominator":-1`},
@@ -70,7 +72,7 @@ func TestSplitCommitmentRejectsInvalidOrders(t *testing.T) {
 	const raw = splitOrderJSON + forwardSplitJSON + `,"post_split_fill":"1"}`
 	for _, tc := range [][2]string{
 		{"true", "false"}, {`"tier3_locked":true`, `"tier3_locked":false,"tier3_locked":true`},
-		{"buy", "hold"}, {"GLD", ""}, {"2024-02-28", "2024-02-31"}, {"100.00", "0"},
+		{"notice-1", `\&`}, {"buy", "hold"}, {"GLD", ""}, {"2024-02-28", "2024-02-31"}, {"100.00", "0"},
 		{"1.5", "-1"}, {"100.00", "1e2"}, {`"0"`, `"-1"`}, {`"0"`, `"1.5"`},
 		{`"0"`, `"1.01"`}, {`"1"`, `"-1"`}, {`"1"`, `"3.000000000000000001"`},
 		{forwardSplitJSON, ""}, {`"side":`, `"side":"sell","side":`},

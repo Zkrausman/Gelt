@@ -23,13 +23,16 @@ func TestSplitCommitmentCLI(t *testing.T) {
 	dir := quoteDir(t)
 	path := fixture(t, dir, "order.json", splitInput)
 	missing := fixture(t, dir, "missing.json", strings.Replace(splitInput, `,"evidence_id":"example"`, "", 1))
+	malformed := fixture(t, dir, "evidence.json", strings.Replace(splitInput, "example", "&", 1))
 	var out bytes.Buffer
 	for _, flag := range []string{splitFlag, "--split-commitment", splitFlag} {
 		if err := quoteRun(t, &out, flag, path); err != nil || out.String() != adjusted {
 			t.Fatal(err, out.String())
 		}
-		if err := quoteRun(t, &out, flag, missing); err == nil || err.Error() != "HOLD" || out.String() != hold {
-			t.Fatal(err, out.String())
+		for _, invalid := range []string{missing, malformed} {
+			if err := quoteRun(t, &out, flag, invalid); err == nil || err.Error() != "HOLD" || out.String() != hold {
+				t.Fatal(err, out.String())
+			}
 		}
 	}
 }
