@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,18 +109,24 @@ func TestSweepCarryCLI(t *testing.T) {
 	run(2, append(args, "-apy", "5")...)
 	run(2, append(args, "-etf-tape", args[2])...)
 	run(2, append([]string{sweepFlag, "-etf-tape", dir + "/sealed-holdout-fake.json"}, args[3:]...)...)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
 	for _, path := range []string{args[2], args[4], args[6]} {
-		old, err := os.ReadFile(path)
+		name := filepath.Base(path)
+		old, err := root.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, changed := range [][]byte{bytes.Replace(old, []byte("1757462400"), []byte("1757548800"), 1), bytes.Replace(old, []byte(`"100"`), []byte(`"101"`), 1)} {
-			if err := os.WriteFile(path, changed, 0600); err != nil {
+			if err := root.WriteFile(name, changed, 0600); err != nil {
 				t.Fatal(err)
 			}
 			run(2, args...)
 		}
-		if err := os.WriteFile(path, old, 0600); err != nil {
+		if err := root.WriteFile(name, old, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
