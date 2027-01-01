@@ -24,6 +24,9 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	if len(args) > 0 && scorecardFlag(args[0]) {
+		return 0, runScorecard(args, out)
+	}
 	if len(args) > 0 && afterTaxFlag(args[0]) {
 		return 0, runAfterTaxCarry(args, out)
 	}
@@ -146,6 +149,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if slices.ContainsFunc(flags.Args(), scorecardFlag) {
+		return 0, errScorecardUsage
 	}
 	if slices.ContainsFunc(flags.Args(), afterTaxFlag) {
 		return 0, errAfterTaxUsage
