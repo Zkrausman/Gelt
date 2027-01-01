@@ -108,7 +108,8 @@ func EvaluateBootstrap(in BootstrapInput) (BootstrapReport, error) {
 				}
 				peak = max(peak, equity)
 				drawdowns[i] = max(drawdowns[i], (peak-equity)/peak)
-				touched = touched || equity <= bootstrapBreaker
+				// Compounding can put an exact $425 touch just above the breaker in float64.
+				touched = touched || equity <= bootstrapBreaker+1e-9
 			}
 		}
 		returns[i] = (equity - bootstrapStart) / bootstrapStart * 100

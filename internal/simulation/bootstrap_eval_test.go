@@ -65,6 +65,8 @@ func TestBootstrapPathMetrics(t *testing.T) {
 		{"losses", []float64{-0.1, -0.1}, 0, -19, 19, 1},
 		{"gains", []float64{0.1, 0.1}, 0, 21, 0, 0},
 		{"exact touch then recovery", []float64{-0.15, 1}, 0, 70, 15, 1},
+		{"compounded touch", []float64{1, -0.575}, 0, -15, 57.5, 1},
+		{"compounded one cent above", []float64{1, -0.57499}, 0, -14.998, 57.499, 0},
 		{"above breaker", []float64{-0.14999}, 0, -14.999, 14.999, 0},
 		{"from later peak", []float64{1, -0.25}, 0, 50, 25, 0},
 		{"fee every session", []float64{0, 0}, 1000, -19, 19, 1},

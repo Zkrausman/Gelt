@@ -71,7 +71,8 @@ session. Maximum drawdown is the largest percentage decline from the
 running peak. Net return is the percentage change from starting equity.
 Both distributions use the empirical nearest rank, rounding the desired
 fraction of trials up to a one-based rank. Statistics use float64 with
-no intermediate rounding to cents. Touch probability is a fraction in [0, 1].
+no intermediate rounding to cents. Only the touch comparison allows $1e-9
+of floating-point error. Touch probability is a fraction in [0, 1].
 
 ## Changed files and verification
 
@@ -86,6 +87,11 @@ no intermediate rounding to cents. Touch probability is a fraction in [0, 1].
 On Linux with Go 1.26.12 the focused race tests passed. The maximum-work
 test (100,000 trials of 100 sessions with one-session blocks) took 0.17 s
 in a local non-race run. Timing depends on the host.
+
+With one two-session block and zero fees, +100% followed by −57.5% ends
+at $425 (425.00000000000006 in float64). The regression reproduced a missed
+touch before the fix. The corrected probability is 1. A −57.499% second
+session ends at $425.01 and keeps the probability at 0.
 
 ```sh
 go test -race ./internal/simulation ./cmd/gelt-execsim
