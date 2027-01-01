@@ -59,15 +59,18 @@ func main() {
 	if buildinfo.PrintVersion("gelt-shadow-fleet") {
 		return
 	}
+	quoteAudit := len(os.Args) > 1 && os.Args[1] == quoteGuardOp
 	trend := len(os.Args) > 1 && os.Args[1] == calibrationTrendOp
 	roll := len(os.Args) > 1 && os.Args[1] == rollViabilityOp
 	watch := watchRequested(os.Args[1:])
 	journal := journalRequested(os.Args[1:])
 	expanded := len(os.Args) > 1 && os.Args[1] == expandedOp || requestedOptionsOp(os.Args[1:], expandedOp)
-	if roll || trend || journal || expanded || watch || operatorRequested(os.Args[1:]) {
+	if quoteAudit || roll || trend || journal || expanded || watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case quoteAudit:
+			err = auditQuotes(os.Args[2:], os.Stdout)
 		case roll:
 			err = optionsRollViability(os.Args[2:], os.Stdout)
 		case trend:
