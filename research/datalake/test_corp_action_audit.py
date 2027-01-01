@@ -130,6 +130,9 @@ class Audit(unittest.TestCase):
                 self.assertIn(kind, [f["kind"] for f in self.cli(1)["findings"]])
 
     def test_input_order_and_equivalent_instants(self):
+        self.write(bar("2025-09-08"), self.first, bar("2025-09-08", timestamp="2025-09-08T15:00:00Z"))
+        self.assertEqual([(f["index"], f["kind"]) for f in self.cli(1)["findings"]],
+                         [(2, "duplicate_session"), (2, "unsorted_timestamp")])
         self.write(self.first, bar(DAY), bar("2025-09-09", timestamp="2025-09-09T14:30:00.000Z"))
         self.assertEqual([(f["index"], f["kind"]) for f in self.cli(1)["findings"]],
                          [(2, "duplicate_timestamp"), (2, "unsorted_timestamp")])

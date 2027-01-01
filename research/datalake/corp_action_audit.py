@@ -149,6 +149,7 @@ def discontinuity(prior, opening, jump, verified, shares):
 def audit(rows, times, actions, jump):
     findings = []
     seen = set()
+    seen_days = set()
     days = [stamp[0][:10] for stamp in times]
     # One action cannot reconcile several opens on an ambiguous timeline.
     if any(a >= b for a, b in zip(days, days[1:])):
@@ -163,11 +164,12 @@ def audit(rows, times, actions, jump):
         at = dict(index=index, timestamp=row["timestamp"])
         if stamp in seen:
             findings.append(dict(at, kind="duplicate_timestamp"))
-        elif index and day == days[index - 1]:
+        elif day in seen_days:
             findings.append(dict(at, kind="duplicate_session"))
         if index and stamp < times[index - 1]:
             findings.append(dict(at, kind="unsorted_timestamp"))
         seen.add(stamp)
+        seen_days.add(day)
         if min(opening, high, low, close) <= 0:
             findings.append(dict(at, kind="nonpositive_ohlc"))
         if high < max(opening, close):
