@@ -59,16 +59,19 @@ func main() {
 	if buildinfo.PrintVersion("gelt-shadow-fleet") {
 		return
 	}
+	alertAudit := len(os.Args) > 1 && os.Args[1] == alertAuditOp
 	quoteAudit := len(os.Args) > 1 && os.Args[1] == quoteGuardOp
 	trend := len(os.Args) > 1 && os.Args[1] == calibrationTrendOp
 	roll := len(os.Args) > 1 && os.Args[1] == rollViabilityOp
 	watch := watchRequested(os.Args[1:])
 	journal := journalRequested(os.Args[1:])
 	expanded := len(os.Args) > 1 && os.Args[1] == expandedOp || requestedOptionsOp(os.Args[1:], expandedOp)
-	if quoteAudit || roll || trend || journal || expanded || watch || operatorRequested(os.Args[1:]) {
+	if alertAudit || quoteAudit || roll || trend || journal || expanded || watch || operatorRequested(os.Args[1:]) {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 		var err error
 		switch {
+		case alertAudit:
+			err = auditAlerts(os.Args[2:], os.Stdout)
 		case quoteAudit:
 			err = auditQuotes(os.Args[2:], os.Stdout)
 		case roll:
@@ -137,7 +140,7 @@ func main() {
 	flag.Parse()
 	// String flags may consume the command name as a legitimate value.
 	// Reject only misplaced positional requests before starting the fleet.
-	if slices.Contains(flag.Args(), expandedOp) {
+	if slices.Contains(flag.Args(), expandedOp) || slices.Contains(flag.Args(), alertAuditOp) {
 		os.Exit(1)
 	}
 	logs := os.Stdout
