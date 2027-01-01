@@ -17,6 +17,9 @@ func main() {
 	if buildinfo.PrintVersion("gelt-qualify") {
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == sweepFlag {
+		os.Exit(sweepCarry(os.Args[1:], os.Stdout))
+	}
 	if len(os.Args) > 1 && os.Args[1] == vintageCSVFlag {
 		os.Exit(vintageCSV(os.Args[1:], os.Stdin, os.Stdout))
 	}
