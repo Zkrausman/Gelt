@@ -58,6 +58,7 @@ func TestAuditAlertsRedaction(t *testing.T) {
 	f := batch()
 	for _, text := range []string{
 		"bEaReR invented-a", "bEaReR invented-b", "bEaReR invented-a",
+		"github_pat_invented_example",
 		"client_SECRET = 'invented value'", "x-api-key: invented-c", "key=invented-d",
 		"{\"token\":\"invented-e\"}", "Authorization:\n invented-f",
 	} {

@@ -42,7 +42,7 @@ var (
 	errFixture = errors.New("invalid synthetic alert fixture")
 	alertCode  = regexp.MustCompile("^[A-Z][A-Z0-9_]{0,63}$")
 	// Mask the whole field, including quoted, multiline and adjacent values.
-	sensitive = regexp.MustCompile(`(?i)bearer|secret|key|token|password|authorization|credential|\b(sk-|ghp_|xox[baprs]-)`)
+	sensitive = regexp.MustCompile(`(?i)bearer|secret|key|token|password|authorization|credential|github_pat_|\b(sk-|ghp_|xox[baprs]-)`)
 )
 
 func criticalCode(code string) bool {
