@@ -2,6 +2,7 @@ package guard
 
 import (
 	"errors"
+	"maps"
 	"regexp"
 	"time"
 
@@ -14,6 +15,7 @@ type T1Fixture struct {
 	Synthetic, Tier3Locked bool
 	AsOf, OpeningUSD       string
 	NYSEHolidays           []string
+	SettlementOnlyHolidays []string // Optional closures that still allow ETF trades.
 	Trades                 []T1Trade
 }
 
@@ -86,6 +88,16 @@ func t1Amount(s string) (money.Decimal, error) {
 }
 
 type t1Calendar map[string]bool
+
+func (c t1Calendar) addHolidays(dates []string) error {
+	for _, date := range dates {
+		if _, err := time.Parse(time.DateOnly, date); err != nil || c[date] {
+			return errT1
+		}
+		c[date] = true
+	}
+	return nil
+}
 
 func (c t1Calendar) open(day time.Time) bool {
 	return day.Weekday() != time.Saturday && day.Weekday() != time.Sunday && !c[day.Format(time.DateOnly)]
@@ -194,12 +206,13 @@ func AuditT1(f T1Fixture) (T1Report, error) {
 	if err != nil || asOf.IsZero() {
 		return empty, errT1
 	}
-	calendar := t1Calendar{}
-	for _, holiday := range f.NYSEHolidays {
-		if _, err := time.Parse(time.DateOnly, holiday); err != nil || calendar[holiday] {
-			return empty, errT1
-		}
-		calendar[holiday] = true
+	trading := t1Calendar{}
+	if err := trading.addHolidays(f.NYSEHolidays); err != nil {
+		return empty, err
+	}
+	settlement := maps.Clone(trading)
+	if err := settlement.addHolidays(f.SettlementOnlyHolidays); err != nil {
+		return empty, err
 	}
 	opening, err := t1Amount(f.OpeningUSD)
 	if err != nil || opening.Sign() < 0 {
@@ -228,7 +241,7 @@ func AuditT1(f T1Fixture) (T1Report, error) {
 			continue
 		}
 		day := at.In(ny)
-		if t.Asset != "ETF" || !t1ETF.MatchString(t.Symbol) || !calendar.open(day) {
+		if t.Asset != "ETF" || !t1ETF.MatchString(t.Symbol) || !trading.open(day) {
 			return empty, errT1
 		}
 		date := day.Format(time.DateOnly)
@@ -238,7 +251,7 @@ func AuditT1(f T1Fixture) (T1Report, error) {
 				return empty, errT1
 			}
 		} else {
-			due, err := calendar.next(day)
+			due, err := settlement.next(day)
 			if err != nil || book.sell(t, qty, usd, date, due) != nil {
 				return empty, errT1
 			}
