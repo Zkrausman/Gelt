@@ -33,7 +33,7 @@ func TestAfterTaxCarryBrackets(t *testing.T) {
 			}
 			crossing := ""
 			if r.BreakevenDays != nil {
-				crossing = r.BreakevenDays.String()
+				crossing = *r.BreakevenDays
 			}
 			d := money.Int(days)
 			sweep := money.MustParse(tc.sweepDaily).Mul(d)
@@ -66,10 +66,13 @@ func TestAfterTaxCarryEdges(t *testing.T) {
 			"tbill_expense_ratio":0.0045,"round_trip_bps":%s,"federal_tax_rate":0,
 			"state_tax_rate":0,"hold_days":%s,"treasury_exempt_pct":1,"tier3_locked":true}`, tc.yield, tc.cost, tc.days)
 		r, err := CompareAfterTaxCarry([]byte(raw))
-		crossing, marshalErr := json.Marshal(r.BreakevenDays)
-		if err != nil || marshalErr != nil || r.Winner != tc.winner || r.TBill.NetCarryUSD.String() != tc.netUSD ||
-			tc.crossing != "" && string(crossing) != tc.crossing {
-			t.Fatal(tc, err, marshalErr, r)
+		crossing := "null"
+		if r.BreakevenDays != nil {
+			crossing = *r.BreakevenDays
+		}
+		if err != nil || r.Winner != tc.winner || r.TBill.NetCarryUSD.String() != tc.netUSD ||
+			tc.crossing != "" && crossing != tc.crossing {
+			t.Fatal(tc, err, r)
 		}
 	}
 }
@@ -94,7 +97,7 @@ func TestAfterTaxCarryZeroRates(t *testing.T) {
 		"round_trip_bps":0,"federal_tax_rate":0,"state_tax_rate":0,"hold_days":9223372036854775807,
 		"treasury_exempt_pct":0,"tier3_locked":true}`)
 	r, err := CompareAfterTaxCarry(raw)
-	if err != nil || r.Winner != "tie" || r.BreakevenDays == nil || !r.BreakevenDays.IsZero() ||
+	if err != nil || r.Winner != "tie" || r.BreakevenDays == nil || *r.BreakevenDays != "0" ||
 		r.Sweep != (CarryReturn{}) || r.TBill != (CarryReturn{}) {
 		t.Fatal(err, r)
 	}

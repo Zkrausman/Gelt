@@ -60,8 +60,10 @@ round-trip cost on opening principal, with no per-side multiplier.
   with no cost tie from day zero. Otherwise B ≤ S has no payback at a
   positive horizon and emits null. No division uses a zero spread.
 
-Finite results are JSON numbers. Recurring results use reduced fraction
-strings from `internal/money`. In the example the sweep nets $222.12,
+USD and APY use JSON numbers for terminating decimals and reduced fraction
+strings for recurring values. Breakeven days use exact decimal or fraction
+text, since a small spread can produce a duration beyond the journal amount
+limit. In the example the sweep nets $222.12,
 the ETF nets $231.106 after $36.50 of cost, and breakeven is 182500/2527
 days. The ETF wins at 90 days. At five days the sweep wins.
 

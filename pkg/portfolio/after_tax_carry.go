@@ -15,13 +15,13 @@ var errAfterTaxCarry = errors.New("invalid synthetic after-tax carry fixture")
 // AfterTaxCarryReport compares a synthetic USD sweep with one BIL or SGOV
 // scenario. BreakevenDays is the exact crossing, or nil for no payback.
 type AfterTaxCarryReport struct {
-	Tier3Locked   bool           `json:"tier3_locked"`
-	HoldDays      int64          `json:"hold_days"`
-	Sweep         CarryReturn    `json:"sweep"`
-	TBill         CarryReturn    `json:"tbill"`
-	RoundTripUSD  money.Decimal  `json:"round_trip_usd"`
-	BreakevenDays *money.Decimal `json:"breakeven_days"`
-	Winner        string         `json:"winner"`
+	Tier3Locked   bool          `json:"tier3_locked"`
+	HoldDays      int64         `json:"hold_days"`
+	Sweep         CarryReturn   `json:"sweep"`
+	TBill         CarryReturn   `json:"tbill"`
+	RoundTripUSD  money.Decimal `json:"round_trip_usd"`
+	BreakevenDays *string       `json:"breakeven_days"`
+	Winner        string        `json:"winner"`
 }
 
 // CarryReturn annualizes the net holding-period return linearly on ACT/365.
@@ -117,14 +117,15 @@ func CompareAfterTaxCarry(raw []byte) (AfterTaxCarryReport, error) {
 		RoundTripUSD: in.principal.Mul(cost),
 	}
 	spread := bill.Sub(sweep)
+	// A tiny positive spread can put the day count beyond the magnitude
+	// allowed for journal amounts. Keep this duration as exact decimal or
+	// fraction text without widening the money wire format.
 	if spread.Sign() > 0 {
-		days := cost.Mul(money.Int(365)).Quo(spread)
-		if !days.Valid() {
-			return AfterTaxCarryReport{}, errAfterTaxCarry
-		}
+		days := cost.Mul(money.Int(365)).Quo(spread).String()
 		r.BreakevenDays = &days
 	} else if spread.IsZero() && cost.IsZero() {
-		r.BreakevenDays = &money.Decimal{}
+		zero := "0"
+		r.BreakevenDays = &zero
 	}
 	switch r.TBill.NetCarryUSD.Cmp(r.Sweep.NetCarryUSD) {
 	case -1:

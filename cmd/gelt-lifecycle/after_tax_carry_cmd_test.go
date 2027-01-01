@@ -41,9 +41,27 @@ func TestAfterTaxCarryCLI(t *testing.T) {
 		if err := json.Unmarshal(one.Bytes(), &r); err != nil || !r.Tier3Locked || r.Winner != tc.winner ||
 			r.Sweep.NetCarryUSD.String() != tc.sweep || r.TBill.NetCarryUSD.String() != tc.bill ||
 			r.TBill.NetAPY.String() != tc.apy || r.RoundTripUSD.String() != "36.5" ||
-			tc.state == "0.133" && (r.BreakevenDays == nil || r.BreakevenDays.String() != "182500/2527") {
+			tc.state == "0.133" && (r.BreakevenDays == nil || *r.BreakevenDays != "182500/2527") {
 			t.Fatal(tc, err, one.String())
 		}
+	}
+}
+
+func TestAfterTaxCarryTinySpread(t *testing.T) {
+	// For x = 1e-126 the ETF retains x - (1-x)*x of its yield x.
+	// Payback at full round-trip cost is exactly 365/x³ days.
+	rate := "0." + strings.Repeat("9", 126)
+	raw := fmt.Sprintf(`{"principal_usd":1,"sweep_apy":0,"tbill_yield":1e-126,
+		"tbill_expense_ratio":0,"round_trip_bps":10000,"federal_tax_rate":%[1]s,
+		"state_tax_rate":%[1]s,"hold_days":1,"treasury_exempt_pct":%[1]s,"tier3_locked":true}`, rate)
+	var out bytes.Buffer
+	if _, err := execute([]string{taxFlag, multiFile(t, raw)}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var r portfolio.AfterTaxCarryReport
+	if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.Winner != "sweep" ||
+		r.BreakevenDays == nil || *r.BreakevenDays != "365"+strings.Repeat("0", 378) {
+		t.Fatal(err, out.String())
 	}
 }
 
