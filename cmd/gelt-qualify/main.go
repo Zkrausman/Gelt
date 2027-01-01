@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 
+	"gelt/internal/barbell500"
 	"gelt/internal/buildinfo"
 	"gelt/pkg/backtest"
 	_ "gelt/pkg/notify"    // Bind the default alert dispatcher.
@@ -15,6 +16,9 @@ import (
 func main() {
 	if buildinfo.PrintVersion("gelt-qualify") {
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == gics11Flag {
+		os.Exit(gics11Rotation(os.Args[1:], os.Stdout, os.Stderr, barbell500.GICS11RotationScreen))
 	}
 	if len(os.Args) > 1 && os.Args[1] == tbillFlag {
 		os.Exit(tbillCarry(os.Args[1:], os.Stdout))
