@@ -54,9 +54,9 @@ cannot reconstruct original CRLF, escaped quote or delimiter offsets.
   refusal alone, a second reader with relaxed quoting locates the bad
   field's start within that span. It cannot validate the row or resume
   ingestion. No invented positions for missing fields.
-- Exit 2 indicates an invalid invocation, an incomplete read, input
-  above the CLI's 8 MiB limit or a write failure. Discard any partial
-  output. The command never accepts a truncated prefix.
+- Exit 2 indicates an invalid invocation, an incomplete read or a write
+  failure. Discard any partial output. The CLI buffers the source and
+  receipt in memory. It never accepts a truncated prefix.
 
 ## Files and verification
 
@@ -64,14 +64,19 @@ cannot reconstruct original CRLF, escaped quote or delimiter offsets.
   implement the receipt and pin original slices, digests, positions,
   skipped lines, long fields, malformed quotes and row width errors.
 - `cmd/gelt-qualify/main.go` selects the audit only in first position.
-  `vintage_csv_cmd.go` and `vintage_csv_cmd_test.go` cover bounded stdin,
+  `vintage_csv_cmd.go` and `vintage_csv_cmd_test.go` cover stdin,
   JSON, actual process exits, deterministic output and redaction.
 - This spec defines the offline contract. No data downloads, holdout
   inputs, credentials, orders, new dependencies or activation.
 
-The focused synthetic tests passed in 0.010 seconds for `pkg/data` and
+The initial focused synthetic tests passed in 0.010 seconds for `pkg/data` and
 0.101 seconds for `cmd/gelt-qualify`. The mixed CRLF and UTF-8 fixture
 is 44 bytes. Its multiline record spans [19, 38), with the third field
 at (5, 8). The bare quote fixture refuses [9, 31), locating the field
-at (4, 4) and the bad quote at (4, 7). Run ordinary and race tests for
-both packages and the committed diff guard before publication.
+at (4, 4) and the bad quote at (4, 7).
+
+Review of `d12a5492` identified a valid 8,388,609-byte single-field CSV
+that exited 2 without coordinates. Remove the arbitrary input cap.
+The regression requires the full [0, 8388609) span and (1, 1) position.
+Run ordinary and race tests for both packages and the committed diff
+guard before publication.

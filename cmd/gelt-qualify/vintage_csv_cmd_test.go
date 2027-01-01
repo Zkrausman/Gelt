@@ -56,13 +56,24 @@ type vintageIOFailure struct{}
 func (vintageIOFailure) Read([]byte) (int, error)  { return 0, errors.New("private read failure") }
 func (vintageIOFailure) Write([]byte) (int, error) { return 0, errors.New("private write failure") }
 
+func TestVintageCSVLargeRecord(t *testing.T) {
+	const size = (8 << 20) + 1
+	var out bytes.Buffer
+	code := vintageCSV([]string{vintageCSVFlag}, strings.NewReader(strings.Repeat("a", size)), &out)
+	var got data.VintageCSVReceipt
+	if code != 0 || json.Unmarshal(out.Bytes(), &got) != nil || !got.Accepted || got.SourceBytes != size ||
+		len(got.Records) != 1 || got.Records[0].ByteStart != 0 || got.Records[0].ByteEnd != size ||
+		len(got.Records[0].Fields) != 1 || got.Records[0].Fields[0] != (data.VintageCSVPosition{Line: 1, Column: 1}) {
+		t.Fatalf("large record lost provenance, exit %d and %d output bytes", code, out.Len())
+	}
+}
+
 func TestVintageCSVIOFailures(t *testing.T) {
 	args := []string{vintageCSVFlag}
-	for _, r := range []io.Reader{io.MultiReader(strings.NewReader("a,b\n"), vintageIOFailure{}), strings.NewReader(strings.Repeat("x", (8<<20)+1))} {
-		var out bytes.Buffer
-		if vintageCSV(args, r, &out) != 2 || out.Len() != 0 {
-			t.Fatal("partial input accepted")
-		}
+	var out bytes.Buffer
+	in := io.MultiReader(strings.NewReader("a,b\n"), vintageIOFailure{})
+	if vintageCSV(args, in, &out) != 2 || out.Len() != 0 {
+		t.Fatal("partial input accepted")
 	}
 	if vintageCSV(args, strings.NewReader("a,b\n"), vintageIOFailure{}) != 2 {
 		t.Fatal("lost write failure")

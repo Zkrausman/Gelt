@@ -14,9 +14,8 @@ func vintageCSV(args []string, in io.Reader, out io.Writer) int {
 	if len(args) != 1 || args[0] != vintageCSVFlag {
 		return 2
 	}
-	const maxBytes = 8 << 20
-	raw, err := io.ReadAll(io.LimitReader(in, maxBytes+1))
-	if err != nil || len(raw) > maxBytes {
+	raw, err := io.ReadAll(in)
+	if err != nil {
 		return 2
 	}
 	receipt := data.AuditVintageCSV(raw)
