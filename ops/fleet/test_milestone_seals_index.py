@@ -1,4 +1,5 @@
-"""Offline CLI tests with standalone fixtures and the two public M6 batch receipts."""
+"""Offline CLI tests with synthetic producer fixtures and two public M6 receipts."""
+from functools import cache
 from hashlib import sha256
 import json
 import os
@@ -7,12 +8,31 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from ops.fleet import batch21_vintage_seal as batch21
+from ops.fleet import binary_slimming_audit as slimming
+from ops.fleet.test_batch21_vintage_seal import packet
+from ops.fleet.test_binary_slimming_audit import synthetic
 
 
 CLI = Path(__file__).resolve().with_name("milestone_seals_index.py")
 NAMES = {"M1": "stage2-gate.json", "M2": "collar-calibration.seal.json",
          "M3": "batch21-vintage.seal.json", "M4": "core-binary-slimming.seal.json",
          "M5": "tier3-fee-audit.seal.json", "M6": "m6-equities-tbill-carry.seal.json"}
+
+# Frozen independently of the directory under inspection. A fixture change needs review.
+PINS = {
+    "M1": "ecb25e503658ff09cfae73723c33f56becee967148978b129a88ac2b920ba758",
+    "M2": "61a39134f0066d05db0b4ab37cffee00766a7f0ca317f14acc72621dcde6024c",
+    "M3": "b78936031e4174cc1e112a2c18f18e1b4cacb5546f64d91a15d61b1982ed5ec8",
+    "M4": "fd3e55b0d7c5bdf3a076bd5dda75368313cff52fa7e0dec4ffd3ccd4ee9b5432",
+    "M5": "189f1bb7bc7751bd4cb9a4bd40c813c8bffd1e15989faf413f70ccf005f8f62a",
+    "M6": "ef4cd8d0acafc79408d467be7ca42ca6fade7bd77626e378ce180ad607e1f2a4",
+}
 
 # Exact stdout of gelt-lifecycle -seal-tier3-fee-audit. Preserve Go field order.
 FEES = (
@@ -121,6 +141,26 @@ def carry():
                 unproven_single_stock_backtests=0, options_live_unlock_usd="2500.00")
 
 
+@cache
+def vintage_seal(evidence="SYNTHETIC"):
+    with tempfile.TemporaryDirectory() as folder:
+        index = batch21.encode(dict(packet(Path(folder)), evidence=evidence))
+        (Path(folder) / "index.json").write_bytes(index)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            return batch21.seal(fd, digest(index))
+        finally:
+            os.close(fd)
+
+
+@cache
+def graph_seal():
+    # Run the real receipt builder and validator with synthetic source listings.
+    with patch.object(slimming, "list_graph", side_effect=synthetic), \
+            patch.object(slimming, "declarations", side_effect=lambda paths: {p: [] for p in paths}):
+        return slimming.seal()
+
+
 def fixtures():
     gates = ("inputs pins revision locks morning options adverse healthy healthcheck "
              "redaction integrity publication").split()
@@ -138,17 +178,8 @@ def fixtures():
                   full_fill_rate_bps="0.000000000000", intended_notional_usd="300",
                   filled_notional_usd="100", unfinished_notional_usd="200",
                   exposure_completion_bps="3333.333333333333", exposure_shortfall_bps="6666.666666666667")
-    names = ("cftc.csv alfred.csv cftc.csv.json alfred.csv.json releases.json normalized.json "
-             "manifest.json sloos.json sloos-receipt.json dol.json dol-receipt.json").split()
-    batch = dict(schema="gelt.batch21.vintage.seal.v1", tier3_locked=True, causal=True,
-                 status="NOT_QUALIFIED", route="ROUTE_SHADOW_ONLY", historical_verified=False,
-                 activation=False, holdout_materialized=False, index_sha256=digest(b"index"),
-                 inputs_sha256={name: digest(name.encode()) for name in names})
-    graph = dict(schema="gelt.core-binary-slimming.v1", tier3_locked=True, layer_inversions=0,
-                 wiring_debt_rows=0, architecture=dict(graph_sha256=digest(b"architecture")),
-                 default=dict(graph_sha256=digest(b"default")), legacy_batches=dict(graph_sha256=digest(b"legacy")))
     return {"M1": encode(stage) + b"\n", "M2": encode(collar, sort=False) + b"\n",
-            "M3": envelope(batch, lf=True), "M4": envelope(graph), "M5": FEES, "M6": envelope(carry())}
+            "M3": vintage_seal(), "M4": graph_seal(), "M5": FEES, "M6": envelope(carry())}
 
 
 class IndexTest(unittest.TestCase):
@@ -157,12 +188,17 @@ class IndexTest(unittest.TestCase):
         self.folder = self.root / "private-directory"
         self.folder.mkdir()
         self.files = fixtures()
-        self.pins = {key: digest(self.files[key]) for key in ("M1", "M2")}
+        self.pins = PINS.copy()
         for key, raw in self.files.items():
             self.path(key).write_bytes(raw)
 
     def path(self, key):
         return self.folder / NAMES[key]
+
+    def repin(self, key, raw):
+        # Deliberately match the outer pin so a negative control reaches schema checks.
+        self.pins[key] = digest(raw)
+        self.path(key).write_bytes(raw)
 
     def run_cli(self, code, *, folder=None, pins=None):
         args = [sys.executable, "-IS", CLI, "--seals-dir", folder or self.folder]
@@ -187,6 +223,17 @@ class IndexTest(unittest.TestCase):
             self.assertEqual(self.run_cli(0), dict(ready=True, invalid=[], missing=[], artifacts=expected))
         self.assertEqual(snapshot(), before)
 
+    def test_valid_alternate_producer_outputs_need_distinct_pins(self):
+        for key in ("M2", "M5"):
+            self.path(key).write_bytes(self.files[key].removesuffix(b"\n"))
+        self.path("M3").write_bytes(vintage_seal("SUPPLIED_UNVERIFIED"))
+        self.assertEqual(self.run_cli(3)["invalid"], ["M2", "M3", "M5"])
+        alternative = dict(PINS,
+                           M2="238c146da48cc3196d7ca7e0abd2be0363d82435fc1ec78e6ef707f288b94fb3",
+                           M3="d5f7e2ba17417c4fec6411754eb442e54b75db32a6db4fe62b935cc456e263d2",
+                           M5="e501efb277a23736418d75e9b4ea1386af22dc45b2e999848fc2637f07d86736")
+        self.assertEqual(self.run_cli(0, pins=alternative)["invalid"], [])
+
     def test_missing_and_mixed_failures(self):
         self.path("M4").unlink()
         report = self.run_cli(1)
@@ -199,43 +246,111 @@ class IndexTest(unittest.TestCase):
         self.assertEqual(report["missing"], ["M4"])
         self.assertEqual(report["artifacts"]["M5"]["status"], "ready")
 
+    def test_independent_pin_required_for_every_seal(self):
+        self.assertEqual(self.run_cli(3, pins={})["invalid"], list(NAMES))
+        for key in NAMES:
+            with self.subTest(key=key):
+                pins = PINS.copy()
+                del pins[key]
+                self.assertEqual(self.run_cli(3, pins=pins)["invalid"], [key])
+                pins[key] = "b"*64
+                self.assertEqual(self.run_cli(3, pins=pins)["invalid"], [key])
+
     def test_report_pins_and_tampered_source_digests(self):
-        self.assertEqual(self.run_cli(3, pins={})["invalid"], ["M1", "M2"])
         for key in ("M1", "M2"):
             raw = self.files[key]
             old = json.loads(raw)["sha256"]["morning"] if key == "M1" else json.loads(raw)["quotes_sha256"]
             self.path(key).write_bytes(raw.replace(old.encode(), b"a"*64))
-        self.assertEqual(self.run_cli(3)["invalid"], ["M1", "M2"])
-        self.assertEqual(self.run_cli(3, pins=dict(self.pins, M3="b"*64))["invalid"], ["M1", "M2", "M3"])
+        for key in ("M3", "M4"):
+            receipt = json.loads(self.files[key])["receipt"]
+            if key == "M3":
+                receipt["index_sha256"] = "f"*64
+            else:
+                receipt["default"]["graph_sha256"] = "b"*64
+            self.path(key).write_bytes(envelope(receipt, key == "M3"))
+        self.assertEqual(self.run_cli(3)["invalid"], ["M1", "M2", "M3", "M4"])
+
+    def test_rehashed_quarantine_and_incomplete_graph(self):
+        receipt = json.loads(self.files["M4"])["receipt"]
+        slimming.validate(receipt)
+        for mode, count in (("default", 1), ("legacy_batches", 0)):
+            with self.subTest(mode=mode):
+                changed = json.loads(self.files["M4"])["receipt"]
+                changed[mode]["commands"][slimming.QUALIFY]["quarantined_files"] = count
+                with self.assertRaisesRegex(ValueError, "invalid quarantine count"):
+                    slimming.validate(changed)
+                self.repin("M4", envelope(changed))
+                self.assertEqual(self.run_cli(3)["invalid"], ["M4"])
+        del receipt["quarantine"]
+        self.repin("M4", envelope(receipt))
+        self.assertEqual(self.run_cli(3)["invalid"], ["M4"])
+
+    def test_repinned_gate_locks_and_collar_arithmetic(self):
+        stage = json.loads(self.files["M1"])
+        stage["locks"]["owner_btc_floor"] = "0"
+        self.repin("M1", encode(stage) + b"\n")
+        self.assertEqual(self.run_cli(3)["invalid"], ["M1"])
+        self.repin("M1", self.files["M1"])
+        for name, value in (("fills", True), ("full_fills", 2), ("fill_rate_bps", "4999.000000000000"),
+                            ("unfinished_notional_usd", "199"), ("filled_notional_usd", "100.00"),
+                            ("exposure_shortfall_bps", "6666.666666666666"), ("unexpected", True)):
+            with self.subTest(field=name):
+                collar = json.loads(self.files["M2"])
+                collar[name] = value
+                self.repin("M2", encode(collar, sort=False) + b"\n")
+                self.assertEqual(self.run_cli(3)["invalid"], ["M2"])
+
+    def test_repinned_vintage_policy_clocks_and_counts(self):
+        for field, value in ((("evidence", "dol"), "SUPPLIED_UNVERIFIED"),
+                             (("evidence", "alfred"), "SUPPLIED_UNVERIFIED"),
+                             (("release_counts", "sloos"), 5),
+                             (("clocks", "cftc", 0, "effective_from"), "2023-03-03T20:29:59Z"),
+                             (("clocks", "alfred", 0, "known_at"), "2023-02-10T12:00:00Z"),
+                             (("clocks", "alfred", 0, "known_at"), "2022-12-01T00:00:00Z"),
+                             (("clocks", "dol", 0, "known_at"), "2020-01-02T12:00:00Z"),
+                             (("cutoff_utc",), "2025-09-10T00:00:00Z")):
+            with self.subTest(field=field):
+                batch = json.loads(self.files["M3"])["receipt"]
+                target = batch
+                for key in field[:-1]:
+                    target = target[key]
+                target[field[-1]] = value
+                self.repin("M3", envelope(batch, True))
+                self.assertEqual(self.run_cli(3)["invalid"], ["M3"])
 
     def test_tampered_embedded_checksums(self):
         for key in ("M3", "M4", "M5", "M6"):
             raw = self.files[key]
-            self.path(key).write_bytes(raw.replace(json.loads(raw)["sha256"].encode(), b"a"*64))
+            self.repin(key, raw.replace(json.loads(raw)["sha256"].encode(), b"a"*64))
         self.assertEqual(self.run_cli(3)["invalid"], ["M3", "M4", "M5", "M6"])
 
     def test_changed_body_with_original_checksum(self):
-        for key, before, after in (("M3", digest(b"index"), "f"*64), ("M4", digest(b"default"), "b"*64),
+        batch = json.loads(self.files["M3"])["receipt"]
+        graph = json.loads(self.files["M4"])["receipt"]
+        for key, before, after in (("M3", batch["index_sha256"], "f"*64),
+                                   ("M4", graph["default"]["graph_sha256"], "b"*64),
                                    ("M5", "281000/117", "281001/117"), ("M6", "1757548800", "1757548801")):
-            self.path(key).write_bytes(self.files[key].replace(before.encode(), after.encode()))
+            self.repin(key, self.files[key].replace(before.encode(), after.encode()))
         self.assertEqual(self.run_cli(3)["invalid"], ["M3", "M4", "M5", "M6"])
 
     def test_producer_framing_and_order(self):
         for key in ("M3", "M4", "M6"):
-            self.path(key).write_bytes(envelope(json.loads(self.files[key])["receipt"], lf=key != "M3"))
-        self.path("M5").write_bytes(encode(json.loads(FEES)) + b"\n")
-        self.assertEqual(self.run_cli(3)["invalid"], ["M3", "M4", "M5", "M6"])
+            self.repin(key, envelope(json.loads(self.files[key])["receipt"], lf=key != "M3"))
+        self.repin("M1", self.files["M1"].rstrip())
+        self.repin("M2", encode(json.loads(self.files["M2"])) + b"\n")
+        self.repin("M5", encode(json.loads(FEES)) + b"\n")
+        self.assertEqual(self.run_cli(3)["invalid"], list(NAMES))
 
     def test_rehashed_fixed_evidence(self):
         receipt = carry()
         audit = receipt["sources"]["m6-datalake-audit.json"]
         audit["manifest_sha256"]["trainval-tbill-etf-2-1d"] = "c"*64
-        self.path("M6").write_bytes(envelope(receipt))
+        self.repin("M6", envelope(receipt))
         fees = json.loads(FEES)
         del fees["sha256"]
         fees["live_allocated"] = "1.00"
         fees["sha256"] = digest(encode(fees, sort=False))
-        self.path("M5").write_bytes(encode(fees, sort=False) + b"\n")
+        self.repin("M5", encode(fees, sort=False) + b"\n")
         self.assertEqual(self.run_cli(3)["invalid"], ["M5", "M6"])
 
     def test_rehashed_bad_locks_and_schemas(self):
@@ -253,9 +368,7 @@ class IndexTest(unittest.TestCase):
                         del doc["sha256"]
                         doc["sha256"] = digest(encode(doc, sort=False))
                     data = envelope(body, key == "M3") if "receipt" in doc else encode(doc, sort=False) + b"\n"
-                    self.path(key).write_bytes(data)
-                    if key in self.pins:
-                        self.pins[key] = digest(data)
+                    self.repin(key, data)
                 self.assertEqual(self.run_cli(3)["invalid"], list(NAMES))
 
     def test_incomplete_stage2_or_bad_input_pin(self):
@@ -268,7 +381,7 @@ class IndexTest(unittest.TestCase):
             self.assertEqual(self.run_cli(3, pins=dict(self.pins, M1=digest(raw)))["invalid"], ["M1"])
         batch = json.loads(self.files["M3"])["receipt"]
         batch["inputs_sha256"]["dol.json"] = "bad"
-        self.path("M3").write_bytes(envelope(batch, True))
+        self.repin("M3", envelope(batch, True))
         self.assertEqual(self.run_cli(3)["invalid"], ["M1", "M3"])
 
     def test_bad_json_redacted_even_when_pinned(self):
@@ -292,7 +405,7 @@ class IndexTest(unittest.TestCase):
         for value in (["/private/SEALED-HOLDOUT-secret"], {"sealed-holdout-key": 1}):
             graph = json.loads(self.files["M4"])["receipt"]
             graph["paths"] = [value]
-            self.path("M4").write_bytes(envelope(graph))
+            self.repin("M4", envelope(graph))
             self.assertEqual(self.run_cli(3)["invalid"], ["M4"])
         raw = br'{"path":"sealed\u002dholdout\u002dx",' + self.files["M2"][1:]
         self.path("M2").write_bytes(raw)

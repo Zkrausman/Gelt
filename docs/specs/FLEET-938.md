@@ -10,32 +10,34 @@ holdout_accessed: false
 
 # Offline milestone readiness index
 
-Place the six existing artifacts in one local directory. Supply lowercase SHA-256
-pins over the complete M1 and M2 files, including any final newline, retained
-independently when their producers verified them. Their embedded hashes describe
-source evidence. Computing new pins from the files under inspection would miss
-a replacement of those files.
+Place the six existing artifacts in one local directory. For **each of M1–M6**,
+supply the lowercase SHA-256 of the complete file, including any final newline,
+retained independently when its producer verified it. Keep those pins separate
+from the inspection directory. Computing pins from the files during inspection
+would miss a replacement with a recomputed checksum.
 
 ```sh
 python3 -IS ops/fleet/milestone_seals_index.py --seals-dir "$seals" \
-  --m1-sha256 "$gate_pin" --m2-sha256 "$collar_pin"
+  --m1-sha256 "$gate_pin" --m2-sha256 "$collar_pin" \
+  --m3-sha256 "$vintage_pin" --m4-sha256 "$slimming_pin" \
+  --m5-sha256 "$fee_pin" --m6-sha256 "$carry_pin"
 ```
 
-The index always checks all six names. An absent required pin makes that
-artifact invalid. Optional `--m3-sha256` through `--m6-sha256` pins add the
-same whole-file check. Use them to identify specific retained runs, especially
-for M3 and M4 where a changed receipt could carry a recomputed checksum.
+The index always checks all six names. A missing, malformed or mismatched
+pin makes a present file invalid. A missing file stays missing. The index
+checks the following producer rules after the file digest matches.
 
 | Milestone | Filename | Integrity checks |
 | --- | --- | --- |
-| M1 | `stage2-gate.json` | File pin, morning/soak/healthcheck digest fields, nested locks and options, complete unsigned owner-review pass |
-| M2 | `collar-calibration.seal.json` | File pin, synthetic normalized report, quote and observation digest fields |
-| M3 | `batch21-vintage.seal.json` | Sorted compact UTF-8 receipt **with LF**, index and eleven source digest fields |
-| M4 | `core-binary-slimming.seal.json` | Sorted compact receipt **without LF**, three graph digest fields and zero debt and inversions |
+| M1 | `stage2-gate.json` | Canonical unsigned owner-review pass with every gate, policy lock, option and source digest |
+| M2 | `collar-calibration.seal.json` | Exact Go field order, normalized synthetic quotes, observation and quote digests, fill counts, conserved notionals and independently rounded rates |
+| M3 | `batch21-vintage.seal.json` | Sorted compact UTF-8 receipt **with LF**, policy, evidence labels, index and eleven source digests, release counts and causal UTC clocks |
+| M4 | `core-binary-slimming.seal.json` | Sorted compact receipt **without LF** and the producer's `binary_slimming_audit.validate` checks for inventory, architecture, profiles, counts, debt and inversions |
 | M5 | `tier3-fee-audit.seal.json` | Compact Go field order before appending `sha256`, without LF, checked against the [fixed fee digest](FLEET-926.md) |
 | M6 | `m6-equities-tbill-carry.seal.json` | Sorted compact receipt **without LF**, checked against the full [frozen projection](FLEET-931.md) including both historical manifest identities |
 
-M3, M4 and M6 require one final LF on the outer envelope. The M6 test
+M1, M3, M4 and M6 require one final LF on the file. M2 and M5 allow
+the optional final LF used by the Go CLIs. The M6 test
 reconstructs the expected receipt from the two checked-in batch reports,
 the seven checks for each dataset and the fixed synthetic carry comparison.
 A healthy audit alone cannot establish the identity of either panel.
@@ -62,10 +64,12 @@ stay out of the report.
 | 2 | Invalid CLI arguments, no report |
 | 3 | Any invalid artifact or unsafe or unavailable directory, including mixed failures |
 
-Readiness concerns the supplied artifacts only. The index does not rerun
-the upstream evidence checks, declaration scan, historical lake audit or
-trading logic. Use the original verifiers for those checks. No account,
-network, credentials, qualification, live allocation or activation is involved.
+Readiness concerns the supplied artifacts only. The caller is responsible
+for the provenance of all six pins. The index can verify internal arithmetic
+and clock consistency. Only the original verifiers can match the source
+observations, release ledgers, declarations or lake to those reports. No
+account, network, credentials, qualification, live allocation or activation
+is involved.
 
 ## Files and verification
 
@@ -75,17 +79,20 @@ network, credentials, qualification, live allocation or activation is involved.
 - `docs/specs/FLEET-938.md` records usage and evidence.
 
 ```sh
-python3 -IS ops/fleet/test_milestone_seals_index.py
 python3 -ISB -m unittest discover -s ops/fleet -p test_milestone_seals_index.py
-python3 -m unittest ops/fleet/test_milestone_seals_index.py
-python3 scripts/diff_guard.py origin/master HEAD
+python3 scripts/diff_guard.py "$(git merge-base origin/master HEAD)" HEAD
 ```
 
-All three focused invocations passed 13 tests each. With Python 3.14,
+The recovered draft accepted a rehashed M4 default command with one
+quarantined file. The regression starts with the producer's validated
+synthetic graph, changes that count to one and matches both checksums.
+The producer and index both refuse it. Tests also exercise each missing
+or wrong pin, alternate valid producer encodings, changed locks, fill
+arithmetic, release clocks, rehashed fees and changed M6 manifest identity.
+All 18 isolated tests passed with synthetic and checked-in public inputs.
+
+With Python 3.14,
 `-IS -m unittest ops/fleet/test_milestone_seals_index.py` cannot import
 `ops` because isolated mode omits the checkout from the module path.
 Discovery explicitly supplies the test directory. The diff guard requires
-both revisions. The existing Batch 21, binary slimming and M6 seal suites
-passed 26 tests. A separate offline smoke run combined fresh synthetic M3,
-checkout M4 and Go M5 output with fixture M1, M2 and reconstructed M6.
-No private lake or real trading evidence was used.
+both revisions. The PR records the exact revisions and hosted checks.
