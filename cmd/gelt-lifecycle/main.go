@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,6 +24,9 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	if len(args) > 0 && carryGuardFlag(args[0]) {
+		return 0, runCarryGuard(args, out)
+	}
 	if len(args) > 0 && feeSealArgs(args[:1]) {
 		return 0, runFeeSeal(args, out)
 	}
@@ -44,6 +48,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
+	flags.Func("carry-guard", "audit a synthetic carry sequence (standalone)", func(string) error {
+		return errCarryGuardUsage
+	})
 	flags.BoolFunc("seal-tier3-fee-audit", "emit the synthetic Tier 3 fee seal (standalone)", func(string) error {
 		return errFeeSealUsage
 	})
@@ -78,7 +85,8 @@ func execute(args []string, out io.Writer) (int, error) {
 	store := flags.String("store", "", "fleet store JSONL export")
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
-	if mentionsTier3 || mentionsCarry || mentionsOp(args) || feeSealArgs(args) {
+	mentionsGuard := slices.ContainsFunc(args, carryGuardFlag)
+	if mentionsTier3 || mentionsCarry || mentionsGuard || mentionsOp(args) || feeSealArgs(args) {
 		flags.SetOutput(io.Discard)
 	}
 	digestArgs, verifyArgs, multiArgs := false, false, false
@@ -98,6 +106,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if mentionsGuard {
+			return 0, errCarryGuardUsage
+		}
 		if feeSealArgs(args) {
 			return 0, errFeeSealUsage
 		}
@@ -125,6 +136,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if slices.ContainsFunc(flags.Args(), carryGuardFlag) {
+		return 0, errCarryGuardUsage
 	}
 	if feeSealArgs(flags.Args()) {
 		return 0, errFeeSealUsage
@@ -226,6 +240,10 @@ func main() {
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	_, err := run(os.Args[1:])
+	if err != nil && len(os.Args) > 1 && carryGuardFlag(os.Args[1]) {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"error": err.Error()})
+		os.Exit(1)
+	}
 	if errors.Is(err, errVenueHold) {
 		// The checklist already emitted the single JSON decision.
 		os.Exit(1)
