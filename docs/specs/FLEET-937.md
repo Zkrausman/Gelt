@@ -23,7 +23,8 @@ containing `sealed-holdout-` in any case are refused. The input object requires
 `source` equal to `synthetic`, a boolean `prior_breaker_latched` and a nonempty
 `snapshots` array. Each row requires the following fields.
 
-- `at` is an RFC 3339 instant strictly later than the preceding row.
+- `at` is an RFC 3339 instant with at most nine fractional digits,
+  strictly later than the preceding row.
 - `tier3_locked` must be true.
 - `settled_cash_usd`, `pending_sweep_usd` and `pending_dividend_usd` are
   separate nonnegative balances.

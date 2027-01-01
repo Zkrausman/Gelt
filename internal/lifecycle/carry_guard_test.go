@@ -78,6 +78,19 @@ func TestCarryGuardSettledCapacity(t *testing.T) {
 	}
 }
 
+func TestCarryGuardTimestampPrecision(t *testing.T) {
+	row := func(fraction string) string {
+		return strings.Replace(guardRow, "00Z", "00"+fraction+"Z", 1)
+	}
+	if r, err := EvaluateCarryGuard([]byte(guardInput(row(".0000000001")))); err == nil || r.Decisions != nil {
+		t.Fatal("lost sub-nanosecond precision", r, err)
+	}
+	r := guardReport(t, guardInput(guardRow, row(".000000001")))
+	if r.Decisions[1].At.Nanosecond() != 1 {
+		t.Fatal("lost nanosecond precision", r)
+	}
+}
+
 func TestCarryGuardRejectsInvalidSequence(t *testing.T) {
 	input := guardInput(guardRow)
 	reject := func(raw string) {

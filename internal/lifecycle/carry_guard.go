@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -13,8 +14,11 @@ import (
 
 const OwnerBTCFloor = "0.000207247"
 
+// time.Parse silently truncates fractional seconds beyond nanoseconds.
+var carryExcessPrecision = regexp.MustCompile(`[.,][0-9]{10}`)
+
 type carrySnapshot struct {
-	At          time.Time      `json:"at"`
+	At          string         `json:"at"`
 	Tier3Locked bool           `json:"tier3_locked"`
 	Settled     *money.Decimal `json:"settled_cash_usd"`
 	Sweep       *money.Decimal `json:"pending_sweep_usd"`
@@ -64,16 +68,21 @@ func EvaluateCarryGuard(raw []byte) (CarryReport, error) {
 	report := CarryReport{Tier3Locked: true, OwnerBTC: OwnerBTCFloor, BreakerLatched: *input.Prior}
 	var previous time.Time
 	for i, s := range input.Snapshots {
-		if !s.At.After(previous) {
+		if carryExcessPrecision.MatchString(s.At) {
+			return CarryReport{}, fmt.Errorf("snapshot %d: timestamp exceeds nanosecond precision", i)
+		}
+		at, err := time.Parse(time.RFC3339Nano, s.At)
+		if err != nil || !at.After(previous) {
 			return CarryReport{}, fmt.Errorf("snapshot %d: expected increasing timestamp", i)
 		}
 		d, err := s.evaluate(report.BreakerLatched)
 		if err != nil {
 			return CarryReport{}, fmt.Errorf("snapshot %d: %w", i, err)
 		}
+		d.At = at.UTC()
 		report.Decisions = append(report.Decisions, d)
 		report.BreakerLatched = d.BreakerLatched
-		previous = s.At
+		previous = at
 	}
 	return report, nil
 }
@@ -103,7 +112,7 @@ func (s carrySnapshot) evaluate(latched bool) (CarryDecision, error) {
 		return CarryDecision{}, errors.New("carry balance out of range")
 	}
 	d := CarryDecision{
-		At: s.At.UTC(), Settled: *s.Settled, Pending: pending, BookEquity: book, BreakerEquity: equity,
+		Settled: *s.Settled, Pending: pending, BookEquity: book, BreakerEquity: equity,
 		BreakerLatched: latched || equity.Cmp(profile.Halt) <= 0, StrategyBTC: s.TotalBTC.Sub(*s.OwnerBTC),
 	}
 	if !d.BreakerLatched {
