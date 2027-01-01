@@ -657,3 +657,21 @@ lost 3.449506% while the control gained 6.989201%. Overlapping holdings
 incur both sides on basket changes. No breaker tripped in 24 accounts.
 Cumulative DSR is unknown. No selection, qualification or activation.
 NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true.
+
+### Batch 53 · Hypothetical native USD sweep
+
+[Four effective APYs](batch53-usd-sweep-carry.md) shared the exact Batch 51
+cash trades at three fee tiers. The nine 0% controls matched on net,
+drawdown, Calmar, idle share and breaker count. At 3.5% APY, 2022 gained
+3.153674 to 3.172575 percentage points over idle cash. Across both
+Train+Val venues the same assumption added 7.154374 to 7.730474 points.
+
+At 2× on Coinbase, 3.5% earned $36.234373 in posted credits and $0.712410
+still unposted at cutoff. Only the former entered settled cash. There
+were no sweep trades, switching fees, delayed entries or breaker trips.
+The Batch 51 ten-session hold lagged by up to 3.712609 points in Train+Val.
+Here unchanged trades exclude lockup by construction. Positive carry
+follows from assuming a positive rate on idle funds in both books.
+These are neither observed broker rates nor evidence of eligibility.
+Cumulative DSR is unknown. No selection or activation.
+NOT_QUALIFIED · ROUTE_SHADOW_ONLY · tier3_locked: true · holdout_materialized: false.
