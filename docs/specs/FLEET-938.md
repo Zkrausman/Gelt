@@ -46,8 +46,11 @@ Every artifact must have the matching v1 schema and a Boolean Tier 3 lock.
 All occurrences of `options_live_unlock_usd` must equal the string `"2500.00"`.
 The reader rejects duplicate keys, non-UTF-8 input, links, special files,
 files over 16 MiB, parent traversal and case-insensitive `sealed-holdout-`
-in directory paths or decoded JSON keys and values. It opens only the fixed
-names and never follows paths from a document.
+in decoded JSON keys and values. Use a clean staging path accepted by
+Stage 2, the collar reader and Batch 21. Hidden or reserved directories,
+paths containing `holdout` or `gelt-datalake`, dates at or beyond the cutoff,
+colons and backslashes are refused before any artifact read. The index opens
+only the fixed names and never follows paths from a document.
 
 ## Results and limits
 
@@ -89,7 +92,9 @@ synthetic graph, changes that count to one and matches both checksums.
 The producer and index both refuse it. Tests also exercise each missing
 or wrong pin, alternate valid producer encodings, changed locks, fill
 arithmetic, release clocks, rehashed fees and changed M6 manifest identity.
-All 18 isolated tests passed with synthetic and checked-in public inputs.
+The path regression stages the same synthetic files below refused directory
+names, checks that every digest remains null and restores a passing control.
+The suite uses synthetic and checked-in public inputs.
 
 With Python 3.14,
 `-IS -m unittest ops/fleet/test_milestone_seals_index.py` cannot import

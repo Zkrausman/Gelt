@@ -394,14 +394,24 @@ class IndexTest(unittest.TestCase):
             self.assertEqual(report["invalid"], ["M2"])
             self.assertNotIn(b"private-value", encode(report))
 
-    def test_holdout_directory_and_nested_paths(self):
-        blocked = self.root / "Sealed-Holdout-secret"
-        self.folder.rename(blocked)
-        report = self.run_cli(3, folder=blocked)
-        self.assertEqual(report["invalid"], list(NAMES))
-        self.assertTrue(all(row["sha256"] is None for row in report["artifacts"].values()))
-        self.assertNotIn(b"secret", encode(report))
-        blocked.rename(self.folder)
+    def test_producer_directory_refusals_before_read(self):
+        for name in ("Sealed-Holdout-secret", "holdout", "pre-HoLdOuT", "gelt-datalake",
+                     "2025-09-11", ".hidden", "OWNER_APPROVED", "secret:alias", "secret\\alias"):
+            with self.subTest(name=name):
+                parent = self.root / name
+                parent.mkdir()
+                blocked = parent / "synthetic"
+                self.folder.rename(blocked)
+                try:
+                    report = self.run_cli(3, folder=blocked)
+                    self.assertEqual(report["invalid"], list(NAMES))
+                    self.assertTrue(all(row["sha256"] is None for row in report["artifacts"].values()))
+                    self.assertNotIn(b"secret", encode(report))
+                finally:
+                    blocked.rename(self.folder)
+        self.assertEqual(self.run_cli(0)["invalid"], [])
+
+    def test_holdout_nested_paths(self):
         for value in (["/private/SEALED-HOLDOUT-secret"], {"sealed-holdout-key": 1}):
             graph = json.loads(self.files["M4"])["receipt"]
             graph["paths"] = [value]

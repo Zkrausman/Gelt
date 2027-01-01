@@ -52,14 +52,11 @@ def safe(text):
 
 
 def directory(stack, name):
-    path = Path(name).absolute()
-    require(name and ".." not in path.parts)
-    safe(str(path))
-    fd = None
-    for part in path.parts:
-        fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-        stack.callback(os.close, fd)
-    return fd
+    # Apply producer path refusals before opening any component. Batch 21 also
+    # checks dated paths and walks the directory with O_NOFOLLOW at every step.
+    path = gate.path(str(Path(name).absolute()))
+    require(name and ":" not in str(path) and "\\" not in str(path))
+    return batch21.directory(stack, str(path))
 
 
 def read(folder, name):
