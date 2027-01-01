@@ -71,6 +71,60 @@ func TestT1PartialFundingAndMaturity(t *testing.T) {
 	}
 }
 
+func TestT1SettlementOnlyHoliday(t *testing.T) {
+	f := T1Fixture{
+		Synthetic: true, Tier3Locked: true, OpeningUSD: "160",
+		NYSEHolidays: []string{}, SettlementOnlyHolidays: []string{"2024-10-14"},
+		AsOf: "2024-10-15T03:59:59Z", // Still Monday in New York.
+		Trades: []T1Trade{
+			{"a", "2024-10-11T14:00:00Z", "ETF", "AAA", "BUY", "1", "100", ""},
+			{"friday", "2024-10-11T15:00:00Z", "ETF", "AAA", "SELL", "1", "100", "a"},
+			{"b", "2024-10-14T14:00:00Z", "ETF", "BBB", "BUY", "1", "100", ""},
+			{"monday", "2024-10-14T15:00:00Z", "ETF", "BBB", "SELL", "1", "100", "b"},
+		},
+	}
+	r := t1Check(t, f)
+	if r.Settled != "0" || r.Unsettled != "160" || !reflect.DeepEqual(r.Sales, []T1Sale{
+		{"friday", "a", "2024-10-15", "100", "60"},
+		{"monday", "b", "2024-10-15", "100", "100"},
+	}) || len(r.Lots) != 2 || r.Lots[1].Settled != "60" ||
+		!reflect.DeepEqual(r.Lots[1].Funding, []T1Funding{{"friday", "2024-10-15", "40"}}) ||
+		!reflect.DeepEqual(r.Findings, []T1Finding{{"GFV", "monday", "b", []string{"friday"}}}) {
+		t.Fatal(r)
+	}
+
+	mature := f
+	mature.AsOf = "2024-10-15T04:00:00Z"
+	if got := t1Check(t, mature); got.Settled != "160" || got.Unsettled != "0" ||
+		!reflect.DeepEqual(got.Findings, r.Findings) {
+		t.Fatal(got)
+	}
+
+	fullySettled := f
+	fullySettled.OpeningUSD = "200"
+	if got := t1Check(t, fullySettled); got.Lots[1].Settled != "100" || len(got.Lots[1].Funding) != 0 ||
+		len(got.Findings) != 0 || got.Unsettled != "200" {
+		t.Fatal(got)
+	}
+
+	f.SettlementOnlyHolidays = nil
+	legacy := t1Check(t, f)
+	f.SettlementOnlyHolidays = []string{}
+	if legacy.Sales[0].SettlementDate != "2024-10-14" || legacy.Lots[1].Settled != "100" ||
+		len(legacy.Findings) != 0 || !reflect.DeepEqual(legacy, t1Check(t, f)) {
+		t.Fatal(legacy)
+	}
+}
+
+func TestT1ConsecutiveClosures(t *testing.T) {
+	f := t1Example() // Monday is an NYSE holiday.
+	f.SettlementOnlyHolidays = []string{"2025-02-18"}
+	r := t1Check(t, f)
+	if r.Sales[0].SettlementDate != "2025-02-19" || r.Lots[1].Funding[0].SettlementDate != "2025-02-19" {
+		t.Fatal(r)
+	}
+}
+
 func TestT1GFVMultipleBucketsAndPartialSales(t *testing.T) {
 	f := t1Example()
 	f.Trades[1].Qty, f.Trades[1].NetUSD = "1", "125.005"
@@ -135,6 +189,11 @@ func TestT1RejectsInvalidLedger(t *testing.T) {
 		},
 		"lot reused": func(f *T1Fixture) {
 			f.Trades = append(f.Trades, T1Trade{"bad", "2025-02-14T15:01:00Z", "ETF", "AAA", "SELL", "1", "25", "buy-a"})
+		},
+		"bad settlement date": func(f *T1Fixture) { f.SettlementOnlyHolidays = []string{"2025-02-29"} },
+		"overlap":             func(f *T1Fixture) { f.SettlementOnlyHolidays = []string{"2025-02-17"} },
+		"duplicate settlement date": func(f *T1Fixture) {
+			f.SettlementOnlyHolidays = []string{"2025-02-18", "2025-02-18"}
 		},
 	} {
 		f := t1Example()
