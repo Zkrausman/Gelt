@@ -24,6 +24,9 @@ func run(args []string) (int, error) {
 }
 
 func execute(args []string, out io.Writer) (int, error) {
+	if len(args) > 0 && afterTaxFlag(args[0]) {
+		return 0, runAfterTaxCarry(args, out)
+	}
 	if len(args) > 0 && carryGuardFlag(args[0]) {
 		return 0, runCarryGuard(args, out)
 	}
@@ -48,6 +51,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		return 0, sequenceWithExecution(args, out)
 	}
 	flags := flag.NewFlagSet("gelt-lifecycle", flag.ContinueOnError)
+	flags.Func("after-tax-carry", "compare synthetic sweep and T-Bill carry (standalone)", func(string) error {
+		return errAfterTaxUsage
+	})
 	flags.Func("carry-guard", "audit a synthetic carry sequence (standalone)", func(string) error {
 		return errCarryGuardUsage
 	})
@@ -86,7 +92,8 @@ func execute(args []string, out io.Writer) (int, error) {
 	research := flags.String("research", "", "research funnel JSON")
 	// flag.Parse otherwise echoes malformed values both here and in main's log.
 	mentionsGuard := slices.ContainsFunc(args, carryGuardFlag)
-	if mentionsTier3 || mentionsCarry || mentionsGuard || mentionsOp(args) || feeSealArgs(args) {
+	mentionsAfterTax := slices.ContainsFunc(args, afterTaxFlag)
+	if mentionsTier3 || mentionsCarry || mentionsGuard || mentionsAfterTax || mentionsOp(args) || feeSealArgs(args) {
 		flags.SetOutput(io.Discard)
 	}
 	digestArgs, verifyArgs, multiArgs := false, false, false
@@ -106,6 +113,9 @@ func execute(args []string, out io.Writer) (int, error) {
 		}
 	}
 	if err := flags.Parse(args); err != nil {
+		if mentionsAfterTax {
+			return 0, errAfterTaxUsage
+		}
 		if mentionsGuard {
 			return 0, errCarryGuardUsage
 		}
@@ -136,6 +146,9 @@ func execute(args []string, out io.Writer) (int, error) {
 			return 0, errors.New("invalid digest options")
 		}
 		return 0, err
+	}
+	if slices.ContainsFunc(flags.Args(), afterTaxFlag) {
+		return 0, errAfterTaxUsage
 	}
 	if slices.ContainsFunc(flags.Args(), carryGuardFlag) {
 		return 0, errCarryGuardUsage
