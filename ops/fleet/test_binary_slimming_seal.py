@@ -1,4 +1,4 @@
-"""FLEET-927 exercises the v1 envelope with synthetic graphs and local files only."""
+"""Exercise v1 seals with synthetic graphs and a real offline declaration scan."""
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
@@ -25,6 +25,9 @@ class SlimmingSeal(unittest.TestCase):
         self.write = ["--out-dir", str(self.folder)]
         self.check = ["--verify-dir", str(self.folder)]
         self.enterContext(redirect_stderr(io.StringIO()))
+        stub = Path("cmd/gelt-qualify") / audit.DISABLED
+        (self.folder / stub).parent.mkdir(parents=True)
+        (self.folder / stub).write_bytes((audit.ROOT / stub).read_bytes())
         self.enterContext(patch.object(audit, "ROOT", self.folder))
         self.debt = self.folder / "testdata/wiring_debt.txt"
         self.debt.parent.mkdir()
@@ -36,6 +39,9 @@ class SlimmingSeal(unittest.TestCase):
                           '}\n')
         self.graphs = {tags: synthetic(tags) for tags in ("", "legacy_batches", audit.ARCH_TAGS)}
         self.listing = self.enterContext(patch.object(audit, "list_graph", side_effect=self.graphs.__getitem__))
+        self.parser = audit.declarations
+        self.scan = self.enterContext(patch.object(audit, "declarations",
+                                                  side_effect=lambda paths: {f: [] for f in paths}))
 
     def test_v1_round_trip_and_exclusive_publish(self):
         expected = audit.seal()
@@ -95,6 +101,35 @@ class SlimmingSeal(unittest.TestCase):
                 self.debt.write_text("".join(f"gelt/pkg/lib{i} # debt\n" for i in range(rows)))
                 self.refuse_both()
         self.listing.assert_not_called()
+
+    def test_graph_only_audit_cannot_certify_or_publish(self):
+        self.path.write_bytes(audit.seal())
+        with patch.object(audit, "check_symbols", None):
+            self.refuse_both()
+
+    def test_reserved_declaration_moves_without_graph_change(self):
+        # Only the listings are synthetic here. Parse actual Go files with
+        # FLEET-928 and leave the pinned disabled dispatcher intact.
+        self.scan.side_effect = self.parser
+        for package, node in self.graphs["legacy_batches"].items():
+            folder = self.folder / package.removeprefix("gelt/")
+            folder.mkdir(parents=True, exist_ok=True)
+            for name in node["files"]:
+                (folder / name).write_text("package fixture\n")
+        barbell = self.folder / "internal/barbell500"
+        tagged = barbell / "crypto_deadband.go"
+        default = barbell / "core.go"
+        declaration = "package fixture\nfunc CryptoDeadbandScreen() {}\n"
+        tagged.write_text(declaration)
+        self.assertEqual(seal.main(self.write), 0)
+        default.write_text("package fixture\nfunc Ordinary() {}\n")
+        self.assertEqual(seal.main(self.check), 0)
+
+        tagged.write_text("package fixture\n")
+        default.write_text(declaration)
+        with self.assertRaises(audit.SymbolLeak):
+            seal.verify(self.folder)
+        self.refuse_both()
 
     def test_source_leaks_inversions_and_missing_evidence(self):
         raw = audit.seal()

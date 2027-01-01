@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate or verify the FLEET-906 source-selection seal against this checkout."""
+"""Generate or verify a v1 graph seal after auditing this checkout's Go declarations."""
 import argparse
 import importlib.util
 import os
@@ -20,12 +20,19 @@ else:
     spec.loader.exec_module(audit)
 
 
+def current_seal():
+    # The pre-FLEET-928 audit emitted the same v1 schema without a declaration
+    # scan. Its receipt alone cannot establish that the current sources pass.
+    audit.require(callable(getattr(audit, "check_symbols", None)), "declaration audit unavailable")
+    return audit.seal()
+
+
 def verify(folder):
     """Match the complete canonical envelope, including the freshly computed SHA-256."""
     path = Path(folder).absolute()
     audit.require(folder and ".." not in path.parts and "holdout" not in str(path).lower(),
                   "invalid input path")
-    expected = audit.seal()
+    expected = current_seal()
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
     directory = os.open("/", flags)
     try:
@@ -56,9 +63,9 @@ def main(argv=None):
             verify(args.verify_dir)
         elif args.out_dir is not None:
             audit.require(args.out_dir, "missing output directory")
-            audit.publish(args.out_dir, audit.seal())
+            audit.publish(args.out_dir, current_seal())
         else:
-            sys.stdout.buffer.write(audit.seal())
+            sys.stdout.buffer.write(current_seal())
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print("Binary slimming seal failed", file=sys.stderr)
         return 1
