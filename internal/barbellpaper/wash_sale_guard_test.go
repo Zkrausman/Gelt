@@ -30,6 +30,18 @@ func checkWash(t *testing.T, groups [][]string, trades []washTrade, total string
 	}
 }
 
+func TestWashSaleFirstTimestamp(t *testing.T) {
+	first := washRow("0001-01-01T00:00:00Z", "BIL", "buy", "1", "100")
+	checkWash(t, nil, []washTrade{first}, "0.00")
+	raw, err := json.Marshal(washFixture{"gelt.synthetic.wash_sale.v1", true, nil, []washTrade{first, first}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuditWashSales(raw); err == nil {
+		t.Fatal("accepted tied zero timestamps")
+	}
+}
+
 func TestWashSaleCalendar(t *testing.T) {
 	base := washRow("2023-12-01T12:00:00Z", "BTC/USD", "buy", "2", "101")
 	sale := washRow("2024-02-29T12:00:00Z", "BTC/USD", "sell", "2", "98.75")

@@ -200,15 +200,13 @@ func AuditWashSales(raw []byte) (WashSaleAudit, error) {
 	if err := b.configure(f.Groups); err != nil {
 		return WashSaleAudit{}, err
 	}
-	var previous time.Time
 	for i, trade := range f.Trades {
-		if trade.At.Location() != time.UTC || !trade.At.After(previous) {
+		if trade.At.Location() != time.UTC || i > 0 && !trade.At.After(f.Trades[i-1].At) {
 			return WashSaleAudit{}, errInput
 		}
 		if err := b.apply(trade, i+1); err != nil {
 			return WashSaleAudit{}, err
 		}
-		previous = trade.At
 	}
 	return WashSaleAudit{
 		Schema: "gelt.synthetic.wash_sale_audit.v1", Locked: true,
