@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"gelt/internal/observer"
 )
@@ -21,6 +22,14 @@ func readCarryFixture(path string) (observer.CarryFixture, error) {
 	absolute, err := filepath.Abs(path)
 	if err != nil || strings.Contains(strings.ToLower(absolute), "sealed-holdout-") {
 		return f, errCarryFixture
+	}
+	// filepath.Abs may honor a logical PWD alias. A relative open starts
+	// at the physical working directory, before the reader checks links.
+	if !filepath.IsAbs(path) {
+		cwd, err := syscall.Getwd()
+		if err != nil || strings.Contains(strings.ToLower(cwd), "sealed-holdout-") {
+			return f, errCarryFixture
+		}
 	}
 	raw, err := makerFixture(path)
 	var schema string

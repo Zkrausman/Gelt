@@ -116,3 +116,33 @@ func TestCarryDriftCLIRefusals(t *testing.T) {
 	}
 	reject(link)
 }
+
+func TestCarryDriftInheritedDirectory(t *testing.T) {
+	root := makerTempDir(t)
+	for _, tc := range []struct {
+		physical, logical string
+		accept            bool
+	}{
+		{"ordinary", "alias-ok", true},
+		{"Sealed-Holdout-synthetic", "alias", false},
+		{"ordinary-two", "sealed-holdout-alias", false},
+	} {
+		t.Run(tc.physical, func(t *testing.T) {
+			dir, alias := filepath.Join(root, tc.physical), filepath.Join(root, tc.logical)
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			writeMakerSample(t, filepath.Join(dir, "fixture.json"), carryJSON)
+			if err := os.Symlink(dir, alias); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(alias)
+			t.Setenv("PWD", alias)
+			var out, diag bytes.Buffer
+			err := run([]string{"carry-drift", "fixture.json"}, nil, &out, &diag)
+			if (err == nil) != tc.accept || (out.Len() > 0) != tc.accept || diag.Len() != 0 {
+				t.Fatalf("accepted=%v output bytes=%d diagnostic bytes=%d", err == nil, out.Len(), diag.Len())
+			}
+		})
+	}
+}
