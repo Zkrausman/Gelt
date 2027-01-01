@@ -3,11 +3,21 @@
 import argparse
 from contextlib import ExitStack
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import stat
 import sys
+
+if __package__:
+    from . import m6_datalake_audit as audit
+else:
+    sys.dont_write_bytecode = True
+    source = Path(__file__).resolve().with_name("m6_datalake_audit.py")
+    spec = importlib.util.spec_from_file_location("m6_datalake_audit", source)
+    audit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(audit)
 
 
 FILENAME = "m6-equities-tbill-carry.seal.json"
@@ -69,7 +79,47 @@ def read(folder, name, info):
         return raw
 
 
-def seal(folder):
+def bound_audit(path, sources, output):
+    # A healthy summary alone is identical for different valid lakes. Pin
+    # both nested manifests before allowing the auditor to open any bars.
+    pins = {
+        "trainval-tbill-etf-2-1d": sources[BILLS]["tape_sha256"]["tbill"],
+        "trainval-gics11-etf-16-1d": sources[SECTORS]["manifest_sha256"]["gics11"],
+    }
+    with ExitStack() as stack:
+        lake = directory(stack, path)
+        root = os.fstat(lake)
+        audit.private(root, stat.S_IFDIR | 0o700)
+        snapshots = {}
+        for name, pin in pins.items():
+            child = os.open(name, audit.DIRECTORY, dir_fd=lake)
+            stack.callback(os.close, child)
+            info = os.fstat(child)
+            audit.private(info, stat.S_IFDIR | 0o700)
+            files = {}
+            envelope = audit.read_object(child, "manifest.json", files)
+            if (envelope.keys() != {"manifest", "sha256"} or envelope["sha256"] != pin
+                    or digest(canonical(envelope["manifest"])) != pin):
+                raise ValueError("historical manifest mismatch")
+            snapshots[name] = child, info, files["manifest.json"]
+
+        protected = [lake] + [child for child, _, _ in snapshots.values()]
+        if output is not None and any(os.path.sameopenfile(output, fd) for fd in protected):
+            raise ValueError("audit directory is read only")
+        results = {name: audit.inspect_dataset(lake, name, schema)
+                   for name, schema in audit.DATASETS.items()}
+        report = dict(tier3_locked=True, healthy=all(r and r["healthy"] for r in results.values()),
+                      datasets=results)
+        if canonical(report) != canonical(sources[AUDIT]):
+            raise ValueError("audit mismatch")
+        for name, (child, info, manifest) in snapshots.items():
+            unchanged(info, audit.entry(lake, name))
+            unchanged(manifest, audit.entry(child, "manifest.json"))
+        unchanged(root, os.fstat(lake))
+    return pins
+
+
+def seal(folder, lake, output):
     before = os.fstat(folder)
     if set(os.listdir(folder)) != PINS.keys():
         raise ValueError("unexpected inventory")
@@ -80,21 +130,21 @@ def seal(folder):
         if digest(raw) != pin:
             raise ValueError("receipt mismatch")
         sources[name] = json.loads(raw)
+    manifests = bound_audit(lake, sources, output)
     for name, info in files.items():
         unchanged(info, snapshot(folder, name))
     unchanged(before, os.fstat(folder))
 
-    # The audit reports checks, not manifest identities. Keep this separate
-    # from the exact input digests authenticated by the two historical pins.
     evidence = {
-        AUDIT: dict(sha256=PINS[AUDIT], kind="audit_summary", manifest_binding=False,
+        AUDIT: dict(sha256=PINS[AUDIT], kind="audit_summary", manifest_sha256=manifests,
                     datasets=sources[AUDIT]["datasets"]),
         CARRY: dict(sha256=PINS[CARRY], kind="synthetic", synthetic=True,
                     mode=sources[CARRY]["selected"]["mode"]),
     }
     for name, field in ((BILLS, "tape_sha256"), (SECTORS, "manifest_sha256")):
         batch = sources[name]
-        evidence[name] = dict(sha256=PINS[name], kind="historical", synthetic=batch["synthetic"],
+        evidence[name] = dict(sha256=PINS[name], kind="synthetic" if batch["synthetic"] else "historical",
+                              synthetic=batch["synthetic"],
                               schema=batch["schema"], rows=len(batch["rows"]),
                               **{field: batch[field]})
 
@@ -110,6 +160,7 @@ def seal(folder):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--evidence-dir", required=True, help="directory containing only the four receipts")
+    parser.add_argument("--lake-dir", required=True, help="private offline M6 directory for the bound audit")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--out-dir", help="create " + FILENAME + " in a separate directory")
     mode.add_argument("--verify-dir", help="verify " + FILENAME + " in a separate directory")
@@ -117,15 +168,15 @@ def main(argv=None):
     try:
         with ExitStack() as stack:
             inputs = directory(stack, args.evidence_dir)
-            expected = seal(inputs)
+            output = directory(stack, args.out_dir) if args.out_dir is not None else None
+            expected = seal(inputs, args.lake_dir, output)
             if args.verify_dir is not None:
                 # Comparing the complete regenerated envelope also rejects
                 # duplicate keys, rehashed edits and noncanonical framing.
                 output = directory(stack, args.verify_dir)
                 if read(output, FILENAME, snapshot(output, FILENAME)) != expected:
                     raise ValueError("seal mismatch")
-            elif args.out_dir is not None:
-                output = directory(stack, args.out_dir)
+            elif output is not None:
                 if os.path.samestat(os.fstat(inputs), os.fstat(output)):
                     raise ValueError("output inside evidence inventory")
                 fd = os.open(FILENAME, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -134,7 +185,7 @@ def main(argv=None):
                     stream.write(expected)
             else:
                 sys.stdout.buffer.write(expected)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError, audit.Refusal):
         print("M6 carry seal failed", file=sys.stderr)
         return 1
     return 0

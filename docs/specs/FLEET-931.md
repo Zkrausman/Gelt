@@ -29,9 +29,13 @@ of the source contract and a new pin.
 
 The audit must report all seven checks in order for both ETF panels.
 It emits no manifest identifiers. Identical summaries can come from
-different valid lakes, including synthetic ones. The seal records
-`manifest_binding: false`. It certifies the supplied receipts only.
-It cannot attest who ran the audit or authenticate the underlying bars.
+different valid lakes, including synthetic ones. Supply the matching
+private offline M6 directory in addition to the receipts. Both generation
+and verification authenticate the two nested manifests against the
+historical batch pins before opening any bars. The seal reruns the
+FLEET-920 checks on those panels, compares the complete summary and
+records the two verified manifest hashes under the audit source.
+Neither mode enumerates the lake root. Missing local proof fails closed.
 
 The two historical reports in `docs/research/` preserve their original
 tape and manifest digests. Both cover the 2022 stress and Train+Val
@@ -49,13 +53,14 @@ is a fixed seal policy. Nothing here grants qualification or activation.
 
 Stage copies of both historical JSON files, the saved audit stdout and
 the stdout of `gelt-lifecycle -cross-sleeve-carry` on the exact FLEET-915
-example under the names above. Do not reserialize. Pass only `--evidence-dir`
-to print the seal to stdout. For file mode use separate existing
-directories.
+example under the names above. Do not reserialize. Set `$lake` to an
+existing private directory with the two FLEET-920 Train+Val children.
+Use a separate existing output directory or omit the output and
+verification flags to print the seal to stdout.
 
 ```sh
-python3 -IS ops/fleet/m6_carry_seal.py --evidence-dir "$inputs" --out-dir "$out"
-python3 -IS ops/fleet/m6_carry_seal.py --evidence-dir "$inputs" --verify-dir "$out"
+python3 -IS ops/fleet/m6_carry_seal.py --lake-dir "$lake" --evidence-dir "$inputs" --out-dir "$out"
+python3 -IS ops/fleet/m6_carry_seal.py --lake-dir "$lake" --evidence-dir "$inputs" --verify-dir "$out"
 ```
 
 The writer creates `m6-equities-tbill-carry.seal.json` exclusively with
@@ -63,7 +68,7 @@ mode 0600. The envelope contains `receipt` and its lowercase `sha256`
 over sorted compact UTF-8 JSON without LF. The whole envelope ends in
 one LF. Verification rechecks every input and compares the entire
 regenerated envelope byte for byte. Exit 0 signals success, 1 indicates
-refusal and 2 indicates invalid arguments. No lake, network, credentials,
+refusal and 2 indicates invalid arguments. No network, credentials,
 orders, paid services or external packages are needed by the seal.
 
 ## Files and verification
@@ -74,10 +79,12 @@ orders, paid services or external packages are needed by the seal.
   pins, framing, file guards and rehashed forgeries.
 - `docs/specs/FLEET-931.md` records the evidence boundary and usage.
 
-Seven seal tests and nine audit tests passed. The compiled synthetic
-comparison and isolated audit CLI reproduced the inputs above. Generation
-and verification passed with output file SHA-256
-`403120426feda97a14069eeff51c35d3c9f65af7151da770474fcf2f98dd1222`.
+Eight seal tests and nine audit tests passed. The compiled synthetic
+comparison reproduced the FLEET-915 pin. Two synthetic lakes produced
+byte-identical healthy summaries despite different manifest hashes.
+The isolated CLI refused to join synthetic panels to the historical
+receipts. Generation and verification passed with synthetic batch pins
+substituted inside the test process only. No real seal was issued.
 Focused ordinary and race tests matching `^Test(CrossSleeve|GICS11|TBill)`
 passed in lifecycle, portfolio, barbell500 and qualify. No historical
 replay or real lake audit was performed.

@@ -1,5 +1,5 @@
 """Offline receipt checks. Only the two frozen historical reports come from research."""
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
@@ -57,26 +57,42 @@ class CarrySealTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         lake = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        cls.lake = lake
         for name in (fixtures.BILLS, fixtures.SECTORS):
             fixtures.dataset(lake / name, "sip")
         audit = subprocess.run([sys.executable, "-IS", fixtures.audit.__file__, "--lake-dir", lake],
                                capture_output=True, check=True, timeout=5, env={})
         research = Path(__file__).resolve().parents[2] / "docs/research"
-        cls.originals = {seal.AUDIT: audit.stdout, seal.CARRY: CARRY,
-                         seal.BILLS: (research / seal.BILLS).read_bytes(),
-                         seal.SECTORS: (research / seal.SECTORS).read_bytes()}
+        cls.frozen = {seal.AUDIT: audit.stdout, seal.CARRY: CARRY,
+                      seal.BILLS: (research / seal.BILLS).read_bytes(),
+                      seal.SECTORS: (research / seal.SECTORS).read_bytes()}
 
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.inputs = self.tmp / "evidence"
         self.inputs.mkdir()
-        for name, raw in self.originals.items():
+        for name, raw in self.frozen.items():
             (self.inputs / name).write_bytes(raw)
         self.file = self.tmp / "m6-equities-tbill-carry.seal.json"
-        self.args = ["--evidence-dir", str(self.inputs)]
+        self.args = ["--evidence-dir", str(self.inputs), "--lake-dir", str(self.lake)]
         self.write = [*self.args, "--out-dir", str(self.tmp)]
         self.check = [*self.args, "--verify-dir", str(self.tmp)]
         self.enterContext(redirect_stderr(io.StringIO()))
+
+    def synthetic(self):
+        # Only this test process can substitute pins. No fixture is labeled historical.
+        self.originals = self.frozen.copy()
+        for name, folder, field, key in (
+            (seal.BILLS, fixtures.BILLS, "tape_sha256", "tbill"),
+            (seal.SECTORS, fixtures.SECTORS, "manifest_sha256", "gics11"),
+        ):
+            pin = json.loads((self.lake / folder / "manifest.json").read_bytes())["sha256"]
+            batch = dict(schema="synthetic.test", synthetic=True, end_exclusive=1757548800,
+                         rows=[], **{field: {key: pin}})
+            self.originals[name] = encode(batch) + b"\n"
+            (self.inputs / name).write_bytes(self.originals[name])
+        self.enterContext(patch.dict(seal.PINS, {k: digest(self.originals[k])
+                                                for k in (seal.BILLS, seal.SECTORS)}))
 
     def cli(self, status, *args):
         run = subprocess.run([sys.executable, "-IS", seal.__file__, *args], cwd=self.tmp,
@@ -85,13 +101,41 @@ class CarrySealTest(unittest.TestCase):
         self.assertEqual(run.stderr, b"M6 carry seal failed\n" if status else b"")
         return run.stdout
 
+    def test_unbound_healthy_audit_cannot_certify_historical_receipts(self):
+        for name, raw in self.frozen.items():
+            self.assertEqual(digest(raw), seal.PINS[name])
+        self.assertEqual(self.cli(1, *self.write), b"")
+        self.assertFalse(self.file.exists())
+        with patch.object(seal.audit, "inspect_dataset", side_effect=AssertionError("opened bars")):
+            self.assertEqual(seal.main(self.args), 1)
+        self.synthetic()
+        self.assertEqual(seal.main(self.write), 0)
+        other = self.tmp / "other"
+        other.mkdir(mode=0o700)
+        fixtures.dataset(other / fixtures.BILLS, "sip")
+        fixtures.dataset(other / fixtures.SECTORS, "iex")
+        self.assertEqual(encode(fixtures.audit.audit(other)) + b"\n", self.frozen[seal.AUDIT])
+        self.assertEqual(seal.main([*self.args[:-1], str(other), "--verify-dir", str(self.tmp)]), 1)
+        report = json.loads((other / fixtures.SECTORS / "manifest.json").read_bytes())
+        self.assertNotEqual(report["sha256"], json.loads(self.originals[seal.SECTORS])["manifest_sha256"]["gics11"])
+        # Both headers match again. A changed payload still invalidates the audit.
+        with tempfile.TemporaryDirectory() as tmp:
+            lake = Path(tmp)
+            m = fixtures.dataset(lake / fixtures.BILLS, "sip")
+            fixtures.dataset(lake / fixtures.SECTORS, "sip")
+            (lake / fixtures.BILLS / (m["trainval"]["BIL"] + ".json")).write_bytes(b"{}")
+            self.assertEqual(seal.main([*self.args[:-1], str(lake), "--verify-dir", str(self.tmp)]), 1)
+
     def test_entry_point_and_provenance(self):
-        raw = self.cli(0, *self.args)
-        self.assertEqual(self.cli(0, *self.write), b"")
+        self.synthetic()
+        with redirect_stdout(io.TextIOWrapper(io.BytesIO())) as stream:
+            self.assertEqual(seal.main(self.args), 0)
+            raw = stream.buffer.getvalue()
+        self.assertEqual(seal.main(self.write), 0)
         self.assertEqual(self.file.read_bytes(), raw)
         self.assertEqual(stat.S_IMODE(self.file.stat().st_mode), 0o600)
-        self.assertEqual(self.cli(0, *self.check), b"")
-        self.assertEqual(self.cli(1, *self.write), b"")
+        self.assertEqual(seal.main(self.check), 0)
+        self.assertEqual(seal.main(self.write), 1)
         self.assertEqual(self.file.read_bytes(), raw)
         doc = json.loads(raw)
         r = doc["receipt"]
@@ -106,23 +150,26 @@ class CarrySealTest(unittest.TestCase):
         self.assertEqual({k: v["sha256"] for k, v in sources.items()},
                          {k: digest(v) for k, v in self.originals.items()})
         audit = sources[seal.AUDIT]
-        self.assertIs(audit["manifest_binding"], False)
+        self.assertEqual(audit["manifest_sha256"], {
+            fixtures.BILLS: sources[seal.BILLS]["tape_sha256"]["tbill"],
+            fixtures.SECTORS: sources[seal.SECTORS]["manifest_sha256"]["gics11"]})
         self.assertEqual(set(audit["datasets"]), {fixtures.BILLS, fixtures.SECTORS})
         for dataset in audit["datasets"].values():
             self.assertIs(dataset["healthy"], True)
             self.assertEqual(len(dataset["checks"]), 7)
             self.assertEqual(dataset["checks"][-1], "aligned_1288_pre_cutoff")
-        for name, count, field in ((seal.BILLS, 36, "tape_sha256"), (seal.SECTORS, 24, "manifest_sha256")):
+        for name, field in ((seal.BILLS, "tape_sha256"), (seal.SECTORS, "manifest_sha256")):
             source = sources[name]
-            self.assertIs(source["synthetic"], False)
-            self.assertEqual((source["kind"], source["rows"]), ("historical", count))
+            self.assertIs(source["synthetic"], True)
+            self.assertEqual((source["kind"], source["rows"]), ("synthetic", 0))
             self.assertEqual(source[field], json.loads(self.originals[name])[field])
         self.assertIs(sources[seal.CARRY]["synthetic"], True)
         self.assertEqual(sources[seal.CARRY]["kind"], "synthetic")
 
     def test_historical_pin_contract(self):
-        bills = json.loads(self.originals[seal.BILLS])
-        sectors = json.loads(self.originals[seal.SECTORS])
+        bills = json.loads(self.frozen[seal.BILLS])
+        sectors = json.loads(self.frozen[seal.SECTORS])
+        self.assertEqual((len(bills["rows"]), len(sectors["rows"])), (36, 24))
         self.assertEqual(bills["tape_sha256"]["tbill"],
                          "06fd9d3d026a09182eef3c055311526c27a8257ce276f29d09f6154225260e96")
         self.assertEqual(sectors["manifest_sha256"]["gics11"],
@@ -147,6 +194,7 @@ class CarrySealTest(unittest.TestCase):
             self.assertLessEqual(set(row["top_held_symbols"]), funds)
 
     def test_earlier_input_replaced_during_read(self):
+        self.synthetic()
         original_read = seal.read
 
         def replace(folder, name, info):
@@ -159,6 +207,7 @@ class CarrySealTest(unittest.TestCase):
         self.assertFalse(self.file.exists())
 
     def test_inventory_and_exact_producer_bytes(self):
+        self.synthetic()
         self.assertEqual(seal.main(self.write), 0)
         valid = self.file.read_bytes()
         self.file.unlink()
@@ -181,15 +230,16 @@ class CarrySealTest(unittest.TestCase):
         self.assertFalse(self.file.exists())
 
     def test_modified_receipts(self):
+        self.synthetic()
         for name, old, new in (
             (seal.AUDIT, b'"healthy":true', b'"healthy":1'),
             (seal.AUDIT, b'"aligned_1288_pre_cutoff"', b'"unchecked"'),
-            (seal.BILLS, b'"holdout_materialized":false', b'"holdout_materialized":true'),
+            (seal.BILLS, b'"rows":[]', b'"rows":[{"holdout_materialized":true}]'),
             (seal.BILLS, b'"tape_sha256"', b'"missing"'),
-            (seal.BILLS, b'"06fd9d', b'"16fd9d'),
+            (seal.BILLS, b'"tbill":"', b'"tbill":"0'),
             (seal.SECTORS, b'"end_exclusive":1757548800', b'"end_exclusive":1757548801'),
-            (seal.SECTORS, b'"XLE"', b'"AAPL"'),
-            (seal.SECTORS, b'"synthetic":false', b'"synthetic":true'),
+            (seal.SECTORS, b'"rows":[]', b'"rows":[{"symbol":"AAPL"}]'),
+            (seal.SECTORS, b'"synthetic":true', b'"synthetic":false'),
             (seal.CARRY, b'"conservation_ok":true', b'"conservation_ok":false'),
             (seal.CARRY, b'"tier3_locked":true', b'"tier3_locked":false'),
             (seal.CARRY, b'"selected":{', b'"selected":{"ts":1757548800,'),
@@ -204,6 +254,7 @@ class CarrySealTest(unittest.TestCase):
                 path.write_bytes(raw)
 
     def test_rehashed_forgery_and_missing_digest(self):
+        self.synthetic()
         self.assertEqual(seal.main(self.write), 0)
         raw = self.file.read_bytes()
         for path, value in (
@@ -212,7 +263,7 @@ class CarrySealTest(unittest.TestCase):
             (["ts"], 1757548800), (["sources", seal.CARRY, "synthetic"], False),
             (["sources", seal.BILLS, "sha256"], None),
             (["sources", seal.SECTORS, "manifest_sha256", "gics11"], "0" * 64),
-            (["sources", seal.AUDIT, "manifest_binding"], True),
+            (["sources", seal.AUDIT, "manifest_sha256", fixtures.BILLS], None),
         ):
             with self.subTest(path=path):
                 receipt = json.loads(raw)["receipt"]
@@ -232,12 +283,16 @@ class CarrySealTest(unittest.TestCase):
             self.assertEqual(seal.main(self.check), 1)
 
     def test_paths_and_file_types(self):
+        self.synthetic()
         with patch.object(os, "open", side_effect=AssertionError("restricted traversal")):
-            self.assertEqual(seal.main(["--evidence-dir", "/SEALED-HoLdOuT-fake"]), 1)
+            self.assertEqual(seal.main(["--evidence-dir", "/SEALED-HoLdOuT-fake", *self.args[2:]]), 1)
         self.assertEqual(seal.main([*self.args, "--out-dir", str(self.inputs)]), 1)
+        for path in (self.lake, self.lake / fixtures.BILLS, self.lake / fixtures.SECTORS):
+            self.assertEqual(seal.main([*self.args, "--out-dir", str(path)]), 1)
+            self.assertFalse((path / seal.FILENAME).exists())
         alias = self.tmp / "alias"
         alias.symlink_to(self.tmp)
-        self.assertEqual(seal.main(["--evidence-dir", str(alias / "evidence")]), 1)
+        self.assertEqual(seal.main(["--evidence-dir", str(alias / "evidence"), *self.args[2:]]), 1)
         self.file.symlink_to(self.inputs / seal.CARRY)
         self.assertEqual(seal.main(self.write), 1)
         self.assertEqual(seal.main(self.check), 1)
