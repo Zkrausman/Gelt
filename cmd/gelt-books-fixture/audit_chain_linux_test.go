@@ -23,7 +23,7 @@ func TestAuditChainEntryPoint(t *testing.T) {
 		t.Helper()
 		check(t, os.WriteFile(path, []byte(data), 0600))
 		cmd := exec.CommandContext(t.Context(), "/proc/self/exe", "-test.run=^TestManifestEntryPoint$", "--",
-			"-audit-chain", filepath.Base(path))
+			"-audit-chain", "normalized.json")
 		cmd.Dir = filepath.Dir(path)
 		cmd.Env = []string{"GELT_TEST_REPLAY=1"}
 		var diag bytes.Buffer
