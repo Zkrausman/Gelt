@@ -77,3 +77,42 @@ fixture is accepted for tests.
 - This spec, `docs/research/batch53-usd-sweep-carry.json`,
   `docs/research/batch53-usd-sweep-carry.md` and
   `docs/research/HYPOTHESIS_LEDGER.md` record the protocol and evidence.
+
+## Reproduction and evidence
+
+The original dispatch base above advanced by disjoint #894 before replay.
+The preregistration and implementation were frozen on that integration
+base at `94bd3dcaa4c42be59c9038e332e3ef12683f2ddc` and
+`ace6090ab6cc5de2d30895cce244cfdbf9eb2b41` before reading prices.
+Using Batch 11 header validation, recomputed nested digests matched
+all three Batch 39 pins. Each isolated header explicitly excluded holdout
+materialization. The 1,288-session macro and both 921-day crypto exports
+matched the canonical and calendar-first hashes. Latest timestamp
+1757462400 in all three. No bill tape is needed.
+
+From the repository root, stage as in Batch 39, then use the compiled
+binary below under the shared Go lock. Add `-markdown` for the table.
+An invalid invocation, input, replay or write exits 2.
+
+```sh
+go build -p 2 -o "$work/gelt-qualify" ./cmd/gelt-qualify
+"$work/gelt-qualify" -usd-sweep-carry-screen \
+  -etf-tape "$work"/macro-*.json \
+  -coinbase-crypto-tape "$work"/coinbase-*.json \
+  -alpaca-crypto-tape "$work"/alpaca-*.json
+```
+
+The compiled JSON receipt is 25,436 bytes including LF, SHA-256
+`da9db4b9d527376104115be414f7f0d789b2378620a43f3bdf7702b7dcf262fb`.
+All nine controls matched Batch 51 at published precision. Independent
+decimal checks reconciled all 36 return differences, posted and pending
+balances, settled cash and unchanged strategy fees and sides. Annualized
+Calmar agreed within 3e-18 from the displayed inputs. The 3.5% assumption
+added 3.163120 points at 2× in 2022. See the [ledger](../research/HYPOTHESIS_LEDGER.md)
+for limitations. Synthetic tests verify a constant $450, leap-day posting,
+a changing cash balance, late cutoff claims, pinned input tampering and
+a breaker scenario independent of the historical results.
+
+Run ordinary and race tests for `./internal/barbell500/... ./cmd/gelt-qualify/...`
+and `python3 scripts/diff_guard.py "$(git merge-base origin/master HEAD)" HEAD`.
+Hosted CI runs the repository-wide gates.
