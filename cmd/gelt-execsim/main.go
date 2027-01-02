@@ -60,10 +60,13 @@ func mode(args []string) (string, error) {
 			return args[1], nil
 		}
 	}
-	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M | " + soakUsage + " | " + dragUsage + " | " + parityUsage + " | " + paperParityUsage + " | " + makerUsage + " | " + feeAuditUsage + " | " + matrixUsage + " | " + spreadUsage + " | " + unlockUsage + " | " + quoteUnitsUsage + " | " + collarSealUsage + " | " + carryUsage + " | " + bootstrapUsage + " | " + fillCorrectionUsage)
+	return "", errors.New("usage: gelt-execsim quotes SYMBOL | simulate | calibrate | --recalibrate-floors DRIFT_JSON [--current-floor-bps SYMBOL=N ...] | collar -max-spread-bps N -collar-bps M | " + soakUsage + " | " + dragUsage + " | " + parityUsage + " | " + paperParityUsage + " | " + makerUsage + " | " + feeAuditUsage + " | " + matrixUsage + " | " + spreadUsage + " | " + unlockUsage + " | " + quoteUnitsUsage + " | " + collarSealUsage + " | " + carryUsage + " | " + bootstrapUsage + " | " + fillCorrectionUsage + " | " + lateFeeUsage)
 }
 
 func run(args []string, input io.Reader, out, diag io.Writer) error {
+	if len(args) > 0 && args[0] == "late-crypto-fee-audit" {
+		return runLateCryptoFeeAudit(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "fill-correction-audit" {
 		return runFillCorrectionAudit(args[1:], out)
 	}
